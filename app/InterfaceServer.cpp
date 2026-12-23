@@ -25,9 +25,9 @@ namespace {
 
 // The order of the fields is the contract with app/ui/workshop.js.
 
-/// name, modality, origin, provenance, width, height, frames per second, model
-using WireDescription =
-    std::tuple<std::string, std::string, std::string, std::string, std::uint32_t, std::uint32_t, double, std::string>;
+/// name, modality, origin, provenance, width, height, frames per second, model, label of the learned model
+using WireDescription = std::tuple<std::string, std::string, std::string, std::string, std::uint32_t, std::uint32_t, double,
+                                   std::string, std::string>;
 
 /// ok, error, more, sequence, has prediction, step error, mean error, scored, observed, predicted, error image
 using WireStep = std::tuple<bool, std::string, bool, double, bool, double, double, double, std::vector<std::uint8_t>,
@@ -47,7 +47,8 @@ void serve(Backend& backend, bool openBrowser) {
         const std::scoped_lock lock{mutex};
         Description d = backend.describe();
         return {std::move(d.name), std::move(d.modality), std::move(d.origin), std::move(d.provenance),
-                d.width,           d.height,              d.framesPerSecond,   std::move(d.model)};
+                d.width,           d.height,              d.framesPerSecond,   std::move(d.model),
+                std::move(d.learned)};
     });
 
     application.cppFunction("workshop.step", [&]() -> WireStep {

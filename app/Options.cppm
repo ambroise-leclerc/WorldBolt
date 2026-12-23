@@ -12,13 +12,14 @@ import worldbolt.core;
 export namespace worldbolt::app {
 
 enum class SourceKind : std::uint8_t { Synthetic, Replay };
-enum class ModelKind : std::uint8_t { Persistence, Linear };
+enum class ModelKind : std::uint8_t { Persistence, Linear, Learned };
 
 struct Options {
     SourceKind source{SourceKind::Synthetic};
     ModelKind model{ModelKind::Persistence};
     std::filesystem::path input;  ///< Recording to replay (--source replay).
     std::filesystem::path record; ///< Recording to write; empty: none.
+    std::filesystem::path weights; ///< Weights of the learned model (--model learned), or of the one the interface offers.
     FrameGeometry geometry{128, 128};
     std::uint64_t frames{300};    ///< Steps to run; 0: until the source ends.
     std::uint64_t seed{1};
@@ -34,7 +35,9 @@ constexpr std::string_view usage =
     "\n"
     "  --source synthetic|replay   where frames come from (default: synthetic)\n"
     "  --input FILE                recording to replay, with --source replay\n"
-    "  --model persistence|linear  the predictor (default: persistence)\n"
+    "  --model persistence|linear|learned\n"
+    "                              the predictor (default: persistence)\n"
+    "  --weights FILE              weights of the learned predictor (safetensors)\n"
     "  --frames N                  steps to run, 0 until the source ends (default: 300)\n"
     "  --size WIDTHxHEIGHT         geometry of the synthetic source (default: 128x128)\n"
     "  --seed N                    seed of the synthetic source (default: 1)\n"
@@ -95,6 +98,8 @@ template <typename Integer>
                 options.model = ModelKind::Persistence;
             } else if (*text == "linear") {
                 options.model = ModelKind::Linear;
+            } else if (*text == "learned") {
+                options.model = ModelKind::Learned;
             } else {
                 return fail(ErrorCode::InvalidArgument, std::format("unknown model '{}'", *text));
             }
@@ -102,6 +107,10 @@ template <typename Integer>
             const auto text = value();
             if (!text) { return std::unexpected(text.error()); }
             options.input = *text;
+        } else if (argument == "--weights") {
+            const auto text = value();
+            if (!text) { return std::unexpected(text.error()); }
+            options.weights = *text;
         } else if (argument == "--record") {
             const auto text = value();
             if (!text) { return std::unexpected(text.error()); }
@@ -142,6 +151,12 @@ template <typename Integer>
     }
     if (options.source == SourceKind::Replay && options.input.empty()) {
         return fail(ErrorCode::InvalidArgument, "--source replay needs --input FILE");
+    }
+    if (options.model == ModelKind::Learned && options.weights.empty()) {
+        return fail(ErrorCode::InvalidArgument, "--model learned needs --weights FILE");
+    }
+    if (!options.weights.empty() && options.model != ModelKind::Learned && !options.ui) {
+        return fail(ErrorCode::InvalidArgument, "--weights is only used with --model learned or with --ui");
     }
     if (options.probe && options.ui) {
         return fail(ErrorCode::InvalidArgument, "--probe and --ui cannot be used together");

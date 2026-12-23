@@ -59,6 +59,7 @@ Not part of the delivered software. A tool that can alter the result is assessed
 | Ninja | distribution's | Apache-2.0 | build executor | no |
 | [CPM.cmake](https://github.com/cpm-cmake/CPM.cmake) | 0.43.2, copied in `cmake/` | MIT | fetches pinned dependencies | yes (fetches by commit) |
 | Vulkan headers | 1.4.341 locally; the distribution's `libvulkan-dev` in CI | Apache-2.0 OR MIT | types and constants of Vulkan, at build time only | no |
+| Python with PyTorch and NumPy | PyTorch 2.13 (a ROCm build), NumPy 2.4 on the development machine | BSD-3-Clause | training the weights of a learned model, outside the build | yes: they produce a configuration item. Checked by the golden example the weights carry (ADR-013) |
 | [cppmcache](https://github.com/ambroise-leclerc/cppmcache) | 0.8.0 or later; in CI the 0.8.0 release archive, pinned by its SHA-256 digest | GPL-3.0-or-later | compiler cache | yes (hazard H-07; off for releases, ADR-003) |
 
 **Known anomalies of the tools that matter here.**
@@ -68,7 +69,13 @@ Not part of the delivered software. A tool that can alter the result is assessed
   `worldbolt.compute.inventory`. Worked around by declaring them as members. The same form
   compiles in `worldbolt.core`; what distinguishes the two cases was not established.
 
-## 5. Platform interfaces
+## 5. Configuration items that are not code
+
+| Item | Identity | Produced by |
+|---|---|---|
+| `models/patch-predictor-v1.safetensors` | SHA-256 `ad4fa03af5fa698c581aa43cc17d1e1e1384b127dcb7bbbfc9004b47247e9697` | `tools/train/train_patch_predictor.py`, 6,000 steps, on recordings of the synthetic source |
+
+## 6. Platform interfaces
 
 Not SOUP and not tools: what the software asks of the system it runs on. They are inputs the
 software trusts.
@@ -82,7 +89,7 @@ software trusts.
 | `/sys/bus/pci/devices` | `worldbolt.compute.host` | The display adapters the kernel shows |
 | `dlopen` | `worldbolt.compute.vulkan` | Opening the Vulkan loader |
 
-## 6. Adding or upgrading an item
+## 7. Adding or upgrading an item
 
 1. Check its licence against ADR-001.
 2. Pin it by commit in the build file and update the table above in the same commit.

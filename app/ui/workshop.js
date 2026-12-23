@@ -52,7 +52,7 @@
         @media (max-width: 760px) { .views { grid-template-columns: 1fr; } dl { grid-template-columns: repeat(2, 1fr); } }
     ` }));
 
-    const [name, modality, origin, provenance, width, height, framesPerSecond, initialModel] = await call("workshop.describe");
+    const [name, modality, origin, provenance, width, height, framesPerSecond, initialModel, learnedLabel] = await call("workshop.describe");
 
     const notices = {
         synthetic: "Synthetic data: a procedural test pattern, not a clinical image.",
@@ -76,6 +76,8 @@
     const modelSelect = element("select", { id: "model" },
         element("option", { value: "persistence", textContent: "Persistence" }),
         element("option", { value: "linear", textContent: "Linear extrapolation" }));
+    // The learned model is offered only when the workshop was given weights; its label names them.
+    if (learnedLabel) modelSelect.append(element("option", { value: "learned", textContent: learnedLabel }));
     modelSelect.value = initialModel;
     const status = element("div", { className: "status" });
     status.setAttribute("role", "status");

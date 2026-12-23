@@ -40,15 +40,18 @@ worldbolt_add_spec(compute_spec
     compute/LinksSpec.cpp
     compute/HostSpec.cpp
     compute/TensorSpec.cpp
-    compute/VulkanSpec.cpp)
+    compute/VulkanSpec.cpp
+    compute/EngineSpec.cpp)
 worldbolt_add_spec(recording_spec recording/RecordingSpec.cpp)
 worldbolt_add_spec(sources_spec sources/SourcesSpec.cpp)
-worldbolt_add_spec(models_spec models/ModelsSpec.cpp)
+worldbolt_add_spec(models_spec models/ModelsSpec.cpp models/LearnedSpec.cpp)
+target_compile_definitions(models_spec PRIVATE WORLDBOLT_MODELS_DIR="${PROJECT_SOURCE_DIR}/models")
 worldbolt_add_spec(session_spec session/SessionSpec.cpp)
 
 if(WORLDBOLT_BUILD_APP)
     worldbolt_add_spec(app_spec app/OptionsSpec.cpp app/ProbeSpec.cpp app/WorkbenchSpec.cpp)
     target_link_libraries(app_spec PRIVATE worldbolt_app_support)
+    target_compile_definitions(app_spec PRIVATE WORLDBOLT_MODELS_DIR="${PROJECT_SOURCE_DIR}/models")
 
     # The application from its command line: a recording made by one run is replayed by the next.
     set(worldbolt_cli_recording "${CMAKE_CURRENT_BINARY_DIR}/cli.wbrec")
@@ -71,6 +74,12 @@ if(WORLDBOLT_BUILD_APP)
     set_tests_properties(cli.probe_read PROPERTIES
         FIXTURES_REQUIRED cli_recording
         PASS_REGULAR_EXPRESSION "storage of .*cli.wbrec.*  storage -> host(, one transfer at a time|: unknown)")
+    # The learned model from the command line: its summary names the weights and the engine.
+    add_test(NAME cli.learned
+        COMMAND worldbolt_app --model learned --weights ${PROJECT_SOURCE_DIR}/models/patch-predictor-v1.safetensors
+                --frames 12 --seed 100)
+    set_tests_properties(cli.learned PROPERTIES
+        PASS_REGULAR_EXPRESSION "model       patch predictor.*weights sha256 [0-9a-f]+.*engine      reference backend, float32, host memory.*frames      12 observed, 10 scored")
     add_test(NAME cli.unknown_option COMMAND worldbolt_app --bogus)
     set_tests_properties(cli.unknown_option PROPERTIES WILL_FAIL TRUE)
 endif()

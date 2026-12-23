@@ -24,7 +24,7 @@ second, as shown by `worldbolt --ui`.</sub>
 | | Available | Planned |
 |---|---|---|
 | **Sources** | A synthetic ultrasound phantom with known dynamics; the replay of a recording | Real data from standard medical formats; physical simulation of the imaging chain |
-| **Models** | Two reference predictors that learn nothing: persistence and linear extrapolation | Learned predictors assembled from reusable bricks, on WorldBolt's own compute engine ([ADR-006](docs/adr/ADR-006-compute-engine.md)) |
+| **Models** | Two reference predictors that learn nothing: persistence and linear extrapolation. One learned predictor, the [patch predictor](models/README.md), assembled from bricks of WorldBolt's own compute engine ([ADR-006](docs/adr/ADR-006-compute-engine.md)) | Other learned models; faster backends |
 | **Outputs** | Measures (mean squared error, PSNR); recordings; a browser page | A simulated robot holding the probe ([ADR-007](docs/adr/ADR-007-robotic-simulation-output.md), proposed) |
 | **Compute engine** | The inventory of the machine, with the cards the kernel and Vulkan drivers show, and the links measured on it: memory, storage, and host to card and back (`worldbolt --probe`); a tensor that knows its memory domain | Operations, backends, execution plans, weight streaming ([ADR-012](docs/adr/ADR-012-placement-by-measurement.md)) |
 
@@ -32,9 +32,18 @@ The two reference predictors are there on purpose. A learned model's figures mea
 next to those of a predictor that learns nothing, on the same frames; and the workshop scores a
 model on each frame before the model sees it ([ADR-005](docs/adr/ADR-005-sources-models-sinks-session.md)).
 
-On the synthetic phantom (seed 1, 120 frames at 128 x 128), persistence scores a mean squared
-error of 0.0028 (25.5 dB) and linear extrapolation 0.0041 (23.9 dB): extrapolating doubles the
-frame-to-frame noise. Any model brought to the workshop starts from there.
+On 200 frames of the synthetic phantom with a seed the learned model was not trained on:
+
+| Predictor | Mean squared error | PSNR |
+|---|---|---|
+| Linear extrapolation | 0.0041 | 23.9 dB |
+| Persistence | 0.0028 | 25.5 dB |
+| Patch predictor (learned) | 0.0018 | 27.4 dB |
+
+Extrapolating doubles the frame-to-frame noise, so it loses to doing nothing. The learned model's
+first version also lost to persistence; the comparison is what showed it
+([ADR-013](docs/adr/ADR-013-weights-as-configuration-items.md)). These figures are about one
+procedural test pattern and say nothing about medical images.
 
 ## Build
 
@@ -63,12 +72,16 @@ build-gcc/app/worldbolt --frames 120
 # The same with the other reference predictor
 build-gcc/app/worldbolt --frames 120 --model linear
 
+# The learned predictor: the summary names its weights and the engine that computed it
+build-gcc/app/worldbolt --frames 120 --model learned --weights models/patch-predictor-v1.safetensors
+
 # Record a session, then replay the recording
 build-gcc/app/worldbolt --frames 120 --record session.wbrec
 build-gcc/app/worldbolt --source replay --input session.wbrec --frames 0
 
-# The page, in your browser (press Enter in the terminal to stop)
-build-gcc/app/worldbolt --ui
+# The page, in your browser (press Enter in the terminal to stop); with weights, it offers the
+# learned predictor too
+build-gcc/app/worldbolt --ui --weights models/patch-predictor-v1.safetensors
 ```
 
 ```bash
@@ -88,6 +101,8 @@ and has no authentication: any program running on the machine can connect to it 
 src/        the library: C++23 modules (core, recording, sources, models, sinks, session)
             and the first parts of the compute engine (inventory, links, host, tensor)
 app/        the application: command line, workbench, and the page served with WebFront
+models/     the weights of learned models, with their provenance
+tools/      the tool that trains them
 tests/      the specifications, written with SpecLab; one CTest test per scenario
 docs/adr/   architecture decision records
 docs/bibliography.md   the reading the project starts from
