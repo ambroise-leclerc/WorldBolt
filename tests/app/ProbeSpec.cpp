@@ -10,6 +10,9 @@ import worldbolt.core;
 import worldbolt.compute.inventory;
 import worldbolt.compute.links;
 import worldbolt.app.probe;
+import worldbolt.app.options;
+import worldbolt.app.engine;
+import worldbolt.compute.backend;
 
 namespace {
 
@@ -49,6 +52,29 @@ const speclab::Register unknownIsSaid{"A size that was asked and not measured is
             std::string warning;
             describeLink(warning, link, asked);
             Assertions::require(warning.contains("BYTES DIFFER"), "a link whose bytes differ must say so: {}", warning);
+        })
+        .Execute();
+}};
+
+const speclab::Register backendChoice{"The backend asked for is the one that computes, and the fastest falls back to the reference", "app,unit", [] {
+    return speclab::Test("APP-ENGINE-001")
+        .Then("the reference is always there; AVX2 is given or refused with a reason; the fastest is one of the two", [] {
+            const auto reference = makeBackend(BackendKind::Reference);
+            Assertions::require(reference.has_value(), "the reference backend always exists");
+            Assertions::assertEqual("reference", (*reference)->name());
+            Assertions::assertEqual("reference backend, float32, host memory", describeEngine(**reference));
+
+            const auto avx2 = makeBackend(BackendKind::Avx2);
+            const auto fastest = makeBackend(BackendKind::Fastest);
+            Assertions::require(fastest.has_value(), "there is always a fastest backend");
+            if (avx2) {
+                Assertions::assertEqual("AVX2", (*avx2)->name());
+                Assertions::assertEqual("AVX2", (*fastest)->name());
+            } else {
+                Assertions::require(avx2.error().code == ErrorCode::Unsupported && !avx2.error().message.empty(),
+                                    "a machine without AVX2 says why");
+                Assertions::assertEqual("reference", (*fastest)->name());
+            }
         })
         .Execute();
 }};

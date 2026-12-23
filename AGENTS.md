@@ -56,6 +56,9 @@ Warnings are errors.
   elsewhere without a record of their licence.
 - **An operation enters the engine when a model needs it**, with its reference implementation and
   its scenario ([ADR-006](docs/adr/ADR-006-compute-engine.md)).
+- **Only `src/compute/Avx2Kernels.cpp` is compiled for AVX2, and it uses nothing of the standard
+  library.** A backend other than the reference states its tolerance and is tested against the
+  reference.
 - Dependencies are pinned by commit and listed in the SOUP list.
 - In a module interface, write a defaulted comparison as a member, not as a friend: GCC 16.1 has
   failed with an internal error on the friend form (SOUP list, tools).

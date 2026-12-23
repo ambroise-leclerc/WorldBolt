@@ -51,7 +51,7 @@
 | REQ-MOD-03 | Linear extrapolation continues the change between the last two frames, and its result stays in [0, 1]. | MOD-LINEAR-001, MOD-LINEAR-002 |
 | REQ-MOD-04 | A model refuses a frame whose geometry differs from the stream's and keeps its state. | MOD-SHAPE-001 |
 | REQ-MOD-05 | A learned model runs behind the same interface as any other and is identified by the digest of its weights file. | MOD-LEARNED-002, cli.learned |
-| REQ-MOD-06 | *Planned.* Every backend and precision other than the reference agrees with it within the tolerance stated for each operation. | - (ADR-006) |
+| REQ-MOD-06 | Every backend other than the reference agrees with it within the tolerance stated for each operation it computes differently, and a model gives the same frames on both within the tolerance stated for it. Today: the AVX2 backend, whose linear layer is within 1e-6 of the sum of the magnitudes it adds up. | CMP-AVX-002, MOD-LEARNED-005 |
 | REQ-MOD-07 | A result computed by the engine states the backend and the precision it was computed with, next to the digest of the weights. | cli.learned, APP-BENCH-005 |
 | REQ-MOD-08 | A weights file is read as untrusted input: every length and offset is checked before it is used, and what the reader does not know how to read is refused. | CMP-ST-002 |
 | REQ-MOD-09 | The inventory counts a card once however many drivers show it, never adds up the memories its views announce, and never uses together two views it cannot tell apart. | CMP-CAT-002, CMP-CAT-003, CMP-CAT-004, CMP-CAT-005, CMP-CAT-009 |
@@ -71,6 +71,7 @@
 | REQ-SES-03 | A failure of the source stops the session with that error and is not taken for the end of the stream. | SES-ERROR-001 |
 | REQ-SES-04 | The measured error is the mean, over the scored steps, of the mean squared error of each step; the worst and the last step are kept. | SES-METRICS-001, SES-METRICS-002 |
 | REQ-SES-05 | A recorded session replays to the same figures. | SES-REPLAY-001 |
+| REQ-SES-06 | The time a model takes to predict is measured at each scored step; its mean and its worst are kept. | SES-TIME-001 |
 
 ## 6. Application
 
@@ -87,6 +88,7 @@
 | REQ-APP-09 | `worldbolt --probe` prints the inventory of the machine, with each accelerator and the views that show it, and the links measured on it, and with a file the storage of that file. A size that was not measured, and a link that cannot be measured, are reported as unknown with the reason. | cli.probe, cli.probe_read, APP-PROBE-001, APP-PROBE-002, APP-PROBE-004 |
 | REQ-APP-10 | A file with no block device behind it is not measured as storage. | APP-PROBE-003 |
 | REQ-APP-11 | The interface offers the learned model only when the workshop was given its weights, under a label that names them and the engine. | APP-BENCH-005 |
+| REQ-APP-12 | The backend that computes a learned model is the one asked for, or the fastest the machine has; the reference is always available, and a backend the machine cannot run is refused with the reason. The summary states the backend and the time to predict a step. | APP-ENGINE-001, cli.learned, cli.learned_reference |
 
 ## 7. Compute engine: inventory, links and tensors
 
@@ -111,3 +113,4 @@ requirements on operations, backends, plans and read lanes are REQ-MOD-05 to REQ
 | REQ-CMP-14 | A safetensors file gives its tensors by name with their shapes and values, its metadata, and its digest. | CMP-ST-001 |
 | REQ-CMP-15 | The reference backend defines each operation a model of the workshop uses: linear layer, Gaussian error linear unit, sum, concatenation of columns, mean of rows, repetition of a row, clamp. It sums without the loss of a 32-bit accumulation, and refuses operands that do not fit. | CMP-OP-001, CMP-OP-002, CMP-OP-003, CMP-OP-004 |
 | REQ-CMP-16 | A brick reads its weights by name, checks that they fit, and computes through the backend it is given. | CMP-BRICK-001 |
+| REQ-CMP-17 | The AVX2 backend exists only on a processor that has the unit with fused multiply-add and under a system that saves its registers. | CMP-AVX-001 |

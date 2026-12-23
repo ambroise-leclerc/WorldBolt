@@ -26,7 +26,7 @@ second, as shown by `worldbolt --ui`.</sub>
 | **Sources** | A synthetic ultrasound phantom with known dynamics; the replay of a recording | Real data from standard medical formats; physical simulation of the imaging chain |
 | **Models** | Two reference predictors that learn nothing: persistence and linear extrapolation. One learned predictor, the [patch predictor](models/README.md), assembled from bricks of WorldBolt's own compute engine ([ADR-006](docs/adr/ADR-006-compute-engine.md)) | Other learned models; faster backends |
 | **Outputs** | Measures (mean squared error, PSNR); recordings; a browser page | A simulated robot holding the probe ([ADR-007](docs/adr/ADR-007-robotic-simulation-output.md), proposed) |
-| **Compute engine** | The inventory of the machine, with the cards the kernel and Vulkan drivers show, and the links measured on it: memory, storage, and host to card and back (`worldbolt --probe`); a tensor that knows its memory domain | Operations, backends, execution plans, weight streaming ([ADR-012](docs/adr/ADR-012-placement-by-measurement.md)) |
+| **Compute engine** | The inventory of the machine, with the cards the kernel and Vulkan drivers show, and the links measured on it: memory, storage, and host to card and back (`worldbolt --probe`); a tensor that knows its memory domain; the operations one model needs, on a scalar reference backend and on an AVX2 backend compared with it | A backend on the graphics card, execution plans, weight streaming ([ADR-012](docs/adr/ADR-012-placement-by-measurement.md)) |
 
 The two reference predictors are there on purpose. A learned model's figures mean something only
 next to those of a predictor that learns nothing, on the same frames; and the workshop scores a
@@ -72,8 +72,9 @@ build-gcc/app/worldbolt --frames 120
 # The same with the other reference predictor
 build-gcc/app/worldbolt --frames 120 --model linear
 
-# The learned predictor: the summary names its weights and the engine that computed it
+# The learned predictor: the summary names its weights, the backend and the time to predict a step
 build-gcc/app/worldbolt --frames 120 --model learned --weights models/patch-predictor-v1.safetensors
+build-gcc/app/worldbolt --frames 120 --model learned --weights models/patch-predictor-v1.safetensors --backend reference
 
 # Record a session, then replay the recording
 build-gcc/app/worldbolt --frames 120 --record session.wbrec

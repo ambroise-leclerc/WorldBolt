@@ -17,6 +17,8 @@ import worldbolt.session;
 import worldbolt.compute.tensor;
 import worldbolt.compute.backend;
 import worldbolt.compute.safetensors;
+import worldbolt.compute.avx2;
+import worldbolt.compute.host;
 
 namespace {
 
@@ -153,6 +155,34 @@ const speclab::Register refusesForeignWeights{"Weights that are not those of a p
             }
             const auto noBackend = PatchPredictor::create(sound, nullptr);
             Assertions::require(!noBackend.has_value() && noBackend.error().code == ErrorCode::InvalidArgument, "a backend is required");
+        })
+        .Execute();
+}};
+
+const speclab::Register backendsAgree{"The patch predictor gives the same frames on the AVX2 backend as on the reference, within a tolerance", "models,integration", [] {
+    return speclab::Test("MOD-LEARNED-005")
+        .Then("over five steps of a stream, no pixel differs by more than the tolerance stated for the golden example", [] {
+            const auto avx2 = compute::Avx2Backend::create(compute::probeProcessor().vectorUnits);
+            if (!avx2) {
+                return; // this machine cannot run the AVX2 backend
+            }
+            const auto reference = loadModel();
+            auto fast = PatchPredictor::load(weightsPath, *avx2);
+            Assertions::require(fast.has_value(), "the model must load on the AVX2 backend");
+            Assertions::assertEqual("AVX2", (*fast)->backend().name());
+            float largest = 0.0F;
+            for (std::uint64_t index = 0; index < 5; ++index) {
+                const Frame previous = synthetic(100, index);
+                const Frame last = synthetic(100, index + 1);
+                const auto expected = reference->step(previous, last);
+                const auto computed = (*fast)->step(previous, last);
+                Assertions::require(expected.has_value() && computed.has_value(), "both backends must compute step {}", index);
+                for (std::size_t i = 0; i < expected->pixels().size(); ++i) {
+                    largest = std::max(largest, std::abs(expected->pixels()[i] - computed->pixels()[i]));
+                }
+            }
+            Assertions::require(largest <= goldenTolerance, "the largest difference is {}, above the tolerance of {}", largest,
+                                goldenTolerance);
         })
         .Execute();
 }};

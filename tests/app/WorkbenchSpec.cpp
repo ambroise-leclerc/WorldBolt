@@ -122,6 +122,7 @@ const speclab::Register learnedModel{"A workbench offers the learned model only 
 
             Options withWeights = plain;
             withWeights.weights = std::filesystem::path{WORLDBOLT_MODELS_DIR} / "patch-predictor-v1.safetensors";
+            withWeights.backend = BackendKind::Reference;
             const auto workbench = makeWorkbench(withWeights);
             Assertions::require(workbench->learnedLabel().starts_with("Patch predictor (weights ") &&
                                     workbench->learnedLabel().ends_with(", reference backend, float32)"),
@@ -133,6 +134,7 @@ const speclab::Register learnedModel{"A workbench offers the learned model only 
             Assertions::assertTrue(!advance(*workbench).hasPrediction, "it needs two frames");
             const StepView third = advance(*workbench);
             Assertions::assertTrue(third.hasPrediction && third.stepError > 0.0, "then it is scored");
+            Assertions::require(third.meanPredictionSeconds > 0.0, "and the time it took to predict is reported");
 
             Options broken = plain;
             broken.weights = "/nonexistent/worldbolt/weights.safetensors";

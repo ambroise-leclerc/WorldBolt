@@ -32,6 +32,9 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   the reference backend and two bricks. On a stream kept out of its training it scores a mean
   squared error of 0.0018 against 0.0028 for persistence. `--model learned --weights FILE` on the
   command line; the page offers it when given weights.
+- An AVX2 backend, compared with the reference within a stated tolerance, and `--backend` to choose
+  what computes a learned model. The time a model takes to predict is measured at each step and
+  shown in the summary and in the page.
 
 ### Changed
 - ADR-006 now decides that learned models run on a compute engine of WorldBolt's own (dynamic,

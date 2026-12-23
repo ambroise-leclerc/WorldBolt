@@ -61,6 +61,7 @@ public:
         reply.stepError = view->stepError;
         reply.meanError = view->meanError;
         reply.scored = static_cast<double>(view->scored);
+        reply.meanPredictionSeconds = view->meanPredictionSeconds;
         reply.observed = std::move(view->observed);
         reply.predicted = std::move(view->predicted);
         reply.errorImage = std::move(view->error);

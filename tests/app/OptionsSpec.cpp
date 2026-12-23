@@ -57,6 +57,11 @@ const speclab::Register everyOption{"Every option is read", "app,unit", [] {
             Assertions::assertTrue(learned->model == ModelKind::Learned, "learned");
             Assertions::assertEqual("w.safetensors", learned->weights.string());
             Assertions::assertTrue(parse({"--ui", "--weights", "w.safetensors"}).has_value(), "the interface may be given weights to offer");
+            Assertions::assertTrue(learned->backend == BackendKind::Fastest, "the fastest backend by default");
+            const auto reference = parse({"--model", "learned", "--weights", "w.safetensors", "--backend", "reference"});
+            const auto avx2 = parse({"--model", "learned", "--weights", "w.safetensors", "--backend", "avx2"});
+            Assertions::require(reference.has_value() && avx2.has_value(), "--backend names a backend");
+            Assertions::assertTrue(reference->backend == BackendKind::Reference && avx2->backend == BackendKind::Avx2, "the one named");
 
             const auto probe = parse({"--probe"});
             Assertions::require(probe.has_value(), "--probe is valid");
@@ -90,6 +95,8 @@ const speclab::Register refusals{"A command line that cannot be honoured is refu
                 {"--no-browser"},
                 {"--probe-read"},
                 {"--model", "learned"},
+                {"--backend", "avx2"},
+                {"--model", "learned", "--weights", "w.safetensors", "--backend", "gpu"},
                 {"--weights", "w.safetensors"},
                 {"--model", "linear", "--weights", "w.safetensors"},
                 {"--probe", "--ui"},

@@ -15,6 +15,8 @@ import worldbolt.compute.sha256;
 import worldbolt.compute.safetensors;
 import worldbolt.compute.backend;
 import worldbolt.compute.bricks;
+import worldbolt.compute.avx2;
+import worldbolt.compute.host;
 
 #include "SafetensorsBytes.hpp"
 
@@ -215,6 +217,84 @@ const speclab::Register referenceIsAccurate{"The reference backend sums without 
             Assertions::assertTrue(elements(backend.linear(input, ones, vector({0.0F}))) == std::vector<float>{1.0F}, "the sum is 1");
             const Tensor column = matrix(3, 1, {16777216.0F, 1.0F, -16777216.0F});
             Assertions::assertNear(1.0 / 3.0, static_cast<double>(elements(backend.meanOfRows(column))[0]), 1e-7, "the mean is 1/3");
+        })
+        .Execute();
+}};
+
+/// A value in [-1, 1) that depends only on its arguments.
+float patterned(std::size_t i, std::size_t salt) {
+    const std::uint64_t mixed = (i * 0x9E3779B97F4A7C15ULL + salt * 0xBF58476D1CE4E5B9ULL) ^ ((i + salt) << 21);
+    return static_cast<float>(static_cast<double>((mixed >> 11) % 2'000'001) / 1'000'000.0 - 1.0);
+}
+
+Tensor patternedTensor(std::vector<std::size_t> shape, std::size_t salt) {
+    auto tensor = Tensor::create(std::move(shape));
+    Assertions::require(tensor.has_value(), "the tensor must be creatable");
+    const auto values = *tensor->floats();
+    for (std::size_t i = 0; i < values.size(); ++i) {
+        values[i] = patterned(i, salt);
+    }
+    return *tensor;
+}
+
+const speclab::Register avx2NeedsItsUnit{"The AVX2 backend exists only where the machine can run it", "compute,unit", [] {
+    return speclab::Test("CMP-AVX-001")
+        .Then("without an AVX2 unit with fused multiply-add it is refused with the reason", [] {
+            const std::vector<VectorUnit> none;
+            const std::vector<VectorUnit> narrow{{.name = "SSE2", .bits = 128}};
+            const std::vector<VectorUnit> withoutFma{{.name = "SSE2", .bits = 128}, {.name = "AVX2", .bits = 256}};
+            for (const std::vector<VectorUnit>* units : {&none, &narrow, &withoutFma}) {
+                const auto backend = Avx2Backend::create(*units);
+                Assertions::require(!backend.has_value() && backend.error().code == ErrorCode::Unsupported,
+                                    "a processor without the unit must be refused");
+            }
+        })
+        .Execute();
+}};
+
+const speclab::Register avx2AgreesWithReference{"The AVX2 linear layer agrees with the reference within its stated tolerance", "compute,integration", [] {
+    return speclab::Test("CMP-AVX-002")
+        .Then("for widths around every lane boundary, each output is within the tolerance times the sum of the magnitudes it adds up", [] {
+            const auto created = Avx2Backend::create(probeProcessor().vectorUnits);
+            if (!created) {
+                return; // this machine cannot run it: CMP-AVX-001 covers the refusal
+            }
+            const Avx2Backend& fast = **created;
+            const ReferenceBackend reference;
+            Assertions::assertEqual("AVX2", fast.name());
+            double largestRatio = 0.0;
+            for (const std::size_t in : {1U, 7U, 8U, 9U, 31U, 32U, 33U, 64U, 100U, 257U}) {
+                const std::size_t rows = 3;
+                const std::size_t out = 5;
+                const Tensor input = patternedTensor({rows, in}, 1);
+                const Tensor weight = patternedTensor({out, in}, 2);
+                const Tensor bias = patternedTensor({out}, 3);
+                const auto expected = elements(reference.linear(input, weight, bias));
+                const auto computed = elements(fast.linear(input, weight, bias));
+                const auto x = *input.floats();
+                const auto w = *weight.floats();
+                const auto b = *bias.floats();
+                for (std::size_t r = 0; r < rows; ++r) {
+                    for (std::size_t o = 0; o < out; ++o) {
+                        double magnitude = std::abs(static_cast<double>(b[o]));
+                        for (std::size_t k = 0; k < in; ++k) {
+                            magnitude += std::abs(static_cast<double>(x[r * in + k]) * static_cast<double>(w[o * in + k]));
+                        }
+                        const double difference = std::abs(static_cast<double>(computed[r * out + o]) - static_cast<double>(expected[r * out + o]));
+                        Assertions::require(difference <= Avx2Backend::linearTolerance * magnitude,
+                                            "width {}: output differs by {} for a magnitude of {}", in, difference, magnitude);
+                        largestRatio = std::max(largestRatio, difference / magnitude);
+                    }
+                }
+            }
+            Assertions::require(largestRatio < Avx2Backend::linearTolerance, "the largest relative difference is {}", largestRatio);
+
+            // What it does not accelerate is the reference, bit for bit, and it refuses the same operands.
+            const Tensor values = patternedTensor({4, 6}, 4);
+            Assertions::assertTrue(elements(fast.gelu(values)) == elements(reference.gelu(values)), "the same activation");
+            Assertions::assertTrue(elements(fast.meanOfRows(values)) == elements(reference.meanOfRows(values)), "the same mean");
+            requireError(fast.linear(values, patternedTensor({2, 5}, 5), patternedTensor({2}, 6)), ErrorCode::ShapeMismatch,
+                         "a weight that does not fit the input");
         })
         .Execute();
 }};

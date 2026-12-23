@@ -14,6 +14,7 @@ import worldbolt.compute.tensor;
 import worldbolt.sinks;
 import worldbolt.session;
 import worldbolt.app.options;
+import worldbolt.app.engine;
 import worldbolt.app.probe;
 
 namespace worldbolt::app {
@@ -45,13 +46,12 @@ struct ChosenModel {
 
 Result<ChosenModel> makeModel(const app::Options& options) {
     if (options.model == app::ModelKind::Learned) {
-        auto learned = PatchPredictor::load(options.weights, std::make_shared<compute::ReferenceBackend>());
+        auto learned = app::loadLearnedModel(options);
         if (!learned) {
             return std::unexpected(learned.error());
         }
-        std::string engine = std::format("weights sha256 {}\nengine      {} backend, {}, host memory",
-                                         (*learned)->weightsDigest(), (*learned)->backend().name(),
-                                         compute::toString((*learned)->backend().precision()));
+        std::string engine = std::format("weights sha256 {}\nengine      {}", (*learned)->weightsDigest(),
+                                         app::describeEngine((*learned)->backend()));
         return ChosenModel{std::move(*learned), std::move(engine)};
     }
     if (options.model == app::ModelKind::Linear) {
@@ -108,6 +108,8 @@ int runHeadless(const app::Options& options) {
         std::println("mean MSE    {:.6f}", statistics.meanSquaredError);
         std::println("worst MSE   {:.6f}", statistics.worstSquaredError);
         std::println("PSNR        {:.2f} dB", statistics.peakSignalToNoiseRatio());
+        std::println("predict     mean {:.3f} ms, worst {:.3f} ms per step", statistics.meanPredictionSeconds * 1e3,
+                     statistics.worstPredictionSeconds * 1e3);
     }
     if (recording) {
         std::println("recording   {} frames in {}", recording->frameCount(), options.record.string());

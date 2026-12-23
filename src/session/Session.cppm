@@ -45,11 +45,16 @@ public:
             }
             return false;
         }
+        const auto before = std::chrono::steady_clock::now();
         auto predicted = model_->predict(1);
+        const auto took = std::chrono::steady_clock::now() - before;
         if (!predicted && predicted.error().code != ErrorCode::NotReady) {
             return std::unexpected(predicted.error());
         }
-        const Step current{.observed = *observed, .predicted = predicted ? &*predicted : nullptr};
+        const Step current{.observed = *observed,
+                           .predicted = predicted ? &*predicted : nullptr,
+                           .predictionTime = predicted ? std::chrono::duration_cast<std::chrono::nanoseconds>(took)
+                                                       : std::chrono::nanoseconds{0}};
         for (Sink* sink : sinks_) {
             if (auto consumed = sink->consume(current); !consumed) {
                 return std::unexpected(consumed.error());

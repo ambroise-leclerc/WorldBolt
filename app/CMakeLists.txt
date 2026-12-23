@@ -10,6 +10,7 @@ target_sources(worldbolt_app_support
         BASE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}
         FILES
             Options.cppm
+            Engine.cppm
             Probe.cppm
             Workbench.cppm)
 target_link_libraries(worldbolt_app_support PUBLIC WorldBolt::WorldBolt)

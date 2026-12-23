@@ -19,6 +19,8 @@ export namespace worldbolt {
 struct Step {
     const Frame& observed;
     const Frame* predicted{nullptr};
+    /// How long the model took to give `predicted`. Zero when there is no prediction.
+    std::chrono::nanoseconds predictionTime{0};
 };
 
 class Sink {
@@ -63,6 +65,8 @@ struct PredictionStatistics {
     double meanSquaredError{0.0};  ///< Mean over the scored steps; 0 when there is none.
     double worstSquaredError{0.0}; ///< Largest mean squared error of one step.
     double lastSquaredError{0.0};  ///< Mean squared error of the last scored step.
+    double meanPredictionSeconds{0.0};  ///< Mean time the model took to predict, over the scored steps.
+    double worstPredictionSeconds{0.0}; ///< Longest time the model took to predict one step.
 
     /// PSNR of the mean error, in decibels. Meaningless (infinite) when no step was scored.
     [[nodiscard]] double peakSignalToNoiseRatio() const noexcept {
@@ -87,6 +91,10 @@ public:
         statistics_.meanSquaredError = sum_ / static_cast<double>(statistics_.scoredFrames);
         statistics_.worstSquaredError = std::max(statistics_.worstSquaredError, *error);
         statistics_.lastSquaredError = *error;
+        const double seconds = std::chrono::duration<double>{step.predictionTime}.count();
+        timeSum_ += seconds;
+        statistics_.meanPredictionSeconds = timeSum_ / static_cast<double>(statistics_.scoredFrames);
+        statistics_.worstPredictionSeconds = std::max(statistics_.worstPredictionSeconds, seconds);
         return {};
     }
 
@@ -95,6 +103,7 @@ public:
 private:
     PredictionStatistics statistics_;
     double sum_{0.0};
+    double timeSum_{0.0};
 };
 
 } // namespace worldbolt

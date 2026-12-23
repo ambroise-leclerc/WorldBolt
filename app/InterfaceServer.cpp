@@ -29,8 +29,9 @@ namespace {
 using WireDescription = std::tuple<std::string, std::string, std::string, std::string, std::uint32_t, std::uint32_t, double,
                                    std::string, std::string>;
 
-/// ok, error, more, sequence, has prediction, step error, mean error, scored, observed, predicted, error image
-using WireStep = std::tuple<bool, std::string, bool, double, bool, double, double, double, std::vector<std::uint8_t>,
+/// ok, error, more, sequence, has prediction, step error, mean error, scored, mean seconds to predict, observed,
+/// predicted, error image
+using WireStep = std::tuple<bool, std::string, bool, double, bool, double, double, double, double, std::vector<std::uint8_t>,
                             std::vector<std::uint8_t>, std::vector<std::uint8_t>>;
 
 /// ok, error
@@ -55,7 +56,8 @@ void serve(Backend& backend, bool openBrowser) {
         const std::scoped_lock lock{mutex};
         StepReply r = backend.step();
         return {r.ok,       std::move(r.error), r.more,                r.sequence,             r.hasPrediction,        r.stepError,
-                r.meanError, r.scored,           std::move(r.observed), std::move(r.predicted), std::move(r.errorImage)};
+                r.meanError, r.scored,           r.meanPredictionSeconds, std::move(r.observed), std::move(r.predicted),
+                std::move(r.errorImage)};
     });
 
     application.cppFunction("workshop.restart", [&](std::string model) -> WireOutcome {

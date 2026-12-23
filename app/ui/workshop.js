@@ -42,7 +42,7 @@
         figcaption strong { display: block; color: var(--text); font-weight: 600; }
         canvas.frame { width: 100%; aspect-ratio: 1; image-rendering: pixelated; background: #000; display: block; }
         canvas.chart { width: 100%; height: 180px; display: block; }
-        dl { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 0; }
+        dl { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; margin: 0; }
         dl div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
         dt { color: var(--muted); font-size: 12px; }
         dd { margin: 2px 0 0; font-size: 20px; font-variant-numeric: tabular-nums; }
@@ -84,7 +84,7 @@
 
     const figures = {};
     const figureList = element("dl");
-    for (const [key, label] of [["frame", "Frame"], ["step", "Error of this step (MSE)"], ["mean", "Mean error (MSE)"], ["psnr", "PSNR of the mean error"]]) {
+    for (const [key, label] of [["frame", "Frame"], ["step", "Error of this step (MSE)"], ["mean", "Mean error (MSE)"], ["psnr", "PSNR of the mean error"], ["time", "Time to predict a step (mean)"]]) {
         figures[key] = element("dd", { textContent: "-" });
         figureList.append(element("div", {}, element("dt", { textContent: label }), figures[key]));
     }
@@ -175,7 +175,7 @@
         if (busy || ended) return false;
         busy = true;
         try {
-            const [ok, error, more, sequence, hasPrediction, stepError, meanError, scored, observed, predicted, errorImage] = await call("workshop.step");
+            const [ok, error, more, sequence, hasPrediction, stepError, meanError, scored, predictSeconds, observed, predicted, errorImage] = await call("workshop.step");
             if (!ok) {
                 running = false;
                 ended = true;
@@ -195,6 +195,7 @@
             figures.step.textContent = hasPrediction ? stepError.toFixed(6) : "-";
             figures.mean.textContent = scored > 0 ? meanError.toFixed(6) : "-";
             figures.psnr.textContent = scored > 0 && meanError > 0 ? `${(-10 * Math.log10(meanError)).toFixed(2)} dB` : "-";
+            figures.time.textContent = scored > 0 ? `${(predictSeconds * 1000).toFixed(predictSeconds < 0.001 ? 3 : 1)} ms` : "-";
             if (hasPrediction) {
                 history.push(stepError);
                 if (history.length > historyLength) history.shift();

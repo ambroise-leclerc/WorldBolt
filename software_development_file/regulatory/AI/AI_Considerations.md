@@ -58,5 +58,6 @@ is a reading, not an opinion from a lawyer or an authority.
 | Reproducible? | The engine's result is, on one build. The training is not: it ran on a graphics card and another run gives other weights |
 | Against the reference predictors? | Mean squared error 0.001818 against 0.002837 for persistence and 0.004073 for linear extrapolation, 200 frames of seed 100 |
 | On data unlike its training data? | **Not tested.** Sides that are not multiples of 8 are refused. On another modality, another generator or a real image, nothing is known |
-| Failure modes observed | A first version decoded the whole patch and scored worse than persistence (0.0064). The reference backend takes about 25 ms a step: no margin at 30 frames per second |
+| Failure modes observed | A first version decoded the whole patch and scored worse than persistence (0.0064). The reference backend takes about 24 ms a step, with no margin at 30 frames per second; the AVX2 backend about 7 ms |
+| Does the backend change the result? | AVX2 against the reference: at most 4.8e-7 on a pixel over five steps, and the same mean squared error to six digits |
 | What the user is shown | The model's name, the first digits of the digest, the backend and the precision, in the page and in the command line's summary |

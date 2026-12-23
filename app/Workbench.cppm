@@ -17,6 +17,7 @@ import worldbolt.compute.backend;
 import worldbolt.sinks;
 import worldbolt.session;
 import worldbolt.app.options;
+import worldbolt.app.engine;
 
 namespace worldbolt::app {
 
@@ -40,6 +41,7 @@ struct StepView {
     double stepError{0.0};     ///< Mean squared error of this step.
     double meanError{0.0};     ///< Mean squared error since the last restart.
     std::uint64_t scored{0};   ///< Steps with a prediction since the last restart.
+    double meanPredictionSeconds{0.0}; ///< Mean time the model took to predict a step since the last restart.
     std::vector<std::uint8_t> observed;
     std::vector<std::uint8_t> predicted;
     std::vector<std::uint8_t> error; ///< |observed - predicted| times errorDisplayGain.
@@ -72,12 +74,11 @@ public:
             if (options_.weights.empty()) {
                 return fail(ErrorCode::InvalidArgument, "no weights were given for a learned model (start with --weights FILE)");
             }
-            auto learned = PatchPredictor::load(options_.weights, std::make_shared<compute::ReferenceBackend>());
+            auto learned = loadLearnedModel(options_);
             if (!learned) {
                 return std::unexpected(learned.error());
             }
-            learnedLabel_ = std::format("Patch predictor (weights {}, {} backend, float32)",
-                                        (*learned)->weightsDigest().substr(0, 12), (*learned)->backend().name());
+            learnedLabel_ = labelOf(**learned);
             model = std::move(*learned);
         } else if (kind == ModelKind::Linear) {
             model = std::make_unique<LinearExtrapolationModel>();
@@ -112,6 +113,7 @@ public:
         view.stepError = view.hasPrediction ? statistics.lastSquaredError : 0.0;
         view.meanError = statistics.meanSquaredError;
         view.scored = statistics.scoredFrames;
+        view.meanPredictionSeconds = statistics.meanPredictionSeconds;
         return view;
     }
 
@@ -129,12 +131,11 @@ public:
         if (options_.weights.empty() || !learnedLabel_.empty()) {
             return {};
         }
-        auto learned = PatchPredictor::load(options_.weights, std::make_shared<compute::ReferenceBackend>());
+        auto learned = loadLearnedModel(options_);
         if (!learned) {
             return std::unexpected(learned.error());
         }
-        learnedLabel_ = std::format("Patch predictor (weights {}, {} backend, float32)",
-                                    (*learned)->weightsDigest().substr(0, 12), (*learned)->backend().name());
+        learnedLabel_ = labelOf(**learned);
         return {};
     }
 
@@ -168,6 +169,11 @@ private:
     };
 
     explicit Workbench(const Options& options) : options_{options} {}
+
+    [[nodiscard]] static std::string labelOf(const PatchPredictor& model) {
+        return std::format("Patch predictor (weights {}, {} backend, float32)", model.weightsDigest().substr(0, 12),
+                           model.backend().name());
+    }
 
     Options options_;
     std::string learnedLabel_;
