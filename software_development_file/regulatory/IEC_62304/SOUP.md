@@ -44,7 +44,7 @@ Not part of the delivered software. A tool that can alter the result is assessed
 | CMake | 4.2.3 locally, 4.3.6 in CI | BSD-3-Clause | build system | yes (range checked at configuration) |
 | Ninja | distribution's | Apache-2.0 | build executor | no |
 | [CPM.cmake](https://github.com/cpm-cmake/CPM.cmake) | 0.43.2, copied in `cmake/` | MIT | fetches pinned dependencies | yes (fetches by commit) |
-| [cppmcache](https://github.com/ambroise-leclerc/cppmcache) | 0.8.0 or later | GPL-3.0-or-later | compiler cache | yes (hazard H-07; off for releases, ADR-003) |
+| [cppmcache](https://github.com/ambroise-leclerc/cppmcache) | 0.8.0 or later; in CI the 0.8.0 release archive, pinned by its SHA-256 digest | GPL-3.0-or-later | compiler cache | yes (hazard H-07; off for releases, ADR-003) |
 
 ## 4. Adding or upgrading an item
 
