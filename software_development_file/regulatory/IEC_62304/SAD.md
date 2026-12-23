@@ -19,7 +19,7 @@ flowchart TB
         models["worldbolt.models"]
         sources["worldbolt.sources"]
         recording["worldbolt.recording"]
-        compute["worldbolt.compute.* (inventory, links, host, tensor)"]
+        compute["worldbolt.compute.* (inventory, links, host, tensor, vulkan)"]
         core["worldbolt.core"]
     end
     probe["worldbolt.app.probe"]
@@ -48,6 +48,7 @@ flowchart TB
 | `worldbolt.compute.links` | Description and statistics of a measured link; probes of host copies and of direct reads | core |
 | `worldbolt.compute.host` | What Linux and the processor say of the host and of the storage of a file | core, inventory |
 | `worldbolt.compute.tensor` | The engine's operand, with its memory domain (ADR-006) | core, inventory |
+| `worldbolt.compute.vulkan` | The views Vulkan drivers give of adapters; transfers between host memory and an adapter | core, inventory, links; the Vulkan loader, opened at run time |
 | `worldbolt.recording` | Reading and writing `.wbrec` files (ADR-011) | core |
 | `worldbolt.sources` | `Source`; synthetic ultrasound phantom; replay | core, recording |
 | `worldbolt.models` | `WorldModel`; persistence; linear extrapolation | core |
@@ -61,9 +62,10 @@ flowchart TB
 | `app/ui/workshop.js` | The page, embedded in the executable | - |
 
 Not yet present, and where they will fit: a learned model is a `WorldModel`
-assembled from bricks of WorldBolt's own compute engine (ADR-006). Of that engine, the inventory,
-the host's links and the tensor exist; operations, backends, the enumeration of graphics adapters,
-executors, the execution plan and read lanes do not (ADR-012). Nothing in the library imports the
+assembled from bricks of WorldBolt's own compute engine (ADR-006). Of that engine, the inventory
+with the adapters the kernel and Vulkan drivers show, the links of the host and of each card, and
+the tensor exist; operations, backends, executors, the execution plan and read lanes do not
+(ADR-012). Nothing in the library imports the
 compute modules yet: only `worldbolt --probe` uses them; a simulated robot is a `Sink` paired with a
 `Source` (ADR-007, proposed); a source of real data is a `Source` (REQ-SRC-08).
 
@@ -81,6 +83,8 @@ compute modules yet: only `worldbolt --probe` uses them; a simulated robot is a 
 | Command line | Options as text | `worldbolt --help`; anything else is refused with exit status 2 |
 | Linux and the processor | CPUID, `/proc/meminfo`, `/sys/devices/system`, `/sys/dev/block`, `statfs` | Read only; a value that is absent or unreadable is left absent |
 | File given to `--probe-read` | Bytes read directly, bypassing the page cache | Only read, with the user's rights |
+| Vulkan loader and drivers | Adapter properties; buffers and copy commands for the transfer probe | Opened at run time by name; absent or refusing, they give a reason. Their types stay in `VulkanLoader.cpp` |
+| `/sys/bus/pci/devices` | Class, vendor, device, driver and memory of display adapters | Read only |
 
 Errors cross every C++ interface as `Result<T>` (`std::expected<T, Error>`). No interface of the
 library throws on purpose.
@@ -92,6 +96,9 @@ library throws on purpose.
   (ADR-004). What it shows comes through `bridge::Backend`. The experiment builds, runs and is
   tested with the interface switched off (`WORLDBOLT_BUILD_UI=OFF`).
 - **The page computes no figure of the experiment** (ADR-004, hazard H-04).
+- **Vulkan is confined to one translation unit** (`src/compute/VulkanLoader.cpp`). The rest of
+  the engine sees plain values (`VulkanAdapterFacts`, `Link`). A build without the Vulkan headers
+  compiles `VulkanAbsent.cpp` in its place, with the same functions.
 - **Tests are segregated from the product**: SpecLab is linked by test executables only.
 - The layering of the library is a rule (ADR-005) visible in each module's imports. Nothing checks
   it mechanically yet beyond the build: a forbidden import that compiles would go unnoticed.
@@ -102,7 +109,8 @@ No segregation is required for risk control at Class A; these are kept because t
 ## 4. SOUP (§5.3.3, §5.3.4)
 
 See [`SOUP.md`](SOUP.md) for what is asked of each item and what it needs. In the delivered executable: the C++ standard library, WebFront, stdnet
-and stdexec. The last three are absent from a build without the interface.
+and stdexec. The last three are absent from a build without the interface. The Vulkan loader and
+the graphics drivers are not in the executable: they are opened when the probe asks for them.
 
 ## 5. Verification of the architecture (§5.3.6)
 

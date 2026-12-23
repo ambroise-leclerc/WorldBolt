@@ -78,4 +78,24 @@ const speclab::Register storageOfAFile{"The storage of a file is described from 
         .Execute();
 }};
 
+const speclab::Register busAddresses{"A bus address is read as the system writes it", "compute,unit", [] {
+    return speclab::Test("CMP-HOST-003")
+        .Then("0000:0b:00.0 is read field by field, anything else is refused, and the kernel's views all have one", [] {
+            const auto address = parsePciAddress("0000:0b:00.0");
+            Assertions::require(address.has_value(), "a well-formed address must be read");
+            Assertions::assertTrue(*address == PciAddress{.domain = 0, .bus = 0x0b, .device = 0, .function = 0}, "bus 0x0b");
+            const auto other = parsePciAddress("0001:c1:1f.7");
+            Assertions::require(other.has_value(), "another well-formed address must be read");
+            Assertions::assertTrue(*other == PciAddress{.domain = 1, .bus = 0xc1, .device = 0x1f, .function = 7}, "every field");
+            for (const std::string_view text : {"", "0b:00.0", "0000:0b:00:0", "0000:zz:00.0", "0000:0b:00.0 ", "00000:b:00.0"}) {
+                Assertions::require(!parsePciAddress(text).has_value(), "'{}' is not a bus address", text);
+            }
+            for (const AdapterView& view : probeDisplayAdapters()) {
+                Assertions::require(view.source == ViewSource::OperatingSystem && view.address.has_value() && !view.driver.empty(),
+                                    "a view of the kernel has an address and names a driver");
+            }
+        })
+        .Execute();
+}};
+
 } // namespace

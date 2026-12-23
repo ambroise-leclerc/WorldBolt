@@ -120,6 +120,7 @@ struct PciAddress {
 struct AdapterView {
     ViewSource source{ViewSource::Vulkan};
     std::string driver{}; ///< The driver or interface that gives this view.
+    std::string driverInfo{}; ///< The driver's version as it states it. Empty: not given.
     std::string name{};
     std::uint32_t vendorId{0}; ///< 0: not given.
     std::uint32_t deviceId{0}; ///< 0: not given.
@@ -127,6 +128,7 @@ struct AdapterView {
     std::optional<PciAddress> address{};
     std::optional<std::array<std::uint8_t, 16>> uuid{};
     std::optional<std::uint64_t> memoryBytes{};
+    std::optional<std::uint64_t> availableBytes{}; ///< What the driver says this program may still take.
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -158,6 +160,7 @@ struct Accelerator {
     AdapterKind kind{AdapterKind::Unknown};
     std::vector<std::size_t> views{};        ///< Indices of its views, in the order they were given.
     std::optional<std::uint64_t> memoryBytes{}; ///< The largest its views announce, never their sum.
+    std::optional<std::uint64_t> availableBytes{}; ///< The smallest budget its views announce. Absent: unknown.
     DomainId domain{};                       ///< hostDomain when it draws from host memory.
     std::string identity{};                  ///< What lasts across sessions: "pci:..." or "uuid:...", or empty.
     /// Accelerators that may be this same card: nothing merges them and nothing tells them apart.
@@ -260,6 +263,12 @@ export namespace worldbolt::compute {
         }
         if (view.memoryBytes) {
             accelerator.memoryBytes = std::max(accelerator.memoryBytes.value_or(0), *view.memoryBytes);
+        }
+        if (view.availableBytes) {
+            accelerator.availableBytes = std::min(accelerator.availableBytes.value_or(*view.availableBytes), *view.availableBytes);
+        }
+        if (accelerator.name.empty()) {
+            accelerator.name = view.name;
         }
         if (view.address) {
             accelerator.identity = "pci:" + toString(*view.address);

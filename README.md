@@ -26,7 +26,7 @@ second, as shown by `worldbolt --ui`.</sub>
 | **Sources** | A synthetic ultrasound phantom with known dynamics; the replay of a recording | Real data from standard medical formats; physical simulation of the imaging chain |
 | **Models** | Two reference predictors that learn nothing: persistence and linear extrapolation | Learned predictors assembled from reusable bricks, on WorldBolt's own compute engine ([ADR-006](docs/adr/ADR-006-compute-engine.md)) |
 | **Outputs** | Measures (mean squared error, PSNR); recordings; a browser page | A simulated robot holding the probe ([ADR-007](docs/adr/ADR-007-robotic-simulation-output.md), proposed) |
-| **Compute engine** | The inventory of the host and the links measured on it (`worldbolt --probe`); a tensor that knows its memory domain | Operations, backends, graphics adapters, execution plans, weight streaming ([ADR-012](docs/adr/ADR-012-placement-by-measurement.md)) |
+| **Compute engine** | The inventory of the machine, with the cards the kernel and Vulkan drivers show, and the links measured on it: memory, storage, and host to card and back (`worldbolt --probe`); a tensor that knows its memory domain | Operations, backends, execution plans, weight streaming ([ADR-012](docs/adr/ADR-012-placement-by-measurement.md)) |
 
 The two reference predictors are there on purpose. A learned model's figures mean something only
 next to those of a predictor that learns nothing, on the same frames; and the workshop scores a
@@ -38,7 +38,8 @@ frame-to-frame noise. Any model brought to the workshop starts from there.
 
 ## Build
 
-You need Linux, **GCC 16**, **CMake 4.0 to 4.3**, Ninja and Git. The first configuration downloads
+You need Linux, **GCC 16**, **CMake 4.0 to 4.3**, Ninja and Git. With the Vulkan headers installed, the
+probe also asks the graphics drivers; without them it says so. The first configuration downloads
 the pinned dependencies (SpecLab for the tests, WebFront for the page).
 
 ```bash

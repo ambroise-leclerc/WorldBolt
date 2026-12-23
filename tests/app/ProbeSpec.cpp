@@ -7,6 +7,7 @@
 import std;
 import speclab;
 import worldbolt.core;
+import worldbolt.compute.inventory;
 import worldbolt.compute.links;
 import worldbolt.app.probe;
 
@@ -48,6 +49,50 @@ const speclab::Register unknownIsSaid{"A size that was asked and not measured is
             std::string warning;
             describeLink(warning, link, asked);
             Assertions::require(warning.contains("BYTES DIFFER"), "a link whose bytes differ must say so: {}", warning);
+        })
+        .Execute();
+}};
+
+const speclab::Register acceleratorsAreDescribed{"Each accelerator is shown with its views and what is not known of it", "app,unit", [] {
+    return speclab::Test("APP-PROBE-004")
+        .Then("the text names the views of a card, writes unknown for what no view gave, and says which may be the same card", [] {
+            using namespace worldbolt::compute;
+            AdapterView driver;
+            driver.driver = "radv";
+            driver.driverInfo = "Mesa 26.2.4";
+            driver.name = "Recorded card";
+            driver.kind = AdapterKind::Discrete;
+            driver.address = PciAddress{.bus = 0x0b};
+            driver.memoryBytes = 32ULL << 30;
+            driver.availableBytes = 28ULL << 30;
+            AdapterView kernel;
+            kernel.source = ViewSource::OperatingSystem;
+            kernel.driver = "amdgpu";
+            kernel.address = driver.address;
+            AdapterView first;
+            first.driver = "driver-a";
+            first.name = "Unidentified";
+            AdapterView second = first;
+            second.driver = "driver-b";
+            const std::vector<AdapterView> views{driver, kernel, first, second};
+            const Inventory inventory = catalogue({}, {.totalBytes = 64ULL << 30}, views);
+
+            std::string text;
+            describeAccelerators(text, inventory, views);
+            Assertions::require(text.contains("0: Recorded card (discrete card)"), "the card is named: {}", text);
+            Assertions::require(text.contains("identity pci:0000:0b:00.0, memory 32 GiB, 28 GiB available to this program, domain 1 (its own)"),
+                                "its identity, memory and domain are given: {}", text);
+            Assertions::require(text.contains("seen by Vulkan driver radv (Mesa 26.2.4)") && text.contains("seen by kernel driver amdgpu"),
+                                "both views are listed: {}", text);
+            Assertions::require(text.contains("1: Unidentified (kind unknown)") &&
+                                    text.contains("identity unknown, memory unknown, available memory unknown"),
+                                "what no view gave is unknown: {}", text);
+            Assertions::require(text.contains("may be the same card as 2: the two are never used together"),
+                                "uncertain views are flagged: {}", text);
+
+            std::string none;
+            describeAccelerators(none, catalogue({}, {.totalBytes = 1}, {}), {});
+            Assertions::require(none.contains("none shown"), "an empty inventory says so: {}", none);
         })
         .Execute();
 }};

@@ -39,7 +39,8 @@ worldbolt_add_spec(compute_spec
     compute/InventorySpec.cpp
     compute/LinksSpec.cpp
     compute/HostSpec.cpp
-    compute/TensorSpec.cpp)
+    compute/TensorSpec.cpp
+    compute/VulkanSpec.cpp)
 worldbolt_add_spec(recording_spec recording/RecordingSpec.cpp)
 worldbolt_add_spec(sources_spec sources/SourcesSpec.cpp)
 worldbolt_add_spec(models_spec models/ModelsSpec.cpp)

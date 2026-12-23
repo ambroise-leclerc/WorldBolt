@@ -232,6 +232,76 @@ export namespace worldbolt::compute {
     return memory;
 }
 
+/// A PCI address as sysfs writes it: "0000:0b:00.0".
+[[nodiscard]] std::optional<PciAddress> parsePciAddress(std::string_view text) {
+    if (text.size() != 12 || text[4] != ':' || text[7] != ':' || text[10] != '.') {
+        return std::nullopt;
+    }
+    const auto field = [text](std::size_t from, std::size_t length) -> std::optional<std::uint32_t> {
+        std::uint32_t value = 0;
+        const char* first = text.data() + from;
+        const auto [end, error] = std::from_chars(first, first + length, value, 16);
+        if (error != std::errc{} || end != first + length) {
+            return std::nullopt;
+        }
+        return value;
+    };
+    const auto domain = field(0, 4);
+    const auto bus = field(5, 2);
+    const auto device = field(8, 2);
+    const auto function = field(11, 1);
+    if (!domain || !bus || !device || !function) {
+        return std::nullopt;
+    }
+    return PciAddress{.domain = static_cast<std::uint16_t>(*domain),
+                      .bus = static_cast<std::uint8_t>(*bus),
+                      .device = static_cast<std::uint8_t>(*device),
+                      .function = static_cast<std::uint8_t>(*function)};
+}
+
+/// The display adapters the kernel shows on the PCI bus, one view each, in address order. The
+/// kernel says where a card is and which driver holds it; it does not say whether the card is
+/// discrete, and gives its memory only for the drivers that publish it.
+[[nodiscard]] std::vector<AdapterView> probeDisplayAdapters() {
+    const auto hex = [](const std::filesystem::path& path) -> std::optional<std::uint32_t> {
+        const auto text = readText(path);
+        if (!text || !text->starts_with("0x")) {
+            return std::nullopt;
+        }
+        std::uint32_t value = 0;
+        const auto [end, error] = std::from_chars(text->data() + 2, text->data() + text->size(), value, 16);
+        if (error != std::errc{} || end != text->data() + text->size()) {
+            return std::nullopt;
+        }
+        return value;
+    };
+    std::vector<AdapterView> views;
+    std::error_code ignored;
+    for (const auto& entry : std::filesystem::directory_iterator{"/sys/bus/pci/devices", ignored}) {
+        const auto deviceClass = hex(entry.path() / "class");
+        const auto address = parsePciAddress(entry.path().filename().string());
+        if (!deviceClass || (*deviceClass >> 16) != 0x03 || !address) {
+            continue; // 0x03: display controllers
+        }
+        AdapterView view;
+        view.source = ViewSource::OperatingSystem;
+        view.address = address;
+        view.vendorId = hex(entry.path() / "vendor").value_or(0);
+        view.deviceId = hex(entry.path() / "device").value_or(0);
+        std::error_code unbound;
+        const auto driver = std::filesystem::read_symlink(entry.path() / "driver", unbound);
+        view.driver = unbound ? std::string{"kernel"} : driver.filename().string();
+        view.name = std::format("display adapter {:04x}:{:04x}", view.vendorId, view.deviceId);
+        view.memoryBytes = readNumber(entry.path() / "mem_info_vram_total");
+        views.push_back(std::move(view));
+    }
+    std::ranges::sort(views, [](const AdapterView& a, const AdapterView& b) {
+        return std::tie(a.address->domain, a.address->bus, a.address->device, a.address->function) <
+               std::tie(b.address->domain, b.address->bus, b.address->device, b.address->function);
+    });
+    return views;
+}
+
 /// The storage one file is on, as the system shows it.
 struct StorageView {
     std::filesystem::path file{};

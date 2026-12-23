@@ -229,4 +229,32 @@ const speclab::Register unknownStaysUnknown{"A memory size that no view gives st
         .Execute();
 }};
 
+const speclab::Register kernelAndDriver{"The kernel's view and a driver's view of one card complete each other", "compute,unit", [] {
+    return speclab::Test("CMP-CAT-009")
+        .Then("the accelerator takes its name and kind from the driver, its address from both, and the smallest budget", [] {
+            AdapterView driver = view("radv", "Radeon (driver's name)", 0x1002, 0x7551, AdapterKind::Discrete, 32 * gibibyte);
+            driver.availableBytes = 28 * gibibyte;
+            driver.address = PciAddress{.bus = 0x0b};
+            AdapterView kernel = view("amdgpu", "display adapter 1002:7551", 0x1002, 0x7551, AdapterKind::Unknown, 32 * gibibyte);
+            kernel.source = ViewSource::OperatingSystem;
+            kernel.address = driver.address;
+            AdapterView second = driver;
+            second.driver = "other";
+            second.availableBytes = 30 * gibibyte;
+
+            const Inventory inventory = group({driver, kernel, second});
+            Assertions::require(inventory.accelerators.size() == 1, "one card, not {}", inventory.accelerators.size());
+            const Accelerator& card = inventory.accelerators[0];
+            Assertions::assertEqual("Radeon (driver's name)", card.name);
+            Assertions::assertTrue(card.kind == AdapterKind::Discrete, "the kernel does not say the kind; the driver does");
+            Assertions::assertTrue(card.availableBytes == 28 * gibibyte, "the smallest budget announced");
+            Assertions::assertEqual(3, card.views.size());
+
+            const Inventory kernelFirst = group({kernel, driver});
+            Assertions::assertTrue(kernelFirst.accelerators[0].kind == AdapterKind::Discrete, "whatever the order of the views");
+            Assertions::assertTrue(kernelFirst.accelerators[0].domain != hostDomain, "and the card keeps its own domain");
+        })
+        .Execute();
+}};
+
 } // namespace
