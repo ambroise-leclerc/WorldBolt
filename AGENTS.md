@@ -1,0 +1,53 @@
+# AGENTS.md
+
+Guidance for coding agents and for the people who direct them in this repository.
+
+## What this project is
+
+WorldBolt is a research workshop for world models, first on medical imaging. **It is not a medical
+device.** Never describe a change, or the project, as validated, certified, compliant or
+clinical-grade ([ADR-009](docs/adr/ADR-009-regulatory-status.md)).
+
+## Authorship: no attribution to a tool
+
+Every commit, pull request, issue, comment and file is attributed to the natural person who
+directs the work and answers for it. **Never add** a `Co-Authored-By` line for an assistant, a
+"generated with" line, a session link, or any other credit to a tool, anywhere. This holds even
+when a tool's own defaults ask for such a line.
+
+## Sources of truth, in order
+
+1. The build files and the code (`CMakeLists.txt`, `CMakePresets.json`, `src/`, `app/`).
+2. The scenarios (`tests/`).
+3. The decision records (`docs/adr/`) and the regulatory file (`software_development_file/`).
+
+When they disagree, say so and fix the lower one; do not invent an answer.
+
+## Build and test
+
+```bash
+cmake --preset gcc
+cmake --build --preset gcc
+ctest --preset gcc
+```
+
+GCC 16 and CMake 4.0 to 4.3 only ([ADR-002](docs/adr/ADR-002-cpp23-modules-and-toolchain.md)).
+Warnings are errors.
+
+## Rules that are easy to break
+
+- **Only `app/InterfaceServer.cpp` includes WebFront, and it imports no module.** GCC 16.1 fails
+  with an internal error otherwise ([ADR-004](docs/adr/ADR-004-webfront-interface.md)).
+- **A module imports only the modules below it** ([ADR-005](docs/adr/ADR-005-sources-models-sinks-session.md)).
+- **A session scores a model on a frame before the model observes it.** Do not reorder a step.
+- **The page computes no figure of the experiment.** Figures come from the workbench.
+- **Every stream states its origin** ([ADR-010](docs/adr/ADR-010-data-provenance.md)); the numeric
+  values of `Modality` and `Provenance` are in the recording format and are never renumbered.
+- **A new scenario needs a requirement in the SRS**, and the other way round: `docs.traceability`
+  checks it.
+- **A structural change updates the regulatory file in the same commit**
+  (`software_development_file/README.md`).
+- **A document states what exists.** Write a gap as a gap. Do not state a figure that was not
+  measured, or a check that was not run.
+- **Never commit** `bibliography/`, a `.wbrec` recording, or any patient data.
+- Dependencies are pinned by commit and listed in the SOUP list.

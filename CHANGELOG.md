@@ -1,0 +1,19 @@
+# Changelog
+
+Versions follow [semantic versioning](https://semver.org). No version has been released yet.
+
+## Unreleased
+
+### Added
+- The library: frames and measures (`worldbolt.core`), the `.wbrec` recording format
+  (`worldbolt.recording`), a synthetic ultrasound phantom and the replay of a recording
+  (`worldbolt.sources`), two reference predictors (`worldbolt.models`), recording and metrics
+  sinks (`worldbolt.sinks`), and the session that runs them (`worldbolt.session`).
+- The `worldbolt` application: sessions from the command line, and a page served with WebFront
+  that shows the observed frame, the prediction, their difference and the error over time.
+- 42 scenarios written with SpecLab, registered one by one in CTest, and a test that keeps the
+  requirements and the scenarios in step.
+- Architecture decision records ADR-001 to ADR-011.
+- The software development file: development plan, requirements, architecture, detailed design,
+  SOUP, risk management, usability, security, and a note on what learned models will add.
+- An index of the bibliography the project starts from.

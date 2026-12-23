@@ -1,0 +1,99 @@
+# Software architecture design
+
+> IEC 62304 §5.3. Scope: see [`../../README.md`](../../README.md). Version described: 0.1.0.
+
+## 1. Software items (§5.3.1)
+
+```mermaid
+flowchart TB
+    subgraph app ["Application (app/)"]
+        main["worldbolt (Main.cpp)"]
+        options["worldbolt.app.options"]
+        workbench["worldbolt.app.workbench"]
+        iface["Interface.cpp"]
+        server["InterfaceServer.cpp - the only file that includes WebFront"]
+    end
+    subgraph lib ["Library (src/)"]
+        session["worldbolt.session"]
+        sinks["worldbolt.sinks"]
+        models["worldbolt.models"]
+        sources["worldbolt.sources"]
+        recording["worldbolt.recording"]
+        core["worldbolt.core"]
+    end
+    main --> options
+    main --> session
+    main --> iface
+    iface --> workbench
+    iface -- "InterfaceBridge.hpp (standard types)" --> server
+    workbench --> session
+    session --> sinks
+    session --> models
+    session --> sources
+    sinks --> recording
+    sources --> recording
+    recording --> core
+    models --> core
+```
+
+| Item | Role | Imports |
+|---|---|---|
+| `worldbolt.core` | Errors, stream description, frame, measures | standard library |
+| `worldbolt.recording` | Reading and writing `.wbrec` files (ADR-011) | core |
+| `worldbolt.sources` | `Source`; synthetic ultrasound phantom; replay | core, recording |
+| `worldbolt.models` | `WorldModel`; persistence; linear extrapolation | core |
+| `worldbolt.sinks` | `Sink`; recording sink; metrics sink | core, recording |
+| `worldbolt.session` | Runs a source, a model and sinks step by step | core, sources, models, sinks |
+| `worldbolt.app.options` | Command line parsed into a value | core |
+| `worldbolt.app.workbench` | A session driven step by step, each step as 8-bit images | library, options |
+| `Interface.cpp` | Adapts a workbench to the interface boundary | workbench, `InterfaceBridge.hpp` |
+| `InterfaceServer.cpp` | Serves the page and its three functions | WebFront, `InterfaceBridge.hpp` |
+| `app/ui/workshop.js` | The page, embedded in the executable | - |
+
+Not yet present, and where they will fit: a learned model is a `WorldModel` in a module of its own
+that confines the inference engine (ADR-006, proposed); a simulated robot is a `Sink` paired with a
+`Source` (ADR-007, proposed); a source of real data is a `Source` (REQ-SRC-08).
+
+## 2. Interfaces (§5.3.2)
+
+| Interface | What crosses it | Contract |
+|---|---|---|
+| `Source::next` | One frame, or an error | Frames in order; `EndOfStream` after the last, at every later call |
+| `WorldModel::observe` / `predict` | A frame in; a predicted frame out | `NotReady` until enough frames were observed; a prediction carries the sequence number and time of the frame it predicts |
+| `Sink::consume` / `finish` | The observed frame and the prediction made for it, or none | References valid during the call only; `finish` once |
+| `Session::step` | - | Predict, then consume, then observe (ADR-005) |
+| `.wbrec` file | A stream description and its frames | ADR-011; treated as untrusted on reading |
+| `bridge::Backend` | Description, step reply, outcome, as standard types | One call at a time; the server serialises calls |
+| Bridge to the page | Three functions: `workshop.describe`, `workshop.step`, `workshop.restart` | Field order documented in `InterfaceServer.cpp` and `workshop.js` |
+| Command line | Options as text | `worldbolt --help`; anything else is refused with exit status 2 |
+
+Errors cross every C++ interface as `Result<T>` (`std::expected<T, Error>`). No interface of the
+library throws on purpose.
+
+## 3. Segregation (§5.3.5)
+
+- **The interface is segregated from the experiment.** WebFront is included by one translation
+  unit, compiled as a separate target without C++ modules, which imports no module of the workshop
+  (ADR-004). What it shows comes through `bridge::Backend`. The experiment builds, runs and is
+  tested with the interface switched off (`WORLDBOLT_BUILD_UI=OFF`).
+- **The page computes no figure of the experiment** (ADR-004, hazard H-04).
+- **Tests are segregated from the product**: SpecLab is linked by test executables only.
+- The layering of the library is a rule (ADR-005) visible in each module's imports. Nothing checks
+  it mechanically yet beyond the build: a forbidden import that compiles would go unnoticed.
+
+No segregation is required for risk control at Class A; these are kept because the planned items
+(an inference engine, a physics engine) will need the same pattern.
+
+## 4. SOUP (§5.3.3, §5.3.4)
+
+See [`SOUP.md`](SOUP.md) for what is asked of each item and what it needs. In the delivered executable: the C++ standard library, WebFront, stdnet
+and stdexec. The last three are absent from a build without the interface.
+
+## 5. Verification of the architecture (§5.3.6)
+
+- The requirements of the SRS map to items: sections 1 to 5 to the library modules of the same
+  names, section 6 to the application.
+- The interfaces above are exercised by the scenarios of `tests/`, through fakes for `Source`,
+  `WorldModel` and `Sink` in `session_spec`.
+- Not verified: the page (by hand only), the bridge field order (by reading), the layering rule
+  (see above).

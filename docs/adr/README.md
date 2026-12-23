@@ -1,0 +1,27 @@
+# Architecture decision records
+
+One record per decision that shapes the project. A record is written when the decision is taken
+and is not rewritten afterwards: a decision that changes gets a new record that supersedes the old
+one, and the old one says so in its status.
+
+Each record has a *Medical Device Considerations* section. WorldBolt is not a medical device
+([ADR-009](ADR-009-regulatory-status.md)), but its decisions are recorded as they would be for one,
+and the regulatory file under [`software_development_file/`](../../software_development_file/README.md)
+cites them.
+
+| Record | Decision | Status |
+|---|---|---|
+| [ADR-001](ADR-001-licence-eupl-1-2.md) | EUPL-1.2, and which licences a dependency may have | Accepted |
+| [ADR-002](ADR-002-cpp23-modules-and-toolchain.md) | C++23 named modules with `import std`, GCC 16, CMake 4.0 to 4.3 | Accepted |
+| [ADR-003](ADR-003-cppmcache-compiler-cache.md) | cppmcache as the compiler cache | Accepted |
+| [ADR-004](ADR-004-webfront-interface.md) | WebFront for the interface, behind a plain-header boundary | Accepted |
+| [ADR-005](ADR-005-sources-models-sinks-session.md) | Sources, models, sinks and the session that connects them | Accepted |
+| [ADR-006](ADR-006-inference-engine.md) | Inference engine for learned world models | Proposed |
+| [ADR-007](ADR-007-robotic-simulation-output.md) | Simulated robot as an output | Proposed |
+| [ADR-008](ADR-008-speclab-test-framework.md) | SpecLab for the specifications, one CTest test per scenario | Accepted |
+| [ADR-009](ADR-009-regulatory-status.md) | A research workshop, documented as a device would be | Accepted |
+| [ADR-010](ADR-010-data-provenance.md) | Every stream states where its data comes from | Accepted |
+| [ADR-011](ADR-011-recording-format.md) | The recording file format | Accepted |
+
+To add a record: copy [`template.md`](template.md), take the next number, add a line to this table,
+and update the documents of the regulatory file that the decision changes in the same commit.

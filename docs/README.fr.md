@@ -1,0 +1,112 @@
+# WorldBolt
+
+**Un atelier pour expérimenter avec des world models, en commençant par l'imagerie médicale.**
+
+WorldBolt prend un flux d'images à une source, demande à un modèle prédictif ce qu'il attend
+ensuite, puis montre et mesure l'écart entre la prédiction et ce qui est arrivé. Sources, modèles
+et sorties sont interchangeables : un modèle peut être utilisé, comparé et démontré sur les mêmes
+images que n'importe quel autre. L'atelier est écrit en C++23 avec des modules nommés.
+
+[English](../README.md)
+
+> **WorldBolt est un atelier de recherche. Ce n'est pas un dispositif médical** : il n'a aucune
+> finalité médicale, et rien de ce qu'il affiche ne doit servir au diagnostic ou au traitement de
+> qui que ce soit. Sa documentation réglementaire est un exercice tenu en même temps que le code ;
+> elle ne revendique ni conformité ni certification
+> ([ADR-009](adr/ADR-009-regulatory-status.md)).
+
+![La page de l'atelier : l'image observée, l'image que le modèle avait prédite, leur différence et l'erreur au cours du temps](images/workshop.png)
+
+<sub>Le fantôme échographique synthétique avec le prédicteur par persistance, 128 x 128 à
+30 images par seconde, tel que l'affiche `worldbolt --ui`.</sub>
+
+## Ce qu'il fait aujourd'hui
+
+| | Disponible | Prévu |
+|---|---|---|
+| **Sources** | Un fantôme échographique synthétique à dynamique connue ; la relecture d'un enregistrement | Données réelles lues dans les formats médicaux standards ; simulation physique de la chaîne d'imagerie |
+| **Modèles** | Deux prédicteurs de référence qui n'apprennent rien : persistance et extrapolation linéaire | Prédicteurs latents appris de la famille JEPA ([ADR-006](adr/ADR-006-inference-engine.md), proposé) |
+| **Sorties** | Mesures (erreur quadratique moyenne, PSNR) ; enregistrements ; une page dans le navigateur | Un robot simulé tenant la sonde ([ADR-007](adr/ADR-007-robotic-simulation-output.md), proposé) |
+
+Les deux prédicteurs de référence sont là à dessein. Les chiffres d'un modèle appris n'ont de sens
+qu'à côté de ceux d'un prédicteur qui n'apprend rien, sur les mêmes images ; et l'atelier note un
+modèle sur chaque image avant de la lui montrer
+([ADR-005](adr/ADR-005-sources-models-sinks-session.md)).
+
+Sur le fantôme synthétique (graine 1, 120 images en 128 x 128), la persistance obtient une erreur
+quadratique moyenne de 0,0028 (25,5 dB) et l'extrapolation linéaire 0,0041 (23,9 dB) : extrapoler
+double le bruit d'une image à l'autre. Tout modèle apporté à l'atelier part de là.
+
+## Compiler
+
+Il vous faut Linux, **GCC 16**, **CMake 4.0 à 4.3**, Ninja et Git. La première configuration
+télécharge les dépendances épinglées (SpecLab pour les tests, WebFront pour la page).
+
+```bash
+git clone https://github.com/ambroise-leclerc/WorldBolt.git
+cd WorldBolt
+cmake --preset gcc
+cmake --build --preset gcc
+ctest --preset gcc
+```
+
+[cppmcache](https://github.com/ambroise-leclerc/cppmcache), le cache de compilation pour les
+modules C++, est utilisé s'il se trouve dans votre `PATH`
+([ADR-003](adr/ADR-003-cppmcache-compiler-cache.md)). Le préréglage `gcc-headless` compile sans la
+page et sans WebFront.
+
+## Exécuter
+
+```bash
+# Une session sur la source synthétique, résumée dans le terminal
+build-gcc/app/worldbolt --frames 120
+
+# La même avec l'autre prédicteur de référence
+build-gcc/app/worldbolt --frames 120 --model linear
+
+# Enregistrer une session, puis rejouer l'enregistrement
+build-gcc/app/worldbolt --frames 120 --record session.wbrec
+build-gcc/app/worldbolt --source replay --input session.wbrec --frames 0
+
+# La page, dans votre navigateur (Entrée dans le terminal pour arrêter)
+build-gcc/app/worldbolt --ui
+```
+
+`worldbolt --help` donne la liste des options. La page est servie sur l'adresse de bouclage de
+votre machine, sans authentification : tout programme qui tourne sur la machine peut s'y connecter
+pendant qu'elle est servie.
+
+## Organisation
+
+```
+src/        la bibliothèque : six modules C++23 (core, recording, sources, models, sinks, session)
+app/        l'application : ligne de commande, établi, et la page servie avec WebFront
+tests/      les spécifications, écrites avec SpecLab ; un test CTest par scénario
+docs/adr/   les décisions d'architecture (ADR)
+docs/bibliography.md   les lectures dont part le projet
+software_development_file/   la documentation réglementaire, tenue avec le code
+```
+
+- **Les décisions** sont consignées dans [`docs/adr/`](adr/README.md), chacune avec ce qu'elle
+  change au dossier réglementaire.
+- **Le dossier réglementaire**, dans
+  [`software_development_file/`](../software_development_file/README.md), reprend la structure de
+  [MduX](https://github.com/Compliatory/MduX) : plan de développement, exigences tracées vers les
+  scénarios, architecture, SOUP, gestion des risques, aptitude à l'utilisation, sécurité, et ce
+  qu'ajouteront les modèles appris. Un test échoue dès que les exigences et les scénarios cessent
+  de se citer mutuellement.
+- **La bibliographie**, dans [`docs/bibliography.md`](bibliography.md), recense 48 documents sur
+  les world models, la famille JEPA, les modèles de fondation en imagerie médicale, la simulation
+  et la fiabilité.
+
+La documentation technique est rédigée en anglais ; cette page en est la seule traduction.
+
+## Contribuer
+
+Voir [CONTRIBUTING.md](../CONTRIBUTING.md). Les contributions sont attribuées aux personnes
+physiques qui les écrivent et en répondent.
+
+## Licence
+
+[EUPL-1.2](../LICENSE) ([ADR-001](adr/ADR-001-licence-eupl-1-2.md)).
+Copyright (c) 2026 Ambroise Leclerc et les contributeurs de WorldBolt.

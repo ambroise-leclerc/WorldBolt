@@ -1,0 +1,246 @@
+// SPDX-License-Identifier: EUPL-1.2
+// Author: Ambroise Leclerc
+//
+// WorldBolt - tests/session
+// Role: scenarios for worldbolt.session: the order of a step, the end of a session and the
+//       figures a whole pipeline gives on streams whose answer is known.
+
+import std;
+import speclab;
+import worldbolt.core;
+import worldbolt.sources;
+import worldbolt.models;
+import worldbolt.sinks;
+import worldbolt.session;
+
+#include "../TempFile.hpp"
+
+namespace {
+
+using namespace worldbolt;
+using speclab::core::Assertions;
+using worldbolt::test::TempFile;
+
+/// A source whose frame `i` is uniformly values[i].
+class ScriptedSource final : public Source {
+public:
+    explicit ScriptedSource(std::vector<float> values) : values_{std::move(values)} {}
+
+    [[nodiscard]] const StreamDescription& description() const noexcept override { return description_; }
+
+    [[nodiscard]] Result<Frame> next() override {
+        if (failAt_ && index_ == *failAt_) {
+            return fail(ErrorCode::Io, "the scripted source was told to fail");
+        }
+        if (index_ >= values_.size()) {
+            return fail(ErrorCode::EndOfStream, "the script is over");
+        }
+        auto frame = Frame::create(description_.geometry, index_, Timestamp{std::chrono::milliseconds{10} * index_});
+        if (frame) {
+            std::ranges::fill(frame->pixels(), values_[index_]);
+            ++index_;
+        }
+        return frame;
+    }
+
+    void failAt(std::size_t index) { failAt_ = index; }
+
+private:
+    std::vector<float> values_;
+    StreamDescription description_{.name = "scripted", .geometry = {2, 2}, .framesPerSecond = 100.0};
+    std::size_t index_{0};
+    std::optional<std::size_t> failAt_;
+};
+
+/// Writes what happens to it in a shared journal, so the order of a step can be read back.
+class JournalModel final : public WorldModel {
+public:
+    explicit JournalModel(std::vector<std::string>& journal) : journal_{&journal} {}
+
+    [[nodiscard]] std::string_view name() const noexcept override { return "journal"; }
+    [[nodiscard]] Result<void> observe(const Frame& frame) override {
+        journal_->push_back(std::format("observe {}", frame.sequence()));
+        return inner_.observe(frame);
+    }
+    [[nodiscard]] Result<Frame> predict(std::uint32_t horizon) const override {
+        journal_->push_back("predict");
+        return inner_.predict(horizon);
+    }
+    void reset() noexcept override { inner_.reset(); }
+
+private:
+    std::vector<std::string>* journal_;
+    PersistenceModel inner_;
+};
+
+class JournalSink final : public Sink {
+public:
+    explicit JournalSink(std::vector<std::string>& journal) : journal_{&journal} {}
+
+    [[nodiscard]] Result<void> consume(const Step& step) override {
+        journal_->push_back(std::format("consume {} {}", step.observed.sequence(),
+                                        step.predicted != nullptr ? "with prediction" : "without prediction"));
+        return {};
+    }
+    [[nodiscard]] Result<void> finish() override {
+        journal_->push_back("finish");
+        return {};
+    }
+
+private:
+    std::vector<std::string>* journal_;
+};
+
+const speclab::Register stepOrder{"A model is scored on a frame before it sees it", "session,unit", [] {
+    return speclab::Test("SES-ORDER-001")
+        .Then("each step is predict, consume, observe, and the sinks are finished once at the end", [] {
+            std::vector<std::string> journal;
+            ScriptedSource source{{0.1F, 0.2F}};
+            JournalModel model{journal};
+            JournalSink sink{journal};
+            Session session{source, model};
+            session.attach(sink);
+
+            const auto steps = session.run();
+            Assertions::require(steps.has_value(), "the session must run");
+            Assertions::assertEqual(2, *steps);
+            Assertions::assertTrue(session.finished(), "the source ended, so the session is finished");
+            const auto again = session.step();
+            Assertions::require(again.has_value() && !*again, "a step after the end does nothing");
+            Assertions::require(session.finish().has_value(), "finishing again is allowed");
+
+            const std::vector<std::string> expected{
+                "predict", "consume 0 without prediction", "observe 0",
+                "predict", "consume 1 with prediction",    "observe 1",
+                "finish"};
+            Assertions::require(journal == expected, "unexpected order: {}", journal);
+        })
+        .Execute();
+}};
+
+const speclab::Register boundedRun{"A run stops after the asked number of steps", "session,unit", [] {
+    return speclab::Test("SES-RUN-001")
+        .Then("run(2) runs two steps, leaves the session open, and finish closes the sinks once", [] {
+            std::vector<std::string> journal;
+            ScriptedSource source{{0.1F, 0.2F, 0.3F, 0.4F}};
+            PersistenceModel model;
+            JournalSink sink{journal};
+            Session session{source, model};
+            session.attach(sink);
+
+            const auto first = session.run(2);
+            Assertions::require(first.has_value(), "the session must run");
+            Assertions::assertEqual(2, *first);
+            Assertions::assertTrue(!session.finished(), "the source has frames left");
+            Assertions::assertEqual(0, std::ranges::count(journal, std::string{"finish"}));
+
+            Assertions::require(session.finish().has_value(), "the session must finish");
+            Assertions::require(session.finish().has_value(), "finishing twice is allowed");
+            Assertions::assertEqual(1, std::ranges::count(journal, std::string{"finish"}));
+            const auto after = session.run();
+            Assertions::require(after.has_value(), "running a finished session is not an error");
+            Assertions::assertEqual(0, *after);
+            Assertions::assertEqual(2, session.steps());
+        })
+        .Execute();
+}};
+
+const speclab::Register sourceFailureStops{"A source that fails stops the session with its error", "session,unit", [] {
+    return speclab::Test("SES-ERROR-001")
+        .Then("the error is returned as it is and is not taken for the end of the stream", [] {
+            ScriptedSource source{{0.1F, 0.2F, 0.3F}};
+            source.failAt(1);
+            PersistenceModel model;
+            MetricsSink metrics;
+            Session session{source, model};
+            session.attach(metrics);
+
+            const auto steps = session.run();
+            Assertions::require(!steps.has_value(), "the failure must be reported");
+            Assertions::assertTrue(steps.error().code == ErrorCode::Io, "Io");
+            Assertions::assertTrue(!session.finished(), "a failure is not an end of stream");
+            Assertions::assertEqual(1, metrics.statistics().frames);
+        })
+        .Execute();
+}};
+
+const speclab::Register metricsOnKnownStream{"The measured error of persistence on a known stream is the expected one", "session,integration", [] {
+    return speclab::Test("SES-METRICS-001")
+        .Then("steps of 0.1, 0.3 and 0 give a mean squared error of (0.01 + 0.09 + 0) / 3", [] {
+            ScriptedSource source{{0.2F, 0.3F, 0.6F, 0.6F}};
+            PersistenceModel model;
+            MetricsSink metrics;
+            Session session{source, model};
+            session.attach(metrics);
+            Assertions::require(session.run().has_value(), "the session must run");
+
+            const PredictionStatistics& statistics = metrics.statistics();
+            Assertions::assertEqual(4, statistics.frames);
+            Assertions::assertEqual(3, statistics.scoredFrames);
+            Assertions::assertNear(0.1 / 3.0, statistics.meanSquaredError, 1e-7, "mean squared error");
+            Assertions::assertNear(0.09, statistics.worstSquaredError, 1e-7, "worst step");
+            Assertions::assertNear(0.0, statistics.lastSquaredError, 1e-12, "last step");
+            Assertions::assertNear(-10.0 * std::log10(0.1 / 3.0), statistics.peakSignalToNoiseRatio(), 1e-4, "PSNR");
+        })
+        .Execute();
+}};
+
+const speclab::Register linearBeatsPersistenceOnARamp{"Linear extrapolation is exact on a ramp where persistence is not", "session,integration", [] {
+    return speclab::Test("SES-METRICS-002")
+        .Then("on 0.125, 0.25, 0.375, 0.5 linear extrapolation scores 0 and persistence 1/64", [] {
+            const std::vector<float> ramp{0.125F, 0.25F, 0.375F, 0.5F};
+            ScriptedSource forLinear{ramp};
+            LinearExtrapolationModel linear;
+            MetricsSink linearMetrics;
+            Session linearSession{forLinear, linear};
+            linearSession.attach(linearMetrics);
+            Assertions::require(linearSession.run().has_value(), "the linear session must run");
+
+            ScriptedSource forPersistence{ramp};
+            PersistenceModel persistence;
+            MetricsSink persistenceMetrics;
+            Session persistenceSession{forPersistence, persistence};
+            persistenceSession.attach(persistenceMetrics);
+            Assertions::require(persistenceSession.run().has_value(), "the persistence session must run");
+
+            Assertions::assertEqual(2, linearMetrics.statistics().scoredFrames);
+            Assertions::assertEqual(0.0, linearMetrics.statistics().meanSquaredError);
+            Assertions::assertEqual(3, persistenceMetrics.statistics().scoredFrames);
+            Assertions::assertEqual(1.0 / 64.0, persistenceMetrics.statistics().meanSquaredError);
+        })
+        .Execute();
+}};
+
+const speclab::Register recordThenReplay{"A recorded session replays to the same figures", "session,integration", [] {
+    return speclab::Test("SES-REPLAY-001")
+        .Then("persistence scores the same on the synthetic stream and on its recording", [] {
+            const TempFile file{"session.wbrec"};
+            auto live = SyntheticUltrasoundSource::create({.geometry = {32, 32}, .frameCount = 12, .seed = 3});
+            Assertions::require(live.has_value(), "the synthetic source must be creatable");
+            PersistenceModel liveModel;
+            MetricsSink liveMetrics;
+            auto recording = RecordingSink::create(file.path(), (*live)->description());
+            Assertions::require(recording.has_value(), "the recording must be creatable");
+            Session liveSession{**live, liveModel};
+            liveSession.attach(liveMetrics);
+            liveSession.attach(**recording);
+            Assertions::require(liveSession.run().has_value(), "the live session must run");
+            Assertions::assertEqual(12, (*recording)->frameCount());
+
+            auto replay = ReplaySource::open(file.path());
+            Assertions::require(replay.has_value(), "the recording must open");
+            PersistenceModel replayModel;
+            MetricsSink replayMetrics;
+            Session replaySession{**replay, replayModel};
+            replaySession.attach(replayMetrics);
+            Assertions::require(replaySession.run().has_value(), "the replayed session must run");
+
+            Assertions::assertEqual(11, replayMetrics.statistics().scoredFrames);
+            Assertions::require(liveMetrics.statistics().meanSquaredError > 0.0, "the phantom moves, so the error is not 0");
+            Assertions::assertEqual(liveMetrics.statistics().meanSquaredError, replayMetrics.statistics().meanSquaredError);
+            Assertions::assertEqual(liveMetrics.statistics().worstSquaredError, replayMetrics.statistics().worstSquaredError);
+        })
+        .Execute();
+}};
+
+} // namespace

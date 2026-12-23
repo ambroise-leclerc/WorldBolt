@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: EUPL-1.2
+// Author: Ambroise Leclerc
+//
+// WorldBolt - the workshop application
+// Role: builds a session from the command line and runs it, printing what was measured.
+
+import std;
+import worldbolt.core;
+import worldbolt.sources;
+import worldbolt.models;
+import worldbolt.sinks;
+import worldbolt.session;
+import worldbolt.app.options;
+
+namespace worldbolt::app {
+/// Defined in Interface.cpp when the build has an interface.
+int runInterface(const Options& options);
+} // namespace worldbolt::app
+
+namespace {
+
+using namespace worldbolt;
+
+int report(const Error& error) {
+    std::println(std::cerr, "worldbolt: {}: {}", toString(error.code), error.message);
+    return 1;
+}
+
+Result<std::unique_ptr<Source>> makeSource(const app::Options& options) {
+    if (options.source == app::SourceKind::Replay) {
+        return ReplaySource::open(options.input);
+    }
+    return SyntheticUltrasoundSource::create({.geometry = options.geometry, .seed = options.seed});
+}
+
+std::unique_ptr<WorldModel> makeModel(const app::Options& options) {
+    if (options.model == app::ModelKind::Linear) {
+        return std::make_unique<LinearExtrapolationModel>();
+    }
+    return std::make_unique<PersistenceModel>();
+}
+
+int runHeadless(const app::Options& options) {
+    auto source = makeSource(options);
+    if (!source) {
+        return report(source.error());
+    }
+    const auto model = makeModel(options);
+    const StreamDescription& stream = (*source)->description();
+
+    Session session{**source, *model};
+    MetricsSink metrics;
+    session.attach(metrics);
+    std::unique_ptr<RecordingSink> recording;
+    if (!options.record.empty()) {
+        auto created = RecordingSink::create(options.record, stream);
+        if (!created) {
+            return report(created.error());
+        }
+        recording = std::move(*created);
+        session.attach(*recording);
+    }
+
+    const auto steps = session.run(options.frames);
+    if (!steps) {
+        return report(steps.error());
+    }
+    if (const auto finished = session.finish(); !finished) {
+        return report(finished.error());
+    }
+
+    const PredictionStatistics& statistics = metrics.statistics();
+    std::println("source      {} ({}x{}, {})", stream.name, stream.geometry.width, stream.geometry.height,
+                 toString(stream.modality));
+    std::println("data        {}", stream.provenance == stream.origin
+                                       ? std::string{toString(stream.origin)}
+                                       : std::format("{}, {}", toString(stream.origin), toString(stream.provenance)));
+    std::println("model       {}", model->name());
+    std::println("frames      {} observed, {} scored", statistics.frames, statistics.scoredFrames);
+    if (statistics.scoredFrames > 0) {
+        std::println("mean MSE    {:.6f}", statistics.meanSquaredError);
+        std::println("worst MSE   {:.6f}", statistics.worstSquaredError);
+        std::println("PSNR        {:.2f} dB", statistics.peakSignalToNoiseRatio());
+    }
+    if (recording) {
+        std::println("recording   {} frames in {}", recording->frameCount(), options.record.string());
+    }
+    return 0;
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    std::vector<std::string_view> arguments;
+    for (int i = 1; i < argc; ++i) {
+        arguments.emplace_back(argv[i]);
+    }
+    const auto options = worldbolt::app::parseOptions(arguments);
+    if (!options) {
+        std::println(std::cerr, "worldbolt: {}\n\n{}", options.error().message, worldbolt::app::usage);
+        return 2;
+    }
+    if (options->help) {
+        std::print("{}", worldbolt::app::usage);
+        return 0;
+    }
+    if (options->ui) {
+#ifdef WORLDBOLT_HAS_UI
+        return worldbolt::app::runInterface(*options);
+#else
+        std::println(std::cerr, "worldbolt: this build has no interface (WORLDBOLT_BUILD_UI=OFF); run without --ui");
+        return 2;
+#endif
+    }
+    return runHeadless(*options);
+}

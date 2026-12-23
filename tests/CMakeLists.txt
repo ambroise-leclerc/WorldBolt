@@ -1,0 +1,66 @@
+# SPDX-License-Identifier: EUPL-1.2
+# Author: Ambroise Leclerc
+#
+# The specifications of the workshop, written with SpecLab (ADR-008).
+#
+# SpecLab is pinned to a commit, not to a tag: a tag can be moved, and the test framework must not
+# change between two builds of the same WorldBolt commit. The commit below is SpecLab v0.5.0.
+# It is a test-only dependency: nothing under src/ or app/ links it.
+
+CPMAddPackage(
+    NAME speclab
+    GIT_REPOSITORY https://github.com/Compliatory/SpecLab.git
+    GIT_TAG 94db7dc3d94691f1c1052beac80093b6178b0ae3 # v0.5.0
+    OPTIONS "SPECLAB_BUILD_EXAMPLES OFF" "SPECLAB_BUILD_TESTS OFF"
+    EXCLUDE_FROM_ALL YES)
+
+# One executable per module under test. Each registers its scenarios with speclab::Register and is
+# listed by `--list-tests`; DiscoverSpecs.cmake turns that list into one CTest test per scenario
+# once the executable is built.
+function(worldbolt_add_spec name)
+    add_executable(${name} SpecMain.cpp ${ARGN})
+    target_link_libraries(${name} PRIVATE WorldBolt::WorldBolt speclab::speclab)
+    target_compile_definitions(${name} PRIVATE WORLDBOLT_SPEC_NAME="${name}")
+    worldbolt_set_warnings(${name})
+    set(discovered "${CMAKE_CURRENT_BINARY_DIR}/${name}_tests.cmake")
+    add_custom_command(TARGET ${name} POST_BUILD
+        COMMAND ${CMAKE_COMMAND}
+            -DSPEC_EXECUTABLE=$<TARGET_FILE:${name}>
+            -DSPEC_NAME=${name}
+            -DSPEC_OUTPUT=${discovered}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/DiscoverSpecs.cmake
+        BYPRODUCTS ${discovered}
+        VERBATIM)
+    set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES ${discovered})
+endfunction()
+
+worldbolt_add_spec(core_spec core/CoreSpec.cpp)
+worldbolt_add_spec(recording_spec recording/RecordingSpec.cpp)
+worldbolt_add_spec(sources_spec sources/SourcesSpec.cpp)
+worldbolt_add_spec(models_spec models/ModelsSpec.cpp)
+worldbolt_add_spec(session_spec session/SessionSpec.cpp)
+
+if(WORLDBOLT_BUILD_APP)
+    worldbolt_add_spec(app_spec app/OptionsSpec.cpp app/WorkbenchSpec.cpp)
+    target_link_libraries(app_spec PRIVATE worldbolt_app_support)
+
+    # The application from its command line: a recording made by one run is replayed by the next.
+    set(worldbolt_cli_recording "${CMAKE_CURRENT_BINARY_DIR}/cli.wbrec")
+    add_test(NAME cli.record
+        COMMAND worldbolt_app --frames 20 --size 32x32 --record ${worldbolt_cli_recording})
+    set_tests_properties(cli.record PROPERTIES
+        FIXTURES_SETUP cli_recording
+        PASS_REGULAR_EXPRESSION "recording   20 frames")
+    add_test(NAME cli.replay
+        COMMAND worldbolt_app --source replay --input ${worldbolt_cli_recording} --frames 0)
+    set_tests_properties(cli.replay PROPERTIES
+        FIXTURES_REQUIRED cli_recording
+        PASS_REGULAR_EXPRESSION "data        synthetic, replayed.*frames      20 observed, 19 scored")
+    add_test(NAME cli.unknown_option COMMAND worldbolt_app --bogus)
+    set_tests_properties(cli.unknown_option PROPERTIES WILL_FAIL TRUE)
+endif()
+
+# The requirements and the scenarios must name each other (software_development_file/README.md).
+add_test(NAME docs.traceability
+    COMMAND ${CMAKE_COMMAND} -DSOURCE_DIR=${PROJECT_SOURCE_DIR} -P ${CMAKE_CURRENT_SOURCE_DIR}/CheckTraceability.cmake)
+set_tests_properties(docs.traceability PROPERTIES LABELS "docs")

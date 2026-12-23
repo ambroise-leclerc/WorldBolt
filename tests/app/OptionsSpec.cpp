@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: EUPL-1.2
+// Author: Ambroise Leclerc
+//
+// WorldBolt - tests/app
+// Role: scenarios for the command line of the workshop.
+
+import std;
+import speclab;
+import worldbolt.core;
+import worldbolt.app.options;
+
+namespace {
+
+using namespace worldbolt;
+using namespace worldbolt::app;
+using speclab::core::Assertions;
+
+Result<Options> parse(std::initializer_list<std::string_view> arguments) {
+    return parseOptions(std::vector<std::string_view>{arguments});
+}
+
+const speclab::Register defaults{"Without argument the workshop runs the synthetic source with persistence", "app,unit", [] {
+    return speclab::Test("APP-OPT-001")
+        .Then("the defaults are those the usage text states", [] {
+            const auto options = parse({});
+            Assertions::require(options.has_value(), "no argument is a valid command line");
+            Assertions::assertTrue(options->source == SourceKind::Synthetic, "synthetic source");
+            Assertions::assertTrue(options->model == ModelKind::Persistence, "persistence");
+            Assertions::assertTrue(options->geometry == FrameGeometry{128, 128}, "128x128");
+            Assertions::assertEqual(300, options->frames);
+            Assertions::assertEqual(1, options->seed);
+            Assertions::assertTrue(!options->ui && !options->help && options->record.empty(), "nothing else is set");
+        })
+        .Execute();
+}};
+
+const speclab::Register everyOption{"Every option is read", "app,unit", [] {
+    return speclab::Test("APP-OPT-002")
+        .Then("a full command line gives the options it names", [] {
+            const auto options = parse({"--source", "replay", "--input", "in.wbrec", "--model", "linear", "--frames", "0",
+                                        "--seed", "77", "--size", "64x48", "--record", "out.wbrec"});
+            Assertions::require(options.has_value(), "the command line is valid");
+            Assertions::assertTrue(options->source == SourceKind::Replay, "replay");
+            Assertions::assertTrue(options->model == ModelKind::Linear, "linear");
+            Assertions::assertEqual("in.wbrec", options->input.string());
+            Assertions::assertEqual("out.wbrec", options->record.string());
+            Assertions::assertEqual(0, options->frames);
+            Assertions::assertEqual(77, options->seed);
+            Assertions::assertTrue(options->geometry == FrameGeometry{64, 48}, "64x48");
+
+            const auto interface = parse({"--ui", "--no-browser"});
+            Assertions::require(interface.has_value(), "--ui --no-browser is valid");
+            Assertions::assertTrue(interface->ui && interface->noBrowser, "--ui and --no-browser");
+        })
+        .Execute();
+}};
+
+const speclab::Register refusals{"A command line that cannot be honoured is refused", "app,unit", [] {
+    return speclab::Test("APP-OPT-003")
+        .Then("unknown options, missing values, bad numbers and inconsistent choices are InvalidArgument", [] {
+            const std::initializer_list<std::initializer_list<std::string_view>> commandLines{
+                {"--bogus"},
+                {"--frames"},
+                {"--frames", "many"},
+                {"--frames", "-1"},
+                {"--frames", "12abc"},
+                {"--seed", ""},
+                {"--size", "128"},
+                {"--size", "0x16"},
+                {"--size", "16x"},
+                {"--size", "9000x16"},
+                {"--source", "camera"},
+                {"--model", "jepa"},
+                {"--source", "replay"},
+                {"--input", "in.wbrec"},
+                {"--no-browser"},
+                {"--ui", "--record", "out.wbrec"},
+            };
+            for (const auto& commandLine : commandLines) {
+                const auto options = parse(commandLine);
+                Assertions::require(!options.has_value(), "{} must be refused", std::vector<std::string_view>{commandLine});
+                Assertions::assertTrue(options.error().code == ErrorCode::InvalidArgument, "InvalidArgument");
+            }
+        })
+        .Execute();
+}};
+
+} // namespace

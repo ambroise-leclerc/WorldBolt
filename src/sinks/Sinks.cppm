@@ -1,0 +1,100 @@
+// SPDX-License-Identifier: EUPL-1.2
+// Author: Ambroise Leclerc
+//
+// WorldBolt - worldbolt.sinks
+// Role: where the steps of a session go. `Sink` is the interface; this file holds the recording
+//       sink and the sink that measures how far predictions were from what was observed. The
+//       interface of the workshop and the simulated robot will be sinks too (ADR-005, ADR-007).
+
+export module worldbolt.sinks;
+
+import std;
+import worldbolt.core;
+import worldbolt.recording;
+
+export namespace worldbolt {
+
+/// One step of a session: the frame that was observed and, when the model was ready, the frame it
+/// had predicted for this step before seeing it. Both references are valid during `consume` only.
+struct Step {
+    const Frame& observed;
+    const Frame* predicted{nullptr};
+};
+
+class Sink {
+public:
+    Sink() = default;
+    Sink(const Sink&) = delete;
+    Sink& operator=(const Sink&) = delete;
+    virtual ~Sink() = default;
+
+    [[nodiscard]] virtual Result<void> consume(const Step& step) = 0;
+
+    /// Called once, after the last step.
+    [[nodiscard]] virtual Result<void> finish() { return {}; }
+};
+
+/// Writes the observed frames to a recording that a ReplaySource can read back.
+class RecordingSink final : public Sink {
+public:
+    [[nodiscard]] static Result<std::unique_ptr<RecordingSink>> create(const std::filesystem::path& path,
+                                                                       const StreamDescription& description) {
+        auto writer = RecordingWriter::create(path, description);
+        if (!writer) {
+            return std::unexpected(writer.error());
+        }
+        return std::unique_ptr<RecordingSink>{new RecordingSink{std::move(*writer)}};
+    }
+
+    [[nodiscard]] Result<void> consume(const Step& step) override { return writer_.write(step.observed); }
+    [[nodiscard]] Result<void> finish() override { return writer_.close(); }
+    [[nodiscard]] std::uint64_t frameCount() const noexcept { return writer_.frameCount(); }
+
+private:
+    explicit RecordingSink(RecordingWriter writer) : writer_{std::move(writer)} {}
+
+    RecordingWriter writer_;
+};
+
+/// What a MetricsSink has measured so far.
+struct PredictionStatistics {
+    std::uint64_t frames{0};       ///< Steps consumed.
+    std::uint64_t scoredFrames{0}; ///< Steps that came with a prediction.
+    double meanSquaredError{0.0};  ///< Mean over the scored steps; 0 when there is none.
+    double worstSquaredError{0.0}; ///< Largest mean squared error of one step.
+    double lastSquaredError{0.0};  ///< Mean squared error of the last scored step.
+
+    /// PSNR of the mean error, in decibels. Meaningless (infinite) when no step was scored.
+    [[nodiscard]] double peakSignalToNoiseRatio() const noexcept {
+        return worldbolt::peakSignalToNoiseRatio(meanSquaredError);
+    }
+};
+
+/// Compares each prediction with the frame that was observed.
+class MetricsSink final : public Sink {
+public:
+    [[nodiscard]] Result<void> consume(const Step& step) override {
+        ++statistics_.frames;
+        if (step.predicted == nullptr) {
+            return {};
+        }
+        const auto error = worldbolt::meanSquaredError(step.observed, *step.predicted);
+        if (!error) {
+            return std::unexpected(error.error());
+        }
+        sum_ += *error;
+        ++statistics_.scoredFrames;
+        statistics_.meanSquaredError = sum_ / static_cast<double>(statistics_.scoredFrames);
+        statistics_.worstSquaredError = std::max(statistics_.worstSquaredError, *error);
+        statistics_.lastSquaredError = *error;
+        return {};
+    }
+
+    [[nodiscard]] const PredictionStatistics& statistics() const noexcept { return statistics_; }
+
+private:
+    PredictionStatistics statistics_;
+    double sum_{0.0};
+};
+
+} // namespace worldbolt

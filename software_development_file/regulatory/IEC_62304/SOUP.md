@@ -1,0 +1,54 @@
+# SOUP and tools
+
+> IEC 62304 §5.3.3, §5.3.4, §7.1.3, §8.1.2. Scope: see [`../../README.md`](../../README.md). Version
+> described: 0.1.0.
+>
+> Every item is pinned in a build file, and that build file is the source of truth: when this
+> table and the build file disagree, the build file is right and this table has to be fixed.
+
+## 1. SOUP in the delivered executable
+
+| Item | Version | Licence | Pinned in | Used for | With the interface off |
+|---|---|---|---|---|---|
+| C++ standard library (libstdc++) | GCC 16.1.0 | GPL-3.0 with the GCC Runtime Library Exception | compiler | everything | present |
+| [WebFront](https://github.com/BareNative/WebFront) | v1.6.0, commit `72307edb` | Apache-2.0 OR CeCILL-B | `app/CMakeLists.txt` | serving the page and its bridge | absent |
+| [stdnet](https://github.com/ambroise-leclerc/stdnet) | commit `8005774e` | Apache-2.0 with LLVM Exceptions | WebFront's `cmake/WebFrontDependencies.cmake` | WebFront's networking | absent |
+| [stdexec](https://github.com/NVIDIA/stdexec) | commit `7df6de8e` | Apache-2.0 | stdnet's `CMakeLists.txt` | senders and receivers for stdnet | absent |
+
+**What is asked of the SOUP (§5.3.3) and what it needs (§5.3.4).** WebFront must serve the embedded page on the loopback address, carry three functions with the
+types of `InterfaceServer.cpp`, and refuse a bridge from another origin. Nothing else is asked of
+it. It needs a C++23 compiler, threads and the loopback network interface; with the system
+browser it needs a browser installed on the machine.
+
+**Known anomalies that matter here (§7.1.3).**
+- stdexec with GCC 16.1: internal compiler error when the including translation unit is compiled
+  with C++ module support. Worked around by ADR-004.
+- stdexec with GCC 16 at `-O2` and above: a `-Wstringop-overflow` report inside its task
+  scheduler, which WebFront's own build keeps from being an error. Silenced for the one target
+  that includes it. Whether it is a false positive has not been established here.
+- WebFront, stdnet and stdexec publish no anomaly list that was reviewed for this version. **Gap.**
+
+## 2. SOUP in test executables only
+
+| Item | Version | Licence | Pinned in | Used for |
+|---|---|---|---|---|
+| [SpecLab](https://github.com/Compliatory/SpecLab) | v0.5.0, commit `94db7dc3` | EUPL-1.2 | `tests/CMakeLists.txt` | Given/When/Then scenarios and their runner (ADR-008) |
+
+## 3. Tools
+
+Not part of the delivered software. A tool that can alter the result is assessed in the risk file.
+
+| Tool | Version | Licence | Role | Can alter the result |
+|---|---|---|---|---|
+| GCC | 16.1.0 | GPL-3.0 | compiler | yes (accepted: single qualified version, ADR-002) |
+| CMake | 4.2.3 locally, 4.3.6 in CI | BSD-3-Clause | build system | yes (range checked at configuration) |
+| Ninja | distribution's | Apache-2.0 | build executor | no |
+| [CPM.cmake](https://github.com/cpm-cmake/CPM.cmake) | 0.43.2, copied in `cmake/` | MIT | fetches pinned dependencies | yes (fetches by commit) |
+| [cppmcache](https://github.com/ambroise-leclerc/cppmcache) | 0.8.0 or later | GPL-3.0-or-later | compiler cache | yes (hazard H-07; off for releases, ADR-003) |
+
+## 4. Adding or upgrading an item
+
+1. Check its licence against ADR-001.
+2. Pin it by commit in the build file and update the table above in the same commit.
+3. Read its changes since the previous pin; record an anomaly that matters here.
+4. If it can alter what the workshop measures or shows, add or update a hazard in the risk file.

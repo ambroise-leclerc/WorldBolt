@@ -1,0 +1,43 @@
+{
+    "version": 6,
+    "cmakeMinimumRequired": { "major": 4, "minor": 0, "patch": 0 },
+    "configurePresets": [
+        {
+            "name": "gcc",
+            "displayName": "GCC 16, Release",
+            "description": "Ninja and GCC 16 with C++23 modules and import std. cppmcache is used when it is found.",
+            "generator": "Ninja",
+            "binaryDir": "build-gcc",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Release",
+                "CMAKE_CXX_COMPILER": "g++",
+                "CPM_SOURCE_CACHE": "${sourceDir}/.cache/cpm"
+            }
+        },
+        {
+            "name": "gcc-debug",
+            "displayName": "GCC 16, Debug",
+            "inherits": "gcc",
+            "binaryDir": "build-gcc-debug",
+            "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" }
+        },
+        {
+            "name": "gcc-headless",
+            "displayName": "GCC 16, Release, without the WebFront interface",
+            "description": "The command-line workshop only: no WebFront download, for machines without a display.",
+            "inherits": "gcc",
+            "binaryDir": "build-gcc-headless",
+            "cacheVariables": { "WORLDBOLT_BUILD_UI": "OFF" }
+        }
+    ],
+    "buildPresets": [
+        { "name": "gcc", "configurePreset": "gcc" },
+        { "name": "gcc-debug", "configurePreset": "gcc-debug" },
+        { "name": "gcc-headless", "configurePreset": "gcc-headless" }
+    ],
+    "testPresets": [
+        { "name": "gcc", "configurePreset": "gcc", "output": { "outputOnFailure": true } },
+        { "name": "gcc-debug", "configurePreset": "gcc-debug", "output": { "outputOnFailure": true } },
+        { "name": "gcc-headless", "configurePreset": "gcc-headless", "output": { "outputOnFailure": true } }
+    ]
+}

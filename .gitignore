@@ -1,0 +1,21 @@
+# The bibliography holds copyrighted articles: it stays local. docs/bibliography.md is the
+# committed index.
+bibliography/
+
+# Build trees
+build/
+build-*/
+out/
+
+# Dependency sources fetched by CPM
+.cache/
+
+# Editors and tools
+.vscode/
+.idea/
+*.swp
+compile_commands.json
+CMakeUserPresets.json
+
+# Recordings produced by the workshop
+*.wbrec

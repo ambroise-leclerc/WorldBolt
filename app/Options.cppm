@@ -1,0 +1,147 @@
+// SPDX-License-Identifier: EUPL-1.2
+// Author: Ambroise Leclerc
+//
+// WorldBolt - worldbolt.app.options
+// Role: the command line of the workshop, parsed into a value the tests can check.
+
+export module worldbolt.app.options;
+
+import std;
+import worldbolt.core;
+
+export namespace worldbolt::app {
+
+enum class SourceKind : std::uint8_t { Synthetic, Replay };
+enum class ModelKind : std::uint8_t { Persistence, Linear };
+
+struct Options {
+    SourceKind source{SourceKind::Synthetic};
+    ModelKind model{ModelKind::Persistence};
+    std::filesystem::path input;  ///< Recording to replay (--source replay).
+    std::filesystem::path record; ///< Recording to write; empty: none.
+    FrameGeometry geometry{128, 128};
+    std::uint64_t frames{300};    ///< Steps to run; 0: until the source ends.
+    std::uint64_t seed{1};
+    bool ui{false};        ///< Serve the interface instead of printing a summary.
+    bool noBrowser{false}; ///< With the interface: do not open the system browser.
+    bool help{false};
+};
+
+constexpr std::string_view usage =
+    "Usage: worldbolt [options]\n"
+    "\n"
+    "  --source synthetic|replay   where frames come from (default: synthetic)\n"
+    "  --input FILE                recording to replay, with --source replay\n"
+    "  --model persistence|linear  the predictor (default: persistence)\n"
+    "  --frames N                  steps to run, 0 until the source ends (default: 300)\n"
+    "  --size WIDTHxHEIGHT         geometry of the synthetic source (default: 128x128)\n"
+    "  --seed N                    seed of the synthetic source (default: 1)\n"
+    "  --record FILE               write the observed frames to a recording\n"
+    "  --ui                        open the interface instead of printing a summary\n"
+    "  --no-browser                with --ui, serve the interface without opening a browser\n"
+    "  --help                      print this text\n";
+
+template <typename Integer>
+[[nodiscard]] std::optional<Integer> parseInteger(std::string_view text) {
+    Integer value{};
+    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
+    if (error != std::errc{} || end != text.data() + text.size()) {
+        return std::nullopt;
+    }
+    return value;
+}
+
+[[nodiscard]] inline Result<Options> parseOptions(std::span<const std::string_view> arguments) {
+    Options options;
+    for (std::size_t i = 0; i < arguments.size(); ++i) {
+        const std::string_view argument = arguments[i];
+        const auto value = [&]() -> Result<std::string_view> {
+            if (i + 1 >= arguments.size()) {
+                return fail(ErrorCode::InvalidArgument, std::format("{} needs a value", argument));
+            }
+            return arguments[++i];
+        };
+        if (argument == "--help" || argument == "-h") {
+            options.help = true;
+        } else if (argument == "--ui") {
+            options.ui = true;
+        } else if (argument == "--no-browser") {
+            options.noBrowser = true;
+        } else if (argument == "--source") {
+            const auto text = value();
+            if (!text) { return std::unexpected(text.error()); }
+            if (*text == "synthetic") {
+                options.source = SourceKind::Synthetic;
+            } else if (*text == "replay") {
+                options.source = SourceKind::Replay;
+            } else {
+                return fail(ErrorCode::InvalidArgument, std::format("unknown source '{}'", *text));
+            }
+        } else if (argument == "--model") {
+            const auto text = value();
+            if (!text) { return std::unexpected(text.error()); }
+            if (*text == "persistence") {
+                options.model = ModelKind::Persistence;
+            } else if (*text == "linear") {
+                options.model = ModelKind::Linear;
+            } else {
+                return fail(ErrorCode::InvalidArgument, std::format("unknown model '{}'", *text));
+            }
+        } else if (argument == "--input") {
+            const auto text = value();
+            if (!text) { return std::unexpected(text.error()); }
+            options.input = *text;
+        } else if (argument == "--record") {
+            const auto text = value();
+            if (!text) { return std::unexpected(text.error()); }
+            options.record = *text;
+        } else if (argument == "--frames") {
+            const auto text = value();
+            if (!text) { return std::unexpected(text.error()); }
+            const auto frames = parseInteger<std::uint64_t>(*text);
+            if (!frames) {
+                return fail(ErrorCode::InvalidArgument, std::format("'{}' is not a number of frames", *text));
+            }
+            options.frames = *frames;
+        } else if (argument == "--seed") {
+            const auto text = value();
+            if (!text) { return std::unexpected(text.error()); }
+            const auto seed = parseInteger<std::uint64_t>(*text);
+            if (!seed) {
+                return fail(ErrorCode::InvalidArgument, std::format("'{}' is not a seed", *text));
+            }
+            options.seed = *seed;
+        } else if (argument == "--size") {
+            const auto text = value();
+            if (!text) { return std::unexpected(text.error()); }
+            const auto separator = text->find('x');
+            const auto width = parseInteger<std::uint32_t>(text->substr(0, separator));
+            const auto height = separator == std::string_view::npos
+                                    ? std::nullopt
+                                    : parseInteger<std::uint32_t>(text->substr(separator + 1));
+            if (!width || !height || !FrameGeometry{*width, *height}.valid()) {
+                return fail(ErrorCode::InvalidArgument,
+                            std::format("'{}' is not a size such as 128x128 (sides from 1 to {})", *text,
+                                        FrameGeometry::maxSide));
+            }
+            options.geometry = FrameGeometry{*width, *height};
+        } else {
+            return fail(ErrorCode::InvalidArgument, std::format("unknown option '{}'", argument));
+        }
+    }
+    if (options.source == SourceKind::Replay && options.input.empty()) {
+        return fail(ErrorCode::InvalidArgument, "--source replay needs --input FILE");
+    }
+    if (options.noBrowser && !options.ui) {
+        return fail(ErrorCode::InvalidArgument, "--no-browser is only used with --ui");
+    }
+    if (options.ui && !options.record.empty()) {
+        return fail(ErrorCode::InvalidArgument, "--record is not available with --ui");
+    }
+    if (options.source == SourceKind::Synthetic && !options.input.empty()) {
+        return fail(ErrorCode::InvalidArgument, "--input is only used with --source replay");
+    }
+    return options;
+}
+
+} // namespace worldbolt::app

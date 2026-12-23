@@ -1,0 +1,72 @@
+# SPDX-License-Identifier: EUPL-1.2
+# Author: Ambroise Leclerc
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  linux-gcc16:
+    name: Linux, GCC 16.1 (${{ matrix.preset }})
+    runs-on: ubuntu-latest
+    # The compiler is the image: a compiler change is a change of this line (ADR-002).
+    container: gcc:16.1.0
+    strategy:
+      fail-fast: false
+      matrix:
+        preset: [gcc, gcc-headless]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install build tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ninja-build git wget ca-certificates
+
+      - name: Install the pinned CMake
+        run: |
+          CMAKE_VERSION="4.3.6"
+          CMAKE_ARCHIVE="${RUNNER_TEMP}/cmake-${CMAKE_VERSION}-linux-x86_64.tar.gz"
+          CMAKE_SHA256="fba967b44c7b40f155f9492dacb5477aab8333699986e1e07a7d90803aba7219"
+          wget -q -O "$CMAKE_ARCHIVE" "https://github.com/Kitware/CMake/releases/download/v${CMAKE_VERSION}/cmake-${CMAKE_VERSION}-linux-x86_64.tar.gz"
+          echo "${CMAKE_SHA256}  ${CMAKE_ARCHIVE}" | sha256sum -c -
+          tar -xzf "$CMAKE_ARCHIVE" -C /opt/
+          ln -sf "/opt/cmake-${CMAKE_VERSION}-linux-x86_64/bin/cmake" /usr/local/bin/cmake
+          ln -sf "/opt/cmake-${CMAKE_VERSION}-linux-x86_64/bin/ctest" /usr/local/bin/ctest
+
+      - name: Show the toolchain
+        run: |
+          g++ --version
+          cmake --version
+          ninja --version
+
+      - name: Set up cppmcache
+        uses: ambroise-leclerc/cppmcache@2d199c4dcabf9693e2e80df6bee686abdb4e68f6 # v0.8.0
+        with:
+          compiler: g++
+
+      - name: Configure
+        run: cmake --preset ${{ matrix.preset }} -DWORLDBOLT_COMPILER_CACHE=ON
+
+      - name: Build
+        run: cmake --build --preset ${{ matrix.preset }}
+
+      - name: Compiler cache statistics
+        if: ${{ !cancelled() }}
+        run: cppmcache -s
+
+      - name: Test
+        run: ctest --preset ${{ matrix.preset }}

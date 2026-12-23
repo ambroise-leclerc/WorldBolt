@@ -1,0 +1,61 @@
+# Usability engineering file
+
+> IEC 62366-1. Scope: see [`../../README.md`](../../README.md). Version described: 0.1.0.
+>
+> No usability engineering process has been run: no user research, no formative or summative
+> evaluation. This file records the use specification and the user interface as they are, and the
+> use-related hazards the design already answers.
+
+## 1. Use specification (§5.1)
+
+- **Intended use.** Research, teaching and demonstration of predictive models on image streams.
+  No medical purpose.
+- **Users.** Engineers and researchers in imaging or machine learning, who know what a mean
+  squared error is. Not clinicians in a clinical role, not patients.
+- **Use environment.** A workstation; a terminal and a web browser on the same machine.
+- **Operating principle.** The user chooses a source and a predictor; the workshop shows, for each
+  frame, what was observed, what had been predicted and their difference, with the error over
+  time.
+
+## 2. User interfaces
+
+**Command line** (`worldbolt --help`). Runs a session and prints a summary: the stream, the origin
+of its data, the model, the number of frames observed and scored, the mean and worst error, the
+PSNR. A command line it cannot honour is refused with the reason and the usage text.
+
+**Page** (`worldbolt --ui`). One screen:
+- a header with the stream's name, modality, geometry and frame rate;
+- a notice of the origin of the data, in a distinct colour for synthetic or simulated data and for
+  real data;
+- controls: run or pause, single step, restart, choice of the predictor;
+- three images side by side: observed, predicted, absolute error amplified four times, each with a
+  caption that says what it is;
+- four figures: frame number, error of the step, mean error, PSNR of the mean error;
+- a chart of the error of the last 300 steps;
+- a status line for messages and errors;
+- a footer stating that the workshop is not a medical device.
+
+## 3. Characteristics related to safety, and use errors (§5.2, §5.3)
+
+| Use error | Consequence | What the interface does | Hazard |
+|---|---|---|---|
+| Taking a test pattern for a clinical image | A figure is given a meaning it does not have | The origin notice is always visible and names the data for what it is | H-05 |
+| Taking the workshop for a clinical tool | Output weighs on a decision about a patient | The footer states the status on every screen; nothing in the interface refers to a patient | H-01 |
+| Reading the amplified error image as the true error | The model looks worse than it is | The caption says the difference is shown four times brighter; the figures are not amplified | H-04 |
+| Comparing figures of two runs with different sources | A wrong ranking of two models | The header shows the stream; restart replays the same stream with another model | H-03 |
+| Not noticing that the stream ended or failed | Figures read as still updating | The status line says so; the run control is disabled | H-06 |
+
+## 4. Known usability problems
+
+- English only. The French README is the only translated document.
+- The page was checked in one browser (Firefox, headless) at one window size.
+- State is not conveyed by colour alone, but no contrast measurement was made, and the page was
+  not tested with a screen reader. The images have text labels; the chart has no text
+  alternative beyond its caption and the four figures.
+- The predictor can be changed while running, which restarts the stream without asking.
+- No automated test covers the page (also recorded in ADR-004 and in the SAD).
+
+## 5. Evaluation
+
+None performed. Before any evaluation, the first step would be to observe a few users of the
+intended kind run a comparison of two predictors without guidance.
