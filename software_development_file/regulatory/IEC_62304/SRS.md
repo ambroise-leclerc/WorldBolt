@@ -50,7 +50,10 @@
 | REQ-MOD-02 | A model that has not observed enough frames answers `NotReady`; a horizon of 0 is refused. | MOD-PERSIST-002, MOD-LINEAR-003 |
 | REQ-MOD-03 | Linear extrapolation continues the change between the last two frames, and its result stays in [0, 1]. | MOD-LINEAR-001, MOD-LINEAR-002 |
 | REQ-MOD-04 | A model refuses a frame whose geometry differs from the stream's and keeps its state. | MOD-SHAPE-001 |
-| REQ-MOD-05 | *Planned.* A learned model runs behind the same interface and is identified by the digest of its file. | - (ADR-006) |
+| REQ-MOD-05 | *Planned.* A learned model runs behind the same interface and is identified by the digest of its weights file. | - (ADR-006) |
+| REQ-MOD-06 | *Planned.* Each operation of the compute engine has a reference implementation, and every other backend and precision agrees with it within the tolerance stated for that operation. | - (ADR-006) |
+| REQ-MOD-07 | *Planned.* A result computed by the engine states the backend and the precision it was computed with. | - (ADR-006) |
+| REQ-MOD-08 | *Planned.* A weights file is read as untrusted input: every size is bounded before it is used. | - (ADR-006) |
 
 ## 5. Sessions and measures
 

@@ -17,3 +17,8 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
 - The software development file: development plan, requirements, architecture, detailed design,
   SOUP, risk management, usability, security, and a note on what learned models will add.
 - An index of the bibliography the project starts from.
+
+### Changed
+- ADR-006 now decides that learned models run on a compute engine of WorldBolt's own (dynamic,
+  precision as a parameter, a scalar reference backend, then AVX2 and Vulkan), in place of the
+  ONNX Runtime proposal. Nothing of it is implemented yet.
