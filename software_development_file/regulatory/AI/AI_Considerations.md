@@ -21,10 +21,10 @@ is a reading, not an opinion from a lawyer or an authority.
 |---|---|
 | Which file is the model, exactly? (digest, source, licence of the weights) | SOUP list; printed with every result |
 | What was it trained on, and can that data overlap what it is evaluated on here? | This document, one section per model |
-| Is its output reproducible on one machine? Within what tolerance across machines? | SRS requirement with a scenario |
+| With which plan, backends and precisions was a result computed, and how far is it from the reference? | Stated with every result; SRS requirements REQ-MOD-06, REQ-MOD-07 and REQ-MOD-12 |
 | How does it compare with the reference predictors on the same stream? | Reported by the workshop (ADR-005) |
 | What does it do on data unlike its training data (another modality, another geometry, noise)? | Scenarios on purpose-built streams; risk file |
-| Is a model file trusted input? | Security file; risk file |
+| Is a weights file trusted input? (No: REQ-MOD-08) | Security file; risk file |
 | What is shown to the user about the model's identity and limits? | Usability file |
 
 ## 3. What the present design already settles
@@ -41,5 +41,8 @@ is a reading, not an opinion from a lawyer or an authority.
 - Measures of clinical relevance. Mean squared error rewards blur.
 - Evaluation across subgroups, sites or devices; the bibliography's work on fairness and on drift
   shows why a single figure on a single dataset is not enough.
-- Training. Models are trained elsewhere; the workshop records nothing about that process itself.
+- Training. Models are trained elsewhere and their weights imported (ADR-006); the workshop
+  records nothing about that process itself.
+- Reproducibility across backends. The compute engine of ADR-006 trades it for flexibility on
+  purpose: results agree within stated tolerances, not bit for bit.
 - Data governance for real data: consent, de-identification, retention.

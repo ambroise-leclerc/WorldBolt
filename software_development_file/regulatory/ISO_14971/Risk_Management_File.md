@@ -42,8 +42,11 @@
 | H-08 | A hostile recording makes the workshop allocate without bound, crash or read out of bounds. | Sizes taken from the file. | Sizes bounded before allocation; reads checked (ADR-011). | REC-REFUSE-001, REC-REFUSE-002 | No fuzzing has been run on the reader. |
 | H-09 | The interface is reached by another machine or another site's page. | A port open beyond the local machine; a bridge accepted from any origin. | Loopback only; WebFront refuses a bridge from another origin (ADR-004). | REQ-APP-07 (no test) | Any local process or local user of the machine can connect: there is no authentication. |
 
-Hazards that planned items will add, to be analysed when they arrive: a model file as untrusted
-input and a model's failure modes (ADR-006); a simulated result read as evidence of safe robot
+Hazards that planned items will add, to be analysed when they arrive: a weights file as untrusted
+input, a model's failure modes, two figures compared although they were computed with different
+backends, precisions or plans, a low precision that degrades a model unnoticed (ADR-006), a plan
+preferred on estimates that the measured step does not confirm, and a prediction that arrives
+late in an action loop (ADR-012); a simulated result read as evidence of safe robot
 guidance (ADR-007); personal data in a real-data source (REQ-SRC-08).
 
 ## 4. Overall residual risk

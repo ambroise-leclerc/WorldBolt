@@ -16,12 +16,13 @@ cites them.
 | [ADR-003](ADR-003-cppmcache-compiler-cache.md) | cppmcache as the compiler cache | Accepted |
 | [ADR-004](ADR-004-webfront-interface.md) | WebFront for the interface, behind a plain-header boundary | Accepted |
 | [ADR-005](ADR-005-sources-models-sinks-session.md) | Sources, models, sinks and the session that connects them | Accepted |
-| [ADR-006](ADR-006-inference-engine.md) | Inference engine for learned world models | Proposed |
+| [ADR-006](ADR-006-compute-engine.md) | A compute engine of WorldBolt's own: dynamic, precision as a parameter, a reference backend | Accepted |
 | [ADR-007](ADR-007-robotic-simulation-output.md) | Simulated robot as an output | Proposed |
 | [ADR-008](ADR-008-speclab-test-framework.md) | SpecLab for the specifications, one CTest test per scenario | Accepted |
 | [ADR-009](ADR-009-regulatory-status.md) | A research workshop, documented as a device would be | Accepted |
 | [ADR-010](ADR-010-data-provenance.md) | Every stream states where its data comes from | Accepted |
 | [ADR-011](ADR-011-recording-format.md) | The recording file format | Accepted |
+| [ADR-012](ADR-012-placement-by-measurement.md) | Placement by measurement: inventory, links, executors and execution plans | Accepted |
 
 To add a record: copy [`template.md`](template.md), take the next number, add a line to this table,
 and update the documents of the regulatory file that the decision changes in the same commit.

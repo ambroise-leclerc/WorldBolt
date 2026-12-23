@@ -25,7 +25,7 @@ images que n'importe quel autre. L'atelier est écrit en C++23 avec des modules 
 | | Disponible | Prévu |
 |---|---|---|
 | **Sources** | Un fantôme échographique synthétique à dynamique connue ; la relecture d'un enregistrement | Données réelles lues dans les formats médicaux standards ; simulation physique de la chaîne d'imagerie |
-| **Modèles** | Deux prédicteurs de référence qui n'apprennent rien : persistance et extrapolation linéaire | Prédicteurs latents appris de la famille JEPA ([ADR-006](adr/ADR-006-inference-engine.md), proposé) |
+| **Modèles** | Deux prédicteurs de référence qui n'apprennent rien : persistance et extrapolation linéaire | Prédicteurs appris, assemblés à partir de briques réutilisables, sur le moteur de calcul propre à WorldBolt ([ADR-006](adr/ADR-006-compute-engine.md)) |
 | **Sorties** | Mesures (erreur quadratique moyenne, PSNR) ; enregistrements ; une page dans le navigateur | Un robot simulé tenant la sonde ([ADR-007](adr/ADR-007-robotic-simulation-output.md), proposé) |
 
 Les deux prédicteurs de référence sont là à dessein. Les chiffres d'un modèle appris n'ont de sens

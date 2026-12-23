@@ -24,7 +24,7 @@ second, as shown by `worldbolt --ui`.</sub>
 | | Available | Planned |
 |---|---|---|
 | **Sources** | A synthetic ultrasound phantom with known dynamics; the replay of a recording | Real data from standard medical formats; physical simulation of the imaging chain |
-| **Models** | Two reference predictors that learn nothing: persistence and linear extrapolation | Learned latent predictors of the JEPA family ([ADR-006](docs/adr/ADR-006-inference-engine.md), proposed) |
+| **Models** | Two reference predictors that learn nothing: persistence and linear extrapolation | Learned predictors assembled from reusable bricks, on WorldBolt's own compute engine ([ADR-006](docs/adr/ADR-006-compute-engine.md)) |
 | **Outputs** | Measures (mean squared error, PSNR); recordings; a browser page | A simulated robot holding the probe ([ADR-007](docs/adr/ADR-007-robotic-simulation-output.md), proposed) |
 
 The two reference predictors are there on purpose. A learned model's figures mean something only
