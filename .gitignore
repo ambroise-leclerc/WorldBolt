@@ -19,3 +19,8 @@ CMakeUserPresets.json
 
 # Recordings produced by the workshop
 *.wbrec
+
+# Medical images: never committed, whatever they hold (ADR-014)
+*.nii
+*.nii.gz
+*.dcm

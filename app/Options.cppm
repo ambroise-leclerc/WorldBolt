@@ -11,7 +11,7 @@ import worldbolt.core;
 
 export namespace worldbolt::app {
 
-enum class SourceKind : std::uint8_t { Synthetic, Replay };
+enum class SourceKind : std::uint8_t { Synthetic, Replay, Nifti };
 enum class ModelKind : std::uint8_t { Persistence, Linear, Learned };
 /// Which backend computes a learned model. Fastest: the fastest this machine has.
 enum class BackendKind : std::uint8_t { Fastest, Reference, Avx2 };
@@ -19,7 +19,10 @@ enum class BackendKind : std::uint8_t { Fastest, Reference, Avx2 };
 struct Options {
     SourceKind source{SourceKind::Synthetic};
     ModelKind model{ModelKind::Persistence};
-    std::filesystem::path input;  ///< Recording to replay (--source replay).
+    std::filesystem::path input;  ///< Recording to replay (--source replay) or volume to read (--source nifti).
+    Modality modality{Modality::Unknown}; ///< Of a volume, which does not say it itself.
+    Provenance origin{Provenance::Real};  ///< Of a volume: what its data was when it was produced.
+    std::optional<std::pair<double, double>> window{}; ///< Of a volume: the values shown as black and as white.
     std::filesystem::path record; ///< Recording to write; empty: none.
     std::filesystem::path weights; ///< Weights of the learned model (--model learned), or of the one the interface offers.
     BackendKind backend{BackendKind::Fastest};
@@ -36,8 +39,14 @@ struct Options {
 constexpr std::string_view usage =
     "Usage: worldbolt [options]\n"
     "\n"
-    "  --source synthetic|replay   where frames come from (default: synthetic)\n"
-    "  --input FILE                recording to replay, with --source replay\n"
+    "  --source synthetic|replay|nifti\n"
+    "                              where frames come from (default: synthetic)\n"
+    "  --input FILE                recording to replay, or NIfTI volume (.nii) to read slice by slice\n"
+    "  --modality ultrasound|radiograph|ct|mr\n"
+    "                              what produced a volume, which the file does not say\n"
+    "  --origin real|synthetic|simulated\n"
+    "                              what the data of a volume is (default: real)\n"
+    "  --window LOW:HIGH           values of a volume shown as black and as white (default: its range)\n"
     "  --model persistence|linear|learned\n"
     "                              the predictor (default: persistence)\n"
     "  --weights FILE              weights of the learned predictor (safetensors)\n"
@@ -65,6 +74,8 @@ template <typename Integer>
 
 [[nodiscard]] inline Result<Options> parseOptions(std::span<const std::string_view> arguments) {
     Options options;
+    bool modalityGiven = false;
+    bool originGiven = false;
     for (std::size_t i = 0; i < arguments.size(); ++i) {
         const std::string_view argument = arguments[i];
         const auto value = [&]() -> Result<std::string_view> {
@@ -93,6 +104,8 @@ template <typename Integer>
                 options.source = SourceKind::Synthetic;
             } else if (*text == "replay") {
                 options.source = SourceKind::Replay;
+            } else if (*text == "nifti") {
+                options.source = SourceKind::Nifti;
             } else {
                 return fail(ErrorCode::InvalidArgument, std::format("unknown source '{}'", *text));
             }
@@ -112,6 +125,48 @@ template <typename Integer>
             const auto text = value();
             if (!text) { return std::unexpected(text.error()); }
             options.input = *text;
+        } else if (argument == "--modality") {
+            const auto text = value();
+            if (!text) { return std::unexpected(text.error()); }
+            if (*text == "ultrasound") {
+                options.modality = Modality::Ultrasound;
+            } else if (*text == "radiograph") {
+                options.modality = Modality::Radiograph;
+            } else if (*text == "ct") {
+                options.modality = Modality::ComputedTomography;
+            } else if (*text == "mr") {
+                options.modality = Modality::MagneticResonance;
+            } else {
+                return fail(ErrorCode::InvalidArgument, std::format("unknown modality '{}'", *text));
+            }
+            modalityGiven = true;
+        } else if (argument == "--origin") {
+            const auto text = value();
+            if (!text) { return std::unexpected(text.error()); }
+            if (*text == "real") {
+                options.origin = Provenance::Real;
+            } else if (*text == "synthetic") {
+                options.origin = Provenance::Synthetic;
+            } else if (*text == "simulated") {
+                options.origin = Provenance::Simulated;
+            } else {
+                return fail(ErrorCode::InvalidArgument, std::format("unknown origin '{}'", *text));
+            }
+            originGiven = true;
+        } else if (argument == "--window") {
+            const auto text = value();
+            if (!text) { return std::unexpected(text.error()); }
+            const auto separator = text->find(':');
+            double low = 0.0;
+            double high = 0.0;
+            const bool parsed = separator != std::string_view::npos && separator > 0 && separator + 1 < text->size() &&
+                                std::from_chars(text->data(), text->data() + separator, low).ptr == text->data() + separator &&
+                                std::from_chars(text->data() + separator + 1, text->data() + text->size(), high).ptr ==
+                                    text->data() + text->size();
+            if (!parsed || !(low < high)) {
+                return fail(ErrorCode::InvalidArgument, std::format("'{}' is not a window such as -160:240", *text));
+            }
+            options.window = std::pair{low, high};
         } else if (argument == "--backend") {
             const auto text = value();
             if (!text) { return std::unexpected(text.error()); }
@@ -169,6 +224,12 @@ template <typename Integer>
     if (options.source == SourceKind::Replay && options.input.empty()) {
         return fail(ErrorCode::InvalidArgument, "--source replay needs --input FILE");
     }
+    if (options.source == SourceKind::Nifti && options.input.empty()) {
+        return fail(ErrorCode::InvalidArgument, "--source nifti needs --input FILE");
+    }
+    if (options.source != SourceKind::Nifti && (modalityGiven || originGiven || options.window)) {
+        return fail(ErrorCode::InvalidArgument, "--modality, --origin and --window are only used with --source nifti");
+    }
     if (options.model == ModelKind::Learned && options.weights.empty()) {
         return fail(ErrorCode::InvalidArgument, "--model learned needs --weights FILE");
     }
@@ -188,7 +249,7 @@ template <typename Integer>
         return fail(ErrorCode::InvalidArgument, "--record is not available with --ui");
     }
     if (options.source == SourceKind::Synthetic && !options.input.empty()) {
-        return fail(ErrorCode::InvalidArgument, "--input is only used with --source replay");
+        return fail(ErrorCode::InvalidArgument, "--input is only used with --source replay or --source nifti");
     }
     return options;
 }

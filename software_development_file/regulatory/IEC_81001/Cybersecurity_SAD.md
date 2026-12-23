@@ -16,7 +16,7 @@ interface, opens one network port on the local machine.
 | Asset | Why it matters |
 |---|---|
 | The user's machine and account | The program runs with the user's rights |
-| Recordings of real data, when a user makes any | May be personal data concerning health |
+| Real volumes a user brings, and recordings made from them | May be personal data concerning health |
 | The integrity of what is measured and shown | It is the purpose of the workshop |
 
 ## 3. Interfaces and trust boundaries
@@ -25,6 +25,7 @@ interface, opens one network port on the local machine.
 |---|---|---|---|
 | Command line | in | The user | Parsed strictly; anything unknown is refused |
 | `.wbrec` file read by a replay | in | **Untrusted** | Signature checked; every size bounded before allocation; frames checked for length (ADR-011) |
+| NIfTI volume read by a source | in | **Untrusted**, and possibly personal data | Dimensions, data type and position of the voxels checked against the size of the file before any voxel is read; no text of the file is read (ADR-014) |
 | Weights file read by a learned model | in | **Untrusted** | Header bounded; offsets and sizes checked; unknown element types refused; values only ever used as numbers (ADR-013) |
 | `.wbrec` file written by a recording | out | - | Written where the user says; replaces an existing file without asking |
 | HTTP and WebSocket port of the interface | in | Local machine only | Loopback address; WebFront refuses a bridge whose origin is not the one it listens on; a content security policy is set by WebFront |

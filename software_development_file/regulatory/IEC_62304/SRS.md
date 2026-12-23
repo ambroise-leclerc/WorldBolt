@@ -28,7 +28,10 @@
 | REQ-SRC-05 | The synthetic source refuses a configuration it cannot honour. | SRC-SYN-006 |
 | REQ-SRC-06 | A replay returns the recorded frames with their sequence numbers and times, is described as replayed, and keeps the origin of the recorded data. | SRC-REPLAY-001 |
 | REQ-SRC-07 | Replaying a file that cannot be opened is an input/output error. | SRC-REPLAY-002 |
-| REQ-SRC-08 | *Planned.* A source reads real data from standard medical formats. | - (ADR-005) |
+| REQ-SRC-08 | A source reads a volume in the NIfTI-1 format as the stream of its slices: either byte order, voxels of 8, 16 or 32-bit integers or 32 or 64-bit floats, scaled as the file says. The stream is described as real data unless the user states another origin, with the modality the user gives. | SRC-NIFTI-001, SRC-NIFTI-002 |
+| REQ-SRC-10 | Intensities of a volume are mapped to [0, 1] over its range, or over the window the user gives; a value that is not a number is black. | SRC-NIFTI-003 |
+| REQ-SRC-11 | A file that is not a volume this source reads is refused before its voxels are read: what breaks the layout as a format error, what is outside the reader's scope as unsupported. | SRC-NIFTI-004 |
+| REQ-SRC-12 | *Planned.* A source reads DICOM images. | - (ADR-014) |
 | REQ-SRC-09 | *Planned.* A source renders frames from a physical simulation of the imaging chain. | - (ADR-007) |
 
 ## 3. Recordings
@@ -88,6 +91,7 @@
 | REQ-APP-09 | `worldbolt --probe` prints the inventory of the machine, with each accelerator and the views that show it, and the links measured on it, and with a file the storage of that file. A size that was not measured, and a link that cannot be measured, are reported as unknown with the reason. | cli.probe, cli.probe_read, APP-PROBE-001, APP-PROBE-002, APP-PROBE-004 |
 | REQ-APP-10 | A file with no block device behind it is not measured as storage. | APP-PROBE-003 |
 | REQ-APP-11 | The interface offers the learned model only when the workshop was given its weights, under a label that names them and the engine. | APP-BENCH-005 |
+| REQ-APP-13 | The source the command line names is the one opened, with the modality, origin and window given for a volume. | APP-ENGINE-002 |
 | REQ-APP-12 | The backend that computes a learned model is the one asked for, or the fastest the machine has; the reference is always available, and a backend the machine cannot run is refused with the reason. The summary states the backend and the time to predict a step. | APP-ENGINE-001, cli.learned, cli.learned_reference |
 
 ## 7. Compute engine: inventory, links and tensors

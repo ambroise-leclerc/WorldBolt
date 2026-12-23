@@ -11,6 +11,8 @@ export module worldbolt.app.engine;
 import std;
 import worldbolt.core;
 import worldbolt.models.learned;
+import worldbolt.sources;
+import worldbolt.sources.nifti;
 import worldbolt.compute.inventory;
 import worldbolt.compute.tensor;
 import worldbolt.compute.host;
@@ -40,6 +42,17 @@ export namespace worldbolt::app {
 /// "AVX2 backend, float32, host memory": what a result was computed with.
 [[nodiscard]] std::string describeEngine(const compute::Backend& backend) {
     return std::format("{} backend, {}, host memory", backend.name(), compute::toString(backend.precision()));
+}
+
+/// The source the command line asks for, opened at its first frame.
+[[nodiscard]] Result<std::unique_ptr<Source>> makeSource(const Options& options) {
+    switch (options.source) {
+    case SourceKind::Replay: return ReplaySource::open(options.input);
+    case SourceKind::Nifti:
+        return NiftiSource::open(options.input, {.modality = options.modality, .origin = options.origin, .window = options.window});
+    case SourceKind::Synthetic: break;
+    }
+    return SyntheticUltrasoundSource::create({.geometry = options.geometry, .seed = options.seed});
 }
 
 /// The learned model of the given weights on the backend asked for.

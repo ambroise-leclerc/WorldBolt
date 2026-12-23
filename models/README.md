@@ -21,6 +21,17 @@ On 200 frames of the synthetic source with seed 100, which is not among the trai
 | Persistence | 0.002837 | 25.47 dB |
 | Patch predictor v1 | 0.001818 | 27.40 dB |
 
+On a volume of another kind (a synthetic growing sphere, 64 x 64, 40 slices, read through the NIfTI
+source), one try:
+
+| Predictor | Mean squared error |
+|---|---|
+| Persistence | 0.0130 |
+| Linear extrapolation | 0.0130 |
+| Patch predictor v1 | 0.0188 |
+
+The learned model did worse than repeating the last slice.
+
 **What these figures do not say.** The model was trained and evaluated on one procedural
 generator. Another seed changes the speckle texture and the noise, not the kind of image. Nothing
 is known of this model on any other data, and nothing here is a statement about medical images.

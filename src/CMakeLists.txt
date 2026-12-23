@@ -26,6 +26,7 @@ target_sources(worldbolt
             compute/Avx2.cppm
             recording/Recording.cppm
             sources/Sources.cppm
+            sources/Nifti.cppm
             models/Models.cppm
             models/Learned.cppm
             sinks/Sinks.cppm

@@ -54,6 +54,7 @@ as unknown with the reason.
 | Comparing figures of two runs with different sources | A wrong ranking of two models | The header shows the stream; restart replays the same stream with another model | H-03 |
 | Not noticing that the stream ended or failed | Figures read as still updating | The status line says so; the run control is disabled | H-06 |
 | Believing a learned model is running when another is, or not knowing which weights | Figures attributed to the wrong model | The choice in the page and the summary of the command line name the weights by their digest and the engine | H-15 |
+| Taking a slice of a real volume for an image in its anatomical orientation | Left taken for right | The name of the stream, in the header of the page and in the summary, says that the orientation is not applied | H-19 |
 | Reading a probe's figure as a constant of the machine | A placement decided on a figure that does not hold | Each link states its conditions; the 95th percentile is beside the median; unknown is written, not left blank | H-10 |
 | Reading a figure measured in memory as the disk's | A wrong idea of how fast weights can be streamed | The device behind the file is named; without one, no figure is given | H-11 |
 
