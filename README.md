@@ -26,6 +26,7 @@ second, as shown by `worldbolt --ui`.</sub>
 | **Sources** | A synthetic ultrasound phantom with known dynamics; the replay of a recording | Real data from standard medical formats; physical simulation of the imaging chain |
 | **Models** | Two reference predictors that learn nothing: persistence and linear extrapolation | Learned predictors assembled from reusable bricks, on WorldBolt's own compute engine ([ADR-006](docs/adr/ADR-006-compute-engine.md)) |
 | **Outputs** | Measures (mean squared error, PSNR); recordings; a browser page | A simulated robot holding the probe ([ADR-007](docs/adr/ADR-007-robotic-simulation-output.md), proposed) |
+| **Compute engine** | The inventory of the host and the links measured on it (`worldbolt --probe`); a tensor that knows its memory domain | Operations, backends, graphics adapters, execution plans, weight streaming ([ADR-012](docs/adr/ADR-012-placement-by-measurement.md)) |
 
 The two reference predictors are there on purpose. A learned model's figures mean something only
 next to those of a predictor that learns nothing, on the same frames; and the workshop scores a
@@ -69,13 +70,22 @@ build-gcc/app/worldbolt --source replay --input session.wbrec --frames 0
 build-gcc/app/worldbolt --ui
 ```
 
+```bash
+# What the machine is made of, and the links measured on it
+build-gcc/app/worldbolt --probe
+
+# The same, with the storage of a file read directly (the file is only read)
+build-gcc/app/worldbolt --probe-read path/to/weights.safetensors
+```
+
 `worldbolt --help` lists the options. The page is served on the loopback address of your machine
 and has no authentication: any program running on the machine can connect to it while it runs.
 
 ## How it is organised
 
 ```
-src/        the library: six C++23 modules (core, recording, sources, models, sinks, session)
+src/        the library: C++23 modules (core, recording, sources, models, sinks, session)
+            and the first parts of the compute engine (inventory, links, host, tensor)
 app/        the application: command line, workbench, and the page served with WebFront
 tests/      the specifications, written with SpecLab; one CTest test per scenario
 docs/adr/   architecture decision records

@@ -19,8 +19,13 @@ flowchart TB
         models["worldbolt.models"]
         sources["worldbolt.sources"]
         recording["worldbolt.recording"]
+        compute["worldbolt.compute.* (inventory, links, host, tensor)"]
         core["worldbolt.core"]
     end
+    probe["worldbolt.app.probe"]
+    main --> probe
+    probe --> compute
+    compute --> core
     main --> options
     main --> session
     main --> iface
@@ -39,22 +44,27 @@ flowchart TB
 | Item | Role | Imports |
 |---|---|---|
 | `worldbolt.core` | Errors, stream description, frame, measures | standard library |
+| `worldbolt.compute.inventory` | Processor, memory domains, accelerators; grouping of adapter views (ADR-012) | standard library |
+| `worldbolt.compute.links` | Description and statistics of a measured link; probes of host copies and of direct reads | core |
+| `worldbolt.compute.host` | What Linux and the processor say of the host and of the storage of a file | core, inventory |
+| `worldbolt.compute.tensor` | The engine's operand, with its memory domain (ADR-006) | core, inventory |
 | `worldbolt.recording` | Reading and writing `.wbrec` files (ADR-011) | core |
 | `worldbolt.sources` | `Source`; synthetic ultrasound phantom; replay | core, recording |
 | `worldbolt.models` | `WorldModel`; persistence; linear extrapolation | core |
 | `worldbolt.sinks` | `Sink`; recording sink; metrics sink | core, recording |
 | `worldbolt.session` | Runs a source, a model and sinks step by step | core, sources, models, sinks |
 | `worldbolt.app.options` | Command line parsed into a value | core |
+| `worldbolt.app.probe` | The text of `worldbolt --probe` | core, compute |
 | `worldbolt.app.workbench` | A session driven step by step, each step as 8-bit images | library, options |
 | `Interface.cpp` | Adapts a workbench to the interface boundary | workbench, `InterfaceBridge.hpp` |
 | `InterfaceServer.cpp` | Serves the page and its three functions | WebFront, `InterfaceBridge.hpp` |
 | `app/ui/workshop.js` | The page, embedded in the executable | - |
 
 Not yet present, and where they will fit: a learned model is a `WorldModel`
-assembled from bricks of WorldBolt's own compute engine, a family of modules below
-`worldbolt.models` (ADR-006, accepted, not implemented), which also holds the inventory of the
-machine, its measured links, the executors and the execution plan that places a model on them
-(ADR-012, accepted, not implemented); a simulated robot is a `Sink` paired with a
+assembled from bricks of WorldBolt's own compute engine (ADR-006). Of that engine, the inventory,
+the host's links and the tensor exist; operations, backends, the enumeration of graphics adapters,
+executors, the execution plan and read lanes do not (ADR-012). Nothing in the library imports the
+compute modules yet: only `worldbolt --probe` uses them; a simulated robot is a `Sink` paired with a
 `Source` (ADR-007, proposed); a source of real data is a `Source` (REQ-SRC-08).
 
 ## 2. Interfaces (§5.3.2)
@@ -69,6 +79,8 @@ machine, its measured links, the executors and the execution plan that places a 
 | `bridge::Backend` | Description, step reply, outcome, as standard types | One call at a time; the server serialises calls |
 | Bridge to the page | Three functions: `workshop.describe`, `workshop.step`, `workshop.restart` | Field order documented in `InterfaceServer.cpp` and `workshop.js` |
 | Command line | Options as text | `worldbolt --help`; anything else is refused with exit status 2 |
+| Linux and the processor | CPUID, `/proc/meminfo`, `/sys/devices/system`, `/sys/dev/block`, `statfs` | Read only; a value that is absent or unreadable is left absent |
+| File given to `--probe-read` | Bytes read directly, bypassing the page cache | Only read, with the user's rights |
 
 Errors cross every C++ interface as `Result<T>` (`std::expected<T, Error>`). No interface of the
 library throws on purpose.

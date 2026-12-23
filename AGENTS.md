@@ -51,5 +51,7 @@ Warnings are errors.
   measured, or a check that was not run.
 - **Never commit** `bibliography/`, a `.wbrec` recording, or any patient data.
 - Dependencies are pinned by commit and listed in the SOUP list.
+- In a module interface, write a defaulted comparison as a member, not as a friend: GCC 16.1 has
+  failed with an internal error on the friend form (SOUP list, tools).
 - **In the compute engine, what is not measured is unknown** ([ADR-012](docs/adr/ADR-012-placement-by-measurement.md)):
   no throughput, memory budget or fast path is assumed from a data sheet or a reputation.

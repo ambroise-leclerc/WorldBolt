@@ -23,6 +23,11 @@
 of its data, the model, the number of frames observed and scored, the mean and worst error, the
 PSNR. A command line it cannot honour is refused with the reason and the usage text.
 
+**Probe** (`worldbolt --probe`, `--probe-read FILE`). Prints what the machine is made of and the
+links measured on it. Each link says how it was measured (transfers at a time, at rest, bytes
+verified), gives the median and the 95th percentile side by side, and lists what was not measured
+as unknown with the reason.
+
 **Page** (`worldbolt --ui`). One screen:
 - a header with the stream's name, modality, geometry and frame rate;
 - a notice of the origin of the data, in a distinct colour for synthetic or simulated data and for
@@ -44,6 +49,8 @@ PSNR. A command line it cannot honour is refused with the reason and the usage t
 | Reading the amplified error image as the true error | The model looks worse than it is | The caption says the difference is shown four times brighter; the figures are not amplified | H-04 |
 | Comparing figures of two runs with different sources | A wrong ranking of two models | The header shows the stream; restart replays the same stream with another model | H-03 |
 | Not noticing that the stream ended or failed | Figures read as still updating | The status line says so; the run control is disabled | H-06 |
+| Reading a probe's figure as a constant of the machine | A placement decided on a figure that does not hold | Each link states its conditions; the 95th percentile is beside the median; unknown is written, not left blank | H-10 |
+| Reading a figure measured in memory as the disk's | A wrong idea of how fast weights can be streamed | The device behind the file is named; without one, no figure is given | H-11 |
 
 ## 4. Known usability problems
 
