@@ -52,7 +52,9 @@ flowchart TB
 
 Not yet present, and where they will fit: a learned model is a `WorldModel`
 assembled from bricks of WorldBolt's own compute engine, a family of modules below
-`worldbolt.models` (ADR-006, accepted, not implemented); a simulated robot is a `Sink` paired with a
+`worldbolt.models` (ADR-006, accepted, not implemented), which also holds the inventory of the
+machine, its measured links, the executors and the execution plan that places a model on them
+(ADR-012, accepted, not implemented); a simulated robot is a `Sink` paired with a
 `Source` (ADR-007, proposed); a source of real data is a `Source` (REQ-SRC-08).
 
 ## 2. Interfaces (§5.3.2)

@@ -21,7 +21,7 @@ is a reading, not an opinion from a lawyer or an authority.
 |---|---|
 | Which file is the model, exactly? (digest, source, licence of the weights) | SOUP list; printed with every result |
 | What was it trained on, and can that data overlap what it is evaluated on here? | This document, one section per model |
-| With which backend and at which precision was a result computed, and how far is it from the reference backend? | Stated with every result; SRS requirements REQ-MOD-06 and REQ-MOD-07 |
+| With which plan, backends and precisions was a result computed, and how far is it from the reference? | Stated with every result; SRS requirements REQ-MOD-06, REQ-MOD-07 and REQ-MOD-12 |
 | How does it compare with the reference predictors on the same stream? | Reported by the workshop (ADR-005) |
 | What does it do on data unlike its training data (another modality, another geometry, noise)? | Scenarios on purpose-built streams; risk file |
 | Is a weights file trusted input? (No: REQ-MOD-08) | Security file; risk file |

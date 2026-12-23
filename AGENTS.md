@@ -51,3 +51,5 @@ Warnings are errors.
   measured, or a check that was not run.
 - **Never commit** `bibliography/`, a `.wbrec` recording, or any patient data.
 - Dependencies are pinned by commit and listed in the SOUP list.
+- **In the compute engine, what is not measured is unknown** ([ADR-012](docs/adr/ADR-012-placement-by-measurement.md)):
+  no throughput, memory budget or fast path is assumed from a data sheet or a reputation.

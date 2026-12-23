@@ -2,7 +2,8 @@
 
 ## Status
 Accepted (2026-12-23). It replaces the first text of this record, which proposed ONNX Runtime and
-was never accepted. Nothing of what it decides is implemented at this date.
+was never accepted. ADR-012 completes it: how a model is placed across backends and memories.
+Nothing of what it decides is implemented at this date.
 
 ## Context
 The workshop exists to experiment with every kind of world model and to build bricks that can be
@@ -48,8 +49,8 @@ tolerates.
 
 ## Decision
 1. **WorldBolt has its own compute engine.** No external inference runtime is linked. The engine is
-   a family of modules below `worldbolt.models`: tensors, operations, backends, and the bricks
-   built from them.
+   a family of modules below `worldbolt.models`: tensors, operations, backends, the bricks built
+   from them, and what places a model on a machine (ADR-012).
 2. **Dynamic.** A tensor's shape and element type are known at run time. A model is assembled in
    code, at run time, from bricks; there is no baking step, no closed list of architectures and no
    restriction on allocation.
@@ -65,8 +66,9 @@ tolerates.
    its own record (ADR-002). **AVX-512, CUDA and ROCm are not written** until a measurement shows
    what they would bring and a machine exists to verify them. The backend interface must not
    prevent adding them.
-6. **The backend is chosen at run time, and every result states the backend and the precision it
-   was computed with**, next to the digest of the weights.
+6. **Backends are assembled at run time by an execution plan** (ADR-012): one model may run on
+   several of them. **Every result states its plan, the backends and the precisions it was
+   computed with**, next to the digest of the weights.
 7. **An operation enters the engine when a model of the workshop needs it**, with its reference
    implementation and its test. The engine is not built ahead of its use.
 8. **Inference only, for now.** Weights are trained elsewhere and imported from safetensors files.

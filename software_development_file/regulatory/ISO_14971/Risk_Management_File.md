@@ -44,7 +44,9 @@
 
 Hazards that planned items will add, to be analysed when they arrive: a weights file as untrusted
 input, a model's failure modes, two figures compared although they were computed with different
-backends or precisions, and a low precision that degrades a model unnoticed (ADR-006); a simulated result read as evidence of safe robot
+backends, precisions or plans, a low precision that degrades a model unnoticed (ADR-006), a plan
+preferred on estimates that the measured step does not confirm, and a prediction that arrives
+late in an action loop (ADR-012); a simulated result read as evidence of safe robot
 guidance (ADR-007); personal data in a real-data source (REQ-SRC-08).
 
 ## 4. Overall residual risk

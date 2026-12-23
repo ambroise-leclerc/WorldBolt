@@ -54,6 +54,10 @@
 | REQ-MOD-06 | *Planned.* Each operation of the compute engine has a reference implementation, and every other backend and precision agrees with it within the tolerance stated for that operation. | - (ADR-006) |
 | REQ-MOD-07 | *Planned.* A result computed by the engine states the backend and the precision it was computed with. | - (ADR-006) |
 | REQ-MOD-08 | *Planned.* A weights file is read as untrusted input: every size is bounded before it is used. | - (ADR-006) |
+| REQ-MOD-09 | *Planned.* The inventory counts a card once however many drivers show it, never adds up the memories its views announce, and never uses together two views it cannot tell apart. | - (ADR-012) |
+| REQ-MOD-10 | *Planned.* A plan that exceeds a memory domain or relies on a link that was not measured is refused with the reason. | - (ADR-012) |
+| REQ-MOD-11 | *Planned.* Every read lane gives the bytes of the reference lane and exactly one completion per request. | - (ADR-012) |
+| REQ-MOD-12 | *Planned.* A result computed by the engine names the plan it was computed with. | - (ADR-012) |
 
 ## 5. Sessions and measures
 
