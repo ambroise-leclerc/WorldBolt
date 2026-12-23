@@ -57,6 +57,9 @@ jobs:
         uses: ambroise-leclerc/cppmcache@2d199c4dcabf9693e2e80df6bee686abdb4e68f6 # v0.8.0
         with:
           compiler: g++
+          # The container has no gh, so the action cannot check the provenance of the archive:
+          # its digest is pinned here instead. Change it together with the version above.
+          sha256sums: 58f64bf3110ad683c21ab1bb7cedb9f18f589727c763c60ea74288c56b8defe4  cppmcache-0.8.0-linux-x86_64.tar.gz
 
       - name: Configure
         run: cmake --preset ${{ matrix.preset }} -DWORLDBOLT_COMPILER_CACHE=ON
