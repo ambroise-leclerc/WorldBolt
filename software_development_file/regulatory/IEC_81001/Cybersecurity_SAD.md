@@ -28,6 +28,8 @@ interface, opens one network port on the local machine.
 | `.wbrec` file written by a recording | out | - | Written where the user says; replaces an existing file without asking |
 | HTTP and WebSocket port of the interface | in | Local machine only | Loopback address; WebFront refuses a bridge whose origin is not the one it listens on; a content security policy is set by WebFront |
 | Bridge functions | in | The page | Three functions; `restart` accepts two literal values and refuses others |
+| File named by `--probe-read` | in | The user | Opened read-only with the user's rights and read directly; never written; its content is not interpreted, only timed and compared with itself |
+| `/proc`, `/sys`, CPUID | in | The system | Trusted; values are parsed strictly and an unreadable one is left absent |
 | Dependencies fetched at configuration | in | Their publishers | Pinned by commit (SOUP list) |
 
 ## 4. Threats considered
@@ -56,9 +58,9 @@ the default branch.
 
 ## 7. Planned interfaces that will widen this analysis
 
-The compute engine (ADR-006, ADR-012) will read weights files as untrusted input, probe the
-hardware, read storage directly and open graphics drivers and optional vendor runtimes at run
-time. None of it exists yet. Each arrives with its row in sections 3 and 4, and none may ask for
+The compute engine (ADR-006, ADR-012) will read weights files as untrusted input, and open
+graphics drivers and optional vendor runtimes at run time. None of that exists yet; the probe of
+the host and direct reads of a file do (section 3). Each arrives with its row in sections 3 and 4, and none may ask for
 elevated privileges.
 
 ## 8. Not done

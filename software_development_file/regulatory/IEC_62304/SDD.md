@@ -11,12 +11,17 @@
 | Unit | File | Verified by |
 |---|---|---|
 | `worldbolt.core` | `src/core/Core.cppm` | `core_spec` |
+| `worldbolt.compute.inventory` | `src/compute/Inventory.cppm` | `compute_spec` |
+| `worldbolt.compute.links` | `src/compute/Links.cppm` | `compute_spec` |
+| `worldbolt.compute.host` | `src/compute/Host.cppm` | `compute_spec` |
+| `worldbolt.compute.tensor` | `src/compute/Tensor.cppm` | `compute_spec` |
 | `worldbolt.recording` | `src/recording/Recording.cppm` | `recording_spec` |
 | `worldbolt.sources` | `src/sources/Sources.cppm` | `sources_spec` |
 | `worldbolt.models` | `src/models/Models.cppm` | `models_spec` |
 | `worldbolt.sinks` | `src/sinks/Sinks.cppm` | `session_spec` |
 | `worldbolt.session` | `src/session/Session.cppm` | `session_spec` |
 | `worldbolt.app.options` | `app/Options.cppm` | `app_spec` |
+| `worldbolt.app.probe` | `app/Probe.cppm` | `app_spec`, `cli.probe`, `cli.probe_read` |
 | `worldbolt.app.workbench` | `app/Workbench.cppm` | `app_spec` |
 | Interface adapter and server | `app/Interface.cpp`, `app/InterfaceServer.cpp`, `app/InterfaceBridge.hpp` | by hand |
 | Page | `app/ui/workshop.js` | by hand |
@@ -59,11 +64,45 @@ mutex around every call to the backend, so pages opened in several tabs share on
 cannot interleave inside a step. The page asks for the next step only after it has drawn the
 previous one, and paces itself on the frame rate of the stream.
 
+**Inventory.** `catalogue` is a pure function of the processor, the host memory and a list of
+adapter views. Two views are compared in a fixed order, which is the rule: a bus address on both
+sides decides alone; then a different vendor, a different device or the same driver separates
+them; then an identifier shared by two drivers merges them; otherwise nothing is known. Merged
+views form one accelerator. Two accelerators that no pair of views separates are marked as maybe
+the same, and `usableTogether` refuses them. Nothing produces adapter views yet: the function is
+exercised by recorded cases only.
+
+**Vector units.** `vectorUnits` turns feature bits into the units a program may use. A unit needs
+both the processor's feature and the system saving its registers, read from the extended control
+register. Only x86-64 is covered: on another architecture the list is empty, which the probe
+prints as such.
+
+**Links.** A pass times one transfer; a size keeps the median and the nearest-rank 95th percentile
+of its passes. The copy probe repeats a small transfer within a pass so that the clock does not
+decide the result, runs one extra pass first to pay for the destination's pages, and starts its
+threads together on a flag. The read probe opens the file with `O_DIRECT`, reads at positions
+spread over the file into a block-aligned buffer, and compares its first read with the same range
+read through the cache. Sizes that do not fit the memory budget, are not whole blocks or exceed
+the file are left out of the result.
+
+**What the probe does not do yet.** Measures are at rest only; they are printed and not stored, so
+nothing carries the identity of what was measured from one run to the next; no link to a card
+exists; an assembled device (RAID, mapper) is measured as one device. No execution plan exists:
+there is nothing to place.
+
+**Tensor.** A `Tensor` owns its elements and records the memory domain that holds them. The only
+storage is 32-bit floats in host memory; creating a tensor in another domain is refused, because a
+tensor that claimed to be on a card without being there would defeat the purpose of the field.
+
+**A compiler defect met here.** With GCC 16.1, comparison operators declared as defaulted friends
+in `worldbolt.compute.inventory` stopped the compiler with an internal error in the files that
+import the module. They are written as defaulted members.
+
 ## 3. Memory, concurrency, errors
 
 - Allocation is unrestricted. A frame is copied when a model stores it and when a prediction is
   made. No performance requirement is set yet.
-- The library is single-threaded and not thread-safe; the only concurrency is in the interface
-  server, behind its mutex.
+- The library is single-threaded and not thread-safe. The only concurrency is in the interface
+  server, behind its mutex, and inside the copy probe, whose threads each own their two buffers.
 - Fallible functions return `Result<T>`. Standard exceptions such as `std::bad_alloc` are not
   caught.

@@ -24,6 +24,8 @@ struct Options {
     std::uint64_t seed{1};
     bool ui{false};        ///< Serve the interface instead of printing a summary.
     bool noBrowser{false}; ///< With the interface: do not open the system browser.
+    bool probe{false};     ///< Print the inventory of the machine and its measured links, then stop.
+    std::filesystem::path probeRead; ///< With the probe: a file whose storage is read directly.
     bool help{false};
 };
 
@@ -39,6 +41,8 @@ constexpr std::string_view usage =
     "  --record FILE               write the observed frames to a recording\n"
     "  --ui                        open the interface instead of printing a summary\n"
     "  --no-browser                with --ui, serve the interface without opening a browser\n"
+    "  --probe                     print what the machine is made of and the links measured on it\n"
+    "  --probe-read FILE           with the probe, also read FILE directly to measure its storage\n"
     "  --help                      print this text\n";
 
 template <typename Integer>
@@ -67,6 +71,13 @@ template <typename Integer>
             options.ui = true;
         } else if (argument == "--no-browser") {
             options.noBrowser = true;
+        } else if (argument == "--probe") {
+            options.probe = true;
+        } else if (argument == "--probe-read") {
+            const auto text = value();
+            if (!text) { return std::unexpected(text.error()); }
+            options.probe = true;
+            options.probeRead = *text;
         } else if (argument == "--source") {
             const auto text = value();
             if (!text) { return std::unexpected(text.error()); }
@@ -131,6 +142,9 @@ template <typename Integer>
     }
     if (options.source == SourceKind::Replay && options.input.empty()) {
         return fail(ErrorCode::InvalidArgument, "--source replay needs --input FILE");
+    }
+    if (options.probe && options.ui) {
+        return fail(ErrorCode::InvalidArgument, "--probe and --ui cannot be used together");
     }
     if (options.noBrowser && !options.ui) {
         return fail(ErrorCode::InvalidArgument, "--no-browser is only used with --ui");

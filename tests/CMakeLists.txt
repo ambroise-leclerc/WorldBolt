@@ -35,13 +35,18 @@ function(worldbolt_add_spec name)
 endfunction()
 
 worldbolt_add_spec(core_spec core/CoreSpec.cpp)
+worldbolt_add_spec(compute_spec
+    compute/InventorySpec.cpp
+    compute/LinksSpec.cpp
+    compute/HostSpec.cpp
+    compute/TensorSpec.cpp)
 worldbolt_add_spec(recording_spec recording/RecordingSpec.cpp)
 worldbolt_add_spec(sources_spec sources/SourcesSpec.cpp)
 worldbolt_add_spec(models_spec models/ModelsSpec.cpp)
 worldbolt_add_spec(session_spec session/SessionSpec.cpp)
 
 if(WORLDBOLT_BUILD_APP)
-    worldbolt_add_spec(app_spec app/OptionsSpec.cpp app/WorkbenchSpec.cpp)
+    worldbolt_add_spec(app_spec app/OptionsSpec.cpp app/ProbeSpec.cpp app/WorkbenchSpec.cpp)
     target_link_libraries(app_spec PRIVATE worldbolt_app_support)
 
     # The application from its command line: a recording made by one run is replayed by the next.
@@ -56,6 +61,15 @@ if(WORLDBOLT_BUILD_APP)
     set_tests_properties(cli.replay PROPERTIES
         FIXTURES_REQUIRED cli_recording
         PASS_REGULAR_EXPRESSION "data        synthetic, replayed.*frames      20 observed, 19 scored")
+    # The probe on the machine that runs the tests, then on a file: the recording made above. Where
+    # that file is decides whether its storage can be measured; both answers are accepted.
+    add_test(NAME cli.probe COMMAND worldbolt_app --probe)
+    set_tests_properties(cli.probe PROPERTIES
+        PASS_REGULAR_EXPRESSION "processor.*vector units.*memory domains.*  host: .*links.*  host -> host, one transfer at a time")
+    add_test(NAME cli.probe_read COMMAND worldbolt_app --probe-read ${worldbolt_cli_recording})
+    set_tests_properties(cli.probe_read PROPERTIES
+        FIXTURES_REQUIRED cli_recording
+        PASS_REGULAR_EXPRESSION "storage of .*cli.wbrec.*  storage -> host(, one transfer at a time|: unknown)")
     add_test(NAME cli.unknown_option COMMAND worldbolt_app --bogus)
     set_tests_properties(cli.unknown_option PROPERTIES WILL_FAIL TRUE)
 endif()

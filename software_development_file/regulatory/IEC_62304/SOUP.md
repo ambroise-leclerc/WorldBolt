@@ -46,7 +46,26 @@ Not part of the delivered software. A tool that can alter the result is assessed
 | [CPM.cmake](https://github.com/cpm-cmake/CPM.cmake) | 0.43.2, copied in `cmake/` | MIT | fetches pinned dependencies | yes (fetches by commit) |
 | [cppmcache](https://github.com/ambroise-leclerc/cppmcache) | 0.8.0 or later; in CI the 0.8.0 release archive, pinned by its SHA-256 digest | GPL-3.0-or-later | compiler cache | yes (hazard H-07; off for releases, ADR-003) |
 
-## 4. Adding or upgrading an item
+**Known anomalies of the tools that matter here.**
+- GCC 16.1: internal compiler error on stdexec when C++ module support is on (ADR-004).
+- GCC 16.1: internal compiler error (`module_state::mangle`) in files importing a module whose
+  interface declares comparison operators as defaulted friends, met in
+  `worldbolt.compute.inventory`. Worked around by declaring them as members. The same form
+  compiles in `worldbolt.core`; what distinguishes the two cases was not established.
+
+## 4. Platform interfaces
+
+Not SOUP and not tools: what the software asks of the system it runs on. They are inputs the
+software trusts.
+
+| Interface | Used by | For |
+|---|---|---|
+| CPUID and the extended control register | `worldbolt.compute.host` | Processor name, vector features, what the system saves |
+| `/proc/meminfo`, `/sys/devices/system/cpu`, `/sys/devices/system/node` | `worldbolt.compute.host` | Memory, cores, caches, memory nodes |
+| `stat`, `statfs`, `/sys/dev/block` | `worldbolt.compute.host` | The file system and the block device of a file |
+| `open` with `O_DIRECT`, `pread` | `worldbolt.compute.links` | Reads that bypass the page cache |
+
+## 5. Adding or upgrading an item
 
 1. Check its licence against ADR-001.
 2. Pin it by commit in the build file and update the table above in the same commit.

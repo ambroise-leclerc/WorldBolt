@@ -11,6 +11,7 @@ import worldbolt.models;
 import worldbolt.sinks;
 import worldbolt.session;
 import worldbolt.app.options;
+import worldbolt.app.probe;
 
 namespace worldbolt::app {
 /// Defined in Interface.cpp when the build has an interface.
@@ -102,6 +103,15 @@ int main(int argc, char** argv) {
     }
     if (options->help) {
         std::print("{}", worldbolt::app::usage);
+        return 0;
+    }
+    if (options->probe) {
+        const auto report = worldbolt::app::probeReport(options->probeRead);
+        if (!report) {
+            std::println(std::cerr, "worldbolt: {}: {}", worldbolt::toString(report.error().code), report.error().message);
+            return 1;
+        }
+        std::print("{}", *report);
         return 0;
     }
     if (options->ui) {

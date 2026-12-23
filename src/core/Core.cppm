@@ -22,6 +22,7 @@ enum class ErrorCode : std::uint8_t {
     Format,          ///< A recording does not have the expected layout.
     ShapeMismatch,   ///< Two frames that must have the same geometry do not.
     NotReady,        ///< A model has not observed enough frames to predict.
+    Unsupported,     ///< The machine or the system cannot do what was asked.
 };
 
 [[nodiscard]] constexpr std::string_view toString(ErrorCode code) noexcept {
@@ -32,6 +33,7 @@ enum class ErrorCode : std::uint8_t {
     case ErrorCode::Format: return "format error";
     case ErrorCode::ShapeMismatch: return "shape mismatch";
     case ErrorCode::NotReady: return "not ready";
+    case ErrorCode::Unsupported: return "unsupported";
     }
     return "unknown error";
 }

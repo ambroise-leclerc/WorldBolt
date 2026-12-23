@@ -13,6 +13,13 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   that shows the observed frame, the prediction, their difference and the error over time.
 - 42 scenarios written with SpecLab, registered one by one in CTest, and a test that keeps the
   requirements and the scenarios in step.
+- The first parts of the compute engine (ADR-006, ADR-012), with 25 scenarios and 2 command-line
+  tests: the inventory of a
+  machine and the grouping of adapter views into accelerators and memory domains; the vector units
+  of the processor; links measured on the host, for copies in memory and direct reads of a file; a
+  tensor that knows its memory domain.
+- `worldbolt --probe` and `--probe-read FILE`, which print the inventory of the machine and its
+  measured links.
 - Architecture decision records ADR-001 to ADR-012.
 - The software development file: development plan, requirements, architecture, detailed design,
   SOUP, risk management, usability, security, and a note on what learned models will add.

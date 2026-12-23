@@ -54,7 +54,7 @@
 | REQ-MOD-06 | *Planned.* Each operation of the compute engine has a reference implementation, and every other backend and precision agrees with it within the tolerance stated for that operation. | - (ADR-006) |
 | REQ-MOD-07 | *Planned.* A result computed by the engine states the backend and the precision it was computed with. | - (ADR-006) |
 | REQ-MOD-08 | *Planned.* A weights file is read as untrusted input: every size is bounded before it is used. | - (ADR-006) |
-| REQ-MOD-09 | *Planned.* The inventory counts a card once however many drivers show it, never adds up the memories its views announce, and never uses together two views it cannot tell apart. | - (ADR-012) |
+| REQ-MOD-09 | The inventory counts a card once however many drivers show it, never adds up the memories its views announce, and never uses together two views it cannot tell apart. | CMP-CAT-002, CMP-CAT-003, CMP-CAT-004, CMP-CAT-005 |
 | REQ-MOD-10 | *Planned.* A plan that exceeds a memory domain or relies on a link that was not measured is refused with the reason. | - (ADR-012) |
 | REQ-MOD-11 | *Planned.* Every read lane gives the bytes of the reference lane and exactly one completion per request. | - (ADR-012) |
 | REQ-MOD-12 | *Planned.* A result computed by the engine names the plan it was computed with. | - (ADR-012) |
@@ -81,3 +81,21 @@
 | REQ-APP-06 | The interface shows the origin of the data and that the workshop is not a medical device, on every screen. | - (no automated test: checked by hand, see the usability file) |
 | REQ-APP-07 | The interface listens on the loopback address only. | - (property of the pinned WebFront default; no test here) |
 | REQ-APP-08 | *Planned.* A simulated robot is an output of a session. | - (ADR-007) |
+| REQ-APP-09 | `worldbolt --probe` prints the inventory of the machine and the links measured on it, and with a file the storage of that file. A size that was not measured, and a link that cannot be measured, are reported as unknown with the reason. | cli.probe, cli.probe_read, APP-PROBE-001, APP-PROBE-002 |
+| REQ-APP-10 | A file with no block device behind it is not measured as storage. | APP-PROBE-003 |
+
+## 7. Compute engine: inventory, links and tensors
+
+The first parts of the engine of ADR-006 and ADR-012. The engine computes nothing yet: the planned
+requirements on operations, backends, plans and read lanes are REQ-MOD-05 to REQ-MOD-12.
+
+| Id | Requirement | Verified by |
+|---|---|---|
+| REQ-CMP-01 | The vector units reported for a processor are those it has and whose registers the system saves, each with its limits, narrowest first. | CMP-VEC-001, CMP-VEC-002, CMP-VEC-003 |
+| REQ-CMP-02 | The host is the first memory domain of an inventory. An integrated or software adapter draws from it; a discrete card has a domain of its own and does not lose it because an integrated adapter is present. | CMP-CAT-001, CMP-CAT-006, CMP-CAT-007 |
+| REQ-CMP-03 | A memory size that no view gives stays unknown, for the accelerator and for its domain. | CMP-CAT-008 |
+| REQ-CMP-04 | A link measure keeps the median and the 95th percentile of the times of its passes, and refuses a measure with no pass or with an impossible time. | CMP-LINK-001, CMP-LINK-002 |
+| REQ-CMP-05 | The copy probe measures the sizes that fit its memory budget and leaves the others absent, compares the bytes that arrived with those that left, and counts parallel copies together. | CMP-LINK-003 |
+| REQ-CMP-06 | The read probe only reads. It measures whole blocks, within the file, read directly; a file system that refuses direct reads is reported, not read through the cache. | CMP-LINK-004, CMP-LINK-005 |
+| REQ-CMP-07 | What the host reports of its processor, its memory and the storage of a file is coherent, and a value the machine does not give is absent. | CMP-HOST-001, CMP-HOST-002 |
+| REQ-CMP-08 | A tensor knows its shape, its element type and the memory domain that holds it; it starts as zeros; a shape that cannot be honoured is refused, and so is a domain for which no allocator exists. | CMP-TENSOR-001, CMP-TENSOR-002, CMP-TENSOR-003, CMP-TENSOR-004 |

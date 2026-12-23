@@ -27,6 +27,7 @@ images que n'importe quel autre. L'atelier est écrit en C++23 avec des modules 
 | **Sources** | Un fantôme échographique synthétique à dynamique connue ; la relecture d'un enregistrement | Données réelles lues dans les formats médicaux standards ; simulation physique de la chaîne d'imagerie |
 | **Modèles** | Deux prédicteurs de référence qui n'apprennent rien : persistance et extrapolation linéaire | Prédicteurs appris, assemblés à partir de briques réutilisables, sur le moteur de calcul propre à WorldBolt ([ADR-006](adr/ADR-006-compute-engine.md)) |
 | **Sorties** | Mesures (erreur quadratique moyenne, PSNR) ; enregistrements ; une page dans le navigateur | Un robot simulé tenant la sonde ([ADR-007](adr/ADR-007-robotic-simulation-output.md), proposé) |
+| **Moteur de calcul** | L'inventaire de l'hôte et les liens mesurés sur lui (`worldbolt --probe`) ; un tenseur qui connaît son domaine mémoire | Opérations, backends, cartes graphiques, plans d'exécution, lecture des poids en flux ([ADR-012](adr/ADR-012-placement-by-measurement.md)) |
 
 Les deux prédicteurs de référence sont là à dessein. Les chiffres d'un modèle appris n'ont de sens
 qu'à côté de ceux d'un prédicteur qui n'apprend rien, sur les mêmes images ; et l'atelier note un
@@ -72,6 +73,14 @@ build-gcc/app/worldbolt --source replay --input session.wbrec --frames 0
 build-gcc/app/worldbolt --ui
 ```
 
+```bash
+# De quoi la machine est faite, et les liens mesurés sur elle
+build-gcc/app/worldbolt --probe
+
+# La même chose, avec le stockage d'un fichier lu directement (le fichier est seulement lu)
+build-gcc/app/worldbolt --probe-read chemin/vers/poids.safetensors
+```
+
 `worldbolt --help` donne la liste des options. La page est servie sur l'adresse de bouclage de
 votre machine, sans authentification : tout programme qui tourne sur la machine peut s'y connecter
 pendant qu'elle est servie.
@@ -79,7 +88,8 @@ pendant qu'elle est servie.
 ## Organisation
 
 ```
-src/        la bibliothèque : six modules C++23 (core, recording, sources, models, sinks, session)
+src/        la bibliothèque : modules C++23 (core, recording, sources, models, sinks, session)
+            et les premières parties du moteur de calcul (inventory, links, host, tensor)
 app/        l'application : ligne de commande, établi, et la page servie avec WebFront
 tests/      les spécifications, écrites avec SpecLab ; un test CTest par scénario
 docs/adr/   les décisions d'architecture (ADR)

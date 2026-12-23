@@ -51,6 +51,14 @@ const speclab::Register everyOption{"Every option is read", "app,unit", [] {
             const auto interface = parse({"--ui", "--no-browser"});
             Assertions::require(interface.has_value(), "--ui --no-browser is valid");
             Assertions::assertTrue(interface->ui && interface->noBrowser, "--ui and --no-browser");
+
+            const auto probe = parse({"--probe"});
+            Assertions::require(probe.has_value(), "--probe is valid");
+            Assertions::assertTrue(probe->probe && probe->probeRead.empty(), "--probe alone reads no file");
+            const auto probeRead = parse({"--probe-read", "weights.bin"});
+            Assertions::require(probeRead.has_value(), "--probe-read FILE is valid");
+            Assertions::assertTrue(probeRead->probe, "--probe-read implies the probe");
+            Assertions::assertEqual("weights.bin", probeRead->probeRead.string());
         })
         .Execute();
 }};
@@ -74,6 +82,8 @@ const speclab::Register refusals{"A command line that cannot be honoured is refu
                 {"--source", "replay"},
                 {"--input", "in.wbrec"},
                 {"--no-browser"},
+                {"--probe-read"},
+                {"--probe", "--ui"},
                 {"--ui", "--record", "out.wbrec"},
             };
             for (const auto& commandLine : commandLines) {
