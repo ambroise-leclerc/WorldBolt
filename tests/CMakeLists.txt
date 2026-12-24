@@ -38,6 +38,7 @@ worldbolt_add_spec(core_spec core/CoreSpec.cpp core/EventsSpec.cpp)
 worldbolt_add_spec(compute_spec
     compute/InventorySpec.cpp
     compute/LinksSpec.cpp
+    compute/MeasuresSpec.cpp
     compute/HostSpec.cpp
     compute/TensorSpec.cpp
     compute/VulkanSpec.cpp

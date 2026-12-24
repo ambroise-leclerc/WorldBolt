@@ -27,6 +27,7 @@ import worldbolt.compute.links;
 import worldbolt.compute.host;
 import worldbolt.compute.vulkan;
 import worldbolt.compute.machine;
+import worldbolt.compute.measures;
 import worldbolt.compute.vulkan.backend;
 import worldbolt.app.shown;
 
@@ -45,14 +46,29 @@ struct MachineSurvey {
     std::optional<compute::StorageView> storage{};
     std::optional<compute::Link> storageRead{};
     std::string storageNote{};
-    std::string when{};    ///< The day and time of the measures: "2026-12-24 12:40 UTC".
-    double seconds{0.0}; ///< What the measures took.
+    std::string when{};    ///< The day and time of the survey: "2026-12-24 12:40 UTC".
+    double seconds{0.0}; ///< What the survey took.
+    /// When each link was measured, with whether the measure was kept from an earlier run: empty
+    /// for a link that has none. A measure that is kept is still a measure, with its day.
+    std::string hostCopyWhen{};
+    std::vector<std::string> cardWhen{};
+    std::size_t measuredNow{0}; ///< Links measured by this survey.
+    std::size_t kept{0};        ///< Links whose measure was kept from an earlier run and used again.
 };
+
+/// The day of a measure as a view says it.
+[[nodiscard]] std::string whenOf(const compute::KeptMeasure& measure) {
+    return measure.kept ? std::format("{}, kept from an earlier run", measure.when) : measure.when;
+}
 
 /// Surveys the machine and measures its links, at rest: copies in host memory, transfers between
 /// host memory and each card a Vulkan driver shows, and reads of the storage of `weights` when a
 /// file is given and a block device is behind it. A link that cannot be measured has its reason.
-[[nodiscard]] Result<MachineSurvey> surveyMachineForView(const std::filesystem::path& weights) {
+/// With a store, the measure of a link made on this machine in an earlier run, the same way, is
+/// used again instead of being made, unless `again` asks for new ones; what is measured is kept
+/// in the store, which is not saved here. Reads of storage are always measured: what a file
+/// system keeps in memory changes them from one run to the next.
+[[nodiscard]] Result<MachineSurvey> surveyMachineForView(const std::filesystem::path& weights, compute::MeasureStore* store = nullptr, bool again = false) {
     using namespace worldbolt::compute;
     const auto started = std::chrono::steady_clock::now();
     auto machine = surveyMachine();
@@ -60,7 +76,9 @@ struct MachineSurvey {
         return std::unexpected(machine.error());
     }
     MachineSurvey survey{.machine = std::move(*machine)};
-    survey.when = std::format("{:%Y-%m-%d %H:%M} UTC", std::chrono::floor<std::chrono::minutes>(std::chrono::system_clock::now()));
+    survey.when = nowForMeasures();
+    const std::string identity = describeForMeasures(survey.machine);
+    const auto counted = [&](const KeptMeasure& measure) { ++(measure.kept ? survey.kept : survey.measuredNow); };
     const Inventory& inventory = survey.machine.inventory;
     const std::vector<std::uint64_t> sizes{256ULL << 10, 16ULL << 20};
 
@@ -68,14 +86,18 @@ struct MachineSurvey {
     copies.sizes = sizes;
     copies.passes = 5;
     copies.memoryBudget = std::min<std::uint64_t>(inventory.memory.availableBytes.value_or(inventory.memory.totalBytes) / 8, 1ULL << 30);
-    if (auto measured = measureHostCopy(copies); measured) {
-        survey.hostCopy = std::move(*measured);
+    if (auto measured = keptOrMeasured(store, measureKey(identity, "copies in host memory", sizes, copies.passes), again, [&] { return measureHostCopy(copies); });
+        measured) {
+        counted(*measured);
+        survey.hostCopyWhen = whenOf(*measured);
+        survey.hostCopy = std::move(measured->link);
     } else {
         survey.hostCopyNote = measured.error().message;
     }
 
     survey.cards.resize(inventory.accelerators.size());
     survey.cardNotes.resize(inventory.accelerators.size());
+    survey.cardWhen.resize(inventory.accelerators.size());
     for (std::size_t i = 0; i < inventory.accelerators.size(); ++i) {
         if (inventory.accelerators[i].kind == AdapterKind::Software) {
             survey.cardNotes[i] = "it computes in host memory: there is no link to measure";
@@ -90,10 +112,36 @@ struct MachineSurvey {
         transfers.sizes = sizes;
         transfers.passes = 5;
         transfers.largestTransfer = sizes.back();
-        if (auto measured = measureCardLinks(*adapter, transfers); measured) {
-            survey.cards[i] = std::move(*measured);
+        // The two links of a card are measured together: both are kept, or both are made again.
+        const std::string card = std::format("accelerator {}, {}", i, inventory.accelerators[i].name);
+        const std::string toKey = measureKey(identity, std::format("host memory to {}", card), sizes, transfers.passes);
+        const std::string fromKey = measureKey(identity, std::format("{} to host memory", card), sizes, transfers.passes);
+        std::optional<CardLinks> both;
+        std::string failure;
+        const auto measureBoth = [&]() -> bool {
+            if (!both && failure.empty()) {
+                if (auto measured = measureCardLinks(*adapter, transfers); measured) {
+                    both = std::move(*measured);
+                } else {
+                    failure = measured.error().message;
+                }
+            }
+            return both.has_value();
+        };
+        const bool bothKept = store != nullptr && !again && store->find(toKey) && store->find(fromKey);
+        const auto to = keptOrMeasured(store, toKey, !bothKept, [&]() -> Result<Link> {
+            return measureBoth() ? Result<Link>{both->toCard} : fail(ErrorCode::Unsupported, failure);
+        });
+        const auto from = keptOrMeasured(store, fromKey, !bothKept, [&]() -> Result<Link> {
+            return measureBoth() ? Result<Link>{both->fromCard} : fail(ErrorCode::Unsupported, failure);
+        });
+        if (to && from) {
+            counted(*to);
+            counted(*from);
+            survey.cardWhen[i] = whenOf(*to);
+            survey.cards[i] = CardLinks{.toCard = to->link, .fromCard = from->link};
         } else {
-            survey.cardNotes[i] = measured.error().message;
+            survey.cardNotes[i] = !to ? to.error().message : from.error().message;
         }
     }
 
@@ -398,12 +446,12 @@ public:
         const auto measuredWords = [&](const std::optional<Link>& link) {
             return link && !link->measures.empty() ? throughput(link->measures.back().medianBytesPerSecond()) : std::string{"not measured"};
         };
-        const auto measureRow = [&](std::string name, const std::optional<Link>& link, std::string_view whyNot, std::uint64_t moved) {
+        const auto measureRow = [&](std::string name, const std::optional<Link>& link, std::string_view whyNot, std::uint64_t moved, std::string_view when) {
             std::string text;
             if (link && !link->measures.empty()) {
                 const LinkMeasure& measure = link->measures.back();
                 text = std::format("{} at {} a transfer (median of {}), measured at rest, {}", throughput(measure.medianBytesPerSecond()),
-                                   amount(static_cast<double>(measure.transferBytes)), measure.passes, survey_.when);
+                                   amount(static_cast<double>(measure.transferBytes)), measure.passes, when.empty() ? std::string_view{survey_.when} : when);
                 if (events_ && span > 0.0 && moved > 0) {
                     const double now = static_cast<double>(moved) / span;
                     text += std::format("; now {}, {:.2f} % of that measure", throughput(now), 100.0 * now / measure.medianBytesPerSecond());
@@ -431,7 +479,7 @@ public:
         // The processor and host memory.
         way(centre(1) + gapFrom, row, centre(2) - gapFrom, row, wideAs(survey_.hostCopy), fastest(survey_.hostCopy) > 0.0 ? measuredLink : plainLink, false);
         words(measuredWords(survey_.hostCopy), centre(1) + u, labelTop, centre(2) - u, labelBottom, CaptionPlace::Middle);
-        measureRow("Copies in host memory", survey_.hostCopy, survey_.hostCopyNote, 0);
+        measureRow("Copies in host memory", survey_.hostCopy, survey_.hostCopyNote, 0, survey_.hostCopyWhen);
         // Host memory and the card: one link each way.
         if (card) {
             const float apart = std::max(4.0F, 0.16F * size);
@@ -441,8 +489,9 @@ public:
                 onCards.bytesFetched > 0);
             words(std::format("to {}\nback {}", measuredWords(toCard), measuredWords(fromCard)), centre(2) + u, labelTop, centre(3) - u, labelBottom,
                   CaptionPlace::Middle);
-            measureRow("Host memory to the card", toCard, survey_.cardNotes[*card], onCards.bytesPlaced);
-            measureRow("The card to host memory", fromCard, survey_.cardNotes[*card], onCards.bytesFetched);
+            const std::string_view cardWhen = *card < survey_.cardWhen.size() ? std::string_view{survey_.cardWhen[*card]} : std::string_view{};
+            measureRow("Host memory to the card", toCard, survey_.cardNotes[*card], onCards.bytesPlaced, cardWhen);
+            measureRow("The card to host memory", fromCard, survey_.cardNotes[*card], onCards.bytesFetched, cardWhen);
             // The card to the window: images handed over where they are.
             way(centre(3) + gapFrom, row, centre(4) - gapFrom, row, thin, plainLink, onCards.imagesHandedOver > 0);
             words(onCards.imagesHandedOver > 0 ? std::string{"no copy"} : std::string{"nothing shown"}, centre(3) + u, labelTop, centre(4) - u, labelBottom,
@@ -455,7 +504,7 @@ public:
         if (hasStorage) {
             way(storageX + 0.40F * u, below - 0.34F * size, centre(2) - 0.80F * u, row + 0.50F * size, wideAs(survey_.storageRead),
                 fastest(survey_.storageRead) > 0.0 ? measuredLink : plainLink, false);
-            measureRow("Reads of the weights file", survey_.storageRead, survey_.storageNote, 0);
+            measureRow("Reads of the weights file", survey_.storageRead, survey_.storageNote, 0, {});
         }
 
         // The pictures. A ring is around the one where the model is computed, and another around

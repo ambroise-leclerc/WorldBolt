@@ -21,7 +21,10 @@ import worldbolt.compute.machine;
 import worldbolt.compute.vulkan.backend;
 import worldbolt.app.engine;
 import worldbolt.app.shown;
+import worldbolt.compute.measures;
 import worldbolt.app.machineview;
+
+#include "../TempFile.hpp"
 
 namespace {
 
@@ -311,6 +314,31 @@ const speclab::Register surveysThisMachine{"The machine the workshop runs on is 
                                    "it only leaves the storage unknown, with the reason");
             const auto none = surveyMachineForView({});
             Assertions::assertTrue(none.has_value() && !none->storage.has_value() && none->storageNote.empty(), "without weights there is no storage to show");
+
+            // With a store, what was measured on this machine is used again at the next survey, with its day.
+            const worldbolt::test::TempFile kept{"link-measures"};
+            compute::MeasureStore store{kept.path()};
+            const auto first = surveyMachineForView({}, &store);
+            Assertions::require(first.has_value(), "the machine must be surveyed with a store");
+            const std::size_t links = (first->hostCopy ? 1U : 0U) + 2 * static_cast<std::size_t>(std::ranges::count_if(first->cards, [](const auto& card) { return card.has_value(); }));
+            Assertions::assertTrue(first->measuredNow == links && first->kept == 0 && store.size() == links, "the first survey measures every link, and keeps each");
+            Assertions::require(store.save().has_value(), "the measures must be saved");
+            compute::MeasureStore reopened{kept.path()};
+            const auto second = surveyMachineForView({}, &reopened);
+            Assertions::require(second.has_value(), "the machine must be surveyed again");
+            Assertions::assertTrue(second->kept == links && second->measuredNow == 0, std::format("the second survey measures nothing: {} kept, {} measured", second->kept, second->measuredNow));
+            if (first->hostCopy) {
+                Assertions::assertTrue(second->hostCopy->measures.back().medianSeconds == first->hostCopy->measures.back().medianSeconds,
+                                       "a measure used again is the one that was made, to the last digit");
+                Assertions::assertTrue(second->hostCopyWhen == first->hostCopyWhen + ", kept from an earlier run" && !first->hostCopyWhen.contains("kept"),
+                                       "and says that it was kept, with its day");
+                const MachineView later{*second, nullptr};
+                const MachineInset shown = later.draw({0.0F, 0.0F, 620.0F, 330.0F}, 30.0);
+                const auto row = std::ranges::find(shown.rows, "Copies in host memory", &std::pair<std::string, std::string>::first);
+                Assertions::require(row != shown.rows.end() && row->second.ends_with(", kept from an earlier run"), "the view says of a link that its measure was kept");
+            }
+            const auto third = surveyMachineForView({}, &reopened, true);
+            Assertions::require(third.has_value() && third->measuredNow == links && third->kept == 0, "asked to measure again, the survey measures every link");
 
             // The view of this machine is one a card can draw, over a scene, where it is put.
             const MachineView view{*survey, nullptr};

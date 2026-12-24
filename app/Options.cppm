@@ -52,6 +52,7 @@ struct Options {
     bool view{false};         ///< Show the session in a native window, drawn on a card (ADR-017).
     bool beside{false};       ///< With --view: the page beside the scene, without trying to draw it over.
     bool detachSource{false}; ///< With --view: a second window for the source.
+    bool measureAgain{false}; ///< With --view: measure the links of the machine now, whatever was kept from earlier runs.
     std::uint64_t closeAfter{0}; ///< With --view: seconds after which the windows close by themselves. 0: when the user closes them.
     bool events{false};    ///< Print what the engine published of the run: what moved, what was computed, what each part of a step took.
     std::filesystem::path eventsFile; ///< Write every event the engine publishes during the run to this file. Empty: to none.
@@ -101,6 +102,8 @@ constexpr std::string_view usage =
     "  --beside                    with --view, the panel beside the scene and not over it\n"
     "  --detach-source             with --view, a second window for the source alone\n"
     "  --close-after S             with --view, close the windows after S seconds (default: when you close them)\n"
+    "  --measure-again             with --view, measure the links of the machine now: by default a measure\n"
+    "                              made on this machine in an earlier run is used again, with its day\n"
     "  --events                    print what the engine published of the run: bytes moved, kernels and\n"
     "                              batches, memory held, and the time of each part of a step\n"
     "  --events-file FILE          write every event the engine publishes during the run to FILE, as\n"
@@ -347,6 +350,8 @@ template <typename Integer>
                 return fail(ErrorCode::InvalidArgument, std::format("'{}' is not a number of seconds between 1 and 86400", *text));
             }
             options.closeAfter = *seconds;
+        } else if (argument == "--measure-again") {
+            options.measureAgain = true;
         } else if (argument == "--pulsation") {
             const auto text = value();
             if (!text) { return std::unexpected(text.error()); }
@@ -414,8 +419,8 @@ template <typename Integer>
     if (options.view && options.ui) {
         return fail(ErrorCode::InvalidArgument, "--view and --ui are two interfaces: choose one");
     }
-    if ((options.beside || options.detachSource || options.closeAfter != 0) && !options.view) {
-        return fail(ErrorCode::InvalidArgument, "--beside, --detach-source and --close-after are only used with --view");
+    if ((options.beside || options.detachSource || options.closeAfter != 0 || options.measureAgain) && !options.view) {
+        return fail(ErrorCode::InvalidArgument, "--beside, --detach-source, --close-after and --measure-again are only used with --view");
     }
     if (options.events && options.ui) {
         return fail(ErrorCode::InvalidArgument, "--events is not used with --ui");

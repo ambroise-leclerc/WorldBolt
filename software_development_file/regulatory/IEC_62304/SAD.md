@@ -172,6 +172,7 @@ in section 9 of the SRS.
 | `WorldModel::observe` / `predict` | A frame in; a predicted frame out | `NotReady` until enough frames were observed; a prediction carries the sequence number and time of the frame it predicts |
 | `Sink::consume` / `finish` | The observed frame and the prediction made for it, or none | References valid during the call only; `finish` once |
 | `Session::step` | - | Predict, then consume, then observe (ADR-005) |
+| File of link measures | The measures of the links of a machine, each under the digest of what was measured, with its day | Layout at the top of `src/compute/Measures.cppm`; `worldbolt/link-measures` in the user's cache; a file that is not sound is not believed |
 | Events file | The events the engine and a session published during a run, one a line, as text, with the names their numbers stand for | Layout at the top of `src/core/EventsFile.cppm`; written by `--events-file`; treated as untrusted on reading |
 | `.wbrec` file | A stream description and its frames, each with the action that led to it when the session was told one | ADR-011; version 2 is written, versions 1 and 2 are read; treated as untrusted on reading |
 | NIfTI-1 volume (`.nii`) | Voxels and their geometry; nothing of the file's text | ADR-014; treated as untrusted on reading; real data unless stated otherwise |
