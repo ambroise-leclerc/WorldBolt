@@ -229,7 +229,8 @@ recordings have a probe that never moves, the 40 others give samples of one fram
 file says `latent_steps: 3` in its metadata.
 
 Trained in 1,558 s on 12 threads of the development machine, while other work ran on it. Alone on
-its 24 threads a step takes 64.6 ms, twice a step of one frame ahead (31.6 ms).
+its 24 threads a step takes 64.6 ms, twice a step of one frame ahead (31.6 ms). Trained a second
+time, it wrote a file with the same SHA-256.
 
 What it does is in the tables above: several frames ahead, on scenes no training used; one frame
 ahead, where it is 2 % above version 6 on those scenes and 3 to 4 % above it on the scene of
