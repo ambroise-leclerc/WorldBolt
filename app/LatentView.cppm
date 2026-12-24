@@ -46,9 +46,9 @@ struct PrincipalAxes {
     }
 };
 
-/// The `count` directions along which the rows vary most: the principal components, found one
-/// after the other by repeated products with the covariance of the rows. A direction along which
-/// nothing varies is left as zeros, with a share of zero. Fails with InvalidArgument when there
+/// The `count` directions along which the rows vary most: the principal components, which are
+/// the directions of the covariance of the rows. A direction along which nothing varies is left
+/// as zeros, with a share of zero. Fails with InvalidArgument when there
 /// are fewer than two rows or when they do not all have the same length.
 [[nodiscard]] Result<PrincipalAxes> principalAxes(std::span<const std::vector<double>> rows, std::size_t count = 2) {
     if (rows.size() < 2 || rows.front().empty()) {
@@ -81,60 +81,74 @@ struct PrincipalAxes {
             covariance[j * size + i] = covariance[i * size + j];
         }
     }
-    for (std::size_t axis = 0; axis < count; ++axis) {
-        // Started from a direction that favours no component and is the same at every run.
-        std::vector<double> direction(size);
+    // Every direction of the covariance and what it holds, by rotations that bring it, two rows at a time, to a
+    // diagonal (Jacobi): it misses none, whatever the rows.
+    std::vector<double> turned(size * size, 0.0);
+    for (std::size_t i = 0; i < size; ++i) {
+        turned[i * size + i] = 1.0;
+    }
+    for (int sweep = 0; sweep < 100; ++sweep) {
+        double off = 0.0;
         for (std::size_t i = 0; i < size; ++i) {
-            direction[i] = 1.0 + 0.37 * static_cast<double>((i * 7 + axis * 3) % 11);
+            for (std::size_t j = 0; j < i; ++j) {
+                off += covariance[i * size + j] * covariance[i * size + j];
+            }
         }
-        double held = 0.0;
-        for (int round = 0; round < 500; ++round) {
-            std::vector<double> next(size, 0.0);
-            for (std::size_t i = 0; i < size; ++i) {
-                for (std::size_t j = 0; j < size; ++j) {
-                    next[i] += covariance[i * size + j] * direction[j];
+        if (!(off > 1e-30 * whole * whole)) {
+            break;
+        }
+        for (std::size_t p = 0; p + 1 < size; ++p) {
+            for (std::size_t q = p + 1; q < size; ++q) {
+                const double pq = covariance[p * size + q];
+                if (pq == 0.0) {
+                    continue;
+                }
+                const double theta = (covariance[q * size + q] - covariance[p * size + p]) / (2.0 * pq);
+                const double tangent = (theta >= 0.0 ? 1.0 : -1.0) / (std::abs(theta) + std::sqrt(theta * theta + 1.0));
+                const double cosine = 1.0 / std::sqrt(tangent * tangent + 1.0);
+                const double sine = tangent * cosine;
+                for (std::size_t k = 0; k < size; ++k) {
+                    const double kp = covariance[k * size + p];
+                    const double kq = covariance[k * size + q];
+                    covariance[k * size + p] = cosine * kp - sine * kq;
+                    covariance[k * size + q] = sine * kp + cosine * kq;
+                }
+                for (std::size_t k = 0; k < size; ++k) {
+                    const double pk = covariance[p * size + k];
+                    const double qk = covariance[q * size + k];
+                    covariance[p * size + k] = cosine * pk - sine * qk;
+                    covariance[q * size + k] = sine * pk + cosine * qk;
+                }
+                for (std::size_t k = 0; k < size; ++k) {
+                    const double kp = turned[k * size + p];
+                    const double kq = turned[k * size + q];
+                    turned[k * size + p] = cosine * kp - sine * kq;
+                    turned[k * size + q] = sine * kp + cosine * kq;
                 }
             }
-            double length = 0.0;
-            for (const double value : next) {
-                length += value * value;
-            }
-            length = std::sqrt(length);
-            if (!(length > 1e-300)) {
-                held = 0.0;
-                std::ranges::fill(direction, 0.0);
-                break;
-            }
-            double moved = 0.0;
+        }
+    }
+    std::vector<std::size_t> order(size);
+    std::ranges::iota(order, std::size_t{0});
+    std::ranges::stable_sort(order, [&](std::size_t first, std::size_t second) { return covariance[first * size + first] > covariance[second * size + second]; });
+    for (std::size_t axis = 0; axis < count; ++axis) {
+        std::vector<double> direction(size, 0.0);
+        double held = 0.0;
+        // Beyond the numbers of a row there is no direction, and what is left of rounding is none either.
+        if (axis < size && covariance[order[axis] * size + order[axis]] > 1e-12 * whole) {
+            held = covariance[order[axis] * size + order[axis]];
             for (std::size_t i = 0; i < size; ++i) {
-                next[i] /= length;
-                moved = std::max(moved, std::abs(next[i] - direction[i]));
+                direction[i] = turned[i * size + order[axis]];
             }
-            direction = std::move(next);
-            held = length;
-            if (moved < 1e-13) {
-                break;
-            }
-        }
-        // What is left after the directions before can be nothing but the rounding of their removal: it is no direction.
-        if (!(held > 1e-12 * whole)) {
-            held = 0.0;
-            std::ranges::fill(direction, 0.0);
-        }
-        // A direction is kept with its largest component positive, so that it does not turn round from one fit to the next.
-        if (const auto largest = std::ranges::max_element(direction, {}, [](double value) { return std::abs(value); }); *largest < 0.0) {
-            for (double& value : direction) {
-                value = -value;
+            // A direction is kept with its largest component positive, so that it does not turn round from one fit to the next.
+            if (const auto largest = std::ranges::max_element(direction, {}, [](double value) { return std::abs(value); }); *largest < 0.0) {
+                for (double& value : direction) {
+                    value = -value;
+                }
             }
         }
-        found.axes.push_back(direction);
+        found.axes.push_back(std::move(direction));
         found.shares.push_back(whole > 0.0 ? held / whole : 0.0);
-        // What this direction holds is taken out before the next is looked for.
-        for (std::size_t i = 0; i < size; ++i) {
-            for (std::size_t j = 0; j < size; ++j) {
-                covariance[i * size + j] -= held * direction[i] * direction[j];
-            }
-        }
     }
     return found;
 }
@@ -170,8 +184,16 @@ public:
     /// `model` must outlive the trace.
     explicit LatentTrace(const PatchPredictor& model) : model_{&model} {}
 
-    /// Whether the latents are followed. They are not until someone looks.
-    void want(bool wanted) noexcept { wanted_.store(wanted); }
+    /// Whether the latents are followed. They are not until someone looks. When someone looks
+    /// again after a while, the path starts again: the steps nobody followed are a gap, and a path
+    /// drawn across it would hide it.
+    void want(bool wanted) noexcept {
+        if (wanted && !wanted_.exchange(true)) {
+            resumed_.store(true);
+        } else if (!wanted) {
+            wanted_.store(false);
+        }
+    }
     [[nodiscard]] bool wanted() const noexcept { return wanted_.load(); }
 
     [[nodiscard]] Result<void> consume(const Step& step) override {
@@ -196,6 +218,14 @@ public:
             return mean;
         };
         const std::lock_guard lock{mutex_};
+        if (resumed_.exchange(false)) {
+            means_.clear();
+            shown_.ofLast.clear();
+            shown_.predicted.clear();
+            if (!axes_) {
+                shown_.gathered = 0; // the directions are fitted on steps that follow each other
+            }
+        }
         means_.push_back({meanOf(latents->ofLast), meanOf(latents->predicted)});
         if (means_.size() > stepsKept) {
             means_.pop_front();
@@ -204,7 +234,7 @@ public:
         shown_.fitAfter = fitAfterSteps;
         shown_.latent = latents->ofLast.shape()[1];
         shown_.across = step.observed.geometry().width / model_->patch();
-        if (!axes_ && shown_.gathered >= fitAfterSteps) {
+        if (!axes_ && means_.size() >= fitAfterSteps) {
             // Both kinds of latents are fitted together, so that their paths are drawn along the same directions.
             std::vector<std::vector<double>> rows;
             for (const auto& [ofLast, predicted] : means_) {
@@ -250,6 +280,7 @@ public:
 private:
     const PatchPredictor* model_;
     std::atomic<bool> wanted_{false};
+    std::atomic<bool> resumed_{false}; ///< Someone looks again: the path starts again at the next step.
     mutable std::mutex mutex_;
     std::deque<std::pair<std::vector<double>, std::vector<double>>> means_; ///< Of the last frame and of the prediction, step after step.
     std::optional<PrincipalAxes> axes_;

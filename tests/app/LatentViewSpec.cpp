@@ -72,6 +72,29 @@ const speclab::Register findsDirections{"The directions along which rows vary mo
             Assertions::assertNear(along[5][0], placed[0], 1e-9, "a row is where it was put along the first direction");
             Assertions::assertNear(along[5][1], placed[1], 1e-9, "and along the second");
 
+            // Rows that vary along one number only, which a search started evenly among the numbers could miss or not:
+            // every direction is found whatever it is.
+            std::vector<std::vector<double>> lone;
+            for (const double a : {-1.0, 1.0, -3.0, 3.0}) {
+                lone.push_back({5.0, 5.0, a, 5.0});
+            }
+            const auto single = principalAxes(lone, 2);
+            Assertions::require(single.has_value(), "the directions must be found");
+            Assertions::assertTrue(single->axes[0] == std::vector<double>{0.0, 0.0, 1.0, 0.0} && single->shares[0] == 1.0 && single->shares[1] == 0.0,
+                                   "a single number that varies is the one direction, and holds everything");
+            // Two directions that hold the same: both are found, at right angles.
+            std::vector<std::vector<double>> even;
+            for (const double a : {-1.0, 1.0}) {
+                for (const double b : {-1.0, 1.0}) {
+                    even.push_back({a, b, 0.0});
+                }
+            }
+            const auto both = principalAxes(even, 2);
+            Assertions::require(both.has_value(), "the directions must be found");
+            Assertions::assertNear(0.5, both->shares[0], 1e-12, "each of two equal directions holds half");
+            Assertions::assertNear(0.5, both->shares[1], 1e-12, "each of two equal directions holds half");
+            Assertions::assertNear(0.0, both->axes[0][0] * both->axes[1][0] + both->axes[0][1] * both->axes[1][1], 1e-12, "and they are at right angles");
+
             const std::vector<std::vector<double>> one{{1.0, 2.0}};
             Assertions::assertTrue(!principalAxes(one).has_value(), "one row has no direction");
             const std::vector<std::vector<double>> uneven{{1.0, 2.0}, {1.0}};
@@ -177,10 +200,11 @@ const speclab::Register drawsLatents{"The latents are drawn along their two dire
 const speclab::Register followsLatents{"A session's latents are followed while someone looks, and only then", "app,integration", [] {
     return speclab::Test("APP-LATENTVIEW-003")
         .Then("not wanted, the trace keeps nothing and the session measures the same; wanted, it fits its directions once and shows the cavity among the patches", [] {
-            const auto measured = [](bool wanted, LatentsShown* shown) {
+            LatentsShown resumed;
+            const auto measured = [&](bool wanted, LatentsShown* shown) {
                 auto model = PatchPredictor::load(fourth, std::make_shared<compute::ReferenceBackend>());
                 Assertions::require(model.has_value(), "the committed weights must give a model");
-                auto source = SimulatedUltrasoundSource::create({.frameCount = 70, .seed = 100});
+                auto source = SimulatedUltrasoundSource::create({.frameCount = 78, .seed = 100});
                 Assertions::require(source.has_value(), "the source must be creatable");
                 MetricsSink metrics;
                 LatentTrace trace{**model};
@@ -188,11 +212,21 @@ const speclab::Register followsLatents{"A session's latents are followed while s
                 Session session{**source, **model};
                 session.attach(metrics);
                 session.attach(trace);
-                Assertions::require(session.run().has_value(), "the session must run");
+                Assertions::require(session.run(70).has_value(), "the session must run");
                 if (shown != nullptr) {
                     *shown = trace.shown();
                 }
-                return metrics.statistics().meanSquaredError;
+                const double error = metrics.statistics().meanSquaredError;
+                if (wanted) {
+                    // Nobody looks for five steps, then someone does for three: the path starts again, along the same directions.
+                    trace.want(false);
+                    Assertions::require(session.run(5).has_value(), "the session must run on");
+                    trace.want(true);
+                    trace.want(true);
+                    Assertions::require(session.run(3).has_value(), "the session must run on");
+                    resumed = trace.shown();
+                }
+                return error;
             };
             LatentsShown unseen;
             LatentsShown seen;
@@ -218,6 +252,10 @@ const speclab::Register followsLatents{"A session's latents are followed while s
             const auto [least, most] = std::ranges::minmax(seen.ofLast, {}, [](const std::array<float, 2>& point) { return point[0]; });
             Assertions::assertTrue(least[0] < 0.0F && most[0] > 0.0F, "the mean latent goes to both sides of the middle along the first direction");
 
+            // After a gap the path is of the steps since someone looked again, and is not joined to what was before.
+            Assertions::assertTrue(resumed.fitted && resumed.shares == seen.shares, "the directions are kept across a gap");
+            Assertions::assertTrue(resumed.ofLast.size() == 3 && resumed.predicted.size() == 3 && resumed.gathered == 71,
+                                   std::format("after a gap the path starts again: {} points", resumed.ofLast.size()));
             // Only the last steps are kept.
             Assertions::assertTrue(LatentTrace::stepsKept >= 68, "this run is shorter than what is kept");
         })
@@ -258,6 +296,10 @@ const speclab::Register followsLatents{"A session's latents are followed while s
             conductor.wantLatents(false);
             Assertions::require(conductor.tick().has_value(), "a step must run");
             Assertions::assertEqual(2U, conductor.latents()->gathered);
+            // Looked at again before its directions are fitted, it gathers afresh: they are fitted on steps that follow each other.
+            conductor.wantLatents(true);
+            Assertions::require(conductor.tick().has_value(), "a step must run");
+            Assertions::assertEqual(1U, conductor.latents()->gathered);
         })
         .Execute();
 }};
