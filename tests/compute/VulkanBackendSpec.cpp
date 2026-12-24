@@ -721,6 +721,32 @@ const speclab::Register computesATransformer{"The Vulkan backend normalises rows
                 Assertions::assertTrue(huge.size() == 2 && huge[0] == 1.5F && huge[1] == 3.0F,
                                        std::format("products beyond a 32-bit float share the weight, and one below every other has none: {} and {}", huge[0], huge[1]));
 
+                // Numbers too large for a 32-bit float to multiply, whose products cancel: 1e20 x 1e20 - 1e20 x 1e20 is 0, as
+                // is the product with a key of nothing; the two values are weighed the same, as with the reference.
+                const auto rowsOf = [](std::size_t rows, std::size_t columns, std::initializer_list<float> values) {
+                    auto tensor = Tensor::fromFloats({rows, columns}, std::vector<float>{values});
+                    Assertions::require(tensor.has_value(), "a matrix must be creatable");
+                    return *tensor;
+                };
+                const Tensor largeQuery = rowsOf(1, 2, {1e20F, 1e20F});
+                const Tensor cancelling = rowsOf(2, 2, {1e20F, -1e20F, 0.0F, 0.0F});
+                const Tensor twoValues = rowsOf(2, 2, {1.0F, 10.0F, 3.0F, 30.0F});
+                const auto cancelled = fetched(vulkan, vulkan.attention(placed(vulkan, largeQuery), placed(vulkan, cancelling), placed(vulkan, twoValues), 1));
+                Assertions::assertTrue(cancelled == elements(reference.attention(largeQuery, cancelling, twoValues, 1)) && cancelled == std::vector<float>{2.0F, 20.0F},
+                                       std::format("products that cancel beyond a 32-bit float are 0, as with the reference: {} and {}", cancelled[0], cancelled[1]));
+                // A row whose squares are more than a 32-bit float holds is normalised all the same.
+                const Tensor largeRow = rowsOf(2, 2, {1e20F, -1e20F, 3e25F, 1e25F});
+                auto onesHost = Tensor::fromFloats({2}, std::vector<float>{1.0F, 1.0F});
+                auto noBias = Tensor::fromFloats({2}, std::vector<float>{0.0F, 0.0F});
+                Assertions::require(onesHost.has_value() && noBias.has_value(), "the weight and the bias must be creatable");
+                const auto normalised = fetched(vulkan, vulkan.normaliseRows(placed(vulkan, largeRow), placed(vulkan, *onesHost), placed(vulkan, *noBias), 1e-6F));
+                const auto wanted = elements(reference.normaliseRows(largeRow, *onesHost, *noBias, 1e-6F));
+                for (std::size_t at = 0; at < 4; ++at) {
+                    Assertions::assertNear(static_cast<double>(wanted[at]), static_cast<double>(normalised[at]), VulkanBackend::normaliseTolerance,
+                                           "a row of numbers whose squares overflow a 32-bit float is normalised as the reference normalises it");
+                }
+                Assertions::assertNear(1.0, static_cast<double>(normalised[0]), 1e-5, "1e20 and -1e20 are 1 and -1 once normalised");
+
                 // What does not fit is refused before anything is asked of the adapter.
                 const Tensor some = placed(vulkan, patternedTensor({3, 6}, 51));
                 requireError(vulkan.attention(some, some, some, 0), ErrorCode::InvalidArgument, "no head");

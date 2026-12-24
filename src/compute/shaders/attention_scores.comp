@@ -52,5 +52,22 @@ void main() {
     for (; n < width; ++n) {
         sum += q[qo + n] * k[ko + n];
     }
+    if (isinf(sum) || isnan(sum)) {
+        // A product of two large numbers is more than a 32-bit float holds, and two such of opposite signs add up to
+        // nothing that is a number: each row is divided by its largest magnitude first. What comes out may still be
+        // infinite, when the product of the rows is: it then has its sign.
+        float ofQuery = 0.0;
+        float ofKey = 0.0;
+        for (n = 0; n < width; ++n) {
+            ofQuery = max(ofQuery, abs(q[qo + n]));
+            ofKey = max(ofKey, abs(k[ko + n]));
+        }
+        sum = 0.0;
+        for (n = 0; n < width; ++n) {
+            sum += (q[qo + n] / ofQuery) * (k[ko + n] / ofKey);
+        }
+        y[i] = ((sum * p.low) * ofQuery) * ofKey;
+        return;
+    }
     y[i] = sum * p.low;
 }

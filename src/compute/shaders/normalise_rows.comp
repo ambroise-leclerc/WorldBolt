@@ -58,7 +58,21 @@ void main() {
         const float apart = x[first + k] - mean;
         squares += apart * apart;
     }
-    const float deviation = sqrt(squares / float(columns) + p.low);
+    float deviation = sqrt(squares / float(columns) + p.low);
+    if (isinf(squares) || isnan(squares)) {
+        // The squares of a row of large numbers are more than a 32-bit float holds: what is left of each element
+        // is divided by the largest of them first, and the root multiplied by it after.
+        float largest = 0.0;
+        for (k = 0; k < columns; ++k) {
+            largest = max(largest, abs(x[first + k] - mean));
+        }
+        squares = 0.0;
+        for (k = 0; k < columns; ++k) {
+            const float apart = (x[first + k] - mean) / largest;
+            squares += apart * apart;
+        }
+        deviation = largest * sqrt(squares / float(columns) + (p.low / largest) / largest);
+    }
     for (k = 0; k < columns; ++k) {
         y[first + k] = (x[first + k] - mean) / deviation * w[k] + b[k];
     }
