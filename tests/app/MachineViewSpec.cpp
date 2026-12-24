@@ -321,6 +321,11 @@ const speclab::Register surveysThisMachine{"The machine the workshop runs on is 
             const auto first = surveyMachineForView({}, &store);
             Assertions::require(first.has_value(), "the machine must be surveyed with a store");
             const std::size_t links = (first->hostCopy ? 1U : 0U) + 2 * static_cast<std::size_t>(std::ranges::count_if(first->cards, [](const auto& card) { return card.has_value(); }));
+            if (compute::startOfTheSystem().empty()) {
+                // This system does not tell one start from another: nothing is kept, and every survey measures.
+                Assertions::assertTrue(first->measuredNow == links && store.size() == 0, "where a start cannot be told from another, nothing is kept");
+                return;
+            }
             Assertions::assertTrue(first->measuredNow == links && first->kept == 0 && store.size() == links, "the first survey measures every link, and keeps each");
             Assertions::require(store.save().has_value(), "the measures must be saved");
             compute::MeasureStore reopened{kept.path()};

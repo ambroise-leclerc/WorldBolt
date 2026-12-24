@@ -21,9 +21,16 @@
 //                                                            whether what arrived was compared
 //   m  <bytes>  <passes>  <median>  <percentile 95>          one size of the link above, its
 //                                                            times in seconds
+//   z  <links>                                               the last line: how many links the
+//                                                            file holds. A file without it was
+//                                                            cut short
 //
 // A file that is not sound is not believed: nothing is taken from it, the reason is kept, and
 // the measures are made again.
+
+module;
+
+#include <unistd.h>
 
 export module worldbolt.compute.measures;
 
@@ -40,6 +47,7 @@ constexpr std::string_view measuresSignature = "WBMEASURES 1";
 constexpr std::size_t longestMeasuresLine = 4096;
 constexpr std::size_t mostKeptLinks = 4096;
 constexpr std::size_t mostSizesOfALink = 64;
+constexpr std::size_t mostKeptAtRest = 64; ///< Past this many links, those a run did not use are not written again.
 
 [[nodiscard]] std::string onOneMeasuresLine(std::string_view text) {
     std::string result{text.substr(0, 512)};
@@ -55,12 +63,27 @@ constexpr std::size_t mostSizesOfALink = 64;
 
 export namespace worldbolt::compute {
 
-/// What identifies a machine for the measures made on it: its processor and its memory, and each
-/// adapter as each driver shows it, with the version the driver states. A text, so that what
-/// changed can be read when a measure is made again.
-[[nodiscard]] std::string describeForMeasures(const Machine& machine) {
+/// What tells one start of the system from another, as the system gives it: on Linux, the
+/// identifier the kernel draws when it starts. Empty when the system gives none.
+[[nodiscard]] std::string startOfTheSystem() {
+    std::ifstream file{"/proc/sys/kernel/random/boot_id"};
+    std::string identifier;
+    std::getline(file, identifier);
+    const bool sound = identifier.size() >= 16 && identifier.size() <= 64 &&
+                       std::ranges::all_of(identifier, [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || c == '-'; });
+    return sound ? identifier : std::string{};
+}
+
+/// What identifies a machine for the measures made on it: its processor and its memory, each
+/// adapter as each driver shows it, with the version the driver states, and the start of the
+/// system the measures were made under (`sinceStart`, as `startOfTheSystem` gives it). What the
+/// inventory cannot see, memory of the same size in other slots, a card moved, another kernel or
+/// firmware, cannot change without the system being started again: a measure is kept until then.
+/// A text, so that what changed can be read when a measure is made again.
+[[nodiscard]] std::string describeForMeasures(const Machine& machine, std::string_view sinceStart) {
     const Inventory& inventory = machine.inventory;
-    std::string text = std::format("processor: {}, {} logical processors\n", inventory.processor.name, inventory.processor.logicalProcessors);
+    std::string text = std::format("system started: {}\n", sinceStart);
+    text += std::format("processor: {}, {} logical processors\n", inventory.processor.name, inventory.processor.logicalProcessors);
     for (const VectorUnit& unit : inventory.processor.vectorUnits) {
         text += std::format("vector unit: {}, {} bits\n", unit.name, unit.bits);
     }
@@ -114,6 +137,7 @@ public:
         if (found == kept_.end()) {
             return std::nullopt;
         }
+        used_.insert(key);
         KeptMeasure measure = found->second;
         measure.kept = true;
         return measure;
@@ -121,9 +145,7 @@ public:
 
     /// Keeps a measure under a key, in the place of the one that was there.
     void keep(const std::string& key, std::string when, Link link) {
-        if (kept_.size() >= mostKeptLinks && !kept_.contains(key)) {
-            kept_.erase(kept_.begin()); // a cache: the first by its key goes
-        }
+        used_.insert(key);
         kept_[key] = KeptMeasure{.when = std::move(when), .link = std::move(link), .kept = false};
     }
 
@@ -136,15 +158,24 @@ public:
         std::filesystem::create_directories(file_.parent_path(), error);
         std::string text{measuresSignature};
         text += '\n';
+        // A cache: past what it is meant to hold, the measures this run neither used nor made go first. They are
+        // those of other starts of the system, which no run will ask for again.
+        std::size_t written = 0;
         for (const auto& [key, measure] : kept_) {
+            if (kept_.size() > mostKeptAtRest && !used_.contains(key)) {
+                continue;
+            }
+            ++written;
             text += std::format("k\t{}\t{}\t{}\t{}\t{}\t{}\n", key, onOneMeasuresLine(measure.when), onOneMeasuresLine(measure.link.from),
                                 onOneMeasuresLine(measure.link.to), measure.link.parallelTransfers, measure.link.verified ? 1 : 0);
             for (const LinkMeasure& size : measure.link.measures) {
                 text += std::format("m\t{}\t{}\t{:.17g}\t{:.17g}\n", size.transferBytes, size.passes, size.medianSeconds, size.percentile95Seconds);
             }
         }
+        text += std::format("z\t{}\n", written);
+        // A file of this writer alone: two programs that save at once do not write in each other's.
         std::filesystem::path beside = file_;
-        beside += ".new";
+        beside += std::format(".new-{}-{}", ::getpid(), std::chrono::steady_clock::now().time_since_epoch().count());
         {
             std::ofstream out{beside, std::ios::binary | std::ios::trunc};
             out.write(text.data(), static_cast<std::streamsize>(text.size()));
@@ -155,7 +186,9 @@ public:
         }
         std::filesystem::rename(beside, file_, error);
         if (error) {
-            return fail(ErrorCode::Io, std::format("cannot put '{}' in its place: {}", file_.string(), error.message()));
+            const std::string why = error.message();
+            std::filesystem::remove(beside, error);
+            return fail(ErrorCode::Io, std::format("cannot put '{}' in its place: {}", file_.string(), why));
         }
         return {};
     }
@@ -172,9 +205,9 @@ private:
             return;
         }
         std::map<std::string, KeptMeasure> read;
-        std::string line;
         std::uint64_t number = 0;
         KeptMeasure* last = nullptr;
+        bool ended = false;
         const auto refuse = [&](std::string_view what) {
             note_ = std::format("'{}', line {}: {}: its measures are made again", file_.string(), number, what);
             kept_.clear();
@@ -202,6 +235,9 @@ private:
                     return refuse("not a file of measures of WorldBolt");
                 }
                 continue;
+            }
+            if (ended) {
+                return refuse("a line after its last");
             }
             std::vector<std::string_view> fields;
             for (const auto field : std::views::split(text, '\t')) {
@@ -245,6 +281,12 @@ private:
                                                .passes = static_cast<std::uint32_t>(*passes),
                                                .medianSeconds = *median,
                                                .percentile95Seconds = *percentile});
+            } else if (fields.size() == 2 && fields[0] == "z") {
+                const auto links = whole(fields[1]);
+                if (!links || *links != read.size()) {
+                    return refuse("a count of links that is not that of the file");
+                }
+                ended = true;
             } else {
                 return refuse("a line that says nothing this file says");
             }
@@ -252,11 +294,18 @@ private:
         if (number == 0) {
             return refuse("not a file of measures of WorldBolt");
         }
+        if (!ended) {
+            return refuse("it was cut short");
+        }
+        if (std::ranges::any_of(read, [](const auto& entry) { return entry.second.link.measures.empty(); })) {
+            return refuse("a link with no measure");
+        }
         kept_ = std::move(read);
     }
 
     std::filesystem::path file_;
     std::map<std::string, KeptMeasure> kept_;
+    mutable std::set<std::string> used_; ///< The keys this run found or kept.
     std::string note_;
 };
 
@@ -268,10 +317,12 @@ private:
 /// The measure of a link: the one kept under `key`, unless there is none, no store, or `again`
 /// asks for a new one; otherwise the one `measure` makes now, which is then kept in the store.
 /// `measure` gives a `Result<Link>`. A measure that fails keeps nothing, and what was kept stays.
+/// A kept measure is used again only when it has a figure for each of `sizes`, and for nothing
+/// else: one that misses a size is not the measure that was asked for.
 template <typename Measure>
-[[nodiscard]] Result<KeptMeasure> keptOrMeasured(MeasureStore* store, const std::string& key, bool again, Measure&& measure) {
+[[nodiscard]] Result<KeptMeasure> keptOrMeasured(MeasureStore* store, const std::string& key, std::span<const std::uint64_t> sizes, bool again, Measure&& measure) {
     if (store != nullptr && !again) {
-        if (auto kept = store->find(key); kept) {
+        if (auto kept = store->find(key); kept && std::ranges::equal(kept->link.measures, sizes, {}, &LinkMeasure::transferBytes)) {
             return std::move(*kept);
         }
     }

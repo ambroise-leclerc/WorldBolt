@@ -88,7 +88,8 @@ their implementations arrive one by one, each with the model that needs it.
    unknown**: neither a data sheet, nor the other direction, nor an idle measure stands in for it.
    *What is stored, since 2026-12-24:* a link measured for the view of the machine is kept in the
    user's cache under the digest of the machine as its system and its drivers show it, of the
-   link, and of how it was measured. It is used again while those are the same, shown with its
+   start of the system, of the link, and of how it was measured: it is kept until the system is
+   started again. It is used again while those are the same, shown with its
    day and as kept, and made again when they are not or when it is asked. A kept measure is still
    a measure: nothing is estimated. The time of a whole step, on which a plan is preferred, is
    never kept. The links a plan relies on, the probe, and measures under load are not stored yet.

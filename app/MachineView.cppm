@@ -68,7 +68,7 @@ struct MachineSurvey {
 /// used again instead of being made, unless `again` asks for new ones; what is measured is kept
 /// in the store, which is not saved here. Reads of storage are always measured: what a file
 /// system keeps in memory changes them from one run to the next.
-[[nodiscard]] Result<MachineSurvey> surveyMachineForView(const std::filesystem::path& weights, compute::MeasureStore* store = nullptr, bool again = false) {
+[[nodiscard]] Result<MachineSurvey> surveyMachineForView(const std::filesystem::path& weights, compute::MeasureStore* kept = nullptr, bool again = false) {
     using namespace worldbolt::compute;
     const auto started = std::chrono::steady_clock::now();
     auto machine = surveyMachine();
@@ -77,7 +77,11 @@ struct MachineSurvey {
     }
     MachineSurvey survey{.machine = std::move(*machine)};
     survey.when = nowForMeasures();
-    const std::string identity = describeForMeasures(survey.machine);
+    // A measure is kept until the system is started again. Where the system does not tell one start from another,
+    // nothing tells a machine that changed from one that did not: every link is then measured.
+    const std::string sinceStart = startOfTheSystem();
+    compute::MeasureStore* const store = sinceStart.empty() ? nullptr : kept;
+    const std::string identity = describeForMeasures(survey.machine, sinceStart);
     const auto counted = [&](const KeptMeasure& measure) { ++(measure.kept ? survey.kept : survey.measuredNow); };
     const Inventory& inventory = survey.machine.inventory;
     const std::vector<std::uint64_t> sizes{256ULL << 10, 16ULL << 20};
@@ -86,7 +90,7 @@ struct MachineSurvey {
     copies.sizes = sizes;
     copies.passes = 5;
     copies.memoryBudget = std::min<std::uint64_t>(inventory.memory.availableBytes.value_or(inventory.memory.totalBytes) / 8, 1ULL << 30);
-    if (auto measured = keptOrMeasured(store, measureKey(identity, "copies in host memory", sizes, copies.passes), again, [&] { return measureHostCopy(copies); });
+    if (auto measured = keptOrMeasured(store, measureKey(identity, "copies in host memory", sizes, copies.passes), sizes, again, [&] { return measureHostCopy(copies); });
         measured) {
         counted(*measured);
         survey.hostCopyWhen = whenOf(*measured);
@@ -128,11 +132,15 @@ struct MachineSurvey {
             }
             return both.has_value();
         };
-        const bool bothKept = store != nullptr && !again && store->find(toKey) && store->find(fromKey);
-        const auto to = keptOrMeasured(store, toKey, !bothKept, [&]() -> Result<Link> {
+        const auto whole = [&](const std::string& key) {
+            const auto found = store != nullptr ? store->find(key) : std::nullopt;
+            return found && std::ranges::equal(found->link.measures, sizes, {}, &LinkMeasure::transferBytes);
+        };
+        const bool bothKept = !again && whole(toKey) && whole(fromKey);
+        const auto to = keptOrMeasured(store, toKey, sizes, !bothKept, [&]() -> Result<Link> {
             return measureBoth() ? Result<Link>{both->toCard} : fail(ErrorCode::Unsupported, failure);
         });
-        const auto from = keptOrMeasured(store, fromKey, !bothKept, [&]() -> Result<Link> {
+        const auto from = keptOrMeasured(store, fromKey, sizes, !bothKept, [&]() -> Result<Link> {
             return measureBoth() ? Result<Link>{both->fromCard} : fail(ErrorCode::Unsupported, failure);
         });
         if (to && from) {
