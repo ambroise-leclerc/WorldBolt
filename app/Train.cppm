@@ -846,6 +846,9 @@ struct TrainingFollowed {
     /// Returning false stops the training there: nothing is written.
     std::function<bool(const Stepped&)> stepped;
     std::function<void(const Candidate&)> candidate;
+    /// Asked once, after the last step, before the file is created: returning false stops the
+    /// training there, and nothing is written.
+    std::function<bool()> mayWrite;
 };
 
 /// Trains as the options say and writes the weights file, saying what it does in `out`. When
@@ -1047,6 +1050,10 @@ struct TrainingFollowed {
     const auto file = weightsFile(kept, validation->stream, std::move(metadata));
     if (!file) {
         return std::unexpected(file.error());
+    }
+    if (followed != nullptr && followed->mayWrite && !followed->mayWrite()) {
+        out << std::format("stopped     after its last step, before its file was created: nothing is written\n");
+        return {};
     }
     {
         // The file is created only if it does not exist, at the moment it is written: one that appeared while the

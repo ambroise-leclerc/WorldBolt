@@ -148,7 +148,8 @@ public:
         running_ = std::jthread{[this] { run(); }};
     }
 
-    /// Asks the training to stop after its step, and waits for it. Nothing is written.
+    /// Asks the training to stop after its step, and waits for it. Nothing is written, unless the
+    /// training had already ended and begun to write its file: its state says which.
     void stop() {
         const std::lock_guard stopping{control_};
         asked_.store(true);
@@ -181,6 +182,7 @@ private:
         std::ostringstream out;
         double sum = 0.0;
         std::uint64_t summed = 0;
+        bool stopped = false; // the training was told to stop, by a step or before its file
         std::chrono::steady_clock::time_point firstStep{};
         TrainingFollowed followed;
         followed.begun = [&](const TrainingFollowed::Begun& begun) {
@@ -217,7 +219,13 @@ private:
                 watched_.sample = std::move(sample);
             }
             report_ = out.str();
-            return !asked_.load();
+            // What stopped the training is kept: a stop asked later, while the file is written, stops nothing.
+            stopped = asked_.load();
+            return !stopped;
+        };
+        followed.mayWrite = [&] {
+            stopped = asked_.load();
+            return !stopped;
         };
         followed.candidate = [&](const TrainingFollowed::Candidate& candidate) {
             const std::lock_guard lock{mutex_};
@@ -235,7 +243,7 @@ private:
             watched_.state = TrainingWatched::State::Failed;
             watched_.said = done.error().message;
         } else {
-            watched_.state = asked_.load() && watched_.step < watched_.steps ? TrainingWatched::State::Stopped : TrainingWatched::State::Written;
+            watched_.state = stopped ? TrainingWatched::State::Stopped : TrainingWatched::State::Written;
         }
     }
 

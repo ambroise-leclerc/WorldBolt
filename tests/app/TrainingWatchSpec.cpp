@@ -154,6 +154,24 @@ const speclab::Register watchingChangesNothing{"A training that is watched write
             // 2,000,000 steps and 240 means kept: each covers 8,334 steps, and none is complete yet.
             Assertions::assertTrue(stopped.lossesOver == 8334 && stopped.losses.size() == stopped.step / 8334, "a long training has each mean cover more steps");
 
+            // A stop that comes with the last step, or after it and before the file: the state says what happened, and
+            // the file is there when, and only when, the state says it was written. Followed by hand, to stop at a chosen
+            // moment.
+            options.steps = 6;
+            options.report = 3;
+            for (const bool atTheLastStep : {true, false}) {
+                const TempFile late{atTheLastStep ? "stopped-at-the-last-step.safetensors" : "stopped-before-the-file.safetensors"};
+                options.output = late.path();
+                TrainingFollowed followed;
+                followed.stepped = [&](const TrainingFollowed::Stepped& stepped) { return !(atTheLastStep && stepped.step == 6); };
+                followed.mayWrite = [&] { return atTheLastStep; };
+                std::ostringstream told;
+                Assertions::require(runTraining(options, told, &followed).has_value(), "a training that is stopped has not failed");
+                Assertions::assertTrue(!std::filesystem::exists(late.path()), "stopped at its last step, or after it before its file, a training writes nothing");
+                Assertions::assertTrue(told.str().contains(atTheLastStep ? "stopped     at step 6 of 6" : "stopped     after its last step, before its file was created"),
+                                       std::format("and says where it stopped: {}", told.str()));
+            }
+
             // A recording that does not exist: the training fails and says which.
             options.recordings = {"/nonexistent/recording.wbrec"};
             options.steps = 10;
