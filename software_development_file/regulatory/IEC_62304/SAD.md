@@ -15,6 +15,7 @@ flowchart TB
     end
     subgraph lib ["Library (src/)"]
         session["worldbolt.session"]
+        robot["worldbolt.robot"]
         sinks["worldbolt.sinks"]
         models["worldbolt.models"]
         sources["worldbolt.sources"]
@@ -37,6 +38,10 @@ flowchart TB
     iface --> workbench
     iface -- "InterfaceBridge.hpp (standard types)" --> server
     workbench --> session
+    main --> robot
+    robot --> sinks
+    robot --> models
+    robot --> sources
     session --> sinks
     session --> models
     session --> sources
@@ -69,10 +74,11 @@ flowchart TB
 | `worldbolt.sources.nifti` | A NIfTI-1 volume as a stream of its slices (ADR-014) | core, sources |
 | `worldbolt.sources.dicom` | A DICOM multi-frame image, or a folder of one series, as a stream (ADR-015) | core, sources |
 | `worldbolt.sources.simulated` | Ultrasound frames from a physical model: point scatterers, a pulse, a receiver; the pose of the probe as an input (ADR-016) | core, sources |
-| `worldbolt.models` | `WorldModel`; persistence; linear extrapolation | core |
+| `worldbolt.models` | `WorldModel`; persistence; linear extrapolation; what a model may be told of an action, and shifted persistence, which uses one | core |
 | `worldbolt.models.learned` | The patch predictor: a learned model assembled from bricks | core, models, compute |
 | `models/patch-predictor-v1.safetensors` | The weights of the patch predictor: a configuration item (ADR-013) | - |
 | `worldbolt.sinks` | `Sink`; recording sink; metrics sink | core, recording |
+| `worldbolt.robot` | The simulated arm that holds the probe, the probe as it holds it, and the guidance by the frames (ADR-007) | core, sources, sources.simulated, models, sinks; MuJoCo, linked |
 | `worldbolt.session` | Runs a source, a model and sinks step by step | core, sources, models, sinks |
 | `worldbolt.app.options` | Command line parsed into a value | core |
 | `worldbolt.app.engine` | Prepares a learned model for the machine: its program, the plan of each backend allowed, a measured step on each when the choice is the workshop's | core, compute, models, models.learned, options |
@@ -95,8 +101,8 @@ system, a lane chosen by measurement, reading only part of the weights, and read
 into the memory of a card. The whole file is still brought into host memory. The one learned model runs on one
 backend, in host memory or on one adapter, named on the command line or chosen by measurement when
 the workshop starts.
-Not yet present, and where they will fit: a simulated robot is a `Sink` paired with a
-`Source` (ADR-007, proposed).
+The simulated robot is a sink paired with what the simulated source asks for the pose of its
+probe (ADR-007): they share one simulation of the arm. The page does not show the arm.
 
 ## 2. Interfaces (§5.3.2)
 
@@ -109,7 +115,9 @@ Not yet present, and where they will fit: a simulated robot is a `Sink` paired w
 | `.wbrec` file | A stream description and its frames | ADR-011; treated as untrusted on reading |
 | NIfTI-1 volume (`.nii`) | Voxels and their geometry; nothing of the file's text | ADR-014; treated as untrusted on reading; real data unless stated otherwise |
 | DICOM image, or folder of one series | Pixels, and the few elements that describe them; nothing about the patient | ADR-015; treated as untrusted on reading; real data unless stated otherwise; the identity the file carries is the user's responsibility |
-| `ProbeMotion` | The pose of the probe at each frame of the simulated source | A script today; what a simulated robot will implement (ADR-007) |
+| `ProbeMotion` | The pose of the probe at each frame of the simulated source | A script, or the simulated arm: asking for a frame lets simulated time pass until that frame |
+| `ActionSource`, `WorldModel::act` | What was done to the scene between two frames: how far the probe was moved | Told to the model before each prediction, after the source gave the frame; a model may ignore it (ADR-007) |
+| MuJoCo | The model of the arm as text, commands, time steps; the place of the tip | Linked; confined to `RobotMujoco.cpp`; its version is named with every result of the arm |
 | Weights file (safetensors) | Named tensors of 32-bit floats and text metadata | ADR-013; treated as untrusted on reading; identified by its SHA-256 |
 | Execution plan | A text, and an identity of 12 hexadecimal digits | The same for the same program on the same executor; printed with every result of a learned model (ADR-012) |
 | `Backend` | Tensors in, a tensor out, for each operation; `place` and `fetch` between host memory and where the backend computes | Operands placed on the backend or produced by it, and of its element type; shapes checked; no operand is modified |
@@ -144,6 +152,9 @@ library throws on purpose.
   inline function compiled for AVX2 can be picked by the linker for the rest of the program. It is
   reached through `Avx2Kernels.hpp`, and only by a backend that `Avx2Backend::create` has agreed
   to build after reading the inventory.
+- **MuJoCo is confined to one translation unit** (`src/robot/RobotMujoco.cpp`). The rest of the
+  workshop sees an arm that takes a command and says where its tip is. A build without MuJoCo
+  compiles `RobotAbsent.cpp` in its place, with the same functions.
 - **Tests are segregated from the product**: SpecLab is linked by test executables only.
 - The layering of the library is a rule (ADR-005) visible in each module's imports. Nothing checks
   it mechanically yet beyond the build: a forbidden import that compiles would go unnoticed.
@@ -156,7 +167,8 @@ No segregation is required for risk control at Class A; these are kept because t
 See [`SOUP.md`](SOUP.md) for what is asked of each item and what it needs. In the delivered executable: the C++ standard library, WebFront, stdnet
 and stdexec. The last three are absent from a build without the interface. The Vulkan loader and
 the graphics drivers are not in the executable: they are opened when the probe or a Vulkan backend
-asks for them. The kernels of the Vulkan backend are in the executable, as the SPIR-V words the
+asks for them. MuJoCo is linked as a shared library when the build has the simulated robot: the
+executable then needs it to start. The kernels of the Vulkan backend are in the executable, as the SPIR-V words the
 shader compiler produced from the project's own sources.
 
 ## 5. Verification of the architecture (§5.3.6)

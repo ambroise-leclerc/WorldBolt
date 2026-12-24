@@ -26,6 +26,7 @@ constexpr std::string_view key(ModelKind kind) {
     case ModelKind::Persistence: return "persistence";
     case ModelKind::Linear: return "linear";
     case ModelKind::Learned: return "learned";
+    case ModelKind::Shift: return "shift"; // not offered by the page
     }
     return "persistence";
 }

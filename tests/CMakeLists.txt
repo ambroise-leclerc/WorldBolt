@@ -51,6 +51,7 @@ worldbolt_add_spec(sources_spec sources/SourcesSpec.cpp sources/NiftiSpec.cpp so
 worldbolt_add_spec(models_spec models/ModelsSpec.cpp models/LearnedSpec.cpp)
 target_compile_definitions(models_spec PRIVATE WORLDBOLT_MODELS_DIR="${PROJECT_SOURCE_DIR}/models")
 worldbolt_add_spec(session_spec session/SessionSpec.cpp)
+worldbolt_add_spec(robot_spec robot/RobotSpec.cpp)
 
 if(WORLDBOLT_BUILD_APP)
     worldbolt_add_spec(app_spec app/OptionsSpec.cpp app/ProbeSpec.cpp app/WorkbenchSpec.cpp)
@@ -74,6 +75,17 @@ if(WORLDBOLT_BUILD_APP)
         COMMAND worldbolt_app --source simulated --size 64x64 --frames 12 --probe-sweep 5:4)
     set_tests_properties(cli.simulated PROPERTIES
         PASS_REGULAR_EXPRESSION "source      simulated ultrasound, linear pulse-echo model of a pulsating cavity .64x64, ultrasound.*data        simulated.*frames      12 observed, 11 scored")
+    # A model told how the probe moved, over a swept probe.
+    add_test(NAME cli.shift
+        COMMAND worldbolt_app --source simulated --size 64x64 --frames 12 --probe-sweep 5:4 --model shift)
+    set_tests_properties(cli.shift PROPERTIES
+        PASS_REGULAR_EXPRESSION "model       shifted persistence.*frames      12 observed, 11 scored")
+    # The simulated arm: what holds the probe and how well it followed the cavity. A build without
+    # MuJoCo must say so; both answers are accepted, and nothing else.
+    add_test(NAME cli.robot
+        COMMAND worldbolt_app --source simulated --size 64x64 --frames 30 --robot)
+    set_tests_properties(cli.robot PROPERTIES
+        PASS_REGULAR_EXPRESSION "robot       MuJoCo [0-9.]+, an arm[^\n]*simulated: nothing real is moved.*tissue      drifts 4.0 mm to each side in 4.0 s.*guidance    by the frame the model predicts.*tracking    cavity off centre by [0-9.]+ mm on average;worldbolt: unsupported: this build was made with")
     # The probe on the machine that runs the tests, then on a file: the recording made above. Where
     # that file is decides whether its storage can be measured; both answers are accepted.
     add_test(NAME cli.probe COMMAND worldbolt_app --probe)

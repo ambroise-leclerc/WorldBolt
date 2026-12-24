@@ -14,11 +14,18 @@
 | [WebFront](https://github.com/BareNative/WebFront) | v1.6.0, commit `72307edb` | Apache-2.0 OR CeCILL-B | `app/CMakeLists.txt` | serving the page and its bridge | absent |
 | [stdnet](https://github.com/ambroise-leclerc/stdnet) | commit `8005774e` | Apache-2.0 with LLVM Exceptions | WebFront's `cmake/WebFrontDependencies.cmake` | WebFront's networking | absent |
 | [stdexec](https://github.com/NVIDIA/stdexec) | commit `7df6de8e` | Apache-2.0 | stdnet's `CMakeLists.txt` | senders and receivers for stdnet | absent |
+| [MuJoCo](https://github.com/google-deepmind/mujoco) | 4.2.0, the release archive for Linux on x86-64, SHA-256 `dcee29be…3152` | Apache-2.0 | `src/CMakeLists.txt` | simulating the arm that holds the probe (ADR-007) | present unless `WORLDBOLT_MUJOCO=OFF`; absent from the `gcc-headless` preset |
 
 **What is asked of the SOUP (§5.3.3) and what it needs (§5.3.4).** WebFront must serve the embedded page on the loopback address, carry three functions with the
 types of `InterfaceServer.cpp`, and refuse a bridge from another origin. Nothing else is asked of
 it. It needs a C++23 compiler, threads and the loopback network interface; with the system
 browser it needs a browser installed on the machine.
+
+MuJoCo must compile the model of the arm, advance it by steps of 1 ms, and give the place and the
+orientation of one site. Nothing else is asked of it: no contact, no rendering, no plugin. It is
+a shared library with no dependency beyond the C library, and the executable does not start
+without it. It ends the program on an error it holds fatal. Its third-party notices are in its
+archive and were not reviewed here. **Gap.**
 
 **Known anomalies that matter here (§7.1.3).**
 - stdexec with GCC 16.1: internal compiler error when the including translation unit is compiled
@@ -27,6 +34,7 @@ browser it needs a browser installed on the machine.
   scheduler, which WebFront's own build keeps from being an error. Silenced for the one target
   that includes it. Whether it is a false positive has not been established here.
 - WebFront, stdnet and stdexec publish no anomaly list that was reviewed for this version. **Gap.**
+- MuJoCo's open issues were not reviewed for this version. **Gap.**
 
 ## 2. Software opened at run time
 

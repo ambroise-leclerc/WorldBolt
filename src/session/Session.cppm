@@ -22,12 +22,17 @@ public:
 
     void attach(Sink& sink) { sinks_.push_back(&sink); }
 
+    /// From now on the model is told, before each prediction, what was done to the scene since
+    /// the frame before (ADR-007). `actions` must outlive the session.
+    void setActions(ActionSource& actions) noexcept { actions_ = &actions; }
+
     /// Runs one step. Returns false, after calling `finish` on every sink, when the source has no
     /// more frame; a step asked after that returns false again and does nothing.
     ///
-    /// Within a step the order is fixed: the model predicts, then the sinks receive the observed
-    /// frame with that prediction, then the model observes the frame. A model therefore never
-    /// sees a frame before it is scored on it.
+    /// Within a step the order is fixed: the model is told the action that led to the frame, when
+    /// the session has actions; it predicts; then the sinks receive the observed frame with that
+    /// prediction; then the model observes the frame. A model therefore never sees a frame before
+    /// it is scored on it. An action says what was done, not what was seen.
     [[nodiscard]] Result<bool> step() {
         if (finished_) {
             return false;
@@ -44,6 +49,9 @@ public:
                 }
             }
             return false;
+        }
+        if (actions_ != nullptr) {
+            model_->act(actions_->actionBefore(steps_));
         }
         const auto before = std::chrono::steady_clock::now();
         auto predicted = model_->predict(1);
@@ -105,6 +113,7 @@ private:
     Source* source_;
     WorldModel* model_;
     std::vector<Sink*> sinks_;
+    ActionSource* actions_{nullptr};
     std::uint64_t steps_{0};
     bool finished_{false};
 };

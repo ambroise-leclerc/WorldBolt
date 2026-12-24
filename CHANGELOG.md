@@ -48,6 +48,13 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
 - A source that reads a NIfTI-1 volume as the stream of its slices, the first way real images
   enter the workshop: `--source nifti --input FILE`, with `--modality`, `--origin` and `--window`.
 
+- A simulated robot (ADR-007, accepted with MuJoCo): an arm of two links and a wrist holds the
+  probe of the simulated source over tissue that drifts, and is guided by the frame the model
+  predicts, by the frame just acquired, or by nothing (`--robot`, `--guide`, `--drift`). A run
+  reports how far the cavity was from the centre of the frames: the first measure of a model by
+  what it is used for.
+- Actions: a model may be told how far the probe was moved before it predicts. Shifted
+  persistence (`--model shift`) is the reference predictor that uses one.
 - A simulated source: ultrasound frames computed from a physical model, point scatterers attached
   to the tissue and a linear pulse-echo model, seen from a probe whose pose is an input
   (`--source simulated`, `--probe-sweep MM:SECONDS`). ADR-016 proposes it.

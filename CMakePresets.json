@@ -23,11 +23,11 @@
         },
         {
             "name": "gcc-headless",
-            "displayName": "GCC 16, Release, without the WebFront interface",
-            "description": "The command-line workshop only: no WebFront download, for machines without a display.",
+            "displayName": "GCC 16, Release, without the WebFront interface and without MuJoCo",
+            "description": "The command-line workshop only: no WebFront and no MuJoCo download, for machines without a display. It has no simulated robot.",
             "inherits": "gcc",
             "binaryDir": "build-gcc-headless",
-            "cacheVariables": { "WORLDBOLT_BUILD_UI": "OFF" }
+            "cacheVariables": { "WORLDBOLT_BUILD_UI": "OFF", "WORLDBOLT_MUJOCO": "OFF" }
         }
     ],
     "buildPresets": [

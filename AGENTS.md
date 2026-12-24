@@ -79,7 +79,13 @@ Warnings are errors.
 - **A simulated source is tested against what its physics predicts**, not against its own output
   ([ADR-016](docs/adr/ADR-016-simulated-ultrasound.md)): an image that looks right proved wrong by
   a factor of 1.85 once. Its data is `Simulated`, never `Synthetic` and never `Real`.
-- Dependencies are pinned by commit and listed in the SOUP list.
+- **Only `src/robot/RobotMujoco.cpp` includes MuJoCo.** The arm is simulated: never describe a
+  result of it as evidence about a real robot or a patient, and keep "nothing real is moved" in
+  what a run prints ([ADR-007](docs/adr/ADR-007-robotic-simulation-output.md)).
+- **An action says what was done, never what was seen.** A model is told it before it predicts,
+  and is still scored on a frame before it observes it.
+- Dependencies are pinned by commit, or for a released binary by version and digest, and listed in
+  the SOUP list.
 - In a module interface, write a defaulted comparison as a member, not as a friend: GCC 16.1 has
   failed with an internal error on the friend form (SOUP list, tools).
 - **In the compute engine, what is not measured is unknown** ([ADR-012](docs/adr/ADR-012-placement-by-measurement.md)):

@@ -88,6 +88,8 @@ public:
             }
         } else if (kind == ModelKind::Linear) {
             model = std::make_unique<LinearExtrapolationModel>();
+        } else if (kind == ModelKind::Shift) {
+            return fail(ErrorCode::Unsupported, "shifted persistence is not available in the page yet: use the command line");
         } else {
             model = std::make_unique<PersistenceModel>();
         }

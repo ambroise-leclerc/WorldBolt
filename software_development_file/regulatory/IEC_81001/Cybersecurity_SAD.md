@@ -35,6 +35,7 @@ interface, opens one network port on the local machine.
 | `/proc`, `/sys`, CPUID | in | The system | Trusted; values are parsed strictly and an unreadable one is left absent |
 | Vulkan loader and graphics drivers | in and out | The system's installed software | Opened by the fixed name `libvulkan.so.1` through the system's search path, only when the probe runs or a model is computed with `--backend vulkan`; their code then runs in the program with the user's rights. The backend gives the driver kernels built from the project's own sources, never code read from a file at run time |
 | Dependencies fetched at configuration | in | Their publishers | Pinned by commit (SOUP list) |
+| MuJoCo, fetched at configuration as a binary | in | Its publisher | Pinned by version; the SHA-256 digest of the archive is checked before it is unpacked; linked, so its code runs in the program with the user's rights |
 
 ## 4. Threats considered
 

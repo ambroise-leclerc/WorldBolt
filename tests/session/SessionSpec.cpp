@@ -66,11 +66,18 @@ public:
         journal_->push_back("predict");
         return inner_.predict(horizon);
     }
+    void act(const Action& action) override { journal_->push_back(std::format("act {:.1f}", action.probeLateralMetres * 1e3)); }
     void reset() noexcept override { inner_.reset(); }
 
 private:
     std::vector<std::string>* journal_;
     PersistenceModel inner_;
+};
+
+/// Says, for the frame of each rank, that the probe was moved by that many millimetres.
+class RankActions final : public ActionSource {
+public:
+    [[nodiscard]] Action actionBefore(std::uint64_t frame) override { return {.probeLateralMetres = static_cast<double>(frame) * 1e-3}; }
 };
 
 class JournalSink final : public Sink {
@@ -114,6 +121,38 @@ const speclab::Register stepOrder{"A model is scored on a frame before it sees i
                 "predict", "consume 1 with prediction",    "observe 1",
                 "finish"};
             Assertions::require(journal == expected, "unexpected order: {}", journal);
+        })
+        .Execute();
+}};
+
+const speclab::Register actionsComeFirst{"A model is told what was done before it predicts what will be seen", "session,unit", [] {
+    return speclab::Test("SES-ACT-001")
+        .Then("with actions, each step is act, predict, consume, observe; without, a model is told nothing", [] {
+            std::vector<std::string> journal;
+            ScriptedSource source{{0.1F, 0.2F, 0.3F}};
+            JournalModel model{journal};
+            JournalSink sink{journal};
+            RankActions actions;
+            Session session{source, model};
+            session.attach(sink);
+            session.setActions(actions);
+            Assertions::require(session.run().has_value(), "the session must run");
+            const std::vector<std::string> expected{
+                "act 0.0", "predict", "consume 0 without prediction", "observe 0",
+                "act 1.0", "predict", "consume 1 with prediction",    "observe 1",
+                "act 2.0", "predict", "consume 2 with prediction",    "observe 2",
+                "finish"};
+            Assertions::require(journal == expected, "unexpected order: {}", journal);
+
+            // A model that does not use actions is not disturbed by them.
+            PersistenceModel plain;
+            ScriptedSource again{{0.1F, 0.2F}};
+            MetricsSink metrics;
+            Session ignoring{again, plain};
+            ignoring.attach(metrics);
+            ignoring.setActions(actions);
+            Assertions::require(ignoring.run().has_value(), "a session with a model that ignores actions must run");
+            Assertions::assertNear(0.01, metrics.statistics().meanSquaredError, 1e-7, "the error of persistence, as without actions");
         })
         .Execute();
 }};

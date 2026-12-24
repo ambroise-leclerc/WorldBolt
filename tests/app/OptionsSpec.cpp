@@ -100,6 +100,19 @@ const speclab::Register everyOption{"Every option is read", "app,unit", [] {
             Assertions::assertNear(4.0, simulated->probeSweep->second, 1e-12, "in four seconds");
             Assertions::assertTrue(!parse({"--source", "simulated"})->probeSweep, "without a sweep the probe stays where it is");
 
+            const auto robot = parse({"--source", "simulated", "--robot", "--guide", "observed", "--drift", "2.5:3", "--model", "shift"});
+            Assertions::require(robot.has_value(), "the simulated arm with its options is valid");
+            Assertions::assertTrue(robot->robot && robot->guide == GuideKind::Observed && robot->model == ModelKind::Shift,
+                                   "the arm, what guides it and the model told its motion");
+            Assertions::assertNear(0.0025, robot->drift.first, 1e-12, "2.5 mm of drift, kept in metres");
+            Assertions::assertNear(3.0, robot->drift.second, 1e-12, "in three seconds");
+            const auto plainRobot = parse({"--source", "simulated", "--robot"});
+            Assertions::require(plainRobot.has_value(), "the arm alone is valid");
+            Assertions::assertTrue(plainRobot->guide == GuideKind::Predicted && plainRobot->drift == std::pair{0.004, 4.0},
+                                   "guided by the predicted frame over tissue that drifts 4 mm in 4 s, unless told otherwise");
+            Assertions::assertTrue(parse({"--source", "simulated", "--robot", "--guide", "none"})->guide == GuideKind::None, "or by nothing");
+            Assertions::assertTrue(!simulated->robot, "and no arm unless asked");
+
             const auto probe = parse({"--probe"});
             Assertions::require(probe.has_value(), "--probe is valid");
             Assertions::assertTrue(probe->probe && probe->probeRead.empty(), "--probe alone reads no file");
@@ -136,6 +149,15 @@ const speclab::Register refusals{"A command line that cannot be honoured is refu
                 {"--plan"},
                 {"--source", "dicom"},
                 {"--probe-sweep", "5:4"},
+                {"--robot"},
+                {"--source", "simulated", "--robot", "--probe-sweep", "5:4"},
+                {"--source", "simulated", "--robot", "--ui"},
+                {"--source", "simulated", "--robot", "--guide", "sometimes"},
+                {"--source", "simulated", "--robot", "--drift", "4"},
+                {"--source", "simulated", "--guide", "observed"},
+                {"--source", "simulated", "--drift", "4:4"},
+                {"--model", "shift"},
+                {"--source", "simulated", "--model", "shift", "--ui"},
                 {"--source", "simulated", "--probe-sweep", "5"},
                 {"--source", "simulated", "--probe-sweep", "5:0"},
                 {"--source", "simulated", "--probe-sweep", "-5:4"},

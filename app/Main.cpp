@@ -17,6 +17,7 @@ import worldbolt.session;
 import worldbolt.app.options;
 import worldbolt.app.engine;
 import worldbolt.app.probe;
+import worldbolt.robot;
 
 namespace worldbolt::app {
 /// Defined in Interface.cpp when the build has an interface.
@@ -38,7 +39,14 @@ struct ChosenModel {
     std::string engine;
 };
 
-Result<ChosenModel> makeModel(const app::Options& options, FrameGeometry geometry) {
+Result<ChosenModel> makeModel(const app::Options& options, FrameGeometry geometry, double metresPerColumn) {
+    if (options.model == app::ModelKind::Shift) {
+        auto shifted = ProbeShiftModel::create(metresPerColumn);
+        if (!shifted) {
+            return std::unexpected(shifted.error());
+        }
+        return ChosenModel{std::move(*shifted), {}};
+    }
     if (options.model == app::ModelKind::Learned) {
         auto prepared = app::prepareLearnedModel(options, geometry);
         if (!prepared) {
@@ -68,20 +76,31 @@ Result<ChosenModel> makeModel(const app::Options& options, FrameGeometry geometr
 }
 
 int runHeadless(const app::Options& options) {
-    auto source = app::makeSource(options);
-    if (!source) {
-        return report(source.error());
+    auto scene = app::makeScene(options);
+    if (!scene) {
+        return report(scene.error());
     }
-    const StreamDescription& stream = (*source)->description();
-    auto chosen = makeModel(options, stream.geometry);
+    const StreamDescription& stream = scene->source->description();
+    auto chosen = makeModel(options, stream.geometry, scene->metresPerColumn);
     if (!chosen) {
         return report(chosen.error());
     }
     const std::unique_ptr<WorldModel> model = std::move(chosen->model);
 
-    Session session{**source, *model};
+    Session session{*scene->source, *model};
+    if (ActionSource* actions = scene->actions(); actions != nullptr) {
+        session.setActions(*actions);
+    }
     MetricsSink metrics;
     session.attach(metrics);
+    // The arm is guided by a sink: with no guide, the same sink watches and commands nothing.
+    std::unique_ptr<GuidanceSink> guidance;
+    if (scene->held != nullptr) {
+        guidance = std::make_unique<GuidanceSink>(scene->held,
+                                                  options.guide == app::GuideKind::Observed ? GuidanceFrame::Observed : GuidanceFrame::Predicted,
+                                                  scene->metresPerColumn, options.guide == app::GuideKind::None ? 0.0 : 1.0);
+        session.attach(*guidance);
+    }
     std::unique_ptr<RecordingSink> recording;
     if (!options.record.empty()) {
         auto created = RecordingSink::create(options.record, stream);
@@ -117,6 +136,17 @@ int runHeadless(const app::Options& options) {
         std::println("PSNR        {:.2f} dB", statistics.peakSignalToNoiseRatio());
         std::println("predict     mean {:.3f} ms, worst {:.3f} ms per step", statistics.meanPredictionSeconds * 1e3,
                      statistics.worstPredictionSeconds * 1e3);
+    }
+    if (guidance) {
+        const GuidanceStatistics& tracked = guidance->statistics();
+        std::println("robot       {} (simulated: nothing real is moved)", scene->held->holder().description());
+        std::println("tissue      drifts {:.1f} mm to each side in {:.1f} s", options.drift.first * 1e3, options.drift.second);
+        std::println("guidance    {}", options.guide == app::GuideKind::None       ? "none: the arm is left where it is"
+                                       : options.guide == app::GuideKind::Observed ? "by the frame just acquired, with no delay"
+                                                                                   : "by the frame the model predicts, as a system one frame late has it");
+        std::println("tracking    cavity off centre by {:.2f} mm on average, {:.2f} mm at worst; found in {} of {} frames; tip {:.2f} mm out of the image plane at most",
+                     tracked.meanAbsoluteOffsetMetres * 1e3, tracked.worstAbsoluteOffsetMetres * 1e3, tracked.guided, tracked.frames,
+                     scene->held->farthestOutOfPlaneMetres() * 1e3);
     }
     if (recording) {
         std::println("recording   {} frames in {}", recording->frameCount(), options.record.string());

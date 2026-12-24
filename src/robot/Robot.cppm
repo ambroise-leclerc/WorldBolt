@@ -1,0 +1,262 @@
+// SPDX-License-Identifier: EUPL-1.2
+// Author: Ambroise Leclerc
+//
+// WorldBolt - worldbolt.robot
+// Role: the simulated robot of the workshop (ADR-007): an arm that holds the probe of the
+//       simulated source over tissue that moves under it, and is guided by what the images show.
+//       It closes a loop: where the arm is decides what the source renders, and what a frame
+//       shows decides where the arm goes.
+//
+//         ProbeHolder   the arm, simulated by MuJoCo: commands in, the place of the probe out
+//         HeldProbe     what the source asks for the pose of the probe, and what the session asks
+//                       for the action the arm made
+//         GuidanceSink  looks for the cavity in a frame and tells the arm where to go
+//
+//       The functions that call MuJoCo are in RobotMujoco.cpp when the build has MuJoCo, in
+//       RobotAbsent.cpp otherwise. Nothing here moves anything real.
+
+export module worldbolt.robot;
+
+import std;
+import worldbolt.core;
+import worldbolt.sources;
+import worldbolt.sources.simulated;
+import worldbolt.models;
+import worldbolt.sinks;
+
+export namespace worldbolt {
+
+/// The actions of a probe whose motion is known in advance: how far it moved between two frames.
+class ScriptedActions final : public ActionSource {
+public:
+    ScriptedActions(std::shared_ptr<const ProbeMotion> motion, double framesPerSecond)
+        : motion_{std::move(motion)}, framesPerSecond_{framesPerSecond} {}
+
+    [[nodiscard]] Action actionBefore(std::uint64_t frame) override {
+        if (frame == 0 || motion_ == nullptr || !(framesPerSecond_ > 0.0)) {
+            return {};
+        }
+        const auto at = [this](std::uint64_t f) { return motion_->poseAt(f, static_cast<double>(f) / framesPerSecond_).lateralMetres; };
+        return {.probeLateralMetres = at(frame) - at(frame - 1)};
+    }
+
+private:
+    std::shared_ptr<const ProbeMotion> motion_;
+    double framesPerSecond_;
+};
+
+/// Where the cavity is in a frame, in columns from the centre of the image, to the right when
+/// positive: the centre of what is darker than `threshold`, each pixel counting for how much
+/// darker it is. Nothing when the frame holds too little that is dark to say: less than
+/// `leastDarkness`, as a fraction of a frame that would be black.
+[[nodiscard]] std::optional<double> cavityOffsetColumns(const Frame& frame, float threshold = 0.35F, double leastDarkness = 0.002) {
+    const std::uint32_t width = frame.geometry().width;
+    const std::uint32_t height = frame.geometry().height;
+    double weight = 0.0;
+    double moment = 0.0;
+    for (std::uint32_t y = 0; y < height; ++y) {
+        for (std::uint32_t x = 0; x < width; ++x) {
+            const double darkness = std::max(0.0, static_cast<double>(threshold - frame.at(x, y)));
+            weight += darkness;
+            moment += darkness * static_cast<double>(x);
+        }
+    }
+    if (!(weight > leastDarkness * static_cast<double>(threshold) * static_cast<double>(width) * static_cast<double>(height))) {
+        return std::nullopt;
+    }
+    return moment / weight - (static_cast<double>(width) - 1.0) / 2.0;
+}
+
+/// How the tissue moves under the arm, across: back and forth, as with breathing. The arm does
+/// not know it; it is what the guidance has to follow.
+struct TissueDrift {
+    double amplitudeMetres{0.004};
+    double periodSeconds{4.0};
+
+    [[nodiscard]] double at(double seconds) const noexcept {
+        return periodSeconds > 0.0 ? amplitudeMetres * std::sin(2.0 * std::numbers::pi * seconds / periodSeconds) : 0.0;
+    }
+};
+
+/// The arm that holds the probe: two links that turn in the plane of the surface, each joint
+/// driven by a position servo, simulated by MuJoCo. Its tip is commanded along the line the image
+/// plane cuts in the surface; what it does across that line is measured, not controlled.
+class ProbeHolder {
+public:
+    /// How far to each side of its resting place the tip may be commanded.
+    static constexpr double reachMetres = 0.05;
+
+    /// The arm at rest, its tip over the origin of the tissue. Fails with Unsupported, and the
+    /// reason, when this build has no MuJoCo.
+    [[nodiscard]] static Result<std::shared_ptr<ProbeHolder>> create();
+
+    ~ProbeHolder();
+    ProbeHolder(const ProbeHolder&) = delete;
+    ProbeHolder& operator=(const ProbeHolder&) = delete;
+
+    /// "MuJoCo 4.2.0, two-link arm with position servos"
+    [[nodiscard]] std::string description() const;
+
+    /// Asks for the tip at `lateralMetres` along the line, from its resting place. Fails with
+    /// InvalidArgument beyond what the arm is allowed to reach, and keeps its previous command.
+    [[nodiscard]] Result<void> command(double lateralMetres);
+    /// The last command accepted.
+    [[nodiscard]] double commandedMetres() const noexcept;
+
+    /// Lets time pass until `seconds` since the arm was created. Does nothing for a time already
+    /// past. Fails with Io when the simulation reports that it has become unstable.
+    [[nodiscard]] Result<void> advanceTo(double seconds);
+    [[nodiscard]] double seconds() const noexcept;
+
+    /// Where the tip is along the line, from its resting place.
+    [[nodiscard]] double lateralMetres() const noexcept;
+    /// How far the tip is from the line: out of the image plane.
+    [[nodiscard]] double outOfPlaneMetres() const noexcept;
+    /// How far the probe has turned about the vertical from the way it faces at rest.
+    [[nodiscard]] double yawRadians() const noexcept;
+
+    /// The simulation. Defined with the functions that call MuJoCo.
+    class Simulation;
+
+private:
+    explicit ProbeHolder(std::unique_ptr<Simulation> simulation);
+
+    std::unique_ptr<Simulation> simulation_;
+};
+
+/// The probe as the arm holds it over tissue that drifts. The source asks it where the probe is
+/// at each frame; the session asks it what the arm did since the frame before. Asking for a frame
+/// lets the simulated time pass until that frame.
+class HeldProbe final : public ProbeMotion, public ActionSource {
+public:
+    HeldProbe(std::shared_ptr<ProbeHolder> holder, TissueDrift drift, double framesPerSecond)
+        : holder_{std::move(holder)}, drift_{drift}, framesPerSecond_{framesPerSecond} {}
+
+    /// The pose of the probe in the frame of the tissue: where the arm holds it, less where the
+    /// tissue has drifted to.
+    [[nodiscard]] ProbePose poseAt(std::uint64_t frame, double seconds) const override {
+        return {.lateralMetres = tipAt(frame) - drift_.at(seconds)};
+    }
+
+    /// How far the arm moved the probe since the frame before, as its own joints tell it. The
+    /// drift of the tissue is not in it: the arm does not know it.
+    [[nodiscard]] Action actionBefore(std::uint64_t frame) override {
+        return {.probeLateralMetres = frame == 0 ? 0.0 : tipAt(frame) - tipAt(frame - 1)};
+    }
+
+    /// Where the arm held the probe at a frame, along the line.
+    [[nodiscard]] double tipAt(std::uint64_t frame) const {
+        const std::lock_guard lock{mutex_};
+        while (tips_.size() <= frame) {
+            if (auto advanced = holder_->advanceTo(static_cast<double>(tips_.size()) / framesPerSecond_); !advanced && !failure_) {
+                failure_ = advanced.error();
+            }
+            tips_.push_back(holder_->lateralMetres());
+            farthestOutOfPlane_ = std::max(farthestOutOfPlane_, std::abs(holder_->outOfPlaneMetres()));
+            farthestYaw_ = std::max(farthestYaw_, std::abs(holder_->yawRadians()));
+        }
+        return tips_[static_cast<std::size_t>(frame)];
+    }
+
+    /// What went wrong in the simulation, if anything did: from then on its figures mean nothing.
+    [[nodiscard]] std::optional<Error> failure() const {
+        const std::lock_guard lock{mutex_};
+        return failure_;
+    }
+
+    [[nodiscard]] const TissueDrift& drift() const noexcept { return drift_; }
+    [[nodiscard]] double framesPerSecond() const noexcept { return framesPerSecond_; }
+    [[nodiscard]] ProbeHolder& holder() const noexcept { return *holder_; }
+    /// The farthest the tip was from the image plane at a frame so far.
+    [[nodiscard]] double farthestOutOfPlaneMetres() const {
+        const std::lock_guard lock{mutex_};
+        return farthestOutOfPlane_;
+    }
+    /// The most the probe had turned about the vertical at a frame so far.
+    [[nodiscard]] double farthestYawRadians() const {
+        const std::lock_guard lock{mutex_};
+        return farthestYaw_;
+    }
+
+private:
+    std::shared_ptr<ProbeHolder> holder_;
+    TissueDrift drift_;
+    double framesPerSecond_;
+    mutable std::mutex mutex_;
+    mutable std::vector<double> tips_;
+    mutable double farthestOutOfPlane_{0.0};
+    mutable double farthestYaw_{0.0};
+    mutable std::optional<Error> failure_;
+};
+
+/// Which frame the guidance looks at.
+enum class GuidanceFrame : std::uint8_t {
+    Observed,  ///< The frame that was just acquired: guidance with no delay, which no real system has.
+    Predicted, ///< The model's prediction of that frame, made before it was acquired: what a system
+               ///< that needs one frame period to acquire and process has in hand.
+};
+
+struct GuidanceStatistics {
+    std::uint64_t frames{0};          ///< Frames received.
+    std::uint64_t guided{0};          ///< Frames in which the cavity was found and the arm commanded.
+    double meanAbsoluteOffsetMetres{0.0};  ///< Of the cavity from the centre of the image, over all frames: the truth, not the estimate.
+    double worstAbsoluteOffsetMetres{0.0};
+    double meanAbsoluteEstimateErrorMetres{0.0}; ///< Of the estimated offset against the true one of the same frame, over guided frames.
+};
+
+/// Guides the arm from the frames: finds the cavity in the frame it is told to look at, and
+/// commands the arm to bring the probe over it. It also keeps the truth of the simulation, how
+/// far the cavity really was from the centre of each frame, which is what the guidance is judged on.
+class GuidanceSink final : public Sink {
+public:
+    /// `metresPerColumn` is what one column of the image covers across; `gain` is the part of the
+    /// estimated offset the arm is asked to correct at each frame.
+    GuidanceSink(std::shared_ptr<HeldProbe> probe, GuidanceFrame look, double metresPerColumn, double gain = 1.0)
+        : probe_{std::move(probe)}, look_{look}, metresPerColumn_{metresPerColumn}, gain_{gain} {}
+
+    [[nodiscard]] Result<void> consume(const Step& step) override {
+        const std::uint64_t frame = step.observed.sequence();
+        const double seconds = static_cast<double>(frame) / probe_->framesPerSecond();
+        // The cavity is at the origin of the tissue: seen from the probe it is at minus the pose.
+        const double trueOffset = -probe_->poseAt(frame, seconds).lateralMetres;
+        if (const auto failure = probe_->failure()) {
+            return std::unexpected(*failure);
+        }
+        ++statistics_.frames;
+        absoluteOffsets_ += std::abs(trueOffset);
+        statistics_.meanAbsoluteOffsetMetres = absoluteOffsets_ / static_cast<double>(statistics_.frames);
+        statistics_.worstAbsoluteOffsetMetres = std::max(statistics_.worstAbsoluteOffsetMetres, std::abs(trueOffset));
+
+        const Frame* looked = look_ == GuidanceFrame::Observed ? &step.observed : step.predicted;
+        if (looked == nullptr) {
+            return {}; // the model is not ready: the arm keeps its command
+        }
+        const auto columns = cavityOffsetColumns(*looked);
+        if (!columns) {
+            return {}; // the cavity is not in view: the arm keeps its command
+        }
+        const double estimate = *columns * metresPerColumn_;
+        ++statistics_.guided;
+        estimateErrors_ += std::abs(estimate - trueOffset);
+        statistics_.meanAbsoluteEstimateErrorMetres = estimateErrors_ / static_cast<double>(statistics_.guided);
+        // The cavity seen to the right means the probe is too far left: go right by that much.
+        const double target = std::clamp(probe_->tipAt(frame) + gain_ * estimate, -ProbeHolder::reachMetres, ProbeHolder::reachMetres);
+        return probe_->holder().command(target);
+    }
+
+    [[nodiscard]] Result<void> finish() override { return {}; }
+
+    [[nodiscard]] const GuidanceStatistics& statistics() const noexcept { return statistics_; }
+    [[nodiscard]] GuidanceFrame look() const noexcept { return look_; }
+
+private:
+    std::shared_ptr<HeldProbe> probe_;
+    GuidanceFrame look_;
+    double metresPerColumn_;
+    double gain_;
+    GuidanceStatistics statistics_{};
+    double absoluteOffsets_{0.0};
+    double estimateErrors_{0.0};
+};
+
+} // namespace worldbolt

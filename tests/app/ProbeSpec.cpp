@@ -18,6 +18,7 @@ import worldbolt.compute.plan;
 import worldbolt.compute.safetensors;
 import worldbolt.models;
 import worldbolt.sources;
+import worldbolt.robot;
 
 namespace {
 
@@ -349,6 +350,44 @@ const speclab::Register lanesAreCompared{"The probe compares the read lanes on t
             std::string missing;
             describeLanes(missing, "/nonexistent/worldbolt/file.bin");
             Assertions::require(missing.starts_with("lanes: unknown ("), "a file that cannot be opened is said so: {}", missing);
+        })
+        .Execute();
+}};
+
+const speclab::Register sceneOfTheSession{"A scene is a source with what moves its probe and tells the session how", "app,integration", [] {
+    return speclab::Test("APP-ENGINE-008")
+        .Then("a source alone has no action; a swept probe has those of its sweep; the arm, where the build has MuJoCo, has its own", [] {
+            Options options;
+            options.geometry = {32, 32};
+            const auto synthetic = makeScene(options);
+            Assertions::require(synthetic.has_value(), "the synthetic scene must be made");
+            Assertions::assertTrue(synthetic->actions() == nullptr && synthetic->held == nullptr && synthetic->metresPerColumn == 0.0,
+                                   "a source that has no probe to move has no action");
+
+            options.source = SourceKind::Simulated;
+            const auto still = makeScene(options);
+            Assertions::require(still.has_value(), "the simulated scene must be made");
+            Assertions::assertTrue(still->actions() == nullptr, "a probe that stays has no action either");
+            Assertions::assertNear(0.040 / 32.0, still->metresPerColumn, 1e-15, "a column of the simulated image covers 1.25 mm here");
+
+            options.probeSweep = std::pair{0.004, 2.0};
+            const auto swept = makeScene(options);
+            Assertions::require(swept.has_value() && swept->actions() != nullptr && swept->held == nullptr, "a swept probe has actions and no arm");
+            Assertions::assertTrue(swept->actions()->actionBefore(0) == Action{} && swept->actions()->actionBefore(1).probeLateralMetres > 0.0,
+                                   "those of its sweep: none before the first frame, then to the right");
+            options.probeSweep.reset();
+
+            options.robot = true;
+            options.drift = {0.002, 3.0};
+            const auto held = makeScene(options);
+            if (!held) {
+                Assertions::require(held.error().code == ErrorCode::Unsupported && !held.error().message.empty(),
+                                    "a build without MuJoCo says why it has no arm: {}", held.error().message);
+                return;
+            }
+            Assertions::require(held->held != nullptr && held->actions() == held->held.get(), "the arm holds the probe and gives the actions");
+            Assertions::assertNear(0.002, held->held->drift().amplitudeMetres, 1e-15, "over tissue that drifts as asked");
+            Assertions::assertTrue(held->source->next().has_value(), "and the source renders what the probe sees from the arm");
         })
         .Execute();
 }};

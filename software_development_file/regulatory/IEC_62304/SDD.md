@@ -34,6 +34,7 @@
 | `worldbolt.models.learned` | `src/models/Learned.cppm` | `models_spec`, `cli.learned` |
 | Training tool | `tools/train/train_patch_predictor.py` | by its golden example, reproduced by `MOD-LEARNED-001` |
 | `worldbolt.sinks` | `src/sinks/Sinks.cppm` | `session_spec` |
+| `worldbolt.robot` | `src/robot/Robot.cppm`, `RobotMujoco.cpp` or `RobotAbsent.cpp` | `robot_spec`, `app_spec`, `cli.robot` |
 | `worldbolt.session` | `src/session/Session.cppm` | `session_spec` |
 | `worldbolt.app.options` | `app/Options.cppm` | `app_spec` |
 | `worldbolt.app.engine` | `app/Engine.cppm` | `app_spec`, `cli.learned`, `cli.learned_reference`, `cli.learned_vulkan` |
@@ -111,6 +112,34 @@ Measured on the development machine, one core: 10 ms a frame at 128 x 128, 26 ms
 **Reference predictors.** Persistence keeps the last frame. Linear extrapolation keeps the last
 two and predicts `last + (last - previous) * horizon`, clamped to [0, 1]. Both give the predicted
 frame the sequence number `last + horizon` and a time extrapolated from the last period.
+
+**Actions.** An action says how far the probe was moved between two frames. The session asks its
+`ActionSource` for the action that led to the frame it has just taken from the source, and tells
+the model before asking it to predict that frame: an action says what was done, not what was seen,
+so the rule that a model is scored before it observes is untouched. `ProbeShiftModel` keeps the
+last frame and the last action; its prediction reads each column from where the scene was before
+the probe moved, joining two columns by a straight line and repeating the edge.
+
+**Simulated arm.** The model of the arm is text in `RobotMujoco.cpp`: a shoulder and an elbow
+that turn about the vertical, 0.35 m behind the image plane, two links of 0.25 m, and a wrist
+that keeps the probe facing the same way; a position servo on each joint, damping in the joints,
+a time step of 1 ms. A command is a place of the tip along its line; the joint angles that put
+it there come from the closed solution of two links, and become the targets of the servos. The
+arm is not controlled off its line: what it does there is measured. On the development machine
+a command of 20 mm is half done after one frame period and reached to a micrometre after two
+seconds, with the tip at most 0.65 mm off its line and the probe turned by 0.007 rad on the way.
+
+**The loop.** `HeldProbe` is what the simulated source asks for the pose of its probe: where the
+arm holds it, less where the tissue has drifted to. Asking for a frame advances the simulation
+to the time of that frame, once. `GuidanceSink` receives the step, finds the cavity in the frame
+it is told to look at (`cavityOffsetColumns`: the centre of what is darker than a threshold, each
+pixel weighted by how much darker), and commands the arm to where it is plus that offset. It also
+keeps the truth: how far the cavity really was from the centre of each frame, known from the
+simulation. So within a step: the source renders from where the arm is; the model is told how far
+the arm moved, and predicts; the guidance commands; the model observes. The command acts on the
+frames that follow.
+
+Measured on the development machine, 240 frames at 128 x 128, drift of 4 mm in 4 s: see ADR-007.
 
 **Session.** `Session` holds non-owning pointers to its source, model and sinks, which must
 outlive it. `step` returns `false` at the end of the stream after finishing the sinks; an error of
@@ -384,6 +413,8 @@ import the module. They are written as defaulted members.
 
 - Allocation is unrestricted. A frame is copied when a model stores it and when a prediction is
   made. No performance requirement is set yet.
+- MuJoCo ends the program when it meets an error it holds fatal; the arm reports the instabilities
+  MuJoCo only warns about, and the session then stops with that error.
 - The library is single-threaded and not thread-safe, with one exception: a Vulkan backend guards
   its batch with a mutex, because the tensors it made may be released from any thread. The only
   other concurrency is in the interface server, behind its mutex, and inside the copy probe, whose

@@ -4,7 +4,9 @@
 // WorldBolt - worldbolt.models
 // Role: what predicts. `WorldModel` is the interface; this file holds the two reference
 //       predictors every learned model has to beat before its figures mean anything:
-//       persistence (the next frame is the last one) and linear extrapolation.
+//       persistence (the next frame is the last one) and linear extrapolation. It also holds
+//       what a model may be told of what is done to the scene, an action (ADR-007), and the
+//       simplest model that uses one: persistence that knows how far the probe moved.
 
 export module worldbolt.models;
 
@@ -12,6 +14,26 @@ import std;
 import worldbolt.core;
 
 export namespace worldbolt {
+
+/// What is done to the scene between two frames, as far as whoever does it knows: here, how far
+/// the probe was moved along the surface. It is what a robot knows of itself, with no image.
+struct Action {
+    double probeLateralMetres{0.0};
+    bool operator==(const Action&) const = default;
+};
+
+/// Where the actions of a session come from: a script, or a simulated robot.
+class ActionSource {
+public:
+    ActionSource() = default;
+    ActionSource(const ActionSource&) = delete;
+    ActionSource& operator=(const ActionSource&) = delete;
+    virtual ~ActionSource() = default;
+
+    /// What was done between frame `frame - 1` and frame `frame` of the stream. Nothing before the
+    /// first frame.
+    [[nodiscard]] virtual Action actionBefore(std::uint64_t frame) = 0;
+};
 
 /// A model observes the frames of a stream in order and predicts the frames to come.
 ///
@@ -28,6 +50,11 @@ public:
 
     /// Gives the model the next frame of the stream.
     [[nodiscard]] virtual Result<void> observe(const Frame& frame) = 0;
+
+    /// Tells the model what was done to the scene since the last frame it observed, before it is
+    /// asked to predict the next one. A model that does not use actions ignores it, which is what
+    /// this does. The action is forgotten once the next frame is observed.
+    virtual void act(const Action& action) { static_cast<void>(action); }
 
     /// The frame expected `horizon` steps after the last observed one (horizon >= 1). Its sequence
     /// number and time are those the predicted frame should have. NotReady until the model has
@@ -75,6 +102,86 @@ public:
 private:
     std::optional<Frame> last_;
     std::optional<Timestamp> previousTime_;
+};
+
+/// Predicts that nothing changes in the scene, and that the image moves as the probe did: the last
+/// frame, displaced across by the action it was told. It is persistence for a probe that knows its
+/// own motion, and the simplest model conditioned on an action (ADR-007). Needs one observation.
+///
+/// A probe moved to the right sees the scene further to the left. Between two columns the frame is
+/// joined by straight lines; a column that comes into view from outside the last frame is given
+/// the value of the column at its edge. Without an action it is persistence.
+class ProbeShiftModel final : public WorldModel {
+public:
+    /// `metresPerColumn` is what one column of the image covers across: what turns a displacement
+    /// of the probe into a displacement of the image. Fails with InvalidArgument when it is not a
+    /// positive number.
+    [[nodiscard]] static Result<std::unique_ptr<ProbeShiftModel>> create(double metresPerColumn) {
+        if (!(metresPerColumn > 0.0) || !std::isfinite(metresPerColumn)) {
+            return fail(ErrorCode::InvalidArgument, "the width of a column must be a positive number of metres");
+        }
+        return std::unique_ptr<ProbeShiftModel>{new ProbeShiftModel{metresPerColumn}};
+    }
+
+    [[nodiscard]] std::string_view name() const noexcept override { return "shifted persistence"; }
+
+    [[nodiscard]] Result<void> observe(const Frame& frame) override {
+        if (last_ && last_->geometry() != frame.geometry()) {
+            return fail(ErrorCode::ShapeMismatch, "the geometry changed during the stream");
+        }
+        previousTime_ = last_ ? std::optional{last_->time()} : std::nullopt;
+        last_ = frame;
+        action_ = {};
+        return {};
+    }
+
+    void act(const Action& action) override { action_ = action; }
+
+    /// Beyond one step, the probe is taken to keep moving as it did.
+    [[nodiscard]] Result<Frame> predict(std::uint32_t horizon) const override {
+        if (horizon == 0) {
+            return fail(ErrorCode::InvalidArgument, "the horizon of a prediction is at least 1");
+        }
+        if (!last_) {
+            return fail(ErrorCode::NotReady, "shifted persistence needs one observed frame");
+        }
+        Frame prediction = *last_;
+        prediction.setSequence(last_->sequence() + horizon);
+        if (previousTime_) {
+            prediction.setTime(last_->time() + (last_->time() - *previousTime_) * horizon);
+        }
+        const double columns = action_.probeLateralMetres / metresPerColumn_ * static_cast<double>(horizon);
+        if (columns == 0.0 || !std::isfinite(columns)) {
+            return prediction;
+        }
+        const std::uint32_t width = last_->geometry().width;
+        const std::uint32_t height = last_->geometry().height;
+        for (std::uint32_t x = 0; x < width; ++x) {
+            // What is at column x after the probe moved was at column x + columns before.
+            const double from = std::clamp(static_cast<double>(x) + columns, 0.0, static_cast<double>(width - 1));
+            const auto left = static_cast<std::uint32_t>(std::floor(from));
+            const std::uint32_t right = std::min(left + 1, width - 1);
+            const auto weight = static_cast<float>(from - std::floor(from));
+            for (std::uint32_t y = 0; y < height; ++y) {
+                prediction.at(x, y) = (1.0F - weight) * last_->at(left, y) + weight * last_->at(right, y);
+            }
+        }
+        return prediction;
+    }
+
+    void reset() noexcept override {
+        last_.reset();
+        previousTime_.reset();
+        action_ = {};
+    }
+
+private:
+    explicit ProbeShiftModel(double metresPerColumn) : metresPerColumn_{metresPerColumn} {}
+
+    double metresPerColumn_;
+    std::optional<Frame> last_;
+    std::optional<Timestamp> previousTime_;
+    Action action_{};
 };
 
 /// Predicts that every pixel keeps changing at the rate of the last two frames, and clamps the
