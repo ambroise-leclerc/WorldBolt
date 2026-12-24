@@ -708,6 +708,19 @@ const speclab::Register computesATransformer{"The Vulkan backend normalises rows
                                                                    placed(vulkan, patternedTensor({2, 1}, 44)), 1));
                 Assertions::assertNear(static_cast<double>(sharp[0]), static_cast<double>(sharp[2]), 1e-7, "queries of nothing weigh every value the same");
 
+                // Products too large for a 32-bit float: 1e40 and 2e40 are both more than the adapter can hold. They share the
+                // weight, where the reference gives it to the larger; the third value, whose product is 0, has none. Nothing
+                // is not a number.
+                const auto tensorOf = [](std::size_t rows, std::initializer_list<float> values) {
+                    auto tensor = Tensor::fromFloats({rows, 1}, std::vector<float>{values});
+                    Assertions::require(tensor.has_value(), "a column must be creatable");
+                    return *tensor;
+                };
+                const auto huge = fetched(vulkan, vulkan.attention(placed(vulkan, tensorOf(2, {1e20F, -1e20F})), placed(vulkan, tensorOf(3, {1e20F, 2e20F, 0.0F})),
+                                                                  placed(vulkan, tensorOf(3, {1.0F, 2.0F, 3.0F})), 1));
+                Assertions::assertTrue(huge.size() == 2 && huge[0] == 1.5F && huge[1] == 3.0F,
+                                       std::format("products beyond a 32-bit float share the weight, and one below every other has none: {} and {}", huge[0], huge[1]));
+
                 // What does not fit is refused before anything is asked of the adapter.
                 const Tensor some = placed(vulkan, patternedTensor({3, 6}, 51));
                 requireError(vulkan.attention(some, some, some, 0), ErrorCode::InvalidArgument, "no head");

@@ -589,6 +589,14 @@ const speclab::Register avx2Attends{"The AVX2 backend computes attention within 
             Assertions::assertTrue(elements(fast.attention(matrix(3, 1, {1000.0F, -1000.0F, 0.0F}), matrix(2, 1, {1.0F, 0.0F}), matrix(2, 1, {4.0F, 8.0F}), 1)) ==
                                        std::vector<float>{4.0F, 8.0F, 6.0F},
                                    "a product of 1000 takes all the weight, and overflows nothing");
+            // Products too large for a 32-bit float: 1e40 and 2e40 are no numbers the kernel can compare. They are computed
+            // again in 64-bit floats, and the larger takes the weight, as with the reference.
+            const Tensor hugeQueries = matrix(2, 1, {1e20F, 1.0F});
+            const Tensor hugeKeys = matrix(3, 1, {1e20F, 2e20F, 0.0F});
+            const Tensor someValues = matrix(3, 1, {1.0F, 2.0F, 3.0F});
+            const auto huge = elements(fast.attention(hugeQueries, hugeKeys, someValues, 1));
+            Assertions::assertTrue(huge == elements(reference.attention(hugeQueries, hugeKeys, someValues, 1)) && huge[0] == 2.0F,
+                                   "products beyond a 32-bit float give the reference's weights, not something that is not a number");
             const Tensor rows = patternedTensor({7, 33}, 21);
             const Tensor weight = patternedTensor({33}, 22);
             const Tensor bias = patternedTensor({33}, 23);

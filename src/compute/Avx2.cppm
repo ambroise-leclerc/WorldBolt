@@ -99,7 +99,8 @@ public:
 
     /// The tolerance of attention against the reference backend: an output may differ from the
     /// reference's by this fraction of the largest magnitude among the values of its column that
-    /// it weighs. It holds for products of magnitude up to 30 before their softmax.
+    /// it weighs. It holds for products of magnitude up to 30 before their softmax. A product too
+    /// large for a 32-bit float is computed again in 64-bit floats, as the reference computes it.
     static constexpr double attentionTolerance = 2e-6;
 
     /// Attention whose products and sums are the kernel of the linear layer: for each head, the
@@ -147,18 +148,31 @@ public:
                 }
             }
             avx2::linear(ofQueries.data(), ofKeys.data(), nothing.data(), weights.data(), asking, width, asked);
+            std::vector<double> exact(asked);
             for (std::size_t t = 0; t < asking; ++t) {
                 float* const row = weights.data() + t * asked;
+                // A product too large for a 32-bit float came out of the kernel as no number to compare: the products
+                // of that row are computed again in 64-bit floats, as the reference computes them.
+                const bool overflowed = std::ranges::any_of(std::span{row, asked}, [](float product) { return !std::isfinite(product); });
                 double largest = -std::numeric_limits<double>::infinity();
                 for (std::size_t s = 0; s < asked; ++s) {
-                    largest = std::max(largest, static_cast<double>(row[s]) * scale);
+                    double product = static_cast<double>(row[s]);
+                    if (overflowed) {
+                        product = 0.0;
+                        for (std::size_t c = 0; c < width; ++c) {
+                            product += static_cast<double>(ofQueries[t * width + c]) * static_cast<double>(ofKeys[s * width + c]);
+                        }
+                    }
+                    exact[s] = product * scale;
+                    largest = std::max(largest, exact[s]);
                 }
                 double sum = 0.0;
                 for (std::size_t s = 0; s < asked; ++s) {
-                    sum += std::exp(static_cast<double>(row[s]) * scale - largest);
+                    exact[s] = std::exp(exact[s] - largest);
+                    sum += exact[s];
                 }
                 for (std::size_t s = 0; s < asked; ++s) {
-                    row[s] = static_cast<float>(std::exp(static_cast<double>(row[s]) * scale - largest) / sum);
+                    row[s] = static_cast<float>(exact[s] / sum);
                 }
             }
             avx2::linear(weights.data(), turned.data(), nothing.data(), added.data(), asking, asked, width);

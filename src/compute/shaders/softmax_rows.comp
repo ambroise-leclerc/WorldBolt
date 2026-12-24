@@ -4,6 +4,9 @@
 // WorldBolt - a kernel of the Vulkan backend (ADR-006)
 // Role: the second part of attention: the softmax of each row of a matrix of `a` columns. The
 //       largest element of a row is taken from each first, so that no exponential overflows.
+//       An element that is infinite was a product too large for a 32-bit float: it is taken as
+//       larger than any that is finite, and the elements of a row that are share its weight,
+//       since nothing says which of them was the largest.
 //
 // Every kernel has the same parameters and the same way of numbering its invocations, so that one
 // pipeline layout serves them all. An invocation computes one row of the result: what the
@@ -36,6 +39,17 @@ void main() {
     float largest = x[first];
     for (uint k = 1; k < columns; ++k) {
         largest = max(largest, x[first + k]);
+    }
+    if (isinf(largest)) {
+        // The largest is infinite, on one side or the other: the elements that equal it share the weight.
+        float equal = 0.0;
+        for (uint k = 0; k < columns; ++k) {
+            equal += x[first + k] == largest ? 1.0 : 0.0;
+        }
+        for (uint k = 0; k < columns; ++k) {
+            y[first + k] = x[first + k] == largest ? 1.0 / equal : 0.0;
+        }
+        return;
     }
     float sum = 0.0;
     for (uint k = 0; k < columns; ++k) {
