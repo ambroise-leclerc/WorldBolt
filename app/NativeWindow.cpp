@@ -892,6 +892,14 @@ int run(const Scene& scene, const Options& options) {
     bool good = refusals("first window", presenter.count());
     for (const auto& one : everDetached) {
         good = refusals("window of a device", one->presenter->count()) && good;
+        // A window closed at once may have been given nothing. One that stayed open a second and was given no image
+        // did not show its device.
+        const std::scoped_lock lock{one->presenter->count().mutex};
+        if (one->presenter->count().given.empty() && std::min(one->until, finished) - one->ready > 1s) {
+            std::printf("window of '%s': open for %.1f s and given no image\n", one->view.c_str(),
+                        std::chrono::duration<double>(std::min(one->until, finished) - one->ready).count());
+            good = false;
+        }
     }
     if (!returned) {
         std::cerr << "a surface was not given back\n";

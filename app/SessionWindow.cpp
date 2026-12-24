@@ -403,7 +403,7 @@ private:
     /// Whether the session runs: what a link of a device that was taken out shows by its dots.
     [[nodiscard]] bool runs() const {
         const Conducted state = conductor_.state();
-        return !state.paused && !state.over;
+        return !state.paused && !state.over && state.stopped.empty();
     }
 
     [[nodiscard]] double seconds() const { return std::chrono::duration<double>(std::chrono::steady_clock::now() - opened_).count(); }
