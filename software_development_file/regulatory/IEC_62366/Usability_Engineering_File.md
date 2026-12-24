@@ -107,10 +107,14 @@ control of the first window takes each out into a window of its own, the session
 the same control, or closing that window, brings it back. Where the image of the source was, the
 first window keeps a frame, a socket and a link towards the prediction, with dots while frames
 enter, and says that the source is in a window of its own. The arm has a panel that floats like
-the machine's: the line of its tip enlarged, with where the cavity is, where the tip was asked to
-be and where it is, and the arm seen from above. Known problems of the devices: a window that
-opens comes over the first one, and its place is the window manager's; the two scales of the view
-of the arm are told in words only (H-43); taking a device out and bringing it back was done with
+the machine's: the line of its tip enlarged, with the tissue, what the image covers, where the
+cavity is, where the guidance saw it, where the tip was asked to be and where it is; under the
+line, the same over the last four seconds, so that what was estimated can be compared with the
+truth and the delay of the arm be seen; beside them, the arm seen from above. Known problems of
+the devices: a window that opens comes over the first one, and its place is the window manager's;
+the three scales of the view of the arm are told in words and by two faint strokes only (H-43),
+and the scale of its past changes when the cavity, the tip or an estimate goes further; the view shows that
+the tip swings about the cavity but not why (H-44); taking a device out and bringing it back was done with
 real pointer events in a GNOME Shell without a screen, not by a person, and never across two
 screens.
 

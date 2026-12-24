@@ -189,15 +189,17 @@ struct LoopResult {
     GuidanceStatistics guidance{};
     PredictionStatistics prediction{};
     double farthestOutOfPlane{0.0};
+    std::optional<GuidanceLook> last; ///< What the guidance made of the last frame.
+    double lastTip{0.0};              ///< Where the arm held the probe at that frame.
 };
 
-/// 240 frames of the simulated source seen from the arm over drifting tissue. Without `look` the
-/// arm is not guided; `makeModel` gives the model of the session.
-LoopResult runLoop(std::optional<GuidanceFrame> look, const std::function<std::unique_ptr<WorldModel>()>& makeModel) {
+/// Frames of the simulated source seen from the arm over drifting tissue, 240 unless told. Without
+/// `look` the arm is not guided; `makeModel` gives the model of the session.
+LoopResult runLoop(std::optional<GuidanceFrame> look, const std::function<std::unique_ptr<WorldModel>()>& makeModel, std::uint64_t frames = 240) {
     auto arm = ProbeHolder::create();
     Assertions::require(arm.has_value(), "the arm must be creatable");
     SimulatedUltrasoundConfig config;
-    config.frameCount = 240;
+    config.frameCount = frames;
     const double column = config.widthMetres / config.geometry.width;
     const auto probe = std::make_shared<HeldProbe>(*arm, TissueDrift{.amplitudeMetres = 0.004, .periodSeconds = 4.0}, config.framesPerSecond);
     auto source = SimulatedUltrasoundSource::create(config, probe);
@@ -212,8 +214,12 @@ LoopResult runLoop(std::optional<GuidanceFrame> look, const std::function<std::u
     session.attach(metrics);
     session.attach(look ? guiding : watching);
     const auto steps = session.run();
-    Assertions::require(steps.has_value() && *steps == 240, "the session must run its 240 frames: {}", steps ? "" : steps.error().message);
-    return {.guidance = (look ? guiding : watching).statistics(), .prediction = metrics.statistics(), .farthestOutOfPlane = probe->farthestOutOfPlaneMetres()};
+    Assertions::require(steps.has_value() && *steps == frames, "the session must run its {} frames: {}", frames, steps ? "" : steps.error().message);
+    return {.guidance = (look ? guiding : watching).statistics(),
+            .prediction = metrics.statistics(),
+            .farthestOutOfPlane = probe->farthestOutOfPlaneMetres(),
+            .last = (look ? guiding : watching).last(),
+            .lastTip = probe->tipAt(frames - 1)};
 }
 
 const speclab::Register closesTheLoop{"The arm follows the cavity from what the frames show", "robot,integration", [] {
@@ -250,6 +256,24 @@ const speclab::Register closesTheLoop{"The arm follows the cavity from what the 
             Assertions::assertNear(0.004, alone.guidance.worstAbsoluteOffsetMetres, 0.0001, "and its amplitude");
             // The search for the cavity is right to a few tenths of a millimetre: about a column.
             Assertions::assertTrue(alone.guidance.meanAbsoluteEstimateErrorMetres < 0.0005, "the cavity is found where it is");
+
+            // What the guidance made of its last frame: the truth of the simulation, and its estimate beside it.
+            const double driftAtTheLast = TissueDrift{.amplitudeMetres = 0.004, .periodSeconds = 4.0}.at(239.0 / 30.0);
+            for (const LoopResult* run : {&alone, &observed, &delayed}) {
+                Assertions::require(run->last.has_value() && run->last->frame == 239, "the last frame the guidance received is the 240th");
+                Assertions::assertNear(run->lastTip, run->last->tipMetres, 1e-12, "it keeps where the arm held the probe at that frame");
+                Assertions::assertNear(driftAtTheLast - run->lastTip, run->last->trueOffsetMetres, 1e-9,
+                                       "the cavity truly is where the tissue drifted to, seen from where the probe is");
+                Assertions::require(run->last->estimateMetres.has_value(), "the cavity was found in the last frame");
+            }
+            Assertions::assertTrue(std::abs(*alone.last->estimateMetres - alone.last->trueOffsetMetres) < 0.0008,
+                                   "seen in the observed frame, the cavity is estimated where it is, to two columns");
+            Assertions::assertTrue(std::abs(alone.lastTip) < 1e-6, "an arm that is only watched stays at rest");
+            // The first frame has no prediction: a guidance that looks at predictions keeps the truth, and no estimate.
+            const LoopResult first = runLoop(GuidanceFrame::Predicted, persistence, 1);
+            Assertions::require(first.last.has_value() && first.last->frame == 0, "one frame was received");
+            Assertions::assertTrue(!first.last->estimateMetres.has_value(), "with no prediction to look at, nothing is estimated");
+            Assertions::assertNear(0.0, first.last->trueOffsetMetres, 1e-9, "and the truth is kept all the same: at the first frame the cavity is under the probe");
 
             Assertions::assertTrue(observed.guidance.meanAbsoluteOffsetMetres < alone.guidance.meanAbsoluteOffsetMetres / 2.0,
                                    "guided by what it sees, the arm halves the offset at least");

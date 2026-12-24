@@ -60,13 +60,20 @@ its error is drawn over time. A small view of the machine floats over the sessio
 unfolded: a picture for the source, the processor, host memory, the card and the window, the links
 between them as wide as what was measured on them, where the model is computed, what moves, and
 what takes the time of a step. The source and the simulated arm are devices of the experiment:
-each can be taken out into a window of its own and brought back, the session running.
+each can be taken out into a window of its own and brought back, the session running. The view of
+the arm puts the truth of the simulation beside what the guidance estimated: where the cavity is
+and where it was seen, now and over the last four seconds.
 
 ![The window of the workshop with its two devices taken out: where the source was, its link; the simulated arm and the source each in a window of their own](docs/images/window-devices.png)
 
 <sub>A session on the simulated source with the simulated arm, the patch predictor computed on the
 card: `worldbolt --view --source simulated --robot --model learned --weights ... --frames 0`, the
 source and the arm taken out from the first window.</sub>
+
+![The view of the simulated arm: the line of its tip with the cavity and where the guidance saw it, their past under it, and the arm seen from above](docs/images/arm-view.png)
+
+<sub>The view of the arm in the same session. Blue, where the cavity is; green, where the guidance
+saw it in the frame the model predicted; white, the tip. Simulated: nothing real is moved.</sub>
 `worldbolt-native-trial` is the
 trial that measured, on the development machine, that this route holds. The
 [roadmap](docs/roadmap.md) gives the epics that lead to it, and [datasets](docs/datasets.md) lists

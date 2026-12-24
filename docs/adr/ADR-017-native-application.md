@@ -192,6 +192,13 @@ them, and CMP-VKB-004 checks it).
   socket and a link towards the machine, with dots while the session runs. The panels that
   analyse, the machine and the chart, float and are not taken out. The link is drawn towards the
   machine inside the first window: a scene does not know where another window is.
+- **The simulated output** (point 6, for the arm): the view of the arm is drawn from the state of
+  its simulation after each step. It shows the tissue, which drifts, what the image covers of the
+  line, where the cavity is, which is the truth of the simulation, and where the guidance saw it,
+  which is its estimate; and the same over the last 120 frames, every one drawn. On the
+  development machine that past showed what the figures of the guidance did not say: guided by a
+  predicted frame, the tip swings about the cavity from one frame to the next. The view is drawn
+  as seen from above: the simulation is not drawn in three dimensions.
 - Nothing of point 8.
 
 ## Alternatives Considered
