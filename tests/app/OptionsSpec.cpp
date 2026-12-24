@@ -104,7 +104,10 @@ const speclab::Register everyOption{"Every option is read", "app,unit", [] {
             Assertions::assertNear(0.005, simulated->probeSweep->first, 1e-12, "five millimetres, kept in metres");
             Assertions::assertNear(4.0, simulated->probeSweep->second, 1e-12, "in four seconds");
             Assertions::assertTrue(!parse({"--source", "simulated"})->probeSweep, "without a sweep the probe stays where it is");
-            Assertions::assertEqual(0.2, parse({"--source", "simulated"})->pulsation);
+            Assertions::assertTrue(!parse({"--source", "simulated"})->pulsation.has_value() && parse({"--source", "simulated"})->scene == 0,
+                                   "without them the scene and its pulsation are those of ADR-016");
+            const auto seventh = parse({"--source", "simulated", "--scene", "7", "--pulsation", "0.1"});
+            Assertions::require(seventh.has_value() && seventh->scene == 7 && seventh->pulsation == 0.1, "a scene is asked for by its number, and its pulsation can be set");
             const auto inPlace = parse({"--source", "simulated", "--pulsation", "0", "--probe-sweep", "5:4"});
             Assertions::require(inPlace.has_value() && inPlace->pulsation == 0.0, "tissue that stays in place under a swept probe is valid");
             // Nothing is written in the folder a series of images is read from: one of its images could be emptied.
@@ -195,6 +198,9 @@ const speclab::Register refusals{"A command line that cannot be honoured is refu
                 {"--source", "simulated", "--model", "shift", "--ui"},
                 {"--source", "nifti", "--input", "volume.nii", "--model", "shift"},
                 {"--pulsation", "0"},
+                {"--scene", "3"},
+                {"--source", "simulated", "--scene", "third"},
+                {"--source", "simulated", "--robot", "--scene", "3"},
                 {"--measure-again"},
                 {"--view", "--events-file", "events.txt"},
                 {"--source", "replay", "--input", "run.wbrec", "--events-file", "run.wbrec"},

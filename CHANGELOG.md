@@ -39,6 +39,10 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- `--scene N` has the simulated source render another scene, drawn from its number: where the
+  cavity is, its size and its cycle, the frequency and the beam of the probe, what tissue takes
+  from the wave. A seed is the grain of the tissue; a scene is what is looked at. A run prints the
+  figures of its scene.
 - The measures of the links of the machine are kept from one run to the next, in the user's cache,
   under the identity of what was measured: when a window opens, a link measured on this machine
   the same way is not measured again, and is shown with its day and as kept. `--measure-again`

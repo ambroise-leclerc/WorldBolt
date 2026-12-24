@@ -293,6 +293,159 @@ const speclab::Register tissueAndCavity{"The cavity is dark, its wall bright, an
         .Execute();
 }};
 
+/// What is dark in an envelope: its area, and where its middle is, across from the middle of the
+/// image and in depth, in metres. Dark is a block of pixels whose mean is under a third of the
+/// tissue's, taken along the top of the image. The area is counted in blocks of 4 x 4 pixels, as
+/// fine as the pulse. The middle is that of blocks of 8 x 8: a speckle of tissue is dark now and
+/// then over a block as small as itself, anywhere in the image, and would pull the middle towards
+/// the middle of the image; over a block twice as large it is not.
+struct Dark {
+    double area{0.0};
+    double across{0.0};
+    double depth{0.0};
+};
+
+Dark darkOf(const SimulatedUltrasoundConfig& config, std::uint64_t index, ProbePose pose = {}) {
+    const std::size_t width = config.geometry.width;
+    const std::size_t height = config.geometry.height;
+    const double pixelAcross = config.widthMetres / static_cast<double>(width);
+    const double pixelDeep = config.depthMetres / static_cast<double>(height);
+    const auto envelope = envelopeOf(config, index, pose);
+    const double tissue = meanOver(envelope, width, 0, 4, width, 16);
+    Dark dark;
+    std::size_t fine = 0;
+    for (std::size_t y = 0; y < height; y += 4) {
+        for (std::size_t x = 0; x < width; x += 4) {
+            fine += meanOver(envelope, width, x, y, x + 4, y + 4) < tissue / 3.0 ? std::size_t{1} : std::size_t{0};
+        }
+    }
+    dark.area = static_cast<double>(fine) * 16.0 * pixelAcross * pixelDeep;
+    std::size_t coarse = 0;
+    for (std::size_t y = 0; y < height; y += 8) {
+        for (std::size_t x = 0; x < width; x += 8) {
+            if (meanOver(envelope, width, x, y, x + 8, y + 8) < tissue / 3.0) {
+                ++coarse;
+                dark.across += (static_cast<double>(x) + 4.0 - static_cast<double>(width) / 2.0) * pixelAcross;
+                dark.depth += (static_cast<double>(y) + 4.0) * pixelDeep;
+            }
+        }
+    }
+    Assertions::require(coarse > 0, "something is dark in the image");
+    dark.across /= static_cast<double>(coarse);
+    dark.depth /= static_cast<double>(coarse);
+    return dark;
+}
+
+const speclab::Register cavityIsWhereItIsPut{"The cavity is where the scene puts it, and where its cycle puts it", "sources,unit", [] {
+    return speclab::Test("SRC-SIM-008")
+        .Then("its middle is at the place and the depth it was given, its area is that of its radius at the phase it was given, and a probe moved over it sees it in the middle", [] {
+            SimulatedUltrasoundConfig config;
+            config.geometry = {256, 256};
+            config.attenuation = 0.0;
+            config.noiseDecibels = -200.0;
+            config.framesPerSecond = 48.0;
+            config.cyclesPerSecond = 1.0;
+            config.cavityRadiusMetres = 0.006;
+            config.cavityLateralMetres = 0.007;
+            config.cavityDepthMetres = 0.015;
+            // At rest, at the first frame: a disc of 6 mm of radius, 7 mm to the right and 15 mm deep.
+            const Dark atRest = darkOf(config, 0);
+            std::println("a cavity put 7.0 mm across and 15.0 mm deep, of 6 mm of radius: found {:+.2f} mm across and {:.2f} mm deep, {:.1f} mm2 ({:.1f})",
+                         atRest.across * 1e3, atRest.depth * 1e3, atRest.area * 1e6, std::numbers::pi * 36.0);
+            // The middle of a disc drawn in blocks of 1.25 mm is known to a fraction of a block.
+            Assertions::assertNear(0.007, atRest.across, 0.0003, "the cavity is where it was put across");
+            Assertions::assertNear(0.015, atRest.depth, 0.0003, "and in depth");
+            Assertions::assertNear(std::numbers::pi * 0.006 * 0.006, atRest.area, 2.0 * std::numbers::pi * 0.006 * 0.0006, "its area is that of its radius");
+            // On the other side, it is on the other side: the place is not taken for its size.
+            SimulatedUltrasoundConfig mirrored = config;
+            mirrored.cavityLateralMetres = -0.007;
+            Assertions::assertNear(-0.007, darkOf(mirrored, 0).across, 0.0003, "put to the left, it is to the left");
+            // A probe moved over it sees it in the middle of its image.
+            const Dark under = darkOf(config, 0, {.lateralMetres = 0.007});
+            Assertions::assertNear(0.0, under.across, 0.0003, "a probe moved 7 mm to the right sees the cavity in the middle");
+            Assertions::assertNear(atRest.area, under.area, 2.0 * std::numbers::pi * 0.006 * 0.0003, "and as large");
+
+            // The phase: a quarter of a cycle in, the cavity is at its largest at the first frame; three quarters in, at its smallest.
+            SimulatedUltrasoundConfig largest = config;
+            largest.cyclePhase = 0.25;
+            SimulatedUltrasoundConfig smallest = config;
+            smallest.cyclePhase = 0.75;
+            const double atLargest = darkOf(largest, 0).area;
+            const double atSmallest = darkOf(smallest, 0).area;
+            std::println("a quarter of a cycle in: {:.1f} mm2 ({:.1f}); three quarters in: {:.1f} mm2 ({:.1f})", atLargest * 1e6,
+                         std::numbers::pi * 7.2 * 7.2, atSmallest * 1e6, std::numbers::pi * 4.8 * 4.8);
+            Assertions::assertNear(std::numbers::pi * 0.0072 * 0.0072, atLargest, 2.0 * std::numbers::pi * 0.0072 * 0.0006, "a quarter of a cycle in, the cavity is at its largest");
+            Assertions::assertNear(std::numbers::pi * 0.0048 * 0.0048, atSmallest, 2.0 * std::numbers::pi * 0.0048 * 0.0006, "three quarters in, at its smallest");
+            // A phase is a place in the cycle: a quarter of a cycle in at the first frame is rest, twelve frames later.
+            Assertions::assertNear(atLargest, darkOf(config, 12).area, 2.0 * std::numbers::pi * 0.0072 * 0.0003, "the phase moves the cycle and changes nothing else of it");
+            Assertions::assertNear(0.0072, cavityRadiusAt(largest, 0.0), 1e-12, "the radius the source uses is the one a reader can ask for");
+            Assertions::assertNear(0.006, cavityRadiusAt(config, 0.5), 1e-12, "half a cycle on, the cavity is at rest again");
+        })
+        .Execute();
+}};
+
+const speclab::Register scenesAreDrawn{"A scene is drawn from its number, the same each time, and holds its cavity whole", "sources,unit", [] {
+    return speclab::Test("SRC-SIM-009")
+        .Then("scene 0 is the scene of today; every other number gives one scene, different from the others, within the ranges stated, that the source accepts", [] {
+            const SimulatedUltrasoundConfig base{.geometry = {64, 64}, .frameCount = 3, .seed = 9};
+            const SimulatedUltrasoundConfig zero = sceneOf(0, base);
+            Assertions::assertTrue(zero.scene == 0 && zero.cavityRadiusMetres == base.cavityRadiusMetres && zero.cavityLateralMetres == 0.0 &&
+                                       zero.cyclePhase == 0.0 && zero.centreFrequencyHertz == base.centreFrequencyHertz,
+                                   "scene 0 changes nothing");
+            auto unchanged = SimulatedUltrasoundSource::create(zero);
+            auto asBefore = SimulatedUltrasoundSource::create(base);
+            Assertions::require(unchanged.has_value() && asBefore.has_value(), "both sources must be creatable");
+            Assertions::assertTrue((*unchanged)->description().name == "simulated ultrasound, linear pulse-echo model of a pulsating cavity" &&
+                                       std::ranges::equal((*unchanged)->next()->pixels(), (*asBefore)->next()->pixels()),
+                                   "its frames and its name are those of the source without a scene");
+
+            std::set<std::tuple<double, double, double, double>> seen;
+            for (std::uint64_t number = 1; number <= 60; ++number) {
+                const SimulatedUltrasoundConfig scene = sceneOf(number, base);
+                const SimulatedUltrasoundConfig again = sceneOf(number, base);
+                Assertions::assertTrue(scene.scene == number && scene.cavityLateralMetres == again.cavityLateralMetres && scene.cyclePhase == again.cyclePhase &&
+                                           scene.centreFrequencyHertz == again.centreFrequencyHertz && scene.attenuation == again.attenuation,
+                                       "the same number gives the same scene");
+                Assertions::assertTrue(scene.geometry == base.geometry && scene.seed == base.seed && scene.frameCount == base.frameCount &&
+                                           scene.framesPerSecond == base.framesPerSecond,
+                                       "a scene keeps the geometry, the seed and the pace of what it was drawn from");
+                Assertions::assertTrue(scene.cavityRadiusMetres >= 0.005 && scene.cavityRadiusMetres <= 0.009 && scene.cavityPulsation >= 0.08 &&
+                                           scene.cavityPulsation <= 0.28 && scene.cyclesPerSecond >= 0.8 && scene.cyclesPerSecond <= 1.8 &&
+                                           scene.cyclePhase >= 0.0 && scene.cyclePhase <= 1.0 && scene.centreFrequencyHertz >= 2.0e6 &&
+                                           scene.centreFrequencyHertz <= 3.5e6 && scene.beamWidthMetres >= 0.0010 && scene.beamWidthMetres <= 0.0018 &&
+                                           scene.attenuation >= 0.3 && scene.attenuation <= 0.7,
+                                       std::format("scene {} is within the ranges stated", number));
+                // The cavity at its largest, with its wall, is whole in the image, 2 mm from its edges at least.
+                const double reach = scene.cavityRadiusMetres * (1.0 + scene.cavityPulsation) + scene.wallThicknessMetres;
+                Assertions::assertTrue(std::abs(scene.cavityLateralMetres) + reach <= 0.018 + 1e-12 && scene.cavityDepthMetres - reach >= 0.002 - 1e-12 &&
+                                           scene.cavityDepthMetres + reach <= 0.038 + 1e-12,
+                                       std::format("the cavity of scene {} is whole in the image", number));
+                seen.insert({scene.cavityLateralMetres, scene.cavityDepthMetres, scene.cavityRadiusMetres, scene.centreFrequencyHertz});
+                if (number <= 6) {
+                    auto source = SimulatedUltrasoundSource::create(scene);
+                    Assertions::require(source.has_value(), "scene {} must be a source: {}", number, source ? "" : source.error().message);
+                    Assertions::assertTrue((*source)->description().name.ends_with(std::format(", scene {}", number)), "its stream says which scene it is");
+                    Assertions::require((*source)->next().has_value(), "and gives frames");
+                }
+            }
+            Assertions::assertEqual(60U, seen.size());
+            // The scenes spread over what is stated: among sixty, cavities on both sides, shallow and deep, small and large.
+            const auto [leftmost, rightmost] = std::ranges::minmax(seen, {}, [](const auto& scene) { return std::get<0>(scene); });
+            const auto [shallowest, deepest] = std::ranges::minmax(seen, {}, [](const auto& scene) { return std::get<1>(scene); });
+            Assertions::assertTrue(std::get<0>(leftmost) < -0.004 && std::get<0>(rightmost) > 0.004 && std::get<1>(deepest) - std::get<1>(shallowest) > 0.008,
+                                   "the cavities are on both sides, shallow and deep");
+            const std::string words = describeScene(sceneOf(3, base));
+            Assertions::assertTrue(words.starts_with("3: a cavity of ") && words.contains(" mm across and ") && words.contains(" MHz with a beam of ") &&
+                                       words.contains(" dB per cm and per MHz"),
+                                   std::format("a scene is said in figures: {}", words));
+            Assertions::assertTrue(describeScene(base).starts_with("a cavity of 8.0 mm of radius, +0.0 mm across and 20.0 mm deep"), "and so is the scene of today, without a number");
+            SimulatedUltrasoundConfig lost = base;
+            lost.cavityLateralMetres = std::numeric_limits<double>::quiet_NaN();
+            Assertions::assertTrue(!SimulatedUltrasoundSource::create(lost).has_value(), "a place that is not a number is refused");
+        })
+        .Execute();
+}};
+
 const speclab::Register followsTheProbe{"What the probe sees depends on where it is", "sources,unit", [] {
     return speclab::Test("SRC-SIM-006")
         .Then("a probe moved by ten columns sees the same tissue ten columns away, and a source follows the motion it is given", [] {

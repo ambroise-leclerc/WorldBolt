@@ -172,6 +172,16 @@ export namespace worldbolt::app {
                        backend.domain() == compute::hostDomain ? "host memory" : "card memory");
 }
 
+/// What the simulated source renders for the options: the scene of their number, with their
+/// geometry and seed, and their pulsation when one was given.
+[[nodiscard]] SimulatedUltrasoundConfig simulatedConfig(const Options& options) {
+    SimulatedUltrasoundConfig config = sceneOf(options.scene, {.geometry = options.geometry, .seed = options.seed});
+    if (options.pulsation) {
+        config.cavityPulsation = *options.pulsation;
+    }
+    return config;
+}
+
 /// The source the command line asks for, opened at its first frame.
 [[nodiscard]] Result<std::unique_ptr<Source>> makeSource(const Options& options) {
     switch (options.source) {
@@ -184,8 +194,7 @@ export namespace worldbolt::app {
         if (options.probeSweep) {
             motion = std::make_shared<SweepingProbe>(options.probeSweep->first, options.probeSweep->second);
         }
-        return SimulatedUltrasoundSource::create({.geometry = options.geometry, .seed = options.seed, .cavityPulsation = options.pulsation},
-                                                 std::move(motion));
+        return SimulatedUltrasoundSource::create(simulatedConfig(options), std::move(motion));
     }
     case SourceKind::Synthetic: break;
     }
@@ -216,6 +225,7 @@ struct Scene {
     std::unique_ptr<ScriptedActions> scripted; ///< The actions of a swept probe. Absent without a sweep.
     std::unique_ptr<ReplayedActions> replayed; ///< The actions of a recording that carries them. Absent otherwise.
     double metresPerColumn{0.0};               ///< What a column of the stream covers. 0 when the stream does not say.
+    std::optional<SimulatedUltrasoundConfig> simulated; ///< What the simulated source renders, when it is the source.
 
     /// Where the actions of the session come from, or nothing.
     [[nodiscard]] ActionSource* actions() const noexcept {
@@ -250,8 +260,9 @@ struct Scene {
         scene.source = std::move(*source);
         return scene;
     }
-    const SimulatedUltrasoundConfig config{.geometry = options.geometry, .seed = options.seed, .cavityPulsation = options.pulsation};
+    const SimulatedUltrasoundConfig config = simulatedConfig(options);
     Scene scene;
+    scene.simulated = config;
     scene.metresPerColumn = config.widthMetres / config.geometry.width;
     std::shared_ptr<const ProbeMotion> motion;
     if (options.robot) {

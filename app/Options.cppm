@@ -38,8 +38,10 @@ struct Options {
     /// return trip takes, in seconds. Absent: the probe stays over the cavity.
     std::optional<std::pair<double, double>> probeSweep{};
     /// With the simulated source: how much the radius of the cavity changes, as a fraction of its
-    /// value at rest. 0: tissue that stays in place.
-    double pulsation{0.2};
+    /// value at rest. 0: tissue that stays in place. Not given: what the scene has.
+    std::optional<double> pulsation{};
+    /// With the simulated source: the number of the scene, 0 for the one of ADR-016.
+    std::uint64_t scene{0};
     bool robot{false}; ///< With the simulated source: a simulated arm holds the probe.
     GuideKind guide{GuideKind::Predicted}; ///< With the arm: which frame guides it.
     /// With the arm: how far the tissue drifts under it to each side, in metres, and in how many seconds.
@@ -113,8 +115,13 @@ constexpr std::string_view usage =
     "  --seed N                    seed of the synthetic or simulated source (default: 1)\n"
     "  --probe-sweep MM:SECONDS    with --source simulated, the probe goes MM millimetres to each side\n"
     "                              and back in SECONDS (default: it stays over the cavity)\n"
+    "  --scene N                   with --source simulated, the scene numbered N: where the cavity is, its\n"
+    "                              size, how it pulsates, the probe and the tissue are drawn from N, the\n"
+    "                              same for the same N (default: 0, the scene of ADR-016). A seed changes\n"
+    "                              the grain of the tissue, a scene what is looked at\n"
     "  --pulsation FRACTION        with --source simulated, how much the radius of the cavity changes,\n"
-    "                              from 0, tissue that stays in place, to 0.5 (default: 0.2)\n"
+    "                              from 0, tissue that stays in place, to 0.5 (default: 0.2, or what the\n"
+    "                              scene draws)\n"
     "  --record FILE               write the observed frames to a recording\n"
     "  --ui                        open the interface instead of printing a summary\n"
     "  --no-browser                with --ui, serve the interface without opening a browser\n"
@@ -362,6 +369,14 @@ template <typename Integer>
             }
             options.pulsation = fraction;
             pulsationGiven = true;
+        } else if (argument == "--scene") {
+            const auto text = value();
+            if (!text) { return std::unexpected(text.error()); }
+            const auto scene = parseInteger<std::uint64_t>(*text);
+            if (!scene) {
+                return fail(ErrorCode::InvalidArgument, std::format("'{}' is not the number of a scene", *text));
+            }
+            options.scene = *scene;
         } else if (argument == "--seed") {
             const auto text = value();
             if (!text) { return std::unexpected(text.error()); }
@@ -493,6 +508,12 @@ template <typename Integer>
     }
     if (pulsationGiven && options.source != SourceKind::Simulated) {
         return fail(ErrorCode::InvalidArgument, "--pulsation is only used with --source simulated");
+    }
+    if (options.scene != 0 && options.source != SourceKind::Simulated) {
+        return fail(ErrorCode::InvalidArgument, "--scene is only used with --source simulated");
+    }
+    if (options.scene != 0 && options.robot) {
+        return fail(ErrorCode::InvalidArgument, "--scene is not used with --robot: the arm is guided over the scene of ADR-007, whose cavity is under its resting place");
     }
     if (options.probeSweep && options.source != SourceKind::Simulated) {
         return fail(ErrorCode::InvalidArgument, "--probe-sweep is only used with --source simulated");
