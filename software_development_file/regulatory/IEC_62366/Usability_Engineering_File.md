@@ -88,13 +88,19 @@ the session with its controls, the chart, and what is shown with what it cost; e
 resized and folded, and is found where it was left at the next run. What the window lacks, against
 the browser page: the frames are not each labelled with their sequence.
 
-The window also shows the machine, chosen in the panel of the session or asked on the command
-line: the processor, host memory, the storage of the weights and each card as boxes, the links
-between them as wide as what was measured on them, the box where the model is computed marked,
-and dots on a link while bytes move over it. Its words are written by the page where the scene
-says each thing is. Known problems of this view: the default place of the chart covers part of a
-card until it is moved; with several cards or a small window the words of a box are cut at its
-foot; nothing in the window says that the dots are drawn for the eye (H-42).
+The window also has a small view of the machine, in a panel named Machine that is folded when
+the window opens: unfolded, it floats over the session, is moved by its heading and resized by its
+corner. It has a picture for each part, in the order the data of a step goes: the source, the
+processor, host memory, the card, the window, and the storage of the weights under host memory.
+Links are as wide as what was measured on them; dots move on a way while something moves over
+it; an amber ring is around the picture where the model is computed, a red one around the picture
+of the longest part of a step; a bar at the foot gives the time of a step against the time
+between two frames, with a sentence that says whether anything limits the session. Rows folded
+under the view say each measure with its conditions and its day. Known problems of this view:
+while its panel is dragged the pictures follow it with a delay, which was not measured; its rows are folded, so
+that the conditions of a measure are one click away from its picture (H-42); beside the scene,
+when the display does not qualify for the page over it, the pictures are drawn in a corner of the
+scene and their words listed in the column, apart from them; one card only is drawn.
 
 Known problems: over the scene, the panels cover part of the images until they are moved or
 folded; choosing the learned model for the first time stops the panel from answering while

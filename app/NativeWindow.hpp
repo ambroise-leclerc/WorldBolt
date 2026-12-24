@@ -92,6 +92,18 @@ struct Chart {
     std::vector<float> points{};
 };
 
+/// A small view that floats over what a window shows, in a panel of the page that the user opens,
+/// moves and closes: the scene draws it where the page says the panel is, and the page writes its
+/// words there. `captions` are in fractions of the view, not of the scene. A view that is closed
+/// has neither captions nor rows.
+struct Inset {
+    std::string id;
+    std::string title;
+    std::string note; ///< What the view is, beside its title.
+    std::vector<Caption> captions{};
+    std::vector<Row> rows{}; ///< What says more than the picture, folded under it.
+};
+
 /// What a window shows, held on an adapter and drawn there. Every function can be called from any
 /// thread.
 class Scene {
@@ -119,6 +131,12 @@ public:
     [[nodiscard]] virtual std::expected<void, std::string> act(const std::string& id, const std::string& value) const = 0;
     /// What is drawn over time.
     [[nodiscard]] virtual std::vector<Chart> charts() const = 0;
+    /// The views that can float over the scene of the first window.
+    [[nodiscard]] virtual std::vector<Inset> insets() const = 0;
+    /// Says where the panel of a view is, in fractions of the width and of the height of the scene,
+    /// and whether it is open. A width of 0 is a panel that is not over the scene: the scene
+    /// then draws the view where it chooses.
+    virtual void placeInset(const std::string& id, bool open, double x, double y, double width, double height) const = 0;
     /// Where the panels of a window were left, as the page said it: `window` is "main" or
     /// "source". Empty when nothing was kept.
     [[nodiscard]] virtual std::string places(const std::string& window) const = 0;

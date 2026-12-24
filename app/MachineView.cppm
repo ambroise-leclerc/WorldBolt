@@ -2,17 +2,20 @@
 // Author: Ambroise Leclerc
 //
 // WorldBolt - the workshop application
-// Role: the machine, as a window shows it (ADR-017, points 2 and 6): the processor, host memory,
-//       the storage of the weights and each card, as boxes; the links between them, each as wide
-//       as the throughput measured on it; what the engine holds in each memory; where the model
-//       is computed; and what moves, while it moves.
+// Role: the machine, as a small view that floats over what a window shows (ADR-017, points 2, 4
+//       and 6). Each part has its picture: the source, the processor, host memory, the card, the
+//       window, the storage of the weights. Between them, the way of the data of a step: where
+//       it enters, where the model is computed, what comes back and what goes to the window; a
+//       link as wide as the throughput measured on it; dots while bytes move; and under them the
+//       time of a step, part by part, against the time the source allows, with its longest part
+//       marked: what limits the speed, when something does.
 //
 // What is drawn is a fact or says that it is not. A number of the inventory is what the system
 // said when the window opened. A throughput is a measure made then, at rest, with the size of
-// its transfers and its day; a link that was not measured is drawn thin and says why. What a
-// memory holds, what moves and where kernels run are what the engine published (worldbolt.events):
-// the memory other programs take, and what moves besides the engine, are not in it. The dots on a
-// link are drawn for the eye: they are there while bytes move, and their speed says nothing.
+// its transfers and its day; a link that was not measured is drawn thin and says why. What moves,
+// where kernels run and what a step takes are what the engine published (worldbolt.events). The
+// pictures are pictures, and the dots on a link are drawn for the eye: they are there while
+// bytes move, and their speed says nothing.
 
 export module worldbolt.app.machineview;
 
@@ -117,10 +120,20 @@ struct MachineSurvey {
     return survey;
 }
 
-/// What is drawn of the machine: shapes for the card, and words for the page.
-struct MachineDrawing {
+/// A rectangle of a scene, in pixels.
+struct Area {
+    float x{0.0F};
+    float y{0.0F};
+    float width{0.0F};
+    float height{0.0F};
+};
+
+/// What is drawn of the machine: shapes for the card, words for the page, each in a rectangle
+/// given in fractions of the area of the view, and the lines that say more.
+struct MachineInset {
     std::vector<compute::VulkanBackend::Shape> shapes;
     std::vector<Caption> captions;
+    std::vector<std::pair<std::string, std::string>> rows;
 };
 
 /// "6.6 GiB/s", "64.5 MiB/s"
@@ -151,37 +164,84 @@ struct MachineDrawing {
     return std::format("{:.0f} B", bytes);
 }
 
+/// The parts of a step of a session, in their order.
+enum class StepPart : std::uint8_t { Source, Predict, Sinks, Observe };
+
+/// What a step took, on average, over the steps the engine told of.
+struct StepTiming {
+    std::uint64_t steps{0};          ///< Steps timed. 0: the session did not run.
+    std::array<double, 4> seconds{}; ///< The mean time of each part, in the order of StepPart.
+    double waitingForCards{0.0};     ///< Of a step, the mean time spent waiting for batches on cards.
+    double period{0.0};              ///< The time between two frames of the source. 0: the source does not say.
+
+    [[nodiscard]] double whole() const noexcept { return seconds[0] + seconds[1] + seconds[2] + seconds[3]; }
+    [[nodiscard]] StepPart longest() const noexcept {
+        return static_cast<StepPart>(std::ranges::max_element(seconds) - seconds.begin());
+    }
+    /// True when a step takes longer than the source allows: the session runs behind its source.
+    [[nodiscard]] bool behind() const noexcept { return steps > 0 && period > 0.0 && whole() > period; }
+};
+
+[[nodiscard]] constexpr std::string_view toString(StepPart part) noexcept {
+    switch (part) {
+    case StepPart::Source: return "the source";
+    case StepPart::Predict: return "the model";
+    case StepPart::Sinks: return "the sinks";
+    case StepPart::Observe: return "the observation";
+    }
+    return "unknown";
+}
+
+/// What a step takes against what the source allows, and its longest part: what limits the
+/// speed of the session when it runs behind, and where its time goes when it does not.
+[[nodiscard]] std::string describe(const StepTiming& timing) {
+    if (timing.steps == 0) {
+        return "no step ran in the last second: nothing to time";
+    }
+    const StepPart longest = timing.longest();
+    const std::string part = std::format("{} ({:.1f} ms)", toString(longest), timing.seconds[static_cast<std::size_t>(longest)] * 1e3);
+    if (timing.period <= 0.0) {
+        return std::format("a step takes {:.1f} ms; its longest part is {}", timing.whole() * 1e3, part);
+    }
+    if (timing.behind()) {
+        return std::format("a step takes {:.1f} ms, more than the {:.1f} ms between two frames: the session runs behind, limited by {}",
+                           timing.whole() * 1e3, timing.period * 1e3, part);
+    }
+    return std::format("a step takes {:.1f} ms of the {:.1f} ms between two frames: nothing limits the session; its longest part is {}",
+                       timing.whole() * 1e3, timing.period * 1e3, part);
+}
+
 /// The machine of a survey, drawn with what the engine publishes.
 class MachineView {
 public:
     // Colours, as a word reads: the opacity, then red, green and blue, which is the low byte.
-    static constexpr std::uint32_t boxFill = 0xFF19222BU;
-    static constexpr std::uint32_t boxEdge = 0xFF3C4B5AU;
-    static constexpr std::uint32_t computing = 0xFFF2CC60U;    ///< The edge of the box where kernels ran: amber.
-    static constexpr std::uint32_t measuredLink = 0xC858A6FFU; ///< A link with a measure: blue, translucent.
-    static constexpr std::uint32_t unknownLink = 0xFF6E6E6EU;  ///< A link without one: grey, thin.
+    static constexpr std::uint32_t backdrop = 0xE410151BU;     ///< Under the view: dark, and a little of what is behind shows.
+    static constexpr std::uint32_t stroke = 0xFFC9D4E0U;       ///< The lines of a picture.
+    static constexpr std::uint32_t body = 0xFF3C4B5AU;         ///< The filled parts of a picture.
+    static constexpr std::uint32_t computing = 0xFFF2CC60U;    ///< Around the picture where the model is computed: amber.
+    static constexpr std::uint32_t slowest = 0xFFFF7B72U;      ///< Around the picture of the longest part of a step: red.
+    static constexpr std::uint32_t measuredLink = 0xD058A6FFU; ///< A link with a measure: blue.
+    static constexpr std::uint32_t plainLink = 0xFF7D8894U;    ///< A way that is not a measured link, or a link without a measure: grey, thin.
     static constexpr std::uint32_t moving = 0xFFFFFFFFU;       ///< The dots of what moves.
+    /// The parts of the time of a step, in the order of StepPart.
+    static constexpr std::array<std::uint32_t, 4> partColours{0xFF58A6FFU, 0xFFF2CC60U, 0xFF7EE787U, 0xFFB392F0U};
     static constexpr std::uint32_t barEdge = 0xFF6A7A8AU;
-    static constexpr std::uint32_t barFill = 0xFF7EE787U;      ///< What a memory holds: green.
-    /// The width of the widest link, and of a link that was not measured, in pixels.
-    static constexpr float widestLink = 28.0F;
-    static constexpr float unknownWidth = 2.0F;
 
-    /// `events` is where the engine publishes, or nothing: then nothing is said of what it holds,
-    /// moves or computes.
+    /// `events` is where the engine publishes, or nothing: then nothing is said of what moves,
+    /// of where the model is computed or of what a step takes.
     MachineView(MachineSurvey survey, std::shared_ptr<EventStream> events) : survey_{std::move(survey)}, events_{std::move(events)} {}
 
     [[nodiscard]] const MachineSurvey& survey() const noexcept { return survey_; }
 
-    /// The machine at this instant, for a scene of `width` x `height` pixels. What moved is what
-    /// the engine published over about the last second.
-    [[nodiscard]] MachineDrawing draw(std::uint32_t width, std::uint32_t height) const {
+    /// The machine at this instant, in `where` of a scene. `framesPerSecond` is the rate of the
+    /// source of the session, or 0. What moved is what the engine published over about the last
+    /// second.
+    [[nodiscard]] MachineInset draw(Area where, double framesPerSecond) const {
         const auto now = std::chrono::steady_clock::now();
-        Totals totals;
         Totals recent;
         double span = 0.0;
         if (events_) {
-            totals = events_->totals();
+            const Totals totals = events_->totals();
             const std::lock_guard lock{mutex_};
             // The sample that is a second old, or the oldest there is.
             while (samples_.size() > 1 && now - samples_[1].first >= std::chrono::seconds{1}) {
@@ -195,261 +255,374 @@ public:
                 samples_.emplace_back(now, totals);
             }
         }
-        const double seconds = std::chrono::duration<double>(now - opened_).count();
-        return drawWith(width, height, seconds, totals, recent, span);
+        return drawWith(where, std::chrono::duration<double>(now - opened_).count(), recent, span, framesPerSecond);
     }
 
-    /// The same, from totals that are given: `recent` is what happened over the last `span`
-    /// seconds, and `seconds` moves the dots.
-    [[nodiscard]] MachineDrawing drawWith(std::uint32_t width, std::uint32_t height, double seconds, const Totals& totals, const Totals& recent,
-                                          double span) const {
+    /// What a step took over `recent`, the last events of the stream.
+    [[nodiscard]] StepTiming timingOf(const Totals& recent, double framesPerSecond) const {
+        StepTiming timing;
+        timing.period = framesPerSecond > 0.0 ? 1.0 / framesPerSecond : 0.0;
+        if (!events_) {
+            return timing;
+        }
+        static constexpr std::array<std::string_view, 4> names{"source", "predict", "sinks", "observe"};
+        for (std::size_t part = 0; part < names.size(); ++part) {
+            const auto found = recent.parts.find(events_->name(names[part]));
+            if (found != recent.parts.end() && found->second.times > 0) {
+                timing.seconds[part] = std::chrono::duration<double>(found->second.total).count() / static_cast<double>(found->second.times);
+                timing.steps = std::max(timing.steps, found->second.times);
+            }
+        }
+        if (timing.steps > 0) {
+            std::chrono::nanoseconds waited{0};
+            for (const auto& [executor, did] : recent.executors) {
+                if (did.batches > 0) {
+                    waited += did.computing;
+                }
+            }
+            timing.waitingForCards = std::chrono::duration<double>(waited).count() / static_cast<double>(timing.steps);
+        }
+        return timing;
+    }
+
+    /// The same view, from what is given: `recent` is what the engine published over the last
+    /// `span` seconds, and `seconds` moves the dots.
+    [[nodiscard]] MachineInset drawWith(Area where, double seconds, const Totals& recent, double span, double framesPerSecond) const {
         using Shape = compute::VulkanBackend::Shape;
         using namespace worldbolt::compute;
-        MachineDrawing drawing;
-        const Inventory& inventory = survey_.machine.inventory;
-        const float w = static_cast<float>(width);
-        const float h = static_cast<float>(height);
-        if (width < 320 || height < 240) {
-            return drawing; // too small for a diagram to be read
+        MachineInset inset;
+        if (where.width < 300.0F || where.height < 170.0F) {
+            return inset; // too small for its pictures to be told apart
         }
-        struct Box {
-            float left, top, right, bottom;
+        const Inventory& inventory = survey_.machine.inventory;
+        std::vector<Shape>& shapes = inset.shapes;
+        const auto box = [&](float left, float top, float right, float bottom, float radius, std::uint32_t colour) {
+            shapes.push_back({.x0 = left, .y0 = top, .x1 = right, .y1 = bottom, .radius = radius, .colour = colour});
         };
-        const auto caption = [&](std::string text, const Box& box, CaptionPlace place) {
-            drawing.captions.push_back({.text = std::move(text),
-                                        .x = static_cast<double>(box.left / w),
-                                        .y = static_cast<double>(box.top / h),
-                                        .width = static_cast<double>((box.right - box.left) / w),
-                                        .height = static_cast<double>((box.bottom - box.top) / h),
-                                        .place = place});
+        const auto outline = [&](float left, float top, float right, float bottom, float radius, float thick, std::uint32_t colour) {
+            shapes.push_back({.x0 = left, .y0 = top, .x1 = right, .y1 = bottom, .radius = radius, .outline = thick, .colour = colour});
         };
-        const auto drawBox = [&](const Box& box, bool computesHere) {
-            drawing.shapes.push_back({.x0 = box.left, .y0 = box.top, .x1 = box.right, .y1 = box.bottom, .radius = 10.0F, .colour = boxFill});
-            drawing.shapes.push_back({.x0 = box.left,
-                                      .y0 = box.top,
-                                      .x1 = box.right,
-                                      .y1 = box.bottom,
-                                      .radius = 10.0F,
-                                      .outline = computesHere ? 3.0F : 1.5F,
-                                      .colour = computesHere ? computing : boxEdge});
+        const auto line = [&](float x0, float y0, float x1, float y1, float wide, std::uint32_t colour) {
+            shapes.push_back({.kind = Shape::Kind::Line, .x0 = x0, .y0 = y0, .x1 = x1, .y1 = y1, .radius = wide / 2.0F, .colour = colour});
         };
-        /// What a memory holds against what it has, along the foot of its box.
-        const auto drawHeld = [&](const Box& box, std::int64_t held, std::optional<std::uint64_t> has) {
-            const Box bar{box.left + 14.0F, box.bottom - 22.0F, box.right - 14.0F, box.bottom - 12.0F};
-            if (has && *has > 0 && held > 0) {
-                const float part = std::min(1.0F, static_cast<float>(static_cast<double>(held) / static_cast<double>(*has)));
-                drawing.shapes.push_back({.x0 = bar.left, .y0 = bar.top, .x1 = bar.left + (bar.right - bar.left) * part, .y1 = bar.bottom, .colour = barFill});
-            }
-            drawing.shapes.push_back({.x0 = bar.left, .y0 = bar.top, .x1 = bar.right, .y1 = bar.bottom, .outline = 1.0F, .colour = barEdge});
+        const auto disc = [&](float x, float y, float radius, std::uint32_t colour) { box(x - radius, y - radius, x + radius, y + radius, radius, colour); };
+        const auto ring = [&](float x, float y, float radius, float thick, std::uint32_t colour) {
+            outline(x - radius, y - radius, x + radius, y + radius, radius, thick, colour);
+        };
+        /// Words in a rectangle of the view, given in pixels of the scene.
+        const auto words = [&](std::string text, float left, float top, float right, float bottom, CaptionPlace place) {
+            inset.captions.push_back({.text = std::move(text),
+                                      .x = static_cast<double>((left - where.x) / where.width),
+                                      .y = static_cast<double>((top - where.y) / where.height),
+                                      .width = static_cast<double>((right - left) / where.width),
+                                      .height = static_cast<double>((bottom - top) / where.height),
+                                      .place = place});
         };
 
-        // The executors of the stream, by what they are: the processor, or one accelerator.
+        // What the engine did lately, by who did it: the processor, or one card.
         const std::size_t accelerators = inventory.accelerators.size();
-        std::vector<ExecutorTotals> onCard(accelerators);
         ExecutorTotals onProcessor;
+        ExecutorTotals onCards;
+        std::optional<std::size_t> busiestCard;
+        std::vector<ExecutorTotals> perCard(accelerators);
         if (events_) {
             for (const auto& [executor, did] : recent.executors) {
                 const std::string name = events_->nameOf(executor);
-                ExecutorTotals* where = name.starts_with("processor (") ? &onProcessor : nullptr;
-                for (std::size_t i = 0; where == nullptr && i < accelerators; ++i) {
+                ExecutorTotals* whom = name.starts_with("processor (") ? &onProcessor : nullptr;
+                for (std::size_t i = 0; whom == nullptr && i < accelerators; ++i) {
                     if (!inventory.accelerators[i].name.empty() && name.starts_with(inventory.accelerators[i].name)) {
                         // A software adapter is the processor computing through a Vulkan driver.
-                        where = inventory.accelerators[i].kind == AdapterKind::Software ? &onProcessor : &onCard[i];
+                        whom = inventory.accelerators[i].kind == AdapterKind::Software ? &onProcessor : &perCard[i];
                     }
                 }
-                if (where != nullptr) {
-                    where->kernels += did.kernels;
-                    where->drawn += did.drawn;
-                    where->bytesPlaced += did.bytesPlaced;
-                    where->bytesFetched += did.bytesFetched;
-                    where->imagesHandedOver += did.imagesHandedOver;
+                if (whom != nullptr) {
+                    whom->kernels += did.kernels;
+                    whom->drawn += did.drawn;
+                    whom->bytesPlaced += did.bytesPlaced;
+                    whom->bytesFetched += did.bytesFetched;
+                    whom->imagesHandedOver += did.imagesHandedOver;
                 }
             }
         }
-        const auto computesNow = [&](const ExecutorTotals& did) {
-            return did.kernels > 0 ? std::format("\nthe model is computed here: {} kernels in the last {:.1f} s", did.kernels, span) : std::string{};
-        };
-        const auto heldIn = [&](std::uint32_t domain) {
-            const auto found = totals.held.find(domain);
-            return found != totals.held.end() ? found->second : std::int64_t{0};
-        };
-        const auto mostHeldIn = [&](std::uint32_t domain) {
-            const auto found = totals.mostHeld.find(domain);
-            return found != totals.mostHeld.end() ? found->second : std::int64_t{0};
-        };
-        const auto heldLine = [&](std::uint32_t domain) {
-            return events_ ? std::format("\nheld by the engine: {}, {} at most", amount(static_cast<double>(heldIn(domain))),
-                                         amount(static_cast<double>(mostHeldIn(domain))))
-                           : std::string{"\nwhat the engine holds here is not told"};
-        };
-
-        // Where things are. The top of the scene is left to the panels; three columns below it:
-        // the storage, the host with its processor over its memory, the cards.
-        std::vector<std::size_t> cards;
+        // One card has its picture: the one the engine uses, or the first there is.
+        std::optional<std::size_t> card;
         for (std::size_t i = 0; i < accelerators; ++i) {
-            if (inventory.accelerators[i].kind != AdapterKind::Software) {
-                cards.push_back(i);
+            if (inventory.accelerators[i].kind == AdapterKind::Software) {
+                continue;
+            }
+            const ExecutorTotals& did = perCard[i];
+            const bool used = did.kernels + did.drawn + did.bytesPlaced + did.imagesHandedOver > 0;
+            if (!card || (used && !busiestCard)) {
+                card = i;
+            }
+            if (used && !busiestCard) {
+                busiestCard = i;
             }
         }
-        const float margin = 24.0F;
-        const float top = std::max(margin, 0.27F * h);
-        const float bottom = h - 44.0F;
-        const float between = 0.19F * w; // room for the words of a link
-        const float column = (w - 2.0F * margin - 2.0F * between) / 3.0F;
-        const float middle = margin + column + between;
-        const float right = middle + column + between;
-        const float tall = bottom - top;
-        const Box processor{middle, top, middle + column, top + 0.34F * tall};
-        const Box memory{middle, top + 0.50F * tall, middle + column, bottom};
-        const Box storage{margin, memory.top, margin + column, bottom};
+        if (card) {
+            onCards = perCard[*card];
+        }
+        const StepTiming timing = timingOf(recent, framesPerSecond);
+        const bool modelOnCard = onCards.kernels > 0;
+        const bool modelOnProcessor = onProcessor.kernels > 0;
+
+        // The ground of the view, then its five pictures in a row, the way of a step: the source,
+        // the processor, host memory, the card, the window; the storage of the weights is under
+        // host memory, and the time of a step along the foot.
+        box(where.x, where.y, where.x + where.width, where.y + where.height, 10.0F, backdrop);
+        const float pad = 0.06F * where.width;
+        const float size = std::min((where.width - 2.0F * pad) / 9.0F, 0.26F * where.height);
+        const float u = size / 2.0F;
+        const float step = (where.width - 2.0F * pad - size) / 4.0F;
+        const auto centre = [&](int station) { return where.x + pad + u + static_cast<float>(station) * step; };
+        const float row = where.y + 0.115F * where.height + u + 14.0F;
+        const float below = row + u + 0.20F * where.height + u;
+        const float thin = 1.6F;
+        const float widest = std::max(4.0F, 0.20F * size);
 
         // The widest link is the fastest one measured: every width is against it.
         const auto fastest = [](const std::optional<Link>& link) {
             return link && !link->measures.empty() ? link->measures.back().medianBytesPerSecond() : 0.0;
         };
-        double scale = std::max(fastest(survey_.hostCopy), fastest(survey_.storageRead));
-        for (const std::size_t card : cards) {
-            if (survey_.cards[card]) {
-                scale = std::max({scale, fastest(survey_.cards[card]->toCard), fastest(survey_.cards[card]->fromCard)});
-            }
-        }
-        /// A link from (x0, y0) to (x1, y1): as wide as its measure, or thin and grey without one;
-        /// with dots that go its way while bytes move over it.
-        const auto drawLink = [&](float x0, float y0, float x1, float y1, const std::optional<Link>& link, bool bytesMove) {
+        const std::optional<Link> toCard = card && survey_.cards[*card] ? std::optional<Link>{survey_.cards[*card]->toCard} : std::nullopt;
+        const std::optional<Link> fromCard = card && survey_.cards[*card] ? std::optional<Link>{survey_.cards[*card]->fromCard} : std::nullopt;
+        const double scale = std::max({fastest(survey_.hostCopy), fastest(survey_.storageRead), fastest(toCard), fastest(fromCard)});
+        const auto wideAs = [&](const std::optional<Link>& link) {
             const double rate = fastest(link);
-            const float wide = rate > 0.0 && scale > 0.0 ? std::max(unknownWidth, widestLink * static_cast<float>(rate / scale)) : unknownWidth;
-            drawing.shapes.push_back({.kind = Shape::Kind::Line,
-                                      .x0 = x0,
-                                      .y0 = y0,
-                                      .x1 = x1,
-                                      .y1 = y1,
-                                      .radius = wide / 2.0F,
-                                      .colour = rate > 0.0 ? measuredLink : unknownLink});
-            if (bytesMove) {
-                constexpr int dots = 5;
-                const float phase = static_cast<float>(seconds * 0.7 - std::floor(seconds * 0.7));
+            return rate > 0.0 && scale > 0.0 ? std::max(thin, widest * static_cast<float>(rate / scale)) : thin;
+        };
+        /// A way from one picture to the next: dots go along it while something moves.
+        const auto way = [&](float x0, float y0, float x1, float y1, float wide, std::uint32_t colour, bool moves) {
+            line(x0, y0, x1, y1, wide, colour);
+            if (moves) {
+                constexpr int dots = 3;
+                const float phase = static_cast<float>(seconds * 0.8 - std::floor(seconds * 0.8));
                 for (int dot = 0; dot < dots; ++dot) {
                     const float along = (static_cast<float>(dot) + phase) / static_cast<float>(dots);
-                    const float x = x0 + (x1 - x0) * along;
-                    const float y = y0 + (y1 - y0) * along;
-                    drawing.shapes.push_back({.x0 = x - 3.5F, .y0 = y - 3.5F, .x1 = x + 3.5F, .y1 = y + 3.5F, .radius = 3.5F, .colour = moving});
+                    disc(x0 + (x1 - x0) * along, y0 + (y1 - y0) * along, 2.6F, moving);
                 }
             }
         };
-        /// The words of a link: its measure with its size, its conditions and its day, or why it
-        /// has none; then what the engine moved over it.
-        const auto linkWords = [&](std::string_view what, const std::optional<Link>& link, std::string_view whyNot, std::string_view nowLine) {
-            std::string text{what};
+        const auto measuredWords = [&](const std::optional<Link>& link) {
+            return link && !link->measures.empty() ? throughput(link->measures.back().medianBytesPerSecond()) : std::string{"not measured"};
+        };
+        const auto measureRow = [&](std::string name, const std::optional<Link>& link, std::string_view whyNot, std::uint64_t moved) {
+            std::string text;
             if (link && !link->measures.empty()) {
                 const LinkMeasure& measure = link->measures.back();
-                text += std::format("\n{} at {} a transfer (median of {})\nmeasured at rest, {}", throughput(measure.medianBytesPerSecond()),
-                                    amount(static_cast<double>(measure.transferBytes)), measure.passes, survey_.when);
+                text = std::format("{} at {} a transfer (median of {}), measured at rest, {}", throughput(measure.medianBytesPerSecond()),
+                                   amount(static_cast<double>(measure.transferBytes)), measure.passes, survey_.when);
+                if (events_ && span > 0.0 && moved > 0) {
+                    const double now = static_cast<double>(moved) / span;
+                    text += std::format("; now {}, {:.2f} % of that measure", throughput(now), 100.0 * now / measure.medianBytesPerSecond());
+                } else if (events_) {
+                    text += "; now nothing moves";
+                }
             } else {
-                text += std::format("\nnot measured: {}", whyNot.empty() ? std::string_view{"unknown"} : whyNot);
+                text = std::format("not measured: {}", whyNot.empty() ? std::string_view{"unknown"} : whyNot);
             }
-            if (!nowLine.empty()) {
-                text += std::format("\n{}", nowLine);
-            }
-            return text;
+            inset.rows.emplace_back(std::move(name), std::move(text));
         };
-        const auto movedLine = [&](std::uint64_t bytes) {
-            if (!events_) {
-                return std::string{};
-            }
-            return span > 0.0 && bytes > 0 ? std::format("now: {} over the last {:.1f} s", throughput(static_cast<double>(bytes) / span), span)
-                                            : std::string{"now: nothing moves"};
-        };
+        const float gapFrom = u + 7.0F;
+        const float underPictures = row + 1.45F * u + 3.0F; // under the rings
+        // The words under a picture are as wide as the way to the next one, and stay in the view.
+        const float halfWords = std::min(0.5F * step, pad + u - 1.0F);
+        const float labelTop = where.y + 6.0F;
+        const float labelBottom = row - u - 4.0F;
 
-        // Links first, so that the boxes are drawn over their ends.
-        {
-            // The words of this link are beside it, in the left half of the space between the two boxes.
-            const float x = processor.left + 0.78F * (processor.right - processor.left);
-            drawLink(x, processor.bottom, x, memory.top, survey_.hostCopy, false);
-            caption(linkWords("copies in host memory", survey_.hostCopy, survey_.hostCopyNote, ""),
-                    {processor.left, processor.bottom, x - widestLink, memory.top}, CaptionPlace::Middle);
+        // The source to the processor: the frames of the session enter here. Not a link that is
+        // measured: a source that is computed is the processor's own work.
+        way(centre(0) + gapFrom, row, centre(1) - gapFrom, row, thin, plainLink, timing.steps > 0);
+        words(timing.steps > 0 && span > 0.0 ? std::format("frames enter\n{:.0f} a second", static_cast<double>(timing.steps) / span)
+                                             : std::string{"no frame enters"},
+              centre(0) + u, labelTop, centre(1) - u, labelBottom, CaptionPlace::Middle);
+        // The processor and host memory.
+        way(centre(1) + gapFrom, row, centre(2) - gapFrom, row, wideAs(survey_.hostCopy), fastest(survey_.hostCopy) > 0.0 ? measuredLink : plainLink, false);
+        words(measuredWords(survey_.hostCopy), centre(1) + u, labelTop, centre(2) - u, labelBottom, CaptionPlace::Middle);
+        measureRow("Copies in host memory", survey_.hostCopy, survey_.hostCopyNote, 0);
+        // Host memory and the card: one link each way.
+        if (card) {
+            const float apart = std::max(4.0F, 0.16F * size);
+            way(centre(2) + gapFrom, row - apart, centre(3) - gapFrom, row - apart, wideAs(toCard), fastest(toCard) > 0.0 ? measuredLink : plainLink,
+                onCards.bytesPlaced > 0);
+            way(centre(3) - gapFrom, row + apart, centre(2) + gapFrom, row + apart, wideAs(fromCard), fastest(fromCard) > 0.0 ? measuredLink : plainLink,
+                onCards.bytesFetched > 0);
+            words(std::format("to {}\nback {}", measuredWords(toCard), measuredWords(fromCard)), centre(2) + u, labelTop, centre(3) - u, labelBottom,
+                  CaptionPlace::Middle);
+            measureRow("Host memory to the card", toCard, survey_.cardNotes[*card], onCards.bytesPlaced);
+            measureRow("The card to host memory", fromCard, survey_.cardNotes[*card], onCards.bytesFetched);
+            // The card to the window: images handed over where they are.
+            way(centre(3) + gapFrom, row, centre(4) - gapFrom, row, thin, plainLink, onCards.imagesHandedOver > 0);
+            words(onCards.imagesHandedOver > 0 ? std::string{"no copy"} : std::string{"nothing shown"}, centre(3) + u, labelTop, centre(4) - u, labelBottom,
+                  CaptionPlace::Middle);
         }
-        if (survey_.storage || !survey_.storageNote.empty()) {
-            // The link runs low between the two boxes, its words above it.
-            const float y = memory.top + 0.78F * (memory.bottom - memory.top);
-            drawLink(storage.right, y, memory.left, y, survey_.storageRead, false);
-            caption(linkWords("reads of the weights file", survey_.storageRead, survey_.storageNote,
-                              "what is read is not published by the engine"),
-                    {storage.right, memory.top, memory.left, y - widestLink}, CaptionPlace::Middle);
-        }
-        // The cards are beside host memory, the first level with it so that its links run straight,
-        // the others above. Each has two links with host memory, one each way.
-        std::vector<Box> cardBoxes;
-        for (std::size_t n = 0; n < cards.size(); ++n) {
-            const float each = std::min(memory.bottom - memory.top, (tall - 16.0F * static_cast<float>(cards.size() - 1)) / static_cast<float>(cards.size()));
-            const float cardBottom = bottom - static_cast<float>(n) * (each + 16.0F);
-            const Box box{right, cardBottom - each, right + column, cardBottom};
-            cardBoxes.push_back(box);
-            const std::size_t card = cards[n];
-            const std::optional<Link> to = survey_.cards[card] ? std::optional<Link>{survey_.cards[card]->toCard} : std::nullopt;
-            const std::optional<Link> from = survey_.cards[card] ? std::optional<Link>{survey_.cards[card]->fromCard} : std::nullopt;
-            const float y = 0.5F * (box.top + box.bottom);
-            const float hostY = std::clamp(y, memory.top + 30.0F, memory.bottom - 30.0F);
-            const float apart = widestLink * 0.75F;
-            drawLink(memory.right, hostY - apart, box.left, y - apart, to, onCard[card].bytesPlaced > 0);
-            drawLink(box.left, y + apart, memory.right, hostY + apart, from, onCard[card].bytesFetched > 0);
-            // The words of the link to the card are above the pair, those of the link back below it.
-            const float reach = 0.5F * each + 60.0F;
-            caption(linkWords("host memory to the card", to, survey_.cardNotes[card], movedLine(onCard[card].bytesPlaced)),
-                    {memory.right, y - reach, box.left, y - apart - widestLink}, CaptionPlace::Middle);
-            caption(linkWords("the card to host memory", from, survey_.cardNotes[card], movedLine(onCard[card].bytesFetched)),
-                    {memory.right, y + apart + widestLink, box.left, y + reach}, CaptionPlace::Middle);
+        // The storage of the weights, under host memory.
+        const bool hasStorage = survey_.storage.has_value() || !survey_.storageNote.empty();
+        // It is to the left of host memory, so that its link runs beside the words under the pictures.
+        const float storageX = centre(2) - 0.60F * step;
+        if (hasStorage) {
+            way(storageX + 0.40F * u, below - 0.34F * size, centre(2) - 0.80F * u, row + 0.50F * size, wideAs(survey_.storageRead),
+                fastest(survey_.storageRead) > 0.0 ? measuredLink : plainLink, false);
+            measureRow("Reads of the weights file", survey_.storageRead, survey_.storageNote, 0);
         }
 
-        // The boxes, and what is known of each.
+        // The pictures. A ring is around the one where the model is computed, and another around
+        // the one of the longest part of a step.
+        const auto marks = [&](float x, float y, bool computes, bool longest) {
+            if (computes) {
+                ring(x, y, 1.26F * u, 2.5F, computing);
+            }
+            if (longest) {
+                ring(x, y, 1.40F * u, 2.5F, slowest);
+            }
+        };
+        const StepPart longestPart = timing.longest();
+        const bool timed = timing.steps > 0;
         {
+            // The source: something that emits.
+            const float x = centre(0);
+            marks(x, row, false, timed && longestPart == StepPart::Source);
+            ring(x, row, 0.92F * u, 1.6F, (stroke & 0x00FFFFFFU) | 0x55000000U);
+            ring(x, row, 0.60F * u, 1.8F, (stroke & 0x00FFFFFFU) | 0xA0000000U);
+            disc(x, row, 0.26F * u, stroke);
+            words(timed ? std::format("source\n{:.1f} ms a frame", timing.seconds[0] * 1e3) : std::string{"source"}, x - halfWords, underPictures,
+                  x + halfWords, underPictures + 36.0F, CaptionPlace::Inside);
+        }
+        {
+            // The processor: a chip with its pins.
+            const float x = centre(1);
+            marks(x, row, modelOnProcessor, timed && (longestPart == StepPart::Sinks || longestPart == StepPart::Observe ||
+                                                      (longestPart == StepPart::Predict && modelOnProcessor && !modelOnCard)));
+            for (int pin = -1; pin <= 1; ++pin) {
+                const float at = static_cast<float>(pin) * 0.34F * u;
+                line(x + at, row - 0.62F * u, x + at, row - 0.92F * u, 1.8F, stroke);
+                line(x + at, row + 0.62F * u, x + at, row + 0.92F * u, 1.8F, stroke);
+                line(x - 0.62F * u, row + at, x - 0.92F * u, row + at, 1.8F, stroke);
+                line(x + 0.62F * u, row + at, x + 0.92F * u, row + at, 1.8F, stroke);
+            }
+            box(x - 0.62F * u, row - 0.62F * u, x + 0.62F * u, row + 0.62F * u, 4.0F, backdrop | 0xFF000000U);
+            outline(x - 0.62F * u, row - 0.62F * u, x + 0.62F * u, row + 0.62F * u, 4.0F, 1.8F, stroke);
+            box(x - 0.30F * u, row - 0.30F * u, x + 0.30F * u, row + 0.30F * u, 2.0F, modelOnProcessor ? computing : body);
             const Processor& found = inventory.processor;
-            std::string units;
-            for (const VectorUnit& unit : found.vectorUnits) {
-                units += std::format("{}{} {} bits", units.empty() ? "" : ", ", unit.name, unit.bits);
-            }
-            drawBox(processor, onProcessor.kernels > 0);
-            caption(std::format("Processor\n{}\n{} logical processors{}\nvector units: {}{}", found.name, found.logicalProcessors,
-                                found.cores ? std::format(", {} cores", *found.cores) : std::string{}, units.empty() ? "none found" : units,
-                                computesNow(onProcessor)),
-                    processor, CaptionPlace::Inside);
+            const std::string widestUnit = found.vectorUnits.empty() ? std::string{"no vector unit"} : found.vectorUnits.back().name;
+            words(std::format("processor\n{} threads, {}{}", found.logicalProcessors, widestUnit, modelOnProcessor ? "\nthe model runs here" : ""),
+                  x - halfWords, underPictures, x + halfWords, underPictures + 52.0F, CaptionPlace::Inside);
+            inset.rows.emplace_back("Processor", std::format("{}, {} logical processors{}", found.name, found.logicalProcessors,
+                                                             found.cores ? std::format(", {} cores", *found.cores) : std::string{}));
         }
         {
-            drawBox(memory, false);
-            drawHeld(memory, heldIn(hostDomain.value), inventory.memory.totalBytes);
-            caption(std::format("Host memory\n{}{}, when the window opened{}", amount(static_cast<double>(inventory.memory.totalBytes)),
-                                inventory.memory.availableBytes
-                                    ? std::format(", {} available", amount(static_cast<double>(*inventory.memory.availableBytes)))
-                                    : std::string{", available unknown"},
-                                heldLine(hostDomain.value)),
-                    memory, CaptionPlace::Inside);
+            // Host memory: a module with its chips and its contacts.
+            const float x = centre(2);
+            outline(x - 0.95F * u, row - 0.40F * u, x + 0.95F * u, row + 0.28F * u, 3.0F, 1.8F, stroke);
+            for (const float at : {-0.66F, -0.22F, 0.22F, 0.66F}) {
+                box(x + (at - 0.15F) * u, row - 0.24F * u, x + (at + 0.15F) * u, row + 0.10F * u, 1.5F, body);
+            }
+            line(x - 0.88F * u, row + 0.44F * u, x - 0.12F * u, row + 0.44F * u, 2.6F, stroke);
+            line(x + 0.06F * u, row + 0.44F * u, x + 0.88F * u, row + 0.44F * u, 2.6F, stroke);
+            words(std::format("host memory\n{}", amount(static_cast<double>(inventory.memory.totalBytes))), x - halfWords, underPictures, x + halfWords,
+                  underPictures + 36.0F, CaptionPlace::Inside);
+            inset.rows.emplace_back("Host memory",
+                                    std::format("{}{}, when the window opened", amount(static_cast<double>(inventory.memory.totalBytes)),
+                                                inventory.memory.availableBytes
+                                                    ? std::format(", {} available", amount(static_cast<double>(*inventory.memory.availableBytes)))
+                                                    : std::string{", available unknown"}));
         }
-        if (survey_.storage) {
-            drawBox(storage, false);
-            caption(std::format("Storage of the weights\n{}, file system {}\n{}\nfile of {}",
-                                survey_.storage->device ? *survey_.storage->device : std::string{"no block device"},
-                                survey_.storage->fileSystem.empty() ? "unknown" : survey_.storage->fileSystem,
-                                !survey_.storage->rotational ? "rotation unknown" : *survey_.storage->rotational ? "rotational" : "not rotational",
-                                amount(static_cast<double>(survey_.storage->fileBytes))),
-                    storage, CaptionPlace::Inside);
+        if (card) {
+            // The card: its board, its fan, its cooling fins, its bracket and its connector.
+            const float x = centre(3);
+            const Accelerator& accelerator = inventory.accelerators[*card];
+            marks(x, row, modelOnCard, timed && longestPart == StepPart::Predict && modelOnCard);
+            line(x - 0.95F * u, row - 0.74F * u, x - 0.95F * u, row + 0.62F * u, 2.6F, stroke);
+            box(x - 0.86F * u, row - 0.50F * u, x + 0.95F * u, row + 0.36F * u, 5.0F, backdrop | 0xFF000000U);
+            outline(x - 0.86F * u, row - 0.50F * u, x + 0.95F * u, row + 0.36F * u, 5.0F, 1.8F, stroke);
+            for (const float at : {-0.64F, -0.46F, -0.28F}) {
+                line(x + at * u, row - 0.30F * u, x + at * u, row + 0.16F * u, 1.8F, body | 0xFF000000U);
+            }
+            ring(x + 0.38F * u, row - 0.07F * u, 0.32F * u, 1.8F, stroke);
+            disc(x + 0.38F * u, row - 0.07F * u, 0.10F * u, modelOnCard ? computing : stroke);
+            box(x - 0.58F * u, row + 0.36F * u, x + 0.34F * u, row + 0.54F * u, 1.0F, body);
+            words(std::format("card\n{}{}", accelerator.memoryBytes ? amount(static_cast<double>(*accelerator.memoryBytes)) : std::string{"memory unknown"},
+                              modelOnCard ? "\nthe model runs here" : onCards.drawn > 0 ? "\nit draws, no model" : ""),
+                  x - halfWords, underPictures, x + halfWords, underPictures + 52.0F, CaptionPlace::Inside);
+            inset.rows.emplace_back("Card",
+                                    std::format("{}, memory {}, {} when the window opened", accelerator.name,
+                                                accelerator.memoryBytes ? amount(static_cast<double>(*accelerator.memoryBytes)) : std::string{"unknown"},
+                                                accelerator.availableBytes
+                                                    ? std::format("{} available to this program", amount(static_cast<double>(*accelerator.availableBytes)))
+                                                    : std::string{"available unknown"}));
+            // The window: a screen on its stand.
+            const float screen = centre(4);
+            outline(screen - 0.86F * u, row - 0.62F * u, screen + 0.86F * u, row + 0.32F * u, 4.0F, 1.8F, stroke);
+            line(screen, row + 0.32F * u, screen, row + 0.60F * u, 2.6F, stroke);
+            line(screen - 0.40F * u, row + 0.62F * u, screen + 0.40F * u, row + 0.62F * u, 2.6F, stroke);
+            words(span > 0.0 && onCards.imagesHandedOver > 0
+                      ? std::format("window\n{:.0f} images a second", static_cast<double>(onCards.imagesHandedOver) / span)
+                      : std::string{"window"},
+                  screen - halfWords, underPictures, screen + halfWords, underPictures + 36.0F, CaptionPlace::Inside);
+        } else {
+            words("no card\na Vulkan driver shows", centre(3) - 0.5F * step, row - u, centre(3) + 0.5F * step, row + u, CaptionPlace::Inside);
         }
-        for (std::size_t n = 0; n < cards.size(); ++n) {
-            const Accelerator& accelerator = inventory.accelerators[cards[n]];
-            drawBox(cardBoxes[n], onCard[cards[n]].kernels > 0);
-            drawHeld(cardBoxes[n], heldIn(accelerator.domain.value), accelerator.memoryBytes);
-            caption(std::format("Card\n{}\nmemory {}, {} when the window opened{}{}{}", accelerator.name,
-                                accelerator.memoryBytes ? amount(static_cast<double>(*accelerator.memoryBytes)) : std::string{"unknown"},
-                                accelerator.availableBytes
-                                    ? std::format("{} available to this program", amount(static_cast<double>(*accelerator.availableBytes)))
-                                    : std::string{"available unknown"},
-                                accelerator.domain == hostDomain ? std::string{"\nit draws from host memory"} : heldLine(accelerator.domain.value),
-                                onCard[cards[n]].imagesHandedOver > 0
-                                    ? std::format("\nit draws the windows: {} images handed over in the last {:.1f} s, no byte moved",
-                                                  onCard[cards[n]].imagesHandedOver, span)
-                                    : std::string{},
-                                computesNow(onCard[cards[n]])),
-                    cardBoxes[n], CaptionPlace::Inside);
+        if (hasStorage) {
+            // The storage of the weights: a module with its chips, its screw and its contacts.
+            const float x = storageX;
+            const float y = below;
+            outline(x - 0.95F * u, y - 0.30F * u, x + 0.95F * u, y + 0.30F * u, 4.0F, 1.8F, stroke);
+            disc(x - 0.78F * u, y, 0.09F * u, stroke);
+            box(x - 0.56F * u, y - 0.16F * u, x - 0.12F * u, y + 0.16F * u, 1.5F, body);
+            box(x + 0.02F * u, y - 0.16F * u, x + 0.36F * u, y + 0.16F * u, 1.5F, body);
+            for (const float at : {0.58F, 0.70F, 0.82F}) {
+                line(x + at * u, y - 0.16F * u, x + at * u, y + 0.16F * u, 1.6F, stroke);
+            }
+            words(std::format("storage of the weights\n{}", measuredWords(survey_.storageRead)), x + u + 4.0F, y - 0.30F * size, x + u + 4.0F + 1.15F * step,
+                  y + 0.5F * size, CaptionPlace::Inside);
+            if (survey_.storage) {
+                inset.rows.emplace_back("Storage of the weights",
+                                        std::format("{}, file system {}, {}, file of {}",
+                                                    survey_.storage->device ? *survey_.storage->device : std::string{"no block device"},
+                                                    survey_.storage->fileSystem.empty() ? "unknown" : survey_.storage->fileSystem,
+                                                    !survey_.storage->rotational ? "rotation unknown" : *survey_.storage->rotational ? "rotational" : "not rotational",
+                                                    amount(static_cast<double>(survey_.storage->fileBytes))));
+            }
         }
-        return drawing;
+
+        // The time of a step along the foot: its parts in their order, against the time between
+        // two frames of the source, or against itself when it is the longer of the two.
+        {
+            const float left = where.x + pad;
+            const float right = where.x + where.width - pad;
+            const float top = where.y + where.height - 18.0F;
+            const float bottom = top + 9.0F;
+            const double whole = timing.whole();
+            const double full = std::max(whole, timing.period);
+            float from = left;
+            if (timed && full > 0.0) {
+                for (std::size_t part = 0; part < timing.seconds.size(); ++part) {
+                    const float to = from + (right - left) * static_cast<float>(timing.seconds[part] / full);
+                    if (to - from >= 0.5F) {
+                        box(from, top, to, bottom, 0.0F, partColours[part]);
+                    }
+                    from = to;
+                }
+                if (timing.behind()) {
+                    // Where the time the source allows ends.
+                    const float allowed = left + (right - left) * static_cast<float>(timing.period / full);
+                    line(allowed, top - 4.0F, allowed, bottom + 4.0F, 2.0F, slowest);
+                }
+            }
+            outline(left, top, right, bottom, 0.0F, 1.0F, barEdge);
+            words(describe(timing), left, top - 38.0F, right, top - 2.0F, CaptionPlace::Foot);
+            if (timed) {
+                inset.rows.emplace_back("A step", std::format("source {:.2f} ms, model {:.2f} ms of which {:.2f} ms waiting for a card, sinks {:.2f} ms, "
+                                                              "observation {:.2f} ms: the mean over {} steps, in {:.1f} s",
+                                                              timing.seconds[0] * 1e3, timing.seconds[1] * 1e3, timing.waitingForCards * 1e3,
+                                                              timing.seconds[2] * 1e3, timing.seconds[3] * 1e3, timing.steps, span));
+            }
+            inset.rows.emplace_back("The bar", "the parts of a step from left to right: the source in blue, the model in amber, the sinks in green, "
+                                               "the observation in violet; its whole width is the time between two frames of the source");
+        }
+        inset.rows.emplace_back("The rings", "amber around where the model is computed, red around the longest part of a step");
+        inset.rows.emplace_back("The dots", "drawn for the eye while bytes move: their speed says nothing");
+        return inset;
     }
 
 private:

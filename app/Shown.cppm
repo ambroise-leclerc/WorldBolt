@@ -98,17 +98,22 @@ public:
     }
 
     /// The scene of `view`, of `width` x `height` pixels, drawn on the adapter and handed over.
+    /// `over` are shapes drawn over its images: what floats above the session.
     [[nodiscard]] Result<compute::VulkanBackend::ExportedImage> handOver(View view, std::uint32_t width, std::uint32_t height,
-                                                                         compute::VulkanBackend::ImageFormat format) const {
+                                                                         compute::VulkanBackend::ImageFormat format,
+                                                                         std::span<const compute::VulkanBackend::Shape> over = {}) const {
         const std::optional<Shown> shown = current();
-        return backend_->exportScene(tiles(view, width, height, shown), width, height, format, ground);
+        const auto images = tiles(view, width, height, shown);
+        return backend_->exportDrawing({.tiles = images, .shapes = over, .background = ground}, width, height, format);
     }
 
     /// The same scene as pixels in host memory, for a window that cannot import an image. What it
     /// brings back from the adapter is counted.
-    [[nodiscard]] Result<std::vector<std::uint8_t>> pixels(View view, std::uint32_t width, std::uint32_t height) const {
+    [[nodiscard]] Result<std::vector<std::uint8_t>> pixels(View view, std::uint32_t width, std::uint32_t height,
+                                                           std::span<const compute::VulkanBackend::Shape> over = {}) const {
         const std::optional<Shown> shown = current();
-        auto drawn = backend_->drawSceneToHost(tiles(view, width, height, shown), width, height, ground);
+        const auto images = tiles(view, width, height, shown);
+        auto drawn = backend_->drawDrawingToHost({.tiles = images, .shapes = over, .background = ground}, width, height);
         if (drawn) {
             broughtBack_ += drawn->size();
         }

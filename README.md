@@ -56,8 +56,10 @@ that stands for a device, a probe or an arm, can be detached into a window of it
 session in a native window: the observed frame, the prediction and their difference, drawn on the
 card from where they are, under a translucent panel, with a second window for the source when
 asked. From its panels the session is paused, stepped, started again and given another model, and
-its error is drawn over time. The window also shows the machine: its parts, the links between them
-as wide as what was measured on them, where the model is computed and what moves.
+its error is drawn over time. A small view of the machine floats over the session when its panel is
+unfolded: a picture for the source, the processor, host memory, the card and the window, the links
+between them as wide as what was measured on them, where the model is computed, what moves, and
+what takes the time of a step.
 `worldbolt-native-trial` is the
 trial that measured, on the development machine, that this route holds. The
 [roadmap](docs/roadmap.md) gives the epics that lead to it, and [datasets](docs/datasets.md) lists
@@ -158,10 +160,6 @@ build-gcc/app/worldbolt --view --source simulated --model learned --weights mode
 # The same with a second window for the source, the panel beside the scene, for twelve seconds,
 # and what the engine published and what showing cost
 build-gcc/app/worldbolt --view --source simulated --frames 0 --detach-source --beside --close-after 12 --events
-
-# The machine instead of the session: the processor, host memory, the storage of the weights, the
-# card, their measured links, where the model is computed and what moves (the panel has the choice too)
-build-gcc/app/worldbolt --view --show-machine --source simulated --model learned --weights models/patch-predictor-v3.safetensors --frames 0
 
 # The trial that measured the window: two windows for twelve seconds, then its measures
 build-gcc/app/worldbolt-native-trial

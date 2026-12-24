@@ -197,17 +197,19 @@ public:
         return card_;
     }
 
-    [[nodiscard]] Result<Handed> handOver(View view, std::uint32_t width, std::uint32_t height, compute::VulkanBackend::ImageFormat format) const {
+    [[nodiscard]] Result<Handed> handOver(View view, std::uint32_t width, std::uint32_t height, compute::VulkanBackend::ImageFormat format,
+                                          std::span<const compute::VulkanBackend::Shape> over = {}) const {
         const auto [shown, card] = showing();
-        auto image = shown->handOver(view, width, height, format);
+        auto image = shown->handOver(view, width, height, format, over);
         if (!image) {
             return std::unexpected(image.error());
         }
         return Handed{.image = *image, .by = card};
     }
 
-    [[nodiscard]] Result<std::vector<std::uint8_t>> pixels(View view, std::uint32_t width, std::uint32_t height) const {
-        auto drawn = showing().first->pixels(view, width, height);
+    [[nodiscard]] Result<std::vector<std::uint8_t>> pixels(View view, std::uint32_t width, std::uint32_t height,
+                                                           std::span<const compute::VulkanBackend::Shape> over = {}) const {
+        auto drawn = showing().first->pixels(view, width, height, over);
         if (drawn) {
             broughtBack_ += drawn->size();
         }

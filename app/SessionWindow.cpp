@@ -45,8 +45,8 @@ class SessionScene final : public window::Scene {
 public:
     /// `machine` is the view of the machine, or nothing when the machine could not be surveyed:
     /// the window then shows the session only.
-    SessionScene(Conductor& conductor, Places& places, const MachineView* machine, bool openOnMachine)
-        : conductor_{conductor}, places_{places}, machine_{machine}, machineShown_{openOnMachine && machine != nullptr} {}
+    SessionScene(Conductor& conductor, Places& places, const MachineView* machine)
+        : conductor_{conductor}, places_{places}, machine_{machine} {}
 
     [[nodiscard]] std::string device() const override { return conductor_.card()->device(); }
 
@@ -136,17 +136,40 @@ public:
 
     [[nodiscard]] std::vector<window::Caption> captions(window::View view, std::uint32_t width, std::uint32_t height) const override {
         std::vector<window::Caption> result;
-        for (Caption& caption : showsMachine(view) ? machine_->draw(width, height).captions : conductor_.captions(viewOf(view), width, height)) {
-            result.push_back({.text = std::move(caption.text),
-                              .x = caption.x,
-                              .y = caption.y,
-                              .width = caption.width,
-                              .height = caption.height,
-                              .place = caption.place == CaptionPlace::Inside   ? window::CaptionPlace::Inside
-                                       : caption.place == CaptionPlace::Middle ? window::CaptionPlace::Middle
-                                                                               : window::CaptionPlace::Foot});
+        for (Caption& caption : conductor_.captions(viewOf(view), width, height)) {
+            result.push_back(told(std::move(caption)));
         }
         return result;
+    }
+
+    /// The machine, as a view that floats over the session: what the page writes in its panel.
+    [[nodiscard]] std::vector<window::Inset> insets() const override {
+        if (machine_ == nullptr) {
+            return {};
+        }
+        window::Inset inset{.id = "machine", .title = "Machine", .note = "where the data of a step goes, and what takes its time"};
+        const Floating floating = floating_.load();
+        if (floating.open) {
+            // The words do not depend on where the view is: they are placed in fractions of it.
+            MachineInset drawn = machine_->draw({0.0F, 0.0F, 620.0F, 330.0F}, conductor_.with().stream.framesPerSecond);
+            for (Caption& caption : drawn.captions) {
+                inset.captions.push_back(told(std::move(caption)));
+            }
+            for (auto& [label, value] : drawn.rows) {
+                inset.rows.push_back({std::move(label), std::move(value), true});
+            }
+        }
+        return {inset};
+    }
+
+    void placeInset(const std::string& id, bool open, double x, double y, double width, double height) const override {
+        if (id == "machine") {
+            floating_.store({.open = open,
+                             .x = static_cast<float>(x),
+                             .y = static_cast<float>(y),
+                             .width = static_cast<float>(width),
+                             .height = static_cast<float>(height)});
+        }
     }
 
     [[nodiscard]] std::vector<window::Control> controls() const override {
@@ -161,13 +184,6 @@ public:
             model.choices.push_back({.value = std::string{toString(kind)}, .label = std::string{labelOf(kind)}});
         }
         result.push_back(std::move(model));
-        if (machine_ != nullptr) {
-            result.push_back({.id = "scene",
-                              .label = "Show",
-                              .choices = {{"session", "The session: observed, predicted, difference"},
-                                          {"machine", "The machine: where it is computed, and what moves"}},
-                              .value = machineShown_.load() ? "machine" : "session"});
-        }
         return result;
     }
 
@@ -188,10 +204,6 @@ public:
         }
         if (id == "restart") {
             return told(conductor_.restart());
-        }
-        if (id == "scene" && machine_ != nullptr && (value == "session" || value == "machine")) {
-            machineShown_ = value == "machine";
-            return {};
         }
         if (id == "model") {
             for (const ModelKind kind : conductor_.offered()) {
@@ -245,18 +257,8 @@ public:
 
     [[nodiscard]] std::expected<window::Image, std::string> draw(window::View view, std::uint32_t width, std::uint32_t height,
                                                                  window::Format format) const override {
-        if (showsMachine(view)) {
-            // The machine is drawn by the card that draws the session, from shapes: it holds no tensor.
-            const auto card = conductor_.card();
-            const MachineDrawing drawing = machine_->draw(width, height);
-            auto image = card->exportDrawing({.tiles = {}, .shapes = drawing.shapes, .background = ShownSession::ground}, width, height,
-                                             {.fourcc = format.fourcc, .modifier = format.modifier});
-            if (!image) {
-                return std::unexpected(image.error().message);
-            }
-            return out(Handed{.image = *image, .by = card});
-        }
-        return out(conductor_.handOver(viewOf(view), width, height, {.fourcc = format.fourcc, .modifier = format.modifier}));
+        const auto over = floatingShapes(view, width, height);
+        return out(conductor_.handOver(viewOf(view), width, height, {.fourcc = format.fourcc, .modifier = format.modifier}, over));
     }
 
     void release(std::uint64_t ticket) const override {
@@ -275,31 +277,51 @@ public:
 
     [[nodiscard]] std::expected<std::vector<std::uint8_t>, std::string> drawToHost(window::View view, std::uint32_t width,
                                                                                  std::uint32_t height) const override {
-        if (showsMachine(view)) {
-            const MachineDrawing drawing = machine_->draw(width, height);
-            auto drawn = conductor_.card()->drawDrawingToHost({.tiles = {}, .shapes = drawing.shapes, .background = ShownSession::ground}, width, height);
-            if (!drawn) {
-                return std::unexpected(drawn.error().message);
-            }
-            machineBroughtBack_ += drawn->size();
-            return std::move(*drawn);
-        }
-        auto pixels = conductor_.pixels(viewOf(view), width, height);
+        const auto over = floatingShapes(view, width, height);
+        auto pixels = conductor_.pixels(viewOf(view), width, height, over);
         if (!pixels) {
             return std::unexpected(pixels.error().message);
         }
         return std::move(*pixels);
     }
 
-    [[nodiscard]] std::uint64_t bytesBroughtBack() const override { return conductor_.bytesBroughtBackToDraw() + machineBroughtBack_.load(); }
+    [[nodiscard]] std::uint64_t bytesBroughtBack() const override { return conductor_.bytesBroughtBackToDraw(); }
 
 private:
     static View viewOf(window::View view) { return view == window::View::Source ? View::Source : View::Session; }
 
-    /// Whether a view shows the machine: the first window does when the user chose it; the window
-    /// of the source always shows the source.
-    [[nodiscard]] bool showsMachine(window::View view) const {
-        return machine_ != nullptr && view == window::View::Whole && machineShown_.load();
+    /// Where the panel of the machine is, as the page last said it.
+    struct Floating {
+        bool open{false};
+        float x{0.0F};
+        float y{0.0F};
+        float width{0.0F};
+        float height{0.0F};
+    };
+
+    static window::Caption told(Caption caption) {
+        return {.text = std::move(caption.text),
+                .x = caption.x,
+                .y = caption.y,
+                .width = caption.width,
+                .height = caption.height,
+                .place = caption.place == CaptionPlace::Inside   ? window::CaptionPlace::Inside
+                         : caption.place == CaptionPlace::Middle ? window::CaptionPlace::Middle
+                                                                 : window::CaptionPlace::Foot};
+    }
+
+    /// The shapes of what floats over the scene of the first window: the machine, where its
+    /// panel is. A panel that is not over the scene has its view in a corner of it.
+    [[nodiscard]] std::vector<VulkanBackend::Shape> floatingShapes(window::View view, std::uint32_t width, std::uint32_t height) const {
+        const Floating floating = floating_.load();
+        if (machine_ == nullptr || view != window::View::Whole || !floating.open) {
+            return {};
+        }
+        const float w = static_cast<float>(width);
+        const float h = static_cast<float>(height);
+        const Area where = floating.width > 0.0F ? Area{floating.x * w, floating.y * h, floating.width * w, floating.height * h}
+                                                 : Area{0.5F * w - 8.0F, 0.58F * h - 8.0F, 0.5F * w, 0.42F * h};
+        return machine_->draw(where, conductor_.with().stream.framesPerSecond).shapes;
     }
 
     /// An image that goes out to a window. The backend that drew it is kept with it: a session
@@ -324,8 +346,7 @@ private:
     Conductor& conductor_;
     Places& places_;
     const MachineView* machine_;
-    mutable std::atomic<bool> machineShown_{false};
-    mutable std::atomic<std::uint64_t> machineBroughtBack_{0};
+    mutable std::atomic<Floating> floating_{};
     mutable std::mutex mutex_;
     mutable std::map<std::uint64_t, Handed> out_;
     mutable std::uint64_t tickets_{0};
@@ -354,9 +375,9 @@ int runWindow(const Options& options) {
         std::println("machine     surveyed and its links measured at rest in {:.1f} s, {}", survey->seconds, survey->when);
         machine.emplace(std::move(*survey), conductor.events());
     } else {
-        std::println("machine     not shown: {}", survey.error().message);
+        std::println("machine     its view cannot be opened: {}", survey.error().message);
     }
-    SessionScene scene{conductor, places, machine ? &*machine : nullptr, options.showMachine};
+    SessionScene scene{conductor, places, machine ? &*machine : nullptr};
 
     const StreamDescription stream = conductor.with().stream;
     std::println("source      {} ({}x{}, {}), data {}", stream.name, stream.geometry.width, stream.geometry.height, toString(stream.modality),
