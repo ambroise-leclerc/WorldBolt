@@ -11,7 +11,7 @@ import worldbolt.core;
 
 export namespace worldbolt::app {
 
-enum class SourceKind : std::uint8_t { Synthetic, Replay, Nifti };
+enum class SourceKind : std::uint8_t { Synthetic, Replay, Nifti, Dicom };
 enum class ModelKind : std::uint8_t { Persistence, Linear, Learned };
 /// Which backend computes a learned model. Fastest: the one on which a step of the model was
 /// measured to be the fastest, among all those this machine can run.
@@ -22,7 +22,7 @@ enum class LaneKind : std::uint8_t { Mapping, Direct };
 struct Options {
     SourceKind source{SourceKind::Synthetic};
     ModelKind model{ModelKind::Persistence};
-    std::filesystem::path input;  ///< Recording to replay (--source replay) or volume to read (--source nifti).
+    std::filesystem::path input;  ///< Recording to replay, volume to read, or DICOM image or folder of one series.
     Modality modality{Modality::Unknown}; ///< Of a volume, which does not say it itself.
     Provenance origin{Provenance::Real};  ///< Of a volume: what its data was when it was produced.
     std::optional<std::pair<double, double>> window{}; ///< Of a volume: the values shown as black and as white.
@@ -45,14 +45,16 @@ struct Options {
 constexpr std::string_view usage =
     "Usage: worldbolt [options]\n"
     "\n"
-    "  --source synthetic|replay|nifti\n"
+    "  --source synthetic|replay|nifti|dicom\n"
     "                              where frames come from (default: synthetic)\n"
-    "  --input FILE                recording to replay, or NIfTI volume (.nii) to read slice by slice\n"
+    "  --input PATH                recording to replay, NIfTI volume (.nii) to read slice by slice,\n"
+    "                              DICOM image, or folder that holds the DICOM images of one series\n"
     "  --modality ultrasound|radiograph|ct|mr\n"
-    "                              what produced a volume, which the file does not say\n"
+    "                              what produced a NIfTI volume, which the file does not say\n"
     "  --origin real|synthetic|simulated\n"
-    "                              what the data of a volume is (default: real)\n"
-    "  --window LOW:HIGH           values of a volume shown as black and as white (default: its range)\n"
+    "                              what the data of a volume or of DICOM images is (default: real)\n"
+    "  --window LOW:HIGH           values shown as black and as white (default: the range of a volume;\n"
+    "                              for DICOM images the window they state, or else their range)\n"
     "  --model persistence|linear|learned\n"
     "                              the predictor (default: persistence)\n"
     "  --weights FILE              weights of the learned predictor (safetensors)\n"
@@ -121,6 +123,8 @@ template <typename Integer>
                 options.source = SourceKind::Replay;
             } else if (*text == "nifti") {
                 options.source = SourceKind::Nifti;
+            } else if (*text == "dicom") {
+                options.source = SourceKind::Dicom;
             } else {
                 return fail(ErrorCode::InvalidArgument, std::format("unknown source '{}'", *text));
             }
@@ -263,8 +267,15 @@ template <typename Integer>
     if (options.source == SourceKind::Nifti && options.input.empty()) {
         return fail(ErrorCode::InvalidArgument, "--source nifti needs --input FILE");
     }
-    if (options.source != SourceKind::Nifti && (modalityGiven || originGiven || options.window)) {
-        return fail(ErrorCode::InvalidArgument, "--modality, --origin and --window are only used with --source nifti");
+    if (options.source == SourceKind::Dicom && options.input.empty()) {
+        return fail(ErrorCode::InvalidArgument, "--source dicom needs --input FILE or --input FOLDER");
+    }
+    const bool clinicalFormat = options.source == SourceKind::Nifti || options.source == SourceKind::Dicom;
+    if (!clinicalFormat && (originGiven || options.window)) {
+        return fail(ErrorCode::InvalidArgument, "--origin and --window are only used with --source nifti or --source dicom");
+    }
+    if (options.source != SourceKind::Nifti && modalityGiven) {
+        return fail(ErrorCode::InvalidArgument, "--modality is only used with --source nifti: other sources state their own");
     }
     if (options.model == ModelKind::Learned && options.weights.empty()) {
         return fail(ErrorCode::InvalidArgument, "--model learned needs --weights FILE");
@@ -294,7 +305,7 @@ template <typename Integer>
         return fail(ErrorCode::InvalidArgument, "--record is not available with --ui");
     }
     if (options.source == SourceKind::Synthetic && !options.input.empty()) {
-        return fail(ErrorCode::InvalidArgument, "--input is only used with --source replay or --source nifti");
+        return fail(ErrorCode::InvalidArgument, "--input is only used with --source replay, --source nifti or --source dicom");
     }
     return options;
 }

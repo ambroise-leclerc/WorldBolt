@@ -24,7 +24,7 @@ images que n'importe quel autre. L'atelier est écrit en C++23 avec des modules 
 
 | | Disponible | Prévu |
 |---|---|---|
-| **Sources** | Un fantôme échographique synthétique à dynamique connue ; la relecture d'un enregistrement ; un volume NIfTI-1 lu coupe par coupe ([ADR-014](adr/ADR-014-real-images-through-nifti.md)) | DICOM ; simulation physique de la chaîne d'imagerie |
+| **Sources** | Un fantôme échographique synthétique à dynamique connue ; la relecture d'un enregistrement ; un volume NIfTI-1 lu coupe par coupe ([ADR-014](adr/ADR-014-real-images-through-nifti.md)) ; des images DICOM monochromes non compressées, image multi-trames ou dossier d'une série ([ADR-015](adr/ADR-015-dicom-images.md)) | DICOM compressé ou en couleurs ; simulation physique de la chaîne d'imagerie |
 | **Modèles** | Deux prédicteurs de référence qui n'apprennent rien : persistance et extrapolation linéaire. Un prédicteur appris, le [prédicteur par patchs](../models/README.md), assemblé à partir de briques du moteur de calcul propre à WorldBolt ([ADR-006](adr/ADR-006-compute-engine.md)) | D'autres modèles appris ; des backends plus rapides |
 | **Sorties** | Mesures (erreur quadratique moyenne, PSNR) ; enregistrements ; une page dans le navigateur | Un robot simulé tenant la sonde ([ADR-007](adr/ADR-007-robotic-simulation-output.md), proposé) |
 | **Moteur de calcul** | L'inventaire de la machine, avec les cartes que montrent le noyau et les pilotes Vulkan, et les liens mesurés sur elle : mémoire, stockage, hôte vers carte et retour (`worldbolt --probe`) ; un tenseur qui connaît son domaine mémoire ; les opérations dont un modèle a besoin, sur un backend scalaire de référence, et sur un backend AVX2 et un backend Vulkan pour les cartes graphiques, chacun comparé à lui ; un plan d'exécution pour chaque modèle appris, refusé s'il dépasse une mémoire ou s'appuie sur un lien non mesuré, et choisi en mesurant un pas ; les poids lus par une voie, le mapping du fichier ou des lectures directes en parallèle | Plans sur plusieurs exécuteurs, poids lus directement dans la mémoire d'une carte ([ADR-012](adr/ADR-012-placement-by-measurement.md)) |
@@ -97,6 +97,10 @@ build-gcc/app/worldbolt --source replay --input session.wbrec --frames 0
 
 # Un volume NIfTI, coupe par coupe (données réelles sauf indication contraire ; l'orientation n'est pas appliquée)
 build-gcc/app/worldbolt --source nifti --input volume.nii --modality ct --window -160:240 --frames 0
+
+# Des images DICOM : une image multi-trames, ou le dossier d'une série. L'atelier ne fait rien de
+# l'identité du patient que portent les fichiers : il vous revient d'établir que vous pouvez les traiter
+build-gcc/app/worldbolt --source dicom --input serie/ --window -160:240 --frames 0
 
 # La page, dans votre navigateur (Entrée dans le terminal pour arrêter) ; avec des poids, elle
 # propose aussi le prédicteur appris

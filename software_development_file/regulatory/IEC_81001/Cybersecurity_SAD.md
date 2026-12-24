@@ -26,6 +26,7 @@ interface, opens one network port on the local machine.
 | Command line | in | The user | Parsed strictly; anything unknown is refused |
 | `.wbrec` file read by a replay | in | **Untrusted** | Signature checked; every size bounded before allocation; frames checked for length (ADR-011) |
 | NIfTI volume read by a source | in | **Untrusted**, and possibly personal data | Dimensions, data type and position of the voxels checked against the size of the file before any voxel is read; no text of the file is read (ADR-014) |
+| DICOM file, or folder of DICOM files, read by a source | in | **Untrusted**, and personal data | Every length checked against the file before it is used; nesting of sequences bounded; a kept value bounded in size; transfer syntax, depth and sizes checked before a pixel is read. A folder is listed, not walked into; at most 100,000 files |
 | Weights file read by a learned model | in | **Untrusted** | Header bounded; offsets and sizes checked; unknown element types refused; values only ever used as numbers (ADR-013) |
 | `.wbrec` file written by a recording | out | - | Written where the user says; replaces an existing file without asking |
 | HTTP and WebSocket port of the interface | in | Local machine only | Loopback address; WebFront refuses a bridge whose origin is not the one it listens on; a content security policy is set by WebFront |
@@ -41,6 +42,7 @@ interface, opens one network port on the local machine.
 |---|---|---|
 | A crafted recording crashes the program or exhausts memory | Bounded sizes and checked reads (hazard H-08) | Not fuzzed |
 | A crafted weights file crashes the program, exhausts memory or steers the computation | Checked reader (hazard H-13). Weights are numbers: the format carries no code, unlike serialised objects of training frameworks | Not fuzzed; the file is read whole in memory |
+| A crafted DICOM file crashes the program, exhausts memory or makes it read outside the file | Checked reader (ADR-015): lengths against the file, sixteen levels of nesting, values of at most 1024 bytes, frames of at most 8192 pixels a side | Not fuzzed. The reader was exercised on files it built and on one real header |
 | A web page on another origin drives the workshop through the open port | Origin check by WebFront, observed during integration: a page loaded under another host name failed to connect (ADR-004) | Relies on the pinned WebFront; no test here |
 | Another local user or process connects to the port | None: no authentication | Accepted for a single-user workstation; stated in the README |
 | A dependency is replaced upstream | Pins are commit hashes | The first fetch trusts the hosting platform; there is no vendored copy or checksum of an archive |
