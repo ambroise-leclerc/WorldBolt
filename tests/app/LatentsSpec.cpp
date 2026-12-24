@@ -106,6 +106,15 @@ const speclab::Register asksTheLatents{"The latents of a model are asked for the
             Assertions::assertTrue(!measureLatents(maker, {.fitRuns = 0}).has_value() && !measureLatents(maker, {.testRuns = 0}).has_value() &&
                                        !measureLatents(maker, {.frames = 3}).has_value(),
                                    "nothing to fit on, nothing to try on and runs too short are refused");
+            // A line tried on runs it was fitted on would remember, not tell: seeds that overlap are refused.
+            for (const LatentConditions& overlapping : {LatentConditions{.fitSeed = 1, .fitRuns = 6, .testSeed = 6, .testRuns = 2},
+                                                        LatentConditions{.fitSeed = 101, .fitRuns = 2, .testSeed = 100, .testRuns = 2},
+                                                        LatentConditions{.fitSeed = 5, .fitRuns = 1, .testSeed = 5, .testRuns = 1}}) {
+                const auto refused = measureLatents(maker, overlapping);
+                Assertions::require(!refused.has_value() && refused.error().message.contains("overlap"), "seeds that serve both to fit and to try are refused");
+            }
+            Assertions::assertTrue(!measureLatents(maker, {.fitSeed = std::numeric_limits<std::uint64_t>::max(), .fitRuns = 2}).has_value(),
+                                   "seeds past the largest there is are refused");
         })
         .Then("the command line asks weights files, and refuses what is not one", [] {
             const auto parse = [](std::initializer_list<std::string_view> arguments) { return parseTrainOptions(std::vector<std::string_view>{arguments}); };
@@ -129,7 +138,7 @@ const speclab::Register asksTheLatents{"The latents of a model are asked for the
             Assertions::require(asked.has_value(), "the weights must be asked: {}", asked ? "" : asked.error().message);
             const std::string text = said.str();
             Assertions::assertTrue(text.contains("fitted on 2 runs of 40 frames") && text.contains("tried on 1 others") && text.contains("78 rows fitted, 39 tried") &&
-                                       text.contains("a line that tells nothing is 90 degrees away") && text.contains("from the pixels: the mean patch of one frame") &&
+                                       text.contains("a line that tells nothing is 90 degrees away") && text.contains("from its pixels, the mean patch of one frame") &&
                                        text.contains("patch-predictor-v3.safetensors") && text.contains("the latent predicted for the next frame"),
                                    std::format("what was asked and what was told are said: {}", text));
         })

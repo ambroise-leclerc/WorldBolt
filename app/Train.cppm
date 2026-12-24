@@ -420,12 +420,13 @@ struct LoadedStream {
                                conditions.fitRuns, conditions.frames, conditions.fitSeed, conditions.fitSeed + conditions.fitRuns - 1, conditions.testRuns,
                                conditions.testSeed, conditions.testSeed + conditions.testRuns - 1, measured->fitted, measured->tested);
             out << "            how far what the line tells is from the phase, on average; a line that tells nothing is 90 degrees away\n";
-            out << std::format("  from the pixels: the mean patch of one frame {:.1f} degrees, of two frames {:.1f} degrees\n", measured->pixelsOne.degrees,
-                               measured->pixelsTwo.degrees);
             first = false;
         }
-        out << std::format("  {:<34} the mean latent of one frame {:.1f} degrees, of two frames {:.1f} degrees; the latent predicted for the next frame {:.1f} degrees\n",
-                           path.filename().string(), measured->oneFrame.degrees, measured->twoFrames.degrees, measured->predicted.degrees)
+        // The pixels are those the latents of this model are made from: its own patches, beside its own latents.
+        out << std::format("  {:<34} the mean latent of one frame {:.1f} degrees, of two frames {:.1f} degrees; the latent predicted for the next frame {:.1f} "
+                           "degrees; from its pixels, the mean patch of one frame {:.1f} degrees, of two frames {:.1f} degrees\n",
+                           path.filename().string(), measured->oneFrame.degrees, measured->twoFrames.degrees, measured->predicted.degrees,
+                           measured->pixelsOne.degrees, measured->pixelsTwo.degrees)
             << std::flush;
     }
     return {};

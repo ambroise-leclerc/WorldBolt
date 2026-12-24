@@ -178,6 +178,14 @@ using LearnedMaker = std::function<Result<std::unique_ptr<PatchPredictor>>()>;
     if (conditions.fitRuns == 0 || conditions.testRuns == 0 || conditions.frames < 4) {
         return fail(ErrorCode::InvalidArgument, "latents are measured on one run to fit, one to try, and four frames a run at least");
     }
+    // A line tried on a run it was fitted on would be said to tell what it only remembers.
+    constexpr std::uint64_t largest = std::numeric_limits<std::uint64_t>::max();
+    if (conditions.fitSeed > largest - conditions.fitRuns || conditions.testSeed > largest - conditions.testRuns) {
+        return fail(ErrorCode::InvalidArgument, "the seeds of the runs pass the largest there is");
+    }
+    if (conditions.fitSeed < conditions.testSeed + conditions.testRuns && conditions.testSeed < conditions.fitSeed + conditions.fitRuns) {
+        return fail(ErrorCode::InvalidArgument, "the runs a line is tried on are not among those it is fitted on: their seeds overlap");
+    }
     constexpr std::size_t kinds = 5;
     struct Run {
         std::optional<Error> error;
