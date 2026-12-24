@@ -59,7 +59,14 @@ asked. From its panels the session is paused, stepped, started again and given a
 its error is drawn over time. A small view of the machine floats over the session when its panel is
 unfolded: a picture for the source, the processor, host memory, the card and the window, the links
 between them as wide as what was measured on them, where the model is computed, what moves, and
-what takes the time of a step.
+what takes the time of a step. The source and the simulated arm are devices of the experiment:
+each can be taken out into a window of its own and brought back, the session running.
+
+![The window of the workshop with its two devices taken out: where the source was, its link; the simulated arm and the source each in a window of their own](docs/images/window-devices.png)
+
+<sub>A session on the simulated source with the simulated arm, the patch predictor computed on the
+card: `worldbolt --view --source simulated --robot --model learned --weights ... --frames 0`, the
+source and the arm taken out from the first window.</sub>
 `worldbolt-native-trial` is the
 trial that measured, on the development machine, that this route holds. The
 [roadmap](docs/roadmap.md) gives the epics that lead to it, and [datasets](docs/datasets.md) lists
@@ -157,7 +164,11 @@ build-gcc/app/worldbolt --probe-read path/to/weights.safetensors
 # with a Vulkan driver): the observed frame, the prediction and their difference, until you close it
 build-gcc/app/worldbolt --view --source simulated --model learned --weights models/patch-predictor-v3.safetensors --frames 0
 
-# The same with a second window for the source, the panel beside the scene, for twelve seconds,
+# With the simulated arm, which has a panel of its own and can be taken out into a window, as the
+# source can, from the controls of the first window
+build-gcc/app/worldbolt --view --source simulated --robot --frames 0
+
+# The source in a window of its own from the start, the panel beside the scene, for twelve seconds,
 # and what the engine published and what showing cost
 build-gcc/app/worldbolt --view --source simulated --frames 0 --detach-source --beside --close-after 12 --events
 

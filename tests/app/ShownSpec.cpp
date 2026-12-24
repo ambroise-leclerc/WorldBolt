@@ -169,6 +169,40 @@ const speclab::Register drawnFromTheCard{"A session computed on a card is shown 
                                        std::abs(captions[1].width * expected.width() - geometry.width) < 1e-9,
                                    "a caption is where its image is");
             Assertions::assertEqual(1U, shown.captions(View::Source, 200, 200).size());
+
+            // The session without the image of its source, which is what the first window keeps when the source has a
+            // window of its own: the place of that image is the ground, and the two others are as they were.
+            const auto whole = shown.pixels(View::Session, expected.width(), expected.height());
+            const auto without = shown.pixels(View::SessionWithoutSource, expected.width(), expected.height());
+            Assertions::require(whole.has_value() && without.has_value(), "both scenes must be drawn");
+            const auto place = ShownSession::placeOfTheSource(expected.width(), expected.height());
+            Assertions::require(place.has_value() && place->x == static_cast<float>(ShownSession::gap) && place->y == static_cast<float>(ShownSession::gap) &&
+                                    place->width == static_cast<float>(geometry.width) && place->height == static_cast<float>(geometry.height),
+                                "the place of the source is where its image is");
+            bool placeIsGround = true;
+            bool restIsTheSame = true;
+            for (std::uint32_t y = 0; y < expected.height(); ++y) {
+                for (std::uint32_t x = 0; x < expected.width(); ++x) {
+                    const std::size_t at = (static_cast<std::size_t>(y) * expected.width() + x) * 4;
+                    if (x < geometry.width + 2 * ShownSession::gap) {
+                        placeIsGround = placeIsGround && (*without)[at] == 0x16 && (*without)[at + 1] == 0x11 && (*without)[at + 2] == 0x0E;
+                    } else {
+                        restIsTheSame = restIsTheSame && (*without)[at] == (*whole)[at] && (*without)[at + 1] == (*whole)[at + 1];
+                    }
+                }
+            }
+            Assertions::assertTrue(placeIsGround, "where the image of the source was, there is the ground");
+            Assertions::assertTrue(restIsTheSame, "the prediction and the difference are drawn as before: the frame is still on the card");
+            const auto fewer = shown.captions(View::SessionWithoutSource, expected.width(), expected.height());
+            Assertions::assertTrue(fewer.size() == 2 && fewer[0].text.starts_with("predicted by"), "and the image that is gone has no caption");
+            // A scene without an image, for a view made of shapes.
+            const auto nothing = shown.pixels(View::Nothing, 64, 32);
+            Assertions::assertTrue(nothing.has_value() && std::ranges::all_of(std::views::iota(std::size_t{0}, nothing->size() / 4), [&](std::size_t pixel) {
+                                       return (*nothing)[pixel * 4] == 0x16 && (*nothing)[pixel * 4 + 3] == 0xFF;
+                                   }),
+                                   "a scene without an image is its ground");
+            Assertions::assertTrue(shown.captions(View::Nothing, 200, 200).empty(), "and has no caption");
+
         })
         .Execute();
 }};

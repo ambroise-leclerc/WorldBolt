@@ -81,6 +81,7 @@ public:
     mjModel* model{nullptr};
     mjData* data{nullptr};
     int tip{-1};
+    std::array<int, 3> bodies{-1, -1, -1}; ///< The upper arm, the forearm and the probe: their origins are the shoulder, the elbow and the wrist.
     std::array<int, 3> servos{-1, -1, -1};
     double commanded{0.0};
 };
@@ -104,6 +105,7 @@ Result<std::shared_ptr<ProbeHolder>> ProbeHolder::create() {
     }
     const mjModel* m = simulation->model;
     simulation->tip = mj_name2id(m, mjOBJ_SITE, "tip");
+    simulation->bodies = {mj_name2id(m, mjOBJ_BODY, "upper arm"), mj_name2id(m, mjOBJ_BODY, "forearm"), mj_name2id(m, mjOBJ_BODY, "probe")};
     const std::array<const char*, 3> joints{"shoulder", "elbow", "wrist"};
     const std::array<const char*, 3> servos{"shoulder servo", "elbow servo", "wrist servo"};
     const auto angles = jointsFor(0.0);
@@ -162,6 +164,15 @@ double ProbeHolder::outOfPlaneMetres() const noexcept { return simulation_->data
 double ProbeHolder::yawRadians() const noexcept {
     const mjtNum* orientation = simulation_->data->site_xmat + 9 * simulation_->tip;
     return std::atan2(orientation[3], orientation[0]);
+}
+ArmJoints ProbeHolder::joints() const noexcept {
+    const auto seenFromAbove = [&](int body) {
+        const mjtNum* position = simulation_->data->xpos + 3 * body;
+        return std::array<double, 2>{position[0], position[1]};
+    };
+    return {.shoulder = seenFromAbove(simulation_->bodies[0]),
+            .elbow = seenFromAbove(simulation_->bodies[1]),
+            .wrist = seenFromAbove(simulation_->bodies[2])};
 }
 
 } // namespace worldbolt

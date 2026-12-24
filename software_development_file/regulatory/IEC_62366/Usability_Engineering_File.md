@@ -102,6 +102,18 @@ that the conditions of a measure are one click away from its picture (H-42); bes
 when the display does not qualify for the page over it, the pictures are drawn in a corner of the
 scene and their words listed in the column, apart from them; one card only is drawn.
 
+The source and, when the session has one, the simulated arm are devices of the experiment: a
+control of the first window takes each out into a window of its own, the session running, and
+the same control, or closing that window, brings it back. Where the image of the source was, the
+first window keeps a frame, a socket and a link towards the prediction, with dots while frames
+enter, and says that the source is in a window of its own. The arm has a panel that floats like
+the machine's: the line of its tip enlarged, with where the cavity is, where the tip was asked to
+be and where it is, and the arm seen from above. Known problems of the devices: a window that
+opens comes over the first one, and its place is the window manager's; the two scales of the view
+of the arm are told in words only (H-43); taking a device out and bringing it back was done with
+real pointer events in a GNOME Shell without a screen, not by a person, and never across two
+screens.
+
 Known problems: over the scene, the panels cover part of the images until they are moved or
 folded; choosing the learned model for the first time stops the panel from answering while
 the model is prepared, a time that was not measured; a session started again shows the figures of the last

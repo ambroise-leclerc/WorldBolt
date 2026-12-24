@@ -5,8 +5,9 @@
 // Role: a session in the native window (`worldbolt --view`, ADR-017). A conductor runs the
 //       session; this file gives it its beats, at the rate of its source, from a thread of its
 //       own, and tells the window what the conductor has to show and what the user can do: pause,
-//       one step, start again, another model. It knows the workshop's modules and the plain types
-//       of NativeWindow.hpp; it does not know WebFront.
+//       one step, start again, another model, and take a device of the experiment, its source or
+//       its simulated arm, out into a window of its own, or bring it back. It knows the workshop's
+//       modules and the plain types of NativeWindow.hpp; it does not know WebFront.
 
 #include "NativeWindow.hpp"
 
@@ -18,6 +19,7 @@ import worldbolt.compute.vulkan.backend;
 import worldbolt.app.options;
 import worldbolt.app.engine;
 import worldbolt.app.shown;
+import worldbolt.app.devices;
 import worldbolt.app.conductor;
 import worldbolt.app.places;
 import worldbolt.app.machineview;
@@ -45,8 +47,13 @@ class SessionScene final : public window::Scene {
 public:
     /// `machine` is the view of the machine, or nothing when the machine could not be surveyed:
     /// the window then shows the session only.
-    SessionScene(Conductor& conductor, Places& places, const MachineView* machine)
-        : conductor_{conductor}, places_{places}, machine_{machine} {}
+    /// `sourceOut` is whether the source starts in a window of its own.
+    SessionScene(Conductor& conductor, Places& places, const MachineView* machine, bool sourceOut)
+        : conductor_{conductor}, places_{places}, machine_{machine} {
+        if (sourceOut) {
+            takenOut_.insert("source");
+        }
+    }
 
     [[nodiscard]] std::string device() const override { return conductor_.card()->device(); }
 
@@ -56,14 +63,35 @@ public:
                                                   : std::format("{}, {}", toString(stream.origin), toString(stream.provenance));
     }
 
-    [[nodiscard]] std::vector<window::Row> facts() const override {
+    [[nodiscard]] std::vector<window::Row> facts(const window::View& view) const override {
+        if (view == "arm") {
+            const auto arm = conductor_.state().arm;
+            return {{"Arm", arm ? std::format("{} (simulated: nothing real is moved)", arm->simulator) : std::string{"this session has none"}, false}};
+        }
         const StreamDescription stream = conductor_.with().stream;
         return {{"Source", std::format("{} ({}x{}, {})", stream.name, stream.geometry.width, stream.geometry.height, toString(stream.modality)),
                  false}};
     }
 
-    [[nodiscard]] std::vector<window::Row> figures() const override {
+    [[nodiscard]] std::vector<window::Row> figures(const window::View& view) const override {
         const Conducted state = conductor_.state();
+        const std::string running = !state.stopped.empty() ? "stopped: " + state.stopped
+                                    : state.over           ? std::string{"over: the last step stays shown"}
+                                    : state.paused         ? std::string{"paused"}
+                                                           : std::string{"running"};
+        if (view == "source") {
+            // The window of the source: what it gave, and whether the session takes it.
+            return {{"Frames", std::format("{} given to the session", state.statistics.frames), false}, {"Session", running, false}};
+        }
+        if (view == "arm") {
+            std::vector<window::Row> rows{{"Session", running, false}};
+            if (state.arm) {
+                for (auto& [label, value] : drawArm({0.0F, 0.0F, 620.0F, 400.0F}, *state.arm).rows) {
+                    rows.push_back({std::move(label), std::move(value), false});
+                }
+            }
+            return rows;
+        }
         const ConductedWith with = conductor_.with();
         const PredictionStatistics& measured = state.statistics;
         std::vector<window::Row> rows{{"Model", state.model, false},
@@ -75,11 +103,7 @@ public:
                                                       measured.worstPredictionSeconds * 1e3),
                             false});
         }
-        rows.push_back({"Session", !state.stopped.empty() ? "stopped: " + state.stopped
-                                   : state.over           ? std::string{"over: the last step stays shown"}
-                                   : state.paused         ? std::string{"paused"}
-                                                          : std::string{"running"},
-                        false});
+        rows.push_back({"Session", running, false});
         if (state.starts > 1) {
             rows.push_back({"Started", std::format("{} times: the figures are of the last", state.starts), false});
         }
@@ -134,21 +158,79 @@ public:
         return rows;
     }
 
-    [[nodiscard]] std::vector<window::Caption> captions(window::View view, std::uint32_t width, std::uint32_t height) const override {
+    [[nodiscard]] std::vector<window::Caption> captions(const window::View& view, std::uint32_t width, std::uint32_t height) const override {
         std::vector<window::Caption> result;
-        for (Caption& caption : conductor_.captions(viewOf(view), width, height)) {
+        if (view == "arm") {
+            if (const auto arm = conductor_.state().arm; arm) {
+                for (Caption& caption : drawArm(whole(width, height), *arm).captions) {
+                    result.push_back(told(std::move(caption)));
+                }
+            }
+            return result;
+        }
+        const bool sourceOut = view.empty() && isTakenOut("source");
+        for (Caption& caption : conductor_.captions(viewOf(view, sourceOut), width, height)) {
             result.push_back(told(std::move(caption)));
+        }
+        if (sourceOut) {
+            // The words of what stands for the source are in fractions of its place: they are brought to the scene's.
+            if (const auto place = ShownSession::placeOfTheSource(width, height); place) {
+                for (Caption& caption : sourceTakenOut(*place).captions) {
+                    caption.x = (static_cast<double>(place->x) + caption.x * static_cast<double>(place->width)) / width;
+                    caption.y = (static_cast<double>(place->y) + caption.y * static_cast<double>(place->height)) / height;
+                    caption.width *= static_cast<double>(place->width) / width;
+                    caption.height *= static_cast<double>(place->height) / height;
+                    result.push_back(told(std::move(caption)));
+                }
+            }
         }
         return result;
     }
 
+    /// The devices that are in windows of their own.
+    [[nodiscard]] std::vector<window::DetachedView> detached() const override {
+        std::vector<window::DetachedView> result;
+        const std::lock_guard lock{mutex_};
+        for (const std::string& device : takenOut_) {
+            result.push_back({.view = device,
+                              .title = std::format("WorldBolt - {}, taken out", device == "arm" ? "the arm" : "the source"),
+                              .heading = "a device of the experiment, taken out of the machine",
+                              .note = device == "arm" ? "The simulated arm is a sink of the session: its view can be taken out of the machine's window. "
+                                                        "Close this window, or use the control of the first one, to bring it back."
+                                                      : "The source is a device of the experiment: its image can be taken out of the machine's window. "
+                                                        "Close this window, or use the control of the first one, to bring it back."});
+        }
+        return result;
+    }
+
+    void closed(const window::View& view) const override {
+        const std::lock_guard lock{mutex_};
+        takenOut_.erase(view);
+    }
+
     /// The machine, as a view that floats over the session: what the page writes in its panel.
     [[nodiscard]] std::vector<window::Inset> insets() const override {
+        std::vector<window::Inset> result;
+        const Conducted state = conductor_.state();
+        if (state.arm) {
+            // The arm is a device: its view floats over the session, or is in a window of its own.
+            window::Inset arm{.id = "arm", .title = "Arm", .note = "simulated: nothing real is moved"};
+            if (floatingAt("arm").open) {
+                DeviceDrawing drawn = isTakenOut("arm") ? armTakenOut({0.0F, 0.0F, 620.0F, 400.0F}) : drawArm({0.0F, 0.0F, 620.0F, 400.0F}, *state.arm);
+                for (Caption& caption : drawn.captions) {
+                    arm.captions.push_back(told(std::move(caption)));
+                }
+                for (auto& [label, value] : drawn.rows) {
+                    arm.rows.push_back({std::move(label), std::move(value), true});
+                }
+            }
+            result.push_back(std::move(arm));
+        }
         if (machine_ == nullptr) {
-            return {};
+            return result;
         }
         window::Inset inset{.id = "machine", .title = "Machine", .note = "where the data of a step goes, and what takes its time"};
-        const Floating floating = floating_.load();
+        const Floating floating = floatingAt("machine");
         if (floating.open) {
             // The words do not depend on where the view is: they are placed in fractions of it.
             MachineInset drawn = machine_->draw({0.0F, 0.0F, 620.0F, 330.0F}, conductor_.with().stream.framesPerSecond);
@@ -159,16 +241,18 @@ public:
                 inset.rows.push_back({std::move(label), std::move(value), true});
             }
         }
-        return {inset};
+        result.push_back(std::move(inset));
+        return result;
     }
 
     void placeInset(const std::string& id, bool open, double x, double y, double width, double height) const override {
-        if (id == "machine") {
-            floating_.store({.open = open,
+        if (id == "machine" || id == "arm") {
+            const std::lock_guard lock{mutex_};
+            floating_[id] = {.open = open,
                              .x = static_cast<float>(x),
                              .y = static_cast<float>(y),
                              .width = static_cast<float>(width),
-                             .height = static_cast<float>(height)});
+                             .height = static_cast<float>(height)};
         }
     }
 
@@ -184,6 +268,11 @@ public:
             model.choices.push_back({.value = std::string{toString(kind)}, .label = std::string{labelOf(kind)}});
         }
         result.push_back(std::move(model));
+        // A device is taken out into a window of its own, or brought back: the source always, the arm when there is one.
+        result.push_back({.id = "takeout:source", .label = isTakenOut("source") ? "Bring the source back" : "Take the source out"});
+        if (state.arm) {
+            result.push_back({.id = "takeout:arm", .label = isTakenOut("arm") ? "Bring the arm back" : "Take the arm out"});
+        }
         return result;
     }
 
@@ -204,6 +293,14 @@ public:
         }
         if (id == "restart") {
             return told(conductor_.restart());
+        }
+        if (id == "takeout:source" || (id == "takeout:arm" && conductor_.state().arm)) {
+            const std::string device = id.substr(std::string_view{"takeout:"}.size());
+            const std::lock_guard lock{mutex_};
+            if (!takenOut_.erase(device)) {
+                takenOut_.insert(device);
+            }
+            return {};
         }
         if (id == "model") {
             for (const ModelKind kind : conductor_.offered()) {
@@ -255,10 +352,11 @@ public:
         return out(conductor_.probe({.fourcc = format.fourcc, .modifier = format.modifier}));
     }
 
-    [[nodiscard]] std::expected<window::Image, std::string> draw(window::View view, std::uint32_t width, std::uint32_t height,
+    [[nodiscard]] std::expected<window::Image, std::string> draw(const window::View& view, std::uint32_t width, std::uint32_t height,
                                                                  window::Format format) const override {
-        const auto over = floatingShapes(view, width, height);
-        return out(conductor_.handOver(viewOf(view), width, height, {.fourcc = format.fourcc, .modifier = format.modifier}, over));
+        const auto over = shapesOver(view, width, height);
+        return out(conductor_.handOver(viewOf(view, view.empty() && isTakenOut("source")), width, height,
+                                       {.fourcc = format.fourcc, .modifier = format.modifier}, over));
     }
 
     void release(std::uint64_t ticket) const override {
@@ -275,10 +373,10 @@ public:
         }
     }
 
-    [[nodiscard]] std::expected<std::vector<std::uint8_t>, std::string> drawToHost(window::View view, std::uint32_t width,
+    [[nodiscard]] std::expected<std::vector<std::uint8_t>, std::string> drawToHost(const window::View& view, std::uint32_t width,
                                                                                  std::uint32_t height) const override {
-        const auto over = floatingShapes(view, width, height);
-        auto pixels = conductor_.pixels(viewOf(view), width, height, over);
+        const auto over = shapesOver(view, width, height);
+        auto pixels = conductor_.pixels(viewOf(view, view.empty() && isTakenOut("source")), width, height, over);
         if (!pixels) {
             return std::unexpected(pixels.error().message);
         }
@@ -288,9 +386,41 @@ public:
     [[nodiscard]] std::uint64_t bytesBroughtBack() const override { return conductor_.bytesBroughtBackToDraw(); }
 
 private:
-    static View viewOf(window::View view) { return view == window::View::Source ? View::Source : View::Session; }
+    /// The images a view of the window is made of: the source alone in its own window, no image in
+    /// the window of the arm, and the session in the first window, without its source when that
+    /// was taken out.
+    static View viewOf(const window::View& view, bool sourceOut) {
+        return view == "source" ? View::Source : view == "arm" ? View::Nothing : sourceOut ? View::SessionWithoutSource : View::Session;
+    }
 
-    /// Where the panel of the machine is, as the page last said it.
+    static Area whole(std::uint32_t width, std::uint32_t height) { return {0.0F, 0.0F, static_cast<float>(width), static_cast<float>(height)}; }
+
+    [[nodiscard]] bool isTakenOut(const std::string& device) const {
+        const std::lock_guard lock{mutex_};
+        return takenOut_.contains(device);
+    }
+
+    /// Whether the session runs: what a link of a device that was taken out shows by its dots.
+    [[nodiscard]] bool runs() const {
+        const Conducted state = conductor_.state();
+        return !state.paused && !state.over && state.stopped.empty();
+    }
+
+    [[nodiscard]] double seconds() const { return std::chrono::duration<double>(std::chrono::steady_clock::now() - opened_).count(); }
+
+    /// What stands for the source where its image was: its link goes to the image beside it, the prediction.
+    [[nodiscard]] DeviceDrawing sourceTakenOut(Area place) const {
+        return drawTakenOut(place, "the source", runs() ? "its frames still enter the session" : "the session takes no frame now",
+                            place.x + place.width + static_cast<float>(ShownSession::gap), runs(), seconds());
+    }
+
+    /// What stands for the arm in its panel: its link goes to the edge of the panel, towards the session.
+    [[nodiscard]] DeviceDrawing armTakenOut(Area place) const {
+        return drawTakenOut(place, "the arm", runs() ? "the session still commands it" : "the session commands nothing now", place.x + 8.0F, runs(),
+                            seconds(), true);
+    }
+
+    /// Where the panel of a view that floats is, as the page last said it.
     struct Floating {
         bool open{false};
         float x{0.0F};
@@ -310,18 +440,47 @@ private:
                                                                  : window::CaptionPlace::Foot};
     }
 
-    /// The shapes of what floats over the scene of the first window: the machine, where its
-    /// panel is. A panel that is not over the scene has its view in a corner of it.
-    [[nodiscard]] std::vector<VulkanBackend::Shape> floatingShapes(window::View view, std::uint32_t width, std::uint32_t height) const {
-        const Floating floating = floating_.load();
-        if (machine_ == nullptr || view != window::View::Whole || !floating.open) {
-            return {};
+    [[nodiscard]] Floating floatingAt(const std::string& id) const {
+        const std::lock_guard lock{mutex_};
+        const auto found = floating_.find(id);
+        return found != floating_.end() ? found->second : Floating{};
+    }
+
+    /// The shapes drawn over the images of a view. In the window of the arm: the arm. In the
+    /// first window: what stands for a source that was taken out, where its image was, and the
+    /// views that float, the arm and the machine, each where its panel is. A panel that is not
+    /// over the scene has its view in a corner of it.
+    [[nodiscard]] std::vector<VulkanBackend::Shape> shapesOver(const window::View& view, std::uint32_t width, std::uint32_t height) const {
+        std::vector<VulkanBackend::Shape> shapes;
+        const auto add = [&](std::vector<VulkanBackend::Shape> more) { shapes.insert(shapes.end(), more.begin(), more.end()); };
+        const Conducted state = conductor_.state();
+        if (view == "arm") {
+            if (state.arm) {
+                add(drawArm(whole(width, height), *state.arm).shapes);
+            }
+            return shapes;
+        }
+        if (!view.empty()) {
+            return shapes;
+        }
+        if (isTakenOut("source")) {
+            if (const auto place = ShownSession::placeOfTheSource(width, height); place) {
+                add(sourceTakenOut(*place).shapes);
+            }
         }
         const float w = static_cast<float>(width);
         const float h = static_cast<float>(height);
-        const Area where = floating.width > 0.0F ? Area{floating.x * w, floating.y * h, floating.width * w, floating.height * h}
-                                                 : Area{0.5F * w - 8.0F, 0.58F * h - 8.0F, 0.5F * w, 0.42F * h};
-        return machine_->draw(where, conductor_.with().stream.framesPerSecond).shapes;
+        const auto placeOf = [&](const Floating& floating, Area corner) {
+            return floating.width > 0.0F ? Area{floating.x * w, floating.y * h, floating.width * w, floating.height * h} : corner;
+        };
+        if (const Floating floating = floatingAt("arm"); state.arm && floating.open) {
+            const Area where = placeOf(floating, {8.0F, 0.58F * h - 8.0F, 0.46F * w, 0.42F * h});
+            add(isTakenOut("arm") ? armTakenOut(where).shapes : drawArm(where, *state.arm).shapes);
+        }
+        if (const Floating floating = floatingAt("machine"); machine_ != nullptr && floating.open) {
+            add(machine_->draw(placeOf(floating, {0.5F * w - 8.0F, 0.58F * h - 8.0F, 0.5F * w, 0.42F * h}), conductor_.with().stream.framesPerSecond).shapes);
+        }
+        return shapes;
     }
 
     /// An image that goes out to a window. The backend that drew it is kept with it: a session
@@ -346,8 +505,10 @@ private:
     Conductor& conductor_;
     Places& places_;
     const MachineView* machine_;
-    mutable std::atomic<Floating> floating_{};
+    std::chrono::steady_clock::time_point opened_{std::chrono::steady_clock::now()};
     mutable std::mutex mutex_;
+    mutable std::map<std::string, Floating> floating_; ///< Under the mutex.
+    mutable std::set<std::string> takenOut_;           ///< The devices that are in windows of their own. Under the mutex.
     mutable std::map<std::uint64_t, Handed> out_;
     mutable std::uint64_t tickets_{0};
 };
@@ -377,7 +538,7 @@ int runWindow(const Options& options) {
     } else {
         std::println("machine     its view cannot be opened: {}", survey.error().message);
     }
-    SessionScene scene{conductor, places, machine ? &*machine : nullptr};
+    SessionScene scene{conductor, places, machine ? &*machine : nullptr, options.detachSource};
 
     const StreamDescription stream = conductor.with().stream;
     std::println("source      {} ({}x{}, {}), data {}", stream.name, stream.geometry.width, stream.geometry.height, toString(stream.modality),
@@ -406,7 +567,6 @@ int runWindow(const Options& options) {
                                            .heading = "a session, shown from the card",
                                            .seconds = static_cast<double>(options.closeAfter),
                                            .overlay = !options.beside,
-                                           .detachAfter = options.detachSource ? 0.0 : -1.0,
                                            .report = options.events});
     beating.request_stop();
     beating.join();

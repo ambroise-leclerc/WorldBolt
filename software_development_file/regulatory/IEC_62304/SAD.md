@@ -16,6 +16,7 @@ flowchart TB
         shown["worldbolt.app.shown"]
         conductor["worldbolt.app.conductor"]
         places["worldbolt.app.places"]
+        devices["worldbolt.app.devices"]
         machineview["worldbolt.app.machineview"]
         sessionwindow["SessionWindow.cpp"]
         trial["worldbolt-native-trial (NativeTrial.cpp)"]
@@ -103,6 +104,7 @@ flowchart TB
 | `worldbolt.app.shown` | What a window shows of a session: a sink that keeps the observed frame and the prediction on the adapter that draws, and the scene of three images drawn from them | core, compute, models.learned, sinks |
 | `worldbolt.app.conductor` | Conducts a session a window shows: its beats, its pause, its single steps, its restarts with the same model or another; keeps what is shown and the errors of the last steps | run, shown, engine |
 | `worldbolt.app.places` | Where the panels of a window were left, kept in a file of the user's configuration | core |
+| `worldbolt.app.devices` | The devices of an experiment as a window shows them: the view of the simulated arm, and what stands in the first window for a device that was taken out into a window of its own | core, robot, compute, shown |
 | `worldbolt.app.machineview` | The machine as a small view that floats over a session: its survey, with the links measured at rest when the window opens, and its drawing, a picture for each part, the way of the data of a step, links as wide as their measure, where the model is computed, what moves, and the time of a step with its longest part | core, events, compute, shown |
 | `SessionWindow.cpp` | `worldbolt --view`: gives a conductor its beats from a thread, at the rate of the source, and tells the window its scene, its rows, its captions, its controls and its chart | conductor, places, `NativeWindow.hpp` |
 | `NativeWindow.cpp` | The native window, of WebFront's GTK adapter, for any scene: validates the import of the adapter's images, qualifies the page over the scene, gives each window images from a thread of its own, opens the window of the source, serves the page its rows; asked to, prints what that cost | WebFront, `NativeWindow.hpp` |
@@ -150,8 +152,12 @@ panel for it, which the user unfolds, moves and resizes, and tells the scene whe
 the scene draws the view there, over its images, from boxes and lines (REQ-CMP-34), and the page
 writes its words in the panel, at the places the scene gives in fractions of the view. The
 machine is surveyed and its links measured when the window opens; what moves, where the model is
-computed and what a step takes are what the engine publishes. What does not exist: the view of the latents, the graph of an experiment, the
-pointer going to the scene, anything detached from the interface. The window does what the browser page of `--ui` does, except that it does not
+computed and what a step takes are what the engine publishes. A device of the experiment, the source or the simulated arm
+(`worldbolt.app.devices`), is taken out of the first window into a window of its own and brought
+back, from the interface: the scene says which views it wants in windows of their own, and the
+window file opens and closes a window for each, telling the scene when its user closed one. A
+view is named by a word, which is also the address of its page. What does not exist: the view of
+the latents, the graph of an experiment, the pointer going to the scene. The window does what the browser page of `--ui` does, except that it does not
 write the sequence number of a frame; the page stays until that is decided. The requirements are
 in section 9 of the SRS.
 

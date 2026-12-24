@@ -28,6 +28,7 @@
 #include <deque>
 #include <future>
 #include <iostream>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -221,7 +222,7 @@ struct Count {
 class Presenter {
 public:
     Presenter(const Scene& scene, View view, gfx::Surface surface, std::optional<Format> format, double rate)
-        : scene_{scene}, view_{view}, surface_{std::move(surface)}, format_{format},
+        : scene_{scene}, view_{std::move(view)}, surface_{std::move(surface)}, format_{format},
           period_{std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(1.0 / rate))} {}
     Presenter(const Presenter&) = delete;
     Presenter& operator=(const Presenter&) = delete;
@@ -439,11 +440,19 @@ struct Facts {
 struct Board {
     std::mutex mutex;
     Facts main;
-    Facts source;
     const Count* mainCount{nullptr};
-    const Count* sourceCount{nullptr};
-    bool sourceOpen{false};
+    /// The windows of detached views that are open, by the word of their view.
+    std::map<View, Facts> detached;
+    std::map<View, const Count*> detachedCounts;
 };
+
+/// The word a page says it is: "main" for the first window, the word of its view for another.
+/// A word a page could not have been given is the first window's.
+View viewOf(const std::string& which) {
+    const bool word = !which.empty() && which.size() <= 32 &&
+                      std::ranges::all_of(which, [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-'; });
+    return word && which != "main" ? which : View{};
+}
 
 /// The line of a report about the images given between two instants.
 void reportGiven(std::string_view what, const Count& count, Clock::time_point from, Clock::time_point until) {
@@ -563,22 +572,26 @@ int run(const Scene& scene, const Options& options) {
     Board board;
     App app{webfront::WebFrontConfig{.port = "0"}};
     app.cppFunction("window.describe", [&](std::string which) -> WireDescription {
-        std::vector<Row> rows = scene.facts();
+        const View view = viewOf(which);
+        std::vector<Row> rows = scene.facts(view);
         const std::scoped_lock lock{board.mutex};
-        const Facts& facts = which == "source" ? board.source : board.main;
+        const Facts& facts = view.empty() ? board.main : board.detached[view];
         rows.push_back({"Drawn on", scene.device(), true});
         rows.push_back({"Shown by", facts.presentation, true});
         rows.push_back({"Page", facts.layout == "over" ? "over the scene" : "beside the scene", true});
         return {scene.origin(), facts.layout, facts.heading, facts.note, lines(rows)};
     });
     app.cppFunction("window.figures", [&](std::string which) -> WireFigures {
-        const bool source = which == "source";
-        std::vector<Row> rows = scene.figures();
+        const View view = viewOf(which);
+        const bool source = !view.empty(); // a window of a device, not the first one
+        std::vector<Row> rows = scene.figures(view);
         std::uint32_t width = 0;
         std::uint32_t height = 0;
         {
             const std::scoped_lock lock{board.mutex};
-            if (const Count* const count = source ? board.sourceCount : board.mainCount; count != nullptr) {
+            const auto counted = board.detachedCounts.find(view);
+            if (const Count* const count = !source ? board.mainCount : counted != board.detachedCounts.end() ? counted->second : nullptr;
+                count != nullptr) {
                 for (Row& row : count->rows()) {
                     rows.push_back(std::move(row));
                 }
@@ -587,10 +600,13 @@ int run(const Scene& scene, const Options& options) {
                 height = count->height;
             }
             if (!source) {
-                rows.push_back({"Source window", board.sourceOpen ? "open" : "not open", true});
+                std::string open;
+                for (const auto& [word, facts] : board.detached) {
+                    open += (open.empty() ? "" : ", ") + word;
+                }
+                rows.push_back({"Windows of devices", open.empty() ? "none is open" : open, true});
             }
         }
-        const View view = source ? View::Source : View::Whole;
         // The controls and the charts are the session's: they are in the first window.
         return {lines(rows), width != 0 && height != 0 ? lines(scene.captions(view, width, height)) : std::string{},
                 source ? std::string{} : lines(scene.controls()), source ? std::string{} : lines(scene.charts()),
@@ -613,12 +629,13 @@ int run(const Scene& scene, const Options& options) {
         const auto done = scene.act(id, value);
         return {done.has_value(), done ? std::string{} : done.error()};
     });
-    app.cppFunction("window.places", [&](std::string which) -> std::string { return scene.places(which == "source" ? "source" : "main"); });
+    const auto windowOf = [](const std::string& which) { return viewOf(which).empty() ? std::string{"main"} : viewOf(which); };
+    app.cppFunction("window.places", [&](std::string which) -> std::string { return scene.places(windowOf(which)); });
     app.cppFunction("window.keepPlaces", [&](App::UI ui, std::string which, std::string text) -> bool {
-        return ui.isEmbeddedView() && scene.keepPlaces(which == "source" ? "source" : "main", text);
+        return ui.isEmbeddedView() && scene.keepPlaces(windowOf(which), text);
     });
     app.onUIStarted([](App::UI ui) { ui.addScript(windowPage); });
-    app.start(); // the server only: the windows are the trial's
+    app.start(); // the server only: the windows are this file's
     const std::string port = ServerOnly::port();
     if (port.empty()) {
         std::cerr << "the server did not report its port\n";
@@ -651,7 +668,7 @@ int run(const Scene& scene, const Options& options) {
 
     const auto origin = Clock::now();
     const std::uint64_t broughtBackBefore = scene.bytesBroughtBack();
-    Presenter presenter{scene, View::Whole, session->surface(), imported ? format : std::nullopt, options.rate};
+    Presenter presenter{scene, View{}, session->surface(), imported ? format : std::nullopt, options.rate};
     {
         const std::scoped_lock lock{board.mutex};
         board.main.presentation = describe(*session);
@@ -660,89 +677,128 @@ int run(const Scene& scene, const Options& options) {
     window->recordFrameTimings(true);
     presenter.start();
 
-    // 3 and 4. Images are given to the first window alone, then a second window is opened for the
-    //    source and both are given images.
+    // 3 and 4. Images are given to the first window. A window is opened for each view the scene
+    //    wants detached, and closed when the scene no longer wants it; a window its user closes
+    //    is told to the scene.
+    struct Detached {
+        View view;
+        std::shared_ptr<gtk::Window> window;
+        std::shared_ptr<gfx::Session> session;
+        std::unique_ptr<Presenter> presenter;
+        Clock::time_point asked;
+        Clock::time_point ready;
+        Clock::time_point until; ///< When it was closed: what is measured of it ends there.
+        std::vector<gtk::FrameTiming> painted;
+        std::uint64_t shown{0};
+        bool open{false};
+    };
+    std::vector<std::unique_ptr<Detached>> everDetached; // in the order they were opened: the report is of the first
+    std::string detachNote;
+    bool deviceNotShown = false; // a window the scene asked for could not be opened: the run did not show what it was asked to
+    const auto closeDetached = [&](Detached& one) {
+        if (!one.open) {
+            return;
+        }
+        one.open = false;
+        one.until = Clock::now();
+        {
+            const std::scoped_lock lock{board.mutex};
+            board.detached.erase(one.view);
+            board.detachedCounts.erase(one.view);
+        }
+        if (!one.window->closed()) {
+            one.painted = one.window->frameTimings();
+            one.shown = one.window->images()->shownFrames();
+            one.window->close();
+            window->pump();
+        }
+        one.presenter->stop();
+    };
+    const auto openDetached = [&](const DetachedView& wanted) -> bool {
+        auto one = std::make_unique<Detached>();
+        one->view = wanted.view;
+        one->asked = Clock::now();
+        gtk::Options detached;
+        detached.title = wanted.title + " (" + scene.origin() + " data; research workshop, not a medical device)";
+        detached.width = 900;
+        detached.height = 600;
+        detached.panelWidth = 300;
+        detached.darkTheme = true;
+        detached.layout = gtk::Layout::panel;
+        one->window = open(detached);
+        if (!one->window) {
+            detachNote = "the window of '" + wanted.view + "' could not be made";
+            return false;
+        }
+        std::optional<Format> itsFormat;
+        if (!options.copy) {
+            if (const auto validated = validate(*one->window, scene); validated) {
+                itsFormat = *validated;
+            } else {
+                detachNote = "import not offered to the window of '" + wanted.view + "': " + validated.error();
+            }
+        }
+        one->window->holdSurface(false);
+        {
+            const std::scoped_lock lock{board.mutex};
+            Facts& facts = board.detached[wanted.view];
+            facts.layout = "beside";
+            facts.heading = wanted.heading;
+            facts.note = wanted.note;
+        }
+        auto attached = attach(one->window, app, address + "#" + wanted.view, false, itsFormat.has_value());
+        if (!attached) {
+            detachNote = "no surface in the window of '" + wanted.view + "': " + attached.error();
+            one->window->close();
+            const std::scoped_lock lock{board.mutex};
+            board.detached.erase(wanted.view);
+            return false;
+        }
+        one->session = *attached;
+        const bool itsImport = one->session->selection().configuration.presentation == gfx::Presentation::imageImport;
+        one->presenter = std::make_unique<Presenter>(scene, wanted.view, one->session->surface(), itsImport ? itsFormat : std::nullopt, options.rate);
+        {
+            const std::scoped_lock lock{board.mutex};
+            board.detached[wanted.view].presentation = describe(*one->session);
+            board.detachedCounts[wanted.view] = &one->presenter->count();
+        }
+        one->window->recordFrameTimings(true);
+        one->presenter->start();
+        one->ready = Clock::now();
+        one->open = true;
+        std::cout << "window of '" << wanted.view << "': page beside the scene, " << describe(*one->session) << '\n';
+        everDetached.push_back(std::move(one));
+        return true;
+    };
     const bool bounded = options.seconds > 0.0;
     const auto length = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(options.seconds));
     const auto end = bounded ? origin + length : Clock::time_point::max();
-    const bool detach = options.detachAfter >= 0.0;
-    const auto detachAt = origin + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(std::max(options.detachAfter, 0.0)));
-    std::shared_ptr<gtk::Window> second;
-    std::shared_ptr<gfx::Session> secondSession;
-    std::unique_ptr<Presenter> secondPresenter;
-    std::optional<Clock::time_point> detachAsked;
-    std::optional<Clock::time_point> detachReady;
-    std::string detachNote;
-    bool detachTried = false;
-    const auto closeSecond = [&] {
-        {
-            const std::scoped_lock lock{board.mutex};
-            board.sourceOpen = false;
-        }
-        if (second && !second->closed()) {
-            second->close();
-            window->pump();
-        }
-        if (secondPresenter) {
-            secondPresenter->stop();
-        }
-    };
+    auto look = Clock::now();
     while (!window->closed() && Clock::now() < end) {
         pumpFor(*window, 10ms);
-        if (detach && !detachTried && Clock::now() >= detachAt) {
-            detachTried = true;
-            detachAsked = Clock::now();
-            gtk::Options detached;
-            detached.title = "WorldBolt - source, detached (" + scene.origin() + " data; research workshop, not a medical device)";
-            detached.width = 900;
-            detached.height = 600;
-            detached.panelWidth = 300;
-            detached.darkTheme = true;
-            detached.layout = gtk::Layout::panel;
-            second = open(detached);
-            if (!second) {
-                detachNote = "the second window could not be made";
-                continue;
+        for (const auto& one : everDetached) {
+            if (one->open && one->window->closed()) {
+                closeDetached(*one); // its user closed it: the first window goes on, and the scene is told
+                scene.closed(one->view);
             }
-            std::optional<Format> secondFormat;
-            if (!options.copy) {
-                if (const auto validated = validate(*second, scene); validated) {
-                    secondFormat = *validated;
-                } else {
-                    detachNote = "import not offered to the second window: " + validated.error();
-                }
-            }
-            second->holdSurface(false);
-            {
-                const std::scoped_lock lock{board.mutex};
-                board.source.layout = "beside";
-                board.source.heading = "a device of the experiment, taken out of the machine";
-                board.source.note = "A source is a device of the experiment: its window can be taken out of the machine's.";
-            }
-            auto attachedSecond = attach(second, app, address + "#source", false, secondFormat.has_value());
-            if (!attachedSecond) {
-                detachNote = "no surface in the second window: " + attachedSecond.error();
-                second->close();
-                second.reset();
-                continue;
-            }
-            secondSession = *attachedSecond;
-            const bool secondImported = secondSession->selection().configuration.presentation == gfx::Presentation::imageImport;
-            secondPresenter = std::make_unique<Presenter>(scene, View::Source, secondSession->surface(),
-                                                          secondImported ? secondFormat : std::nullopt, options.rate);
-            {
-                const std::scoped_lock lock{board.mutex};
-                board.source.presentation = describe(*secondSession);
-                board.sourceCount = &secondPresenter->count();
-                board.sourceOpen = true;
-            }
-            second->recordFrameTimings(true);
-            secondPresenter->start();
-            detachReady = Clock::now();
-            std::cout << "second window: page beside the scene, " << describe(*secondSession) << '\n';
         }
-        if (second && second->closed() && secondPresenter) {
-            closeSecond(); // its user closed it: the first window goes on
+        if (Clock::now() < look) {
+            continue;
+        }
+        look = Clock::now() + 100ms;
+        const std::vector<DetachedView> wanted = scene.detached();
+        for (const auto& one : everDetached) {
+            if (one->open && std::ranges::none_of(wanted, [&](const DetachedView& view) { return view.view == one->view; })) {
+                closeDetached(*one);
+            }
+        }
+        for (const DetachedView& view : wanted) {
+            const bool isOpen = std::ranges::any_of(everDetached, [&](const auto& one) { return one->open && one->view == view.view; });
+            if (!isOpen && !viewOf(view.view).empty() && !openDetached(view)) {
+                scene.closed(view.view); // it could not be opened: the scene stops asking, and the run says so when it ends
+                deviceNotShown = true;
+                std::cerr << "a window that was asked for could not be opened: " << detachNote << '\n';
+            }
         }
     }
     const auto finished = Clock::now();
@@ -750,13 +806,9 @@ int run(const Scene& scene, const Options& options) {
     // What GTK painted and how many images it turned into a texture, before the windows go.
     const auto painted = window->frameTimings();
     const auto shown = window->images()->shownFrames();
-    std::vector<gtk::FrameTiming> secondPainted;
-    std::uint64_t secondShown = 0;
-    if (second && !second->closed()) {
-        secondPainted = second->frameTimings();
-        secondShown = second->images()->shownFrames();
+    for (const auto& one : everDetached) {
+        closeDetached(*one);
     }
-    closeSecond();
     if (!window->closed()) {
         window->close();
     }
@@ -767,52 +819,58 @@ int run(const Scene& scene, const Options& options) {
     {
         const std::scoped_lock lock{board.mutex};
         board.mainCount = nullptr;
-        board.sourceCount = nullptr;
+        board.detachedCounts.clear();
     }
     bool returned = true;
-    for (const auto& held : {session, secondSession}) {
+    const auto givenBack = [&](const std::shared_ptr<gfx::Session>& held) {
         if (held) {
             const auto idle = held->awaitIdle(5s);
             returned = returned && idle && *idle == gfx::IdleStatus::idle;
         }
+    };
+    givenBack(session);
+    for (const auto& one : everDetached) {
+        givenBack(one->session);
     }
 
-    // The report: the measures of the trial, for whoever asked.
+    // The report: the measures of the trial, for whoever asked. The second window is the first one that was detached.
+    const Detached* const second = everDetached.empty() ? nullptr : everDetached.front().get();
     if (options.report) {
-        const auto alone = detachAsked.value_or(finished);
+        const auto alone = second != nullptr ? second->asked : finished;
         std::cout << "\nWhat giving the windows their images cost on " << scene.device() << ":\n";
         reportGiven("first window alone", presenter.count(), origin, alone);
         reportPainted("first window alone", painted, origin, alone);
         std::printf("first window: GTK made a texture of %llu of the images it was given over the whole run\n",
                     static_cast<unsigned long long>(shown));
-        if (detachAsked) {
-            if (detachReady && secondPresenter) {
-                std::optional<Clock::time_point> firstImage;
-                {
-                    const std::scoped_lock lock{secondPresenter->count().mutex};
-                    if (!secondPresenter->count().given.empty()) {
-                        firstImage = secondPresenter->count().given.front().at;
-                    }
+        if (second != nullptr) {
+            std::optional<Clock::time_point> firstImage;
+            {
+                const std::scoped_lock lock{second->presenter->count().mutex};
+                if (!second->presenter->count().given.empty()) {
+                    firstImage = second->presenter->count().given.front().at;
                 }
-                std::printf("detaching: the second window was open, validated and attached %.0f ms after it was asked; its first image was given "
-                            "after %.0f ms\n",
-                            milliseconds(*detachReady - *detachAsked), firstImage ? milliseconds(*firstImage - *detachAsked) : 0.0);
-                reportGiven("first window while the second was opening", presenter.count(), *detachAsked, *detachReady);
-                reportGiven("first window, both open", presenter.count(), *detachReady, finished);
-                reportPainted("first window, both open", painted, *detachReady, finished);
-                reportGiven("second window", secondPresenter->count(), *detachReady, finished);
-                reportPainted("second window", secondPainted, *detachReady, finished);
-                std::printf("second window: GTK made a texture of %llu of the images it was given\n",
-                            static_cast<unsigned long long>(secondShown));
             }
-            if (!detachNote.empty()) {
-                std::cout << "detaching: " << detachNote << '\n';
+            std::printf("detaching: the second window was open, validated and attached %.0f ms after it was asked; its first image was given "
+                        "after %.0f ms\n",
+                        milliseconds(second->ready - second->asked), firstImage ? milliseconds(*firstImage - second->asked) : 0.0);
+            // Both are open until the second is closed, which may be before the first.
+            reportGiven("first window while the second was opening", presenter.count(), second->asked, second->ready);
+            const auto both = std::min(second->until, finished); // a window still open at the end is closed after it
+            reportGiven("first window, both open", presenter.count(), second->ready, both);
+            reportPainted("first window, both open", painted, second->ready, both);
+            reportGiven("second window", second->presenter->count(), second->ready, both);
+            reportPainted("second window", second->painted, second->ready, both);
+            if (finished - both > 100ms) {
+                reportGiven("first window alone again, the second closed", presenter.count(), both, finished);
             }
+            std::printf("second window: GTK made a texture of %llu of the images it was given\n", static_cast<unsigned long long>(second->shown));
+        }
+        if (!detachNote.empty()) {
+            std::cout << "detaching: " << detachNote << '\n';
         }
         std::printf("the adapter gave %llu bytes back to host memory while the windows were given images\n",
                     static_cast<unsigned long long>(scene.bytesBroughtBack() - broughtBackBefore));
         std::cout << "The time at which the display showed a frame is not measured: on Wayland GTK only estimates it.\n";
-
     }
 
     const auto refusals = [](std::string_view what, const Count& count) {
@@ -829,17 +887,25 @@ int run(const Scene& scene, const Options& options) {
             std::printf("%.*s: %llu images the adapter could not draw, the last with: %s\n", static_cast<int>(what.size()), what.data(),
                         static_cast<unsigned long long>(count.refused), count.failure.c_str());
         }
-        return count.refused == 0 && !count.given.empty();
+        return count.refused == 0;
     };
     bool good = refusals("first window", presenter.count());
-    if (secondPresenter) {
-        good = refusals("second window", secondPresenter->count()) && good;
+    for (const auto& one : everDetached) {
+        good = refusals("window of a device", one->presenter->count()) && good;
+        // A window closed at once may have been given nothing. One that stayed open a second and was given no image
+        // did not show its device.
+        const std::scoped_lock lock{one->presenter->count().mutex};
+        if (one->presenter->count().given.empty() && std::min(one->until, finished) - one->ready > 1s) {
+            std::printf("window of '%s': open for %.1f s and given no image\n", one->view.c_str(),
+                        std::chrono::duration<double>(std::min(one->until, finished) - one->ready).count());
+            good = false;
+        }
     }
     if (!returned) {
         std::cerr << "a surface was not given back\n";
         return failed;
     }
-    if (shown == 0 || !good || (detach && detachAsked && !secondPresenter)) {
+    if (shown == 0 || !good || deviceNotShown) {
         std::cerr << "the window did not show what it was asked to\n";
         return failed;
     }

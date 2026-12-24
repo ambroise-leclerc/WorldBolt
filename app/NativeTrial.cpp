@@ -32,20 +32,37 @@ namespace window = worldbolt::app::window;
 /// Frames of a source, on an adapter.
 class HeldScene final : public window::Scene {
 public:
+    /// `detachAfter` is when the second window is asked for, in seconds after the first image was
+    /// drawn for a window. Negative: never.
     HeldScene(std::shared_ptr<const compute::VulkanBackend> backend, StreamDescription description, std::vector<compute::Tensor> frames,
-              compute::Tensor flat)
-        : backend_{std::move(backend)}, description_{std::move(description)}, frames_{std::move(frames)}, flat_{std::move(flat)} {}
+              compute::Tensor flat, double detachAfter)
+        : backend_{std::move(backend)}, description_{std::move(description)}, frames_{std::move(frames)}, flat_{std::move(flat)},
+          detachAfter_{detachAfter} {}
 
     [[nodiscard]] std::string device() const override { return backend_->device(); }
     [[nodiscard]] std::string origin() const override { return std::string{toString(description_.origin)}; }
-    [[nodiscard]] std::vector<window::Row> facts() const override {
+    [[nodiscard]] std::vector<window::Row> facts(const window::View&) const override {
         return {{"Source", description_.name, false},
                 {"Frames", std::format("{} in a loop, {:g} a second", frames_.size(), description_.framesPerSecond), false}};
     }
-    [[nodiscard]] std::vector<window::Row> figures() const override { return {}; }
-    [[nodiscard]] std::vector<window::Caption> captions(window::View, std::uint32_t, std::uint32_t) const override {
+    [[nodiscard]] std::vector<window::Row> figures(const window::View&) const override { return {}; }
+    [[nodiscard]] std::vector<window::Caption> captions(const window::View&, std::uint32_t, std::uint32_t) const override {
         return {{.text = description_.name, .x = 0.0, .y = 0.0, .width = 1.0, .height = 1.0}};
     }
+    /// The second window of the trial: the same loop of frames, asked for once, at its time.
+    [[nodiscard]] std::vector<window::DetachedView> detached() const override {
+        const std::int64_t first = firstDrawn_.load();
+        const std::int64_t now = std::chrono::steady_clock::now().time_since_epoch().count();
+        const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::duration{now - first}).count();
+        if (detachAfter_ < 0.0 || first == 0 || elapsed < detachAfter_ || closed_.load()) {
+            return {};
+        }
+        return {{.view = "source",
+                 .title = "WorldBolt - source, detached",
+                 .heading = "a device of the experiment, taken out of the machine",
+                 .note = "A source is a device of the experiment: its window can be taken out of the machine's."}};
+    }
+    void closed(const window::View&) const override { closed_ = true; }
     // The trial shows and measures: it has nothing to command, to chart or to keep.
     [[nodiscard]] std::vector<window::Control> controls() const override { return {}; }
     [[nodiscard]] std::expected<void, std::string> act(const std::string&, const std::string&) const override {
@@ -76,14 +93,14 @@ public:
         return handedOver(backend_->exportImage(flat_, 64, 64, {.fourcc = format.fourcc, .modifier = format.modifier}));
     }
 
-    [[nodiscard]] std::expected<window::Image, std::string> draw(window::View, std::uint32_t width, std::uint32_t height,
+    [[nodiscard]] std::expected<window::Image, std::string> draw(const window::View&, std::uint32_t width, std::uint32_t height,
                                                                  window::Format format) const override {
         return handedOver(backend_->exportImage(frames_[now()], width, height, {.fourcc = format.fourcc, .modifier = format.modifier}));
     }
 
     void release(std::uint64_t ticket) const override { backend_->releaseImage(ticket); }
 
-    [[nodiscard]] std::expected<std::vector<std::uint8_t>, std::string> drawToHost(window::View, std::uint32_t width,
+    [[nodiscard]] std::expected<std::vector<std::uint8_t>, std::string> drawToHost(const window::View&, std::uint32_t width,
                                                                                  std::uint32_t height) const override {
         auto pixels = backend_->drawToHost(frames_[now()], width, height);
         if (!pixels) {
@@ -98,7 +115,10 @@ public:
 
 private:
     /// The frame of the loop that is the source's at this instant: the loop plays at the source's rate.
+    /// The first frame asked starts the time after which the second window is wanted.
     [[nodiscard]] std::size_t now() const {
+        std::int64_t never = 0;
+        firstDrawn_.compare_exchange_strong(never, std::chrono::steady_clock::now().time_since_epoch().count());
         const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - started_).count();
         return static_cast<std::size_t>(elapsed * description_.framesPerSecond) % frames_.size();
     }
@@ -122,6 +142,9 @@ private:
     compute::Tensor flat_;
     std::chrono::steady_clock::time_point started_{std::chrono::steady_clock::now()};
     mutable std::atomic<std::uint64_t> broughtBack_{0};
+    double detachAfter_;
+    mutable std::atomic<std::int64_t> firstDrawn_{0}; ///< When the first frame was drawn for a window, on the steady clock. 0: not yet.
+    mutable std::atomic<bool> closed_{false};
 };
 
 struct CommandLine {
@@ -202,7 +225,7 @@ Result<CommandLine> parse(std::span<const std::string_view> arguments) {
 
 /// A loop of the simulated source, on the adapter: three pulsations of the cavity under a probe
 /// that sweeps once across and back, so that the last frame is followed by the first.
-Result<std::unique_ptr<HeldScene>> makeScene(const CommandLine& line) {
+Result<std::unique_ptr<HeldScene>> makeScene(const CommandLine& line, double detachAfter) {
     const auto machine = compute::surveyMachine();
     if (!machine) {
         return std::unexpected(machine.error());
@@ -247,7 +270,7 @@ Result<std::unique_ptr<HeldScene>> makeScene(const CommandLine& line) {
     if (!flat) {
         return std::unexpected(flat.error());
     }
-    return std::make_unique<HeldScene>(std::move(backend), (*source)->description(), std::move(frames), std::move(*flat));
+    return std::make_unique<HeldScene>(std::move(backend), (*source)->description(), std::move(frames), std::move(*flat), detachAfter);
 }
 
 } // namespace
@@ -268,7 +291,10 @@ int main(int argc, char** argv) {
     }
     std::println("WorldBolt, trial of the native window (ADR-017). A research workshop: not a medical device.");
     const auto started = std::chrono::steady_clock::now();
-    const auto scene = makeScene(*line);
+    // The second window opens halfway through; in a run without an end, three seconds in. The time
+    // it takes to make the scene is before both.
+    const double detachAfter = !line->detach ? -1.0 : line->options.seconds > 0.0 ? line->options.seconds / 2.0 : 3.0;
+    const auto scene = makeScene(*line, detachAfter);
     if (!scene) {
         std::println(std::cerr, "worldbolt-native-trial: no scene: {}", scene.error().message);
         return scene.error().code == ErrorCode::Unsupported ? window::notShown : window::failed;
@@ -276,8 +302,5 @@ int main(int argc, char** argv) {
     const double preparing = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
     std::println("scene: {} frames of {}x{} of the simulated source, origin {}, held on {} ({:.1f} s to compute and place them)",
                  (*scene)->frames(), line->side, line->side, (*scene)->origin(), (*scene)->device(), preparing);
-    // The second window opens halfway through; in a run without an end, three seconds in.
-    window::Options options = line->options;
-    options.detachAfter = !line->detach ? -1.0 : options.seconds > 0.0 ? options.seconds / 2.0 : 3.0;
-    return window::run(**scene, options);
+    return window::run(**scene, line->options);
 }

@@ -40,9 +40,18 @@ struct Caption {
     CaptionPlace place{CaptionPlace::Foot};
 };
 
-/// What is shown: the whole session, or its source alone, which is a device of the experiment
-/// and has a window of its own when it is detached.
-enum class View : std::uint8_t { Session, Source };
+/// A rectangle of a scene, in pixels.
+struct Area {
+    float x{0.0F};
+    float y{0.0F};
+    float width{0.0F};
+    float height{0.0F};
+};
+
+/// What is shown: the whole session; its source alone, which is a device of the experiment and
+/// has a window of its own when it is detached; the session without the image of its source,
+/// which is what the first window keeps then; or no image at all, for a scene made of shapes.
+enum class View : std::uint8_t { Session, Source, SessionWithoutSource, Nothing };
 
 class ShownSession final : public Sink {
 public:
@@ -127,7 +136,7 @@ public:
         const auto placed = rectangles(view, width, height);
         const std::array<std::string, 3> texts{"observed", std::format("predicted by {}, before it was observed", model_),
                                                std::format("difference, {:g} times brighter", gain_)};
-        for (std::size_t i = 0; i < placed.size(); ++i) {
+        for (std::size_t i = view == View::SessionWithoutSource ? 1 : 0; i < placed.size(); ++i) {
             result.push_back({.text = texts[i],
                               .x = static_cast<double>(placed[i].x) / width,
                               .y = static_cast<double>(placed[i].y) / height,
@@ -136,6 +145,17 @@ public:
                               .place = CaptionPlace::Foot});
         }
         return result;
+    }
+
+    /// Where the image of the source is in the scene of the session: where what stands for a
+    /// source that was detached is drawn. Nothing when the scene is too small for its images.
+    [[nodiscard]] static std::optional<Area> placeOfTheSource(std::uint32_t width, std::uint32_t height) {
+        const auto placed = rectangles(View::Session, width, height);
+        if (placed.empty()) {
+            return std::nullopt;
+        }
+        return Area{static_cast<float>(placed[0].x), static_cast<float>(placed[0].y), static_cast<float>(placed[0].width),
+                    static_cast<float>(placed[0].height)};
     }
 
     /// Bytes `pixels` brought back from the adapter since the start. `handOver` brings none.
@@ -175,6 +195,9 @@ private:
     /// Where the images of a view go: the source alone fills the scene; the session is three
     /// images side by side, a gap around and between them. Nothing when the scene is too small.
     [[nodiscard]] static std::vector<Rectangle> rectangles(View view, std::uint32_t width, std::uint32_t height) {
+        if (view == View::Nothing) {
+            return {};
+        }
         const std::uint32_t count = view == View::Source ? 1 : 3;
         if (height <= 2 * gap || width <= (count + 1) * gap + count) {
             return {};
@@ -202,8 +225,10 @@ private:
             tile.height = where.height;
             return tile;
         };
-        result.push_back(in(placed[0], {.shown = &shown->observed, .layout = shown->observedLayout}));
-        if (view == View::Session && shown->predicted) {
+        if (view != View::SessionWithoutSource) {
+            result.push_back(in(placed[0], {.shown = &shown->observed, .layout = shown->observedLayout}));
+        }
+        if (view != View::Source && shown->predicted) {
             result.push_back(in(placed[1], {.shown = &*shown->predicted, .layout = shown->predictedLayout}));
             result.push_back(in(placed[2], {.shown = &shown->observed,
                                             .layout = shown->observedLayout,

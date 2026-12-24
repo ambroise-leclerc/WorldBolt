@@ -26,5 +26,6 @@ double ProbeHolder::seconds() const noexcept { return 0.0; }
 double ProbeHolder::lateralMetres() const noexcept { return 0.0; }
 double ProbeHolder::outOfPlaneMetres() const noexcept { return 0.0; }
 double ProbeHolder::yawRadians() const noexcept { return 0.0; }
+ArmJoints ProbeHolder::joints() const noexcept { return {}; }
 
 } // namespace worldbolt
