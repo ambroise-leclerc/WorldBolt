@@ -39,6 +39,13 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- Version 7 of the patch predictor, trained three frames ahead in the latent space: on scenes no
+  training used it is 4 % nearer than version 6 three frames ahead, and 2 % further one frame
+  ahead.
+- A prediction several frames ahead, carried in the latent space: the model gives it
+  (`PatchPredictor::ahead`), the trainer learns it (`worldbolt-train --latent-steps N`), and
+  `worldbolt-train --ahead WEIGHTS... --on RECORDING...` measures it by how far ahead, beside the
+  last frame and beside the same model carried through its own images.
 - Version 6 of the patch predictor, trained on 48 scenes of the simulated source besides the
   recordings of version 4, and scored on scenes no training used: below both persistences on each
   of them. `worldbolt-train --score WEIGHTS... --on RECORDING...` scores any weights on

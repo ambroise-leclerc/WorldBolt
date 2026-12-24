@@ -65,6 +65,15 @@ training. Extending the script would have kept what was already uncomfortable:
 6. **It computes on the processor.** No card, no backend of the engine.
 7. **The Python script stays, as the record of how versions 1 to 3 were made** (ADR-013, point 4).
    It is not extended and trains nothing new.
+8. *(added on 2026-12-24)* **A prediction can be trained several frames ahead, carried in the
+   latent space** (roadmap, T5; `--latent-steps`). The latent the predictor gave stands for the
+   latent of the frame it predicted and the predictor is asked again; each further frame is asked
+   for the latent of its frame and, once every change up to it is added to the last frame, for
+   that frame; together the further frames weigh as much as the first. The derivative goes back
+   through every step, and is compared with finite differences as point 4 asks. A sample is
+   carried only where the probe did not move after the next frame: a latent cannot be displaced as
+   a frame is. One frame ahead is the training of before, bit for bit: the same recordings,
+   options and seed give the file they gave.
 
 ## Alternatives Considered
 - **Go on with PyTorch.** The least work, and everything listed under Context.
@@ -102,7 +111,8 @@ training. Extending the script would have kept what was already uncomfortable:
   or a model the engine does not run have no place in it without a new record.
 
 ## Verification
-`training_spec`: the gradient against finite differences (TRN-GRAD-001), the optimiser on a case
+`training_spec`: the gradient against finite differences (TRN-GRAD-001), and over three frames
+ahead (TRN-GRAD-002); a training several frames ahead (TRN-AHEAD-001); the optimiser on a case
 done by hand (TRN-ADAM-001), the same weights on one thread and on four (TRN-SAME-001), a
 training that lowers the error on frames kept apart (TRN-LEARN-001), the trainer against the
 engine (TRN-ENGINE-001). `app_spec`: the file the command line writes, twice the same, and its
