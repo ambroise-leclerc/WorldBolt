@@ -39,6 +39,11 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- The window has controls and panels: the session is paused, run one step at a time, started again
+  and given another model from it, and the error of the last steps is drawn over time; three
+  panels are moved, resized and folded, and where they were left is kept from one run to the
+  next. With `--view`, `--weights` offers the learned model whatever the session starts with.
+- `worldbolt --events` and the window give the longest wait for one kernel or one batch.
 - The Vulkan backend draws a scene of several images, held row by row or patch by patch, one of
   which can be the difference of two; the learned model keeps its prediction where it was computed.
 - The engine tells what it does (ADR-017, point 7): a stream of events (`worldbolt.events`) in which

@@ -14,6 +14,8 @@ flowchart TB
         server["InterfaceServer.cpp - includes WebFront"]
         run["worldbolt.app.run"]
         shown["worldbolt.app.shown"]
+        conductor["worldbolt.app.conductor"]
+        places["worldbolt.app.places"]
         sessionwindow["SessionWindow.cpp"]
         trial["worldbolt-native-trial (NativeTrial.cpp)"]
         nativewindow["NativeWindow.cpp - includes WebFront"]
@@ -98,7 +100,9 @@ flowchart TB
 | `app/ui/workshop.js` | The page, embedded in the executable | - |
 | `worldbolt.app.run` | What a run of the command line is made of, a source, a model, a session and its sinks, and its summary: driven to its end at once, or step by step under a window | library, options, engine |
 | `worldbolt.app.shown` | What a window shows of a session: a sink that keeps the observed frame and the prediction on the adapter that draws, and the scene of three images drawn from them | core, compute, models.learned, sinks |
-| `SessionWindow.cpp` | `worldbolt --view`: runs the session on a thread at the rate of its source and gives the window its scene, its rows and its captions | run, shown, `NativeWindow.hpp` |
+| `worldbolt.app.conductor` | Conducts a session a window shows: its beats, its pause, its single steps, its restarts with the same model or another; keeps what is shown and the errors of the last steps | run, shown, engine |
+| `worldbolt.app.places` | Where the panels of a window were left, kept in a file of the user's configuration | core |
+| `SessionWindow.cpp` | `worldbolt --view`: gives a conductor its beats from a thread, at the rate of the source, and tells the window its scene, its rows, its captions, its controls and its chart | conductor, places, `NativeWindow.hpp` |
 | `NativeWindow.cpp` | The native window, of WebFront's GTK adapter, for any scene: validates the import of the adapter's images, qualifies the page over the scene, gives each window images from a thread of its own, opens the window of the source, serves the page its rows; asked to, prints what that cost | WebFront, `NativeWindow.hpp` |
 | `app/ui/window.js` | The page of the window: a panel over the scene or beside it, and the captions of the scene; embedded in the programs | - |
 | `NativeTrial.cpp` | The trial of the native window (ADR-017), a program of its own: its command line and its scene, a loop of frames of the simulated source held on an adapter | core, sources, compute, engine, `NativeWindow.hpp` |
@@ -134,11 +138,15 @@ kept there by a sink (`worldbolt.app.shown`), under a panel of a page that shows
 session and what the engine published of it. The same window serves `worldbolt-native-trial`,
 which measures what showing costs. The window file includes WebFront and is compiled without
 modules, as the server of the browser page is; neither knows the other, and each is reached
-through a plain header. What does not exist: every control (the session runs from the command
-line and cannot be paused, restarted or given another model from the window), the chart of the
-error over time, the views of the hardware and of the latents, the graph of an experiment. The
-browser page of `--ui` stays until the window does what it does. The requirements are in section 9
-of the SRS.
+through a plain header. A conductor (`worldbolt.app.conductor`) runs the session beat by beat,
+pauses it, steps it once and starts it again with the same model or another; the window's page
+shows the controls the scene describes and sends back which was used, and draws the error of the
+last steps from points the scene scaled. Where the panels were left is kept in a file of the
+user's configuration (`worldbolt.app.places`). What does not exist: the views of the hardware and
+of the latents, the graph of an experiment, the pointer going to the scene, anything detached
+from the interface. The window does what the browser page of `--ui` does, except that it does not
+write the sequence number of a frame; the page stays until that is decided. The requirements are
+in section 9 of the SRS.
 
 ## 2. Interfaces (§5.3.2)
 

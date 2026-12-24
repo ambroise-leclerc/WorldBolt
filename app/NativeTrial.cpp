@@ -46,6 +46,14 @@ public:
     [[nodiscard]] std::vector<window::Caption> captions(window::View, std::uint32_t, std::uint32_t) const override {
         return {{.text = description_.name, .x = 0.0, .y = 0.0, .width = 1.0, .height = 1.0}};
     }
+    // The trial shows and measures: it has nothing to command, to chart or to keep.
+    [[nodiscard]] std::vector<window::Control> controls() const override { return {}; }
+    [[nodiscard]] std::expected<void, std::string> act(const std::string&, const std::string&) const override {
+        return std::unexpected("the trial has no control");
+    }
+    [[nodiscard]] std::vector<window::Chart> charts() const override { return {}; }
+    [[nodiscard]] std::string places(const std::string&) const override { return {}; }
+    [[nodiscard]] bool keepPlaces(const std::string&, const std::string&) const override { return false; }
     [[nodiscard]] std::uint64_t bytesBroughtBack() const override { return broughtBack_.load(); }
     [[nodiscard]] std::size_t frames() const noexcept { return frames_.size(); }
 

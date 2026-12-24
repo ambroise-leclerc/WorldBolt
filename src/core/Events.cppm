@@ -69,6 +69,8 @@ struct ExecutorTotals {
     std::uint64_t imagesHandedOver{0};
     /// The time of the kernels it computed in host memory and of the batches it waited for.
     std::chrono::nanoseconds computing{0};
+    /// The longest of those times: one kernel, or the wait for one batch.
+    std::chrono::nanoseconds longest{0};
 
     bool operator==(const ExecutorTotals&) const = default;
 };
@@ -98,14 +100,20 @@ struct Totals {
         switch (event.kind) {
         case EventKind::Placed: executors[event.executor].bytesPlaced += event.bytes; break;
         case EventKind::Fetched: executors[event.executor].bytesFetched += event.bytes; break;
-        case EventKind::Kernel:
-            ++executors[event.executor].kernels;
-            executors[event.executor].computing += event.took;
+        case EventKind::Kernel: {
+            ExecutorTotals& did = executors[event.executor];
+            ++did.kernels;
+            did.computing += event.took;
+            did.longest = std::max(did.longest, event.took);
             break;
-        case EventKind::Batch:
-            ++executors[event.executor].batches;
-            executors[event.executor].computing += event.took;
+        }
+        case EventKind::Batch: {
+            ExecutorTotals& did = executors[event.executor];
+            ++did.batches;
+            did.computing += event.took;
+            did.longest = std::max(did.longest, event.took);
             break;
+        }
         case EventKind::HandedOver: ++executors[event.executor].imagesHandedOver; break;
         case EventKind::Reserved: {
             std::int64_t& now = held[event.domain];
@@ -138,8 +146,8 @@ struct Totals {
 }
 
 /// What happened between two totals of the same stream, `earlier` taken before `later`: counts and
-/// times are the differences, what is held is the change, and the most held is `later`'s, since
-/// a peak cannot be taken apart.
+/// times are the differences, what is held is the change, and the most held and the longest time
+/// are `later`'s, since a peak cannot be taken apart.
 [[nodiscard]] Totals since(const Totals& later, const Totals& earlier) {
     Totals result = later;
     result.events -= earlier.events;

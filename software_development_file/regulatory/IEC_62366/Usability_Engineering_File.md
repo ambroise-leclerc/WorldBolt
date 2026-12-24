@@ -82,12 +82,20 @@ the origin of the data in its title and in its page. A second window can show th
 `worldbolt-native-trial` shows a loop of simulated frames in the same window and measures what
 showing costs.
 
-What it lacks, against the browser page: the user cannot pause, restart or change the model from
-the window; there is no chart of the error over time; the frames are not each labelled with their
-sequence. Known problems: the panel, over the scene, covers part of the images until it is moved;
-a figure can be half a second older than the images beside it (H-40); nobody was observed using
-the window, its panel was not moved by a person during a measured run, and its contrast was not
-measured. One error of display was found on a capture and corrected: a square frame stretched to
+From the window the user pauses the session and runs it again, runs one step, starts it again and
+chooses its model, and sees the error of the last steps drawn over time. There are three panels,
+the session with its controls, the chart, and what is shown with what it cost; each is moved,
+resized and folded, and is found where it was left at the next run. What the window lacks, against
+the browser page: the frames are not each labelled with their sequence.
+
+Known problems: over the scene, the panels cover part of the images until they are moved or
+folded; choosing the learned model for the first time stops the panel from answering while
+the model is prepared, a time that was not measured; a session started again shows the figures of the last
+start only (H-41); a figure can be half a second older than the images beside it (H-40); the
+choice of a model is drawn by the page and not by the toolkit, and was not tried with a screen
+reader; nobody was observed using the window, and its contrast was not measured. The controls and
+the moving of a panel were exercised with real pointer and key events in a GNOME Shell without a
+screen, not by a person. One error of display was found on a capture and corrected: a square frame stretched to
 the shape of the window (H-37).
 
 ## 4. Known usability problems

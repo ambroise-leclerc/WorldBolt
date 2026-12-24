@@ -55,7 +55,8 @@ that stands for a device, a probe or an arm, can be detached into a window of it
 ([ADR-017](docs/adr/ADR-017-native-application.md)). **It is begun.** `worldbolt --view` shows a
 session in a native window: the observed frame, the prediction and their difference, drawn on the
 card from where they are, under a translucent panel, with a second window for the source when
-asked. It has no control yet: the session is the command line's. `worldbolt-native-trial` is the
+asked. From its panels the session is paused, stepped, started again and given another model, and
+its error is drawn over time. `worldbolt-native-trial` is the
 trial that measured, on the development machine, that this route holds. The
 [roadmap](docs/roadmap.md) gives the epics that lead to it, and [datasets](docs/datasets.md) lists
 data that could improve the training.

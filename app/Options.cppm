@@ -377,8 +377,8 @@ template <typename Integer>
     if (options.model == ModelKind::Learned && options.weights.empty()) {
         return fail(ErrorCode::InvalidArgument, "--model learned needs --weights FILE");
     }
-    if (!options.weights.empty() && options.model != ModelKind::Learned && !options.ui) {
-        return fail(ErrorCode::InvalidArgument, "--weights is only used with --model learned or with --ui");
+    if (!options.weights.empty() && options.model != ModelKind::Learned && !options.ui && !options.view) {
+        return fail(ErrorCode::InvalidArgument, "--weights is only used with --model learned, with --ui or with --view");
     }
     if (options.backend != BackendKind::Fastest && options.weights.empty()) {
         return fail(ErrorCode::InvalidArgument, "--backend is only used with a learned model");
