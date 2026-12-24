@@ -48,6 +48,7 @@ struct Options {
     bool plan{false};      ///< With a learned model: print the whole plan it is computed with.
     bool probe{false};     ///< Print the inventory of the machine and its measured links, then stop.
     std::filesystem::path probeRead; ///< With the probe: a file whose storage is read directly.
+    std::filesystem::path weightsInfo; ///< Print what this weights file holds, then stop.
     bool help{false};
 };
 
@@ -95,6 +96,8 @@ constexpr std::string_view usage =
     "  --no-browser                with --ui, serve the interface without opening a browser\n"
     "  --probe                     print what the machine is made of and the links measured on it\n"
     "  --probe-read FILE           with the probe, also read FILE directly to measure its storage\n"
+    "  --weights-info FILE         print what a safetensors file holds, from its header alone: its\n"
+    "                              tensors, their element types and what the engine reads of them\n"
     "  --help                      print this text\n";
 
 template <typename Integer>
@@ -132,6 +135,10 @@ template <typename Integer>
             options.plan = true;
         } else if (argument == "--probe") {
             options.probe = true;
+        } else if (argument == "--weights-info") {
+            const auto text = value();
+            if (!text) { return std::unexpected(text.error()); }
+            options.weightsInfo = *text;
         } else if (argument == "--probe-read") {
             const auto text = value();
             if (!text) { return std::unexpected(text.error()); }
@@ -356,6 +363,9 @@ template <typename Integer>
     }
     if (options.adapter && options.backend != BackendKind::Vulkan) {
         return fail(ErrorCode::InvalidArgument, "--adapter is only used with --backend vulkan");
+    }
+    if (!options.weightsInfo.empty() && arguments.size() != 2) {
+        return fail(ErrorCode::InvalidArgument, "--weights-info FILE is used alone");
     }
     if (options.probe && options.ui) {
         return fail(ErrorCode::InvalidArgument, "--probe and --ui cannot be used together");

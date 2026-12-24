@@ -33,6 +33,7 @@
 | `worldbolt.models` | `src/models/Models.cppm` | `models_spec` |
 | `worldbolt.models.learned` | `src/models/Learned.cppm` | `models_spec`, `cli.learned` |
 | Training tool | `tools/train/train_patch_predictor.py` | by its golden example, reproduced by `MOD-LEARNED-001` |
+| Weights tool | `tools/weights/worldbolt_weights.py`, `tools/weights/catalogue.json` | `cli.weights_tool_inspect`, `cli.weights_tool_catalogue`, `cli.weights_tool_refusal`; its searches and downloads by hand |
 | `worldbolt.sinks` | `src/sinks/Sinks.cppm` | `session_spec` |
 | `worldbolt.robot` | `src/robot/Robot.cppm`, `RobotMujoco.cpp` or `RobotAbsent.cpp` | `robot_spec`, `app_spec`, `cli.robot` |
 | `worldbolt.session` | `src/session/Session.cppm` | `session_spec` |
@@ -396,6 +397,21 @@ by a JSON reader written for it: objects, arrays, strings and non-negative whole
 bound on nesting. A header longer than 16 MiB or than the file, a name given twice, an offset
 outside the data, a size that does not match the shape and an element type other than 32-bit
 floats are refused. Values are read byte by byte, so the file does not depend on the machine.
+
+**Weights from elsewhere.** The reader takes tensors of 32-bit floats as they are and widens
+those of 16-bit floats: a half by placing its exponent and its fraction in a 32-bit float, a
+subnormal half by shifting its fraction up to its leading bit; a truncated 32-bit float by adding
+sixteen zero bits. Neither changes a value, which a scenario checks for every half. Told to, the
+reader leaves out the tensors of other types and names them, because files published by others
+carry integer buffers the workshop's own files never have. `describeSafetensors` reads eight
+bytes, then the header, through a lane, and nothing else: a file of several gigabytes is described
+without being brought into memory. The whole file is still read into memory to be loaded, and its
+tensors are then kept as 32-bit floats: a file of 16-bit floats takes twice its size once loaded.
+
+The tool that fetches such files is not part of the executable (`tools/weights/README.md`). On
+the development machine, a published file of 84 MiB and 223 tensors was fetched, described, and
+read whole by the engine in 0.4 s. **No model of the workshop can be assembled from it**: the
+engine has the seven operations of the patch predictor.
 
 **Patch predictor.** A frame becomes one row per patch of 8 x 8 pixels, patches and pixels in
 row-major order. The encoder gives a latent per patch for the last two frames; the mean latent of

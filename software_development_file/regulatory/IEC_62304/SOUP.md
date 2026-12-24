@@ -84,6 +84,7 @@ Not part of the delivered software. A tool that can alter the result is assessed
 | Vulkan headers | 1.4.341 locally; the distribution's `libvulkan-dev` in CI | Apache-2.0 OR MIT | types and constants of Vulkan, at build time only | no |
 | `glslc` ([shaderc](https://github.com/google/shaderc)) | shaderc 2026.1 with glslang 16.1.0 locally; the distribution's `glslc` in CI | Apache-2.0 | compiles the kernels of the Vulkan backend to SPIR-V, at build time | yes: its output is what an adapter runs (hazard H-23). Not pinned: the version found is printed at configuration |
 | Python with PyTorch and NumPy | PyTorch 2.13 (a ROCm build), NumPy 2.4 on the development machine | BSD-3-Clause | training the weights of a learned model, outside the build | yes: they produce a configuration item. Checked by the golden example the weights carry (ADR-013) |
+| Python, standard library only | 3.9 or later; 3.14 on the development machine | PSF-2.0 | running `tools/weights/worldbolt_weights.py`, outside the build | no: it fetches and describes files; what it fetches is checked against the digest its publisher gives |
 | [cppmcache](https://github.com/ambroise-leclerc/cppmcache) | 0.8.0 or later; in CI the 0.8.0 release archive, pinned by its SHA-256 digest | GPL-3.0-or-later | compiler cache | yes (hazard H-07; off for releases, ADR-003) |
 
 **Known anomalies of the tools that matter here.**
@@ -102,6 +103,10 @@ Not part of the delivered software. A tool that can alter the result is assessed
 | `models/patch-predictor-v1.safetensors` | SHA-256 `ad4fa03af5fa698c581aa43cc17d1e1e1384b127dcb7bbbfc9004b47247e9697` | `tools/train/train_patch_predictor.py`, 6,000 steps, on recordings of the synthetic source |
 | `models/patch-predictor-v2.safetensors` | SHA-256 `161f3be32005a9e37db82ac2c9cd4273be5b55b5c5e7c3837709fcfecaa7a3b4` | the same tool, 24,000 steps, on recordings of the simulated source |
 | `models/patch-predictor-v3.safetensors` | SHA-256 `f52e18f148cc626f468d4651cd5576570cdc2209958603f8defafd7d290e70cc` | the same tool, 24,000 steps, on recordings of the simulated and of the synthetic source |
+
+Weights published by others are not in this table: none is committed, and none is part of the
+workshop. A file fetched by the weights tool is kept outside the repository with a record of its
+repository, its revision, its digest and the licence its repository states (ADR-013).
 
 ## 6. Platform interfaces
 

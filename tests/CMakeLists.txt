@@ -125,8 +125,31 @@ if(WORLDBOLT_BUILD_APP)
                 --backend vulkan --frames 12 --seed 100)
     set_tests_properties(cli.learned_vulkan PROPERTIES
         PASS_REGULAR_EXPRESSION "engine      Vulkan backend on [^\n]+, float32, (card|host) memory.*plan        [0-9a-f]+: one segment of 19 operations on accelerator [0-9]+, 128 KiB to it per step, 64 KiB back per step.*frames      12 observed, 10 scored.*mean MSE    0\\.00[0-9]+;worldbolt: unsupported: ")
+    # What a weights file holds, from its header alone.
+    add_test(NAME cli.weights_info
+        COMMAND worldbolt_app --weights-info ${PROJECT_SOURCE_DIR}/models/patch-predictor-v3.safetensors)
+    set_tests_properties(cli.weights_info PROPERTIES
+        PASS_REGULAR_EXPRESSION "tensors     15, holding 144000 numbers.*engine      reads 15 of 15 tensors.*training_streams: simulated ultrasound")
     add_test(NAME cli.unknown_option COMMAND worldbolt_app --bogus)
     set_tests_properties(cli.unknown_option PROPERTIES WILL_FAIL TRUE)
+endif()
+
+# The tool that finds and fetches weights published by others, in what it does without a network:
+# it inspects a file and lists its catalogue. It is run only where Python 3 is installed.
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME cli.weights_tool_inspect
+        COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/weights/worldbolt_weights.py inspect
+                ${PROJECT_SOURCE_DIR}/models/patch-predictor-v1.safetensors)
+    set_tests_properties(cli.weights_tool_inspect PROPERTIES
+        PASS_REGULAR_EXPRESSION "sha256      ad4fa03af5fa698c581aa43cc17d1e1e1384b127dcb7bbbfc9004b47247e9697.*tensors     15.*F32 +15 tensors +144,000 elements")
+    add_test(NAME cli.weights_tool_catalogue
+        COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/weights/worldbolt_weights.py catalogue list)
+    set_tests_properties(cli.weights_tool_catalogue PROPERTIES
+        PASS_REGULAR_EXPRESSION "Checked on 2026-12-24.*vjepa2-vitl-fpc64-256 +Assran 2025 +mit +no +yes +huggingface:facebook/vjepa2-vitl-fpc64-256.*No public weights were found for")
+    add_test(NAME cli.weights_tool_refusal
+        COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/weights/worldbolt_weights.py inspect ${PROJECT_SOURCE_DIR}/README.md)
+    set_tests_properties(cli.weights_tool_refusal PROPERTIES WILL_FAIL TRUE)
 endif()
 
 # The requirements and the scenarios must name each other (software_development_file/README.md).

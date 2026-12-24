@@ -1,0 +1,2426 @@
+{
+ "checked_on": "2026-12-24",
+ "about": "Where the weights of the models of docs/bibliography.md are published, and of a few other models close to the workshop's subject (their 'bibliography' is null). Each entry was read on the publisher's page or on the Hugging Face Hub on the day above: the licence is the one stated there, quoted as written, and 'verified' says how it was read. A licence can change, and a statement here is not a permission: read the licence before using weights. No weights are part of this repository.",
+ "no_public_weights_found": [
+  "Yang 2025, MeWM (both entries): code only",
+  "Jiang 2024, Cardiac Copilot",
+  "Rapuri 2026, SAW",
+  "Bagatella 2026, TD-JEPA: code only",
+  "Chen D. 2026, VL-JEPA: the repositories found are empty and gated (see vl-jepa-placeholder)",
+  "Huang 2026, LLM-JEPA: code only",
+  "Abdelfattah 2024, S-JEPA",
+  "Fei 2023, A-JEPA",
+  "Chen Z. 2022, masked image modelling for 3D medical images: the repository named in the paper was not found",
+  "Chen X. 2018"
+ ],
+ "models": [
+  {
+   "id": "dreamreg-camus",
+   "bibliography": "Kang 2026",
+   "model": "DreamReg (CAMUS)",
+   "source": "url",
+   "repo": "https://drive.google.com/drive/folders/1JH3n3E-vQrpcjqjCx1qoYqdIov0nCWS-",
+   "repo_type": null,
+   "revision": null,
+   "files": [
+    {
+     "path": "best_model.pth.tar",
+     "bytes": null,
+     "format": "pth.tar"
+    }
+   ],
+   "safetensors": false,
+   "gated": false,
+   "licence": null,
+   "licence_url": null,
+   "non_commercial": null,
+   "official": true,
+   "architecture": "not read (belief-state world model for 2D-3D ultrasound registration)",
+   "parameters": null,
+   "dtypes": null,
+   "operations": [],
+   "verified": "primary",
+   "notes": "Google Drive folder linked from the README of github.com/kangluoyao/DreamReg (authors' repo). Folder title \"CAMUS\", one file. Size not shown by the folder view. The GitHub repo has no LICENSE file and the API reports no licence: no licence is stated for code or weights. Trained on the public CAMUS dataset."
+  },
+  {
+   "id": "dreamreg-muregpro",
+   "bibliography": "Kang 2026",
+   "model": "DreamReg (mu-RegPro)",
+   "source": "url",
+   "repo": "https://drive.google.com/drive/folders/1fH5Xm7C3amK__xbLPid-Jmr43ZHdZmHG",
+   "repo_type": null,
+   "revision": null,
+   "files": [
+    {
+     "path": "best_model.pth.tar",
+     "bytes": null,
+     "format": "pth.tar"
+    }
+   ],
+   "safetensors": false,
+   "gated": false,
+   "licence": null,
+   "licence_url": null,
+   "non_commercial": null,
+   "official": true,
+   "architecture": "not read (belief-state world model for 2D-3D ultrasound registration)",
+   "parameters": null,
+   "dtypes": null,
+   "operations": [],
+   "verified": "primary",
+   "notes": "Google Drive folder linked from the README of github.com/kangluoyao/DreamReg. Folder title \"Prostate\", one file. No licence stated (no LICENSE file in the repo). Trained on the public mu-RegPro dataset."
+  },
+  {
+   "id": "chexworld",
+   "bibliography": "Yue 2025",
+   "model": "CheXWorld (ViT-Base)",
+   "source": "url",
+   "repo": "https://drive.google.com/drive/folders/1XdmQaNo0U2ilDEGYnLRz39Eywkom13BP",
+   "repo_type": null,
+   "revision": null,
+   "files": [
+    {
+     "path": "chexworld_pretrained.tar",
+     "bytes": null,
+     "format": "tar"
+    }
+   ],
+   "safetensors": false,
+   "gated": false,
+   "licence": null,
+   "licence_url": null,
+   "non_commercial": null,
+   "official": true,
+   "architecture": "ViT-Base (PRETRAIN.md: \"--model vit_base\"; code built on MAE and I-JEPA)",
+   "parameters": null,
+   "dtypes": null,
+   "operations": [
+    "patch embedding (convolution)",
+    "multi-head self-attention",
+    "layer norm",
+    "MLP (linear + GELU)"
+   ],
+   "verified": "primary",
+   "notes": "Google Drive folder linked from the README of github.com/LeapLabTHU/CheXWorld (authors' repo). Folder holds \"chexworld_pretrained.tar\" and an \"annotations\" subfolder. Size not shown. The repo has no LICENSE file and the GitHub API reports no licence. PRETRAIN.md: pretrained on MIMIC + NIH + CheXpert chest radiographs (flag \"mimic_nih_chex\"; access terms of these datasets not checked today). A secondary source (RadJEPA paper) gives ViT-B/14, about 86M parameters."
+  },
+  {
+   "id": "gazeworld",
+   "bibliography": "Li 2026",
+   "model": "GazeWorld",
+   "source": "huggingface",
+   "repo": "Levi980623/GazeWorld",
+   "repo_type": "model",
+   "revision": "f71611ca917c4ac98608adc075fd3d72112bce42",
+   "files": [
+    {
+     "path": "gazeworld_stage1.pth",
+     "bytes": 754155666,
+     "format": "pth"
+    },
+    {
+     "path": "scanpath/scanpath_chex.pth",
+     "bytes": 118061946,
+     "format": "pth"
+    },
+    {
+     "path": "scanpath/scanpath_medclip.pth",
+     "bytes": 199541498,
+     "format": "pth"
+    },
+    {
+     "path": "scanpath/scanpath_res.pth",
+     "bytes": 186092794,
+     "format": "pth"
+    }
+   ],
+   "safetensors": false,
+   "gated": false,
+   "licence": "mit",
+   "licence_url": "https://huggingface.co/Levi980623/GazeWorld",
+   "non_commercial": false,
+   "official": true,
+   "architecture": "MedCLIP Swin-T encoder (224x224, 49 patches, d=768) + 8-layer causal Transformer predictor + spatial-completion decoder (card)",
+   "parameters": null,
+   "dtypes": null,
+   "operations": [
+    "Swin Transformer (windowed self-attention, patch merging)",
+    "causal self-attention",
+    "layer norm",
+    "MLP (linear + GELU)"
+   ],
+   "verified": "primary",
+   "notes": "Named as the weights location by the README of github.com/levyisthebest/gazeworld (MIT, copyright Yiwei Li, first author). Each file is a torch.save dict with weights under \"model\". Card: stage-1 trained on MIMIC-EYE radiologist gaze (REFLACX / EGD over MIMIC-CXR), PhysioNet credentialed data, not redistributed. The scanpath files bundle third-party backbones (torchxrayvision DenseNet121, torchvision Mask R-CNN ResNet50-FPN, MedCLIP Swin-T)."
+  },
+  {
+   "id": "brain-jepa",
+   "bibliography": "Dong 2024",
+   "model": "Brain-JEPA (ViT-B, 300 epochs)",
+   "source": "url",
+   "repo": "https://drive.google.com/drive/folders/1zoe5zjWkj2KY824XWTukrXxrMno2mlN5",
+   "repo_type": null,
+   "revision": null,
+   "files": [
+    {
+     "path": "Pretraining/jepa-ep300.pth.tar",
+     "bytes": null,
+     "format": "pth.tar"
+    },
+    {
+     "path": "Downstream/checkpoint.pth",
+     "bytes": null,
+     "format": "pth"
+    }
+   ],
+   "safetensors": false,
+   "gated": false,
+   "licence": null,
+   "licence_url": null,
+   "non_commercial": null,
+   "official": true,
+   "architecture": "ViT-Base on fMRI ROI time series (config ukb_vitb_ep300.yaml)",
+   "parameters": null,
+   "dtypes": null,
+   "operations": [
+    "patch embedding (convolution)",
+    "multi-head self-attention",
+    "layer norm",
+    "MLP (linear + GELU)"
+   ],
+   "verified": "primary",
+   "notes": "Google Drive folder linked from the README of github.com/Eric-LRL/Brain-JEPA (official repo). Sizes not shown. The repo has no LICENSE file and the GitHub API reports no licence. README: pretrained on UK Biobank fMRI; downstream on HCP-Aging and ADNI (the terms of these cohorts were not checked today)."
+  },
+  {
+   "id": "brain-jepa-safetensors-unofficial",
+   "bibliography": "Dong 2024",
+   "model": "Brain-JEPA (third-party safetensors conversion)",
+   "source": "huggingface",
+   "repo": "eugenehp/brainjepa",
+   "repo_type": "model",
+   "revision": "c664669402ef63dc96b437ffa4c740babccdd7de",
+   "files": [
+    {
+     "path": "brainjepa.safetensors",
+     "bytes": 742948128,
+     "format": "safetensors"
+    }
+   ],
+   "safetensors": true,
+   "gated": false,
+   "licence": "mit (label set by the converter, not by the authors)",
+   "licence_url": "https://huggingface.co/eugenehp/brainjepa",
+   "non_commercial": null,
+   "official": false,
+   "architecture": "ViT-Base: 12 layers, 768-dim, 12 heads, predictor 6 layers, temporal patch 16, input 450 ROIs x 160 time points (card)",
+   "parameters": null,
+   "dtypes": null,
+   "operations": [
+    "patch embedding (convolution along time)",
+    "multi-head self-attention",
+    "layer norm (eps 1e-6)",
+    "MLP (linear + GELU)"
+   ],
+   "verified": "primary",
+   "notes": "UNOFFICIAL mirror: conversion of the authors' jepa-ep300.pth.tar to safetensors (float32, 384 tensors, encoder + predictor + target_encoder) for the Rust port brainjepa-rs. The card labels it MIT, but the authors' own repository states no licence, so the right to redistribute is not established. Card gives about 86M parameters for the encoder."
+  },
+  {
+   "id": "vjepa-v1",
+   "bibliography": "V-JEPA 2024",
+   "model": "V-JEPA (ViT-L/16, ViT-H/16, ViT-H/16 384)",
+   "source": "url",
+   "repo": "https://dl.fbaipublicfiles.com/jepa/",
+   "repo_type": null,
+   "revision": null,
+   "files": [
+    {
+     "path": "vitl16/vitl16.pth.tar",
+     "bytes": 5143105394,
+     "format": "pth.tar"
+    },
+    {
+     "path": "vith16/vith16.pth.tar",
+     "bytes": 10393043714,
+     "format": "pth.tar"
+    },
+    {
+     "path": "vith16-384/vith16-384.pth.tar",
+     "bytes": 10428847322,
+     "format": "pth.tar"
+    }
+   ],
+   "safetensors": false,
+   "gated": false,
+   "licence": "CC-BY-NC-4.0 (repository LICENSE: \"Attribution-NonCommercial 4.0 International\")",
+   "licence_url": "https://github.com/facebookresearch/jepa/blob/main/LICENSE",
+   "non_commercial": true,
+   "official": true,
+   "architecture": "ViT-L/16 and ViT-H/16 video encoders, tubelet 2x16x16, 224 or 384 px (README)",
+   "parameters": null,
+   "dtypes": null,
+   "operations": [
+    "3D tubelet patch embedding (3D convolution)",
+    "multi-head self-attention",
+    "layer norm",
+    "MLP (linear + GELU)"
+   ],
+   "verified": "primary",
+   "notes": "Direct files listed in the README of github.com/facebookresearch/jepa (Meta, official). Sizes from HTTP HEAD (status 200). The README also lists attentive-probe checkpoints (k400, ssv2, in1k, places, inat) under the same host. No official Hugging Face repository for V-JEPA v1 was found. Pretrained on VideoMix2M."
+  },
+  {
+   "id": "vjepa2-vitl-fpc64-256",
+   "bibliography": "Assran 2025",
+   "model": "V-JEPA 2 ViT-L/16, 64 frames, 256 px",
+   "source": "huggingface",
+   "repo": "facebook/vjepa2-vitl-fpc64-256",
+   "repo_type": "model",
+   "revision": "b3c1679b7c34d3255ef3547f27c7b226aefab26f",
+   "files": [
+    {
+     "path": "model.safetensors",
+     "bytes": 1303947864,
+     "format": "safetensors"
+    },
+    {
+     "path": "original/model.pth",
+     "bytes": 5127726842,
+     "format": "pth"
+    }
+   ],
+   "safetensors": true,
+   "gated": false,
+   "licence": "mit",
+   "licence_url": "https://huggingface.co/facebook/vjepa2-vitl-fpc64-256",
+   "non_commercial": false,
+   "official": true,
+   "architecture": "ViT-L/16 video encoder (24 layers, hidden 1024, 16 heads, tubelet 2) + 12-layer predictor (hidden 384), read in config.json",
+   "parameters": 325971328,
+   "dtypes": {
+    "F32": 325971328
+   },
+   "operations": [
+    "3D tubelet patch embedding (3D convolution)",
+    "multi-head self-attention",
+    "layer norm",
+    "MLP (linear + GELU)",
+    "rotary position embedding"
+   ],
+   "verified": "primary",
+   "notes": "Official Meta repository on the hub (linked from the README of github.com/facebookresearch/vjepa2, whose LICENSE is MIT). Licence identifier as written in this card's metadata today. \"original/model.pth\" is the authors' PyTorch checkpoint (same bytes count as dl.fbaipublicfiles.com/vjepa2/vitl.pt)."
+  },
+  {
+   "id": "vjepa2-vith-fpc64-256",
+   "bibliography": "Assran 2025",
+   "model": "V-JEPA 2 ViT-H/16, 64 frames, 256 px",
+   "source": "huggingface",
+   "repo": "facebook/vjepa2-vith-fpc64-256",
+   "repo_type": "model",
+   "revision": "b5eac8703e3efdc1547fbb6ddfbeb133dc0bdee5",
+   "files": [
+    {
+     "path": "model.safetensors",
+     "bytes": 2615800136,
+     "format": "safetensors"
+    },
+    {
+     "path": "original/model.pth",
+     "bytes": 10374445514,
+     "format": "pth"
+    }
+   ],
+   "safetensors": true,
+   "gated": false,
+   "licence": "mit",
+   "licence_url": "https://huggingface.co/facebook/vjepa2-vith-fpc64-256",
+   "non_commercial": false,
+   "official": true,
+   "architecture": "ViT-H/16 video encoder + predictor",
+   "parameters": 653930880,
+   "dtypes": {
+    "F32": 653930880
+   },
+   "operations": [
+    "3D tubelet patch embedding (3D convolution)",
+    "multi-head self-attention",
+    "layer norm",
+    "MLP (linear + GELU)",
+    "rotary position embedding"
+   ],
+   "verified": "primary",
+   "notes": "Official Meta repository on the hub (linked from the README of github.com/facebookresearch/vjepa2, whose LICENSE is MIT). Licence identifier as written in this card's metadata today."
+  },
+  {
+   "id": "vjepa2-vitg-fpc64-256",
+   "bibliography": "Assran 2025",
+   "model": "V-JEPA 2 ViT-g/16, 64 frames, 256 px",
+   "source": "huggingface",
+   "repo": "facebook/vjepa2-vitg-fpc64-256",
+   "repo_type": "model",
+   "revision": "875c192b7b704b87d1e1d99345769632dd5f739a",
+   "files": [
+    {
+     "path": "model.safetensors",
+     "bytes": 4138311608,
+     "format": "safetensors"
+    },
+    {
+     "path": "original/model.pth",
+     "bytes": 16464208210,
+     "format": "pth"
+    }
+   ],
+   "safetensors": true,
+   "gated": false,
+   "licence": "apache-2.0",
+   "licence_url": "https://huggingface.co/facebook/vjepa2-vitg-fpc64-256",
+   "non_commercial": false,
+   "official": true,
+   "architecture": "ViT-g/16 video encoder + predictor",
+   "parameters": 1034555264,
+   "dtypes": {
+    "F32": 1034555264
+   },
+   "operations": [
+    "3D tubelet patch embedding (3D convolution)",
+    "multi-head self-attention",
+    "layer norm",
+    "MLP (linear + GELU)",
+    "rotary position embedding"
+   ],
+   "verified": "primary",
+   "notes": "Official Meta repository on the hub (linked from the README of github.com/facebookresearch/vjepa2, whose LICENSE is MIT). Licence identifier as written in this card's metadata today; note that it differs from the MIT of the code repository and of the ViT-L / ViT-H cards."
+  },
+  {
+   "id": "vjepa2-vitg-fpc64-384",
+   "bibliography": "Assran 2025",
+   "model": "V-JEPA 2 ViT-g/16, 64 frames, 384 px",
+   "source": "huggingface",
+   "repo": "facebook/vjepa2-vitg-fpc64-384",
+   "repo_type": "model",
+   "revision": "12ca91694b230e0d4b5b0078af6f4ae1d51e933d",
+   "files": [
+    {
+     "path": "model.safetensors",
+     "bytes": 4138311608,
+     "format": "safetensors"
+    },
+    {
+     "path": "original/model.pth",
+     "bytes": 16464301382,
+     "format": "pth"
+    }
+   ],
+   "safetensors": true,
+   "gated": false,
+   "licence": "apache-2.0",
+   "licence_url": "https://huggingface.co/facebook/vjepa2-vitg-fpc64-384",
+   "non_commercial": false,
+   "official": true,
+   "architecture": "ViT-g/16 video encoder + predictor",
+   "parameters": 1034555264,
+   "dtypes": {
+    "F32": 1034555264
+   },
+   "operations": [
+    "3D tubelet patch embedding (3D convolution)",
+    "multi-head self-attention",
+    "layer norm",
+    "MLP (linear + GELU)",
+    "rotary position embedding"
+   ],
+   "verified": "primary",
+   "notes": "Official Meta repository on the hub (linked from the README of github.com/facebookresearch/vjepa2, whose LICENSE is MIT). Licence identifier as written in this card's metadata today; note that it differs from the MIT of the code repository and of the ViT-L / ViT-H cards."
+  },
+  {
+   "id": "vjepa2-vitl-fpc16-256-ssv2",
+   "bibliography": "Assran 2025",
+   "model": "V-JEPA 2 ViT-L/16 fine-tuned on SSv2",
+   "source": "huggingface",
+   "repo": "facebook/vjepa2-vitl-fpc16-256-ssv2",
+   "repo_type": "model",
+   "revision": "4aa02df83918538fc21cfaf576382fa20e489a80",
+   "files": [
+    {
+     "path": "model.safetensors",
+     "bytes": 1502018592,
+     "format": "safetensors"
+    }
+   ],
+   "safetensors": true,
+   "gated": false,
+   "licence": "mit",
+   "licence_url": "https://huggingface.co/facebook/vjepa2-vitl-fpc16-256-ssv2",
+   "non_commercial": false,
+   "official": true,
+   "architecture": "ViT-L/16 video encoder + classification head",
+   "parameters": 375485998,
+   "dtypes": {
+    "F32": 375485998
+   },
+   "operations": [
+    "3D tubelet patch embedding (3D convolution)",
+    "multi-head self-attention",
+    "layer norm",
+    "MLP (linear + GELU)",
+    "rotary position embedding"
+   ],
+   "verified": "primary",
+   "notes": "Official Meta repository on the hub (linked from the README of github.com/facebookresearch/vjepa2, whose LICENSE is MIT). Licence identifier as written in this card's metadata today."
+  },
+  {
+   "id": "vjepa2-vitg-fpc64-384-ssv2",
+   "bibliography": "Assran 2025",
+   "model": "V-JEPA 2 ViT-g/16 384 fine-tuned on SSv2",
+   "source": "huggingface",
+   "repo": "facebook/vjepa2-vitg-fpc64-384-ssv2",
+   "repo_type": "model",
+   "revision": "9f5fd615cb6f79065a28edcf1cc3ef25010dddfa",
+   "files": [
+    {
+     "path": "model.safetensors",
+     "bytes": 4512302192,
+     "format": "safetensors"
+    }
+   ],
+   "safetensors": true,
+   "gated": false,
+   "licence": "mit",
+   "licence_url": "https://huggingface.co/facebook/vjepa2-vitg-fpc64-384-ssv2",
+   "non_commercial": false,
+   "official": true,
+   "architecture": "ViT-g/16 video encoder + classification head",
+   "parameters": 1128049454,
+   "dtypes": {
+    "F32": 1128049454
+   },
+   "operations": [
+    "3D tubelet patch embedding (3D convolution)",
+    "multi-head self-attention",
+    "layer norm",
+    "MLP (linear + GELU)",
+    "rotary position embedding"
+   ],
+   "verified": "primary",
+   "notes": "Official Meta repository on the hub (linked from the README of github.com/facebookresearch/vjepa2, whose LICENSE is MIT). Licence identifier as written in this card's metadata today."
+  },
+  {
+   "id": "vjepa2-vitl-fpc32-256-diving48",
+   "bibliography": "Assran 2025",
+   "model": "V-JEPA 2 ViT-L/16 fine-tuned on Diving48",
+   "source": "huggingface",
+   "repo": "facebook/vjepa2-vitl-fpc32-256-diving48",
+   "repo_type": "model",
+   "revision": "71ae2a8b1ff5a297aeeaae9b5e64c7a2e5e6a633",
+   "files": [
+    {
+     "path": "model.safetensors",
+     "bytes": 1501501984,
+     "format": "safetensors"
+    }
+   ],
+   "safetensors": true,
+   "gated": false,
+   "licence": "mit",
+   "licence_url": "https://huggingface.co/facebook/vjepa2-vitl-fpc32-256-diving48",
+   "non_commercial": false,
+   "official": true,
+   "architecture": "ViT-L/16 video encoder + classification head",
+   "parameters": 375356848,
+   "dtypes": {
+    "F32": 375356848
+   },
+   "operations": [
+    "3D tubelet patch embedding (3D convolution)",
+    "multi-head self-attention",
+    "layer norm",
+    "MLP (linear + GELU)",
+    "rotary position embedding"
+   ],
+   "verified": "primary",
+   "notes": "Official Meta repository on the hub (linked from the README of github.com/facebookresearch/vjepa2, whose LICENSE is MIT). Licence identifier as written in this card's metadata today."
+  },
+  {
+   "id": "vjepa2-vitg-fpc32-384-diving48",
+   "bibliography": "Assran 2025",
+   "model": "V-JEPA 2 ViT-g/16 384 fine-tuned on Diving48",
+   "source": "huggingface",
+   "repo": "facebook/vjepa2-vitg-fpc32-384-diving48",
+   "repo_type": "model",
+   "revision": "0b48243375319bd8e03e3cd5560d957095429189",
+   "files": [
+    {
+     "path": "model.safetensors",
+     "bytes": 4511592056,
+     "format": "safetensors"
+    }
+   ],
+   "safetensors": true,
+   "gated": false,
+   "licence": "mit",
+   "licence_url": "https://huggingface.co/facebook/vjepa2-vitg-fpc32-384-diving48",
+   "non_commercial": false,
+   "official": true,
+   "architecture": "ViT-g/16 video encoder + classification head",
+   "parameters": 1127871920,
+   "dtypes": {
+    "F32": 1127871920
+   },
+   "operations": [
+    "3D tubelet patch embedding (3D convolution)",
+    "multi-head self-attention",
+    "layer norm",
+    "MLP (linear + GELU)",
+    "rotary position embedding"
+   ],
+   "verified": "primary",
+   "notes": "Official Meta repository on the hub (linked from the README of github.com/facebookresearch/vjepa2, whose LICENSE is MIT). Licence identifier as written in this card's metadata today."
+  },
+  {
+   "id": "vjepa2-direct",
+   "bibliography": "Assran 2025",
+   "model": "V-JEPA 2 pretrained checkpoints (direct files)",
+   "source": "url",
+   "repo": "https://dl.fbaipublicfiles.com/vjepa2/",
+   "repo_type": null,
+   "revision": null,
+   "files": [
+    {
+     "path": "vitl.pt",
+     "bytes": 5127726842,
+     "format": "pt"
+    },
+    {
+     "path": "vith.pt",
+     "bytes": 10374445514,
+     "format": "pt"
+    },
+    {
+     "path": "vitg.pt",
+     "bytes": 16464208210,
+     "format": "pt"
+    },
+    {
+     "path": "vitg-384.pt",
+     "bytes": 16464301382,
+     "format": "pt"
+    }
+   ],
+   "safetensors": false,
+   "gated": false,
+   "licence": "MIT (repository LICENSE; \"The majority of V-JEPA 2 is licensed under MIT\")",
+   "licence_url": "https://github.com/facebookresearch/vjepa2/blob/main/LICENSE",
+   "non_commercial": false,
+   "official": true,
+   "architecture": "ViT-L/16 (300M), ViT-H/16 (600M), ViT-g/16 (1B) at 256 px, ViT-g/16 at 384 px (README table)",
+   "parameters": null,
+   "dtypes": null,
+   "operations": [
+    "3D tubelet patch embedding (3D convolution)",
+    "multi-head self-attention",
+    "layer norm",
+    "MLP (linear + GELU)",
+    "rotary position embedding"
+   ],
+   "verified": "primary",
+   "notes": "Direct files listed in the README of github.com/facebookresearch/vjepa2. Sizes from HTTP HEAD (status 200). Parameter counts are the rounded figures of the README table. The same README lists probe checkpoints under vjepa2/evals/."
+  },
+  {
+   "id": "vjepa2-ac-vitg",
+   "bibliography": "Assran 2025",
+   "model": "V-JEPA 2-AC (action-conditioned predictor, ViT-g)",
+   "source": "url",
+   "repo": "https://dl.fbaipublicfiles.com/vjepa2/",
+   "repo_type": null,
+   "revision": null,
+   "files": [
+    {
+     "path": "vjepa2-ac-vitg.pt",
+     "bytes": 11760743310,
+     "format": "pt"
+    }
+   ],
+   "safetensors": false,
+   "gated": false,
+   "licence": "MIT (repository LICENSE)",
+   "licence_url": "https://github.com/facebookresearch/vjepa2/blob/main/LICENSE",
+   "non_commercial": false,
+   "official": true,
+   "architecture": "ViT-g/16 encoder + action-conditioned predictor (\"trained from the ViT-g encoder\", README)",
+   "parameters": null,
+   "dtypes": null,
+   "operations": [
+    "3D tubelet patch embedding (3D convolution)",
+    "multi-head self-attention",
+    "layer norm",
+    "MLP (linear + GELU)",
+    "rotary position embedding"
+   ],
+   "verified": "primary",
+   "notes": "Only official location found is the direct file in the README of github.com/facebookresearch/vjepa2; no official hub repository for the action-conditioned model was found (jepacpp/vjepa2-ac-vitg-GGUF and mlx-community/V-JEPA2-AC-vitg are third-party conversions, not inspected). Post-trained on DROID robot data (config droid-256px-8f.yaml)."
+  },
+  {
+   "id": "h-jepa",
+   "bibliography": "Zhang 2026",
+   "model": "H-JEPA (and HWM, LeWM baselines), 93 checkpoints",
+   "source": "huggingface",
+   "repo": "jepa-world-models/h-jepa",
+   "repo_type": "model",
+   "revision": "08fc8a21208671a87741f2960aeba9b5db4420e0",
+   "files": [
+    {
+     "path": "ant/ant_hjepa_l2/seed42/ant_hjepa_l2_object.ckpt",
+     "bytes": 94566152,
+     "format": "ckpt"
+    },
+    {
+     "path": "ant/ant_hjepa_l2/seed43/ant_hjepa_l2_object.ckpt",
+     "bytes": 94566152,
+     "format": "ckpt"
+    },
+    {
+     "path": "ant/ant_hjepa_l2/seed44/ant_hjepa_l2_object.ckpt",
+     "bytes": 94566152,
+     "format": "ckpt"
+    },
+    {
+     "path": "ant/ant_hjepa_l3/seed42/ant_hjepa_l3_object.ckpt",
+     "bytes": 139538683,
+     "format": "ckpt"
+    },
+    {
+     "path": "ant/ant_hjepa_l3/seed43/ant_hjepa_l3_object.ckpt",
+     "bytes": 139538683,
+     "format": "ckpt"
+    },
+    {
+     "path": "ant/ant_hjepa_l3/seed44/ant_hjepa_l3_object.ckpt",
+     "bytes": 139538683,
+     "format": "ckpt"
+    },
+    {
+     "path": "ant/ant_hjepa_l4/seed42/ant_hjepa_l4_object.ckpt",
+     "bytes": 184511150,
+     "format": "ckpt"
+    },
+    {
+     "path": "ant/ant_hjepa_l4/seed43/ant_hjepa_l4_object.ckpt",
+     "bytes": 184511150,
+     "format": "ckpt"
+    },
+    {
+     "path": "ant/ant_hjepa_l4/seed44/ant_hjepa_l4_object.ckpt",
+     "bytes": 184511150,
+     "format": "ckpt"
+    },
+    {
+     "path": "ant/ant_hwm_l2/seed42/ant_hwm_l2_object.ckpt",
+     "bytes": 93371315,
+     "format": "ckpt"
+    },
+    {
+     "path": "ant/ant_hwm_l2/seed43/ant_hwm_l2_object.ckpt",
+     "bytes": 93371315,
+     "format": "ckpt"
+    },
+    {
+     "path": "ant/ant_hwm_l2/seed44/ant_hwm_l2_object.ckpt",
+     "bytes": 93371315,
+     "format": "ckpt"
+    },
+    {
+     "path": "ant/ant_hwm_l3/seed42/ant_hwm_l3_object.ckpt",
+     "bytes": 137153195,
+     "format": "ckpt"
+    },
+    {
+     "path": "ant/ant_hwm_l3/seed43/ant_hwm_l3_object.ckpt",
+     "bytes": 137153195,
+     "format": "ckpt"
+    },
+    {
+     "path": "ant/ant_hwm_l3/seed44/ant_hwm_l3_object.ckpt",
+     "bytes": 137153195,
+     "format": "ckpt"
+    },
+    {
+     "path": "ant/ant_hwm_l4/seed42/ant_hwm_l4_object.ckpt",
+     "bytes": 180935075,
+     "format": "ckpt"
+    },
+    {
+     "path": "ant/ant_hwm_l4/seed43/ant_hwm_l4_object.ckpt",
+     "bytes": 180935075,
+     "format": "ckpt"
+    },
+    {
+     "path": "ant/ant_hwm_l4/seed44/ant_hwm_l4_object.ckpt",
+     "bytes": 180935075,
+     "format": "ckpt"
+    },
+    {
+     "path": "ant/ant_lewm/seed42/ant_lewm_object.ckpt",
+     "bytes": 49592431,
+     "format": "ckpt"
+    },
+    {
+     "path": "ant/ant_lewm/seed43/ant_lewm_object.ckpt",
+     "bytes": 49592431,
+     "format": "ckpt"
+    },
+    {
+     "path": "ant/ant_lewm/seed44/ant_lewm_object.ckpt",
+     "bytes": 49592431,
+     "format": "ckpt"
+    },
+    {
+     "path": "cube/cube_hjepa_l2/seed42/cube_hjepa_l2_object.ckpt",
+     "bytes": 93239571,
+     "format": "ckpt"
+    },
+    {
+     "path": "cube/cube_hjepa_l2/seed43/cube_hjepa_l2_object.ckpt",
+     "bytes": 93239571,
+     "format": "ckpt"
+    },
+    {
+     "path": "cube/cube_hjepa_l2/seed44/cube_hjepa_l2_object.ckpt",
+     "bytes": 93239571,
+     "format": "ckpt"
+    },
+    {
+     "path": "cube/cube_hjepa_l3/seed42/cube_hjepa_l3_object.ckpt",
+     "bytes": 141136679,
+     "format": "ckpt"
+    },
+    {
+     "path": "cube/cube_hjepa_l3/seed43/cube_hjepa_l3_object.ckpt",
+     "bytes": 141136679,
+     "format": "ckpt"
+    },
+    {
+     "path": "cube/cube_hjepa_l3/seed44/cube_hjepa_l3_object.ckpt",
+     "bytes": 141136679,
+     "format": "ckpt"
+    },
+    {
+     "path": "cube/cube_hjepa_l4/seed42/cube_hjepa_l4_object.ckpt",
+     "bytes": 189033787,
+     "format": "ckpt"
+    },
+    {
+     "path": "cube/cube_hjepa_l4/seed43/cube_hjepa_l4_object.ckpt",
+     "bytes": 189033787,
+     "format": "ckpt"
+    },
+    {
+     "path": "cube/cube_hjepa_l4/seed44/cube_hjepa_l4_object.ckpt",
+     "bytes": 189033787,
+     "format": "ckpt"
+    },
+    {
+     "path": "cube/cube_hwm_l2/seed42/cube_hwm_l2_object.ckpt",
+     "bytes": 92641901,
+     "format": "ckpt"
+    },
+    {
+     "path": "cube/cube_hwm_l2/seed43/cube_hwm_l2_object.ckpt",
+     "bytes": 92641901,
+     "format": "ckpt"
+    },
+    {
+     "path": "cube/cube_hwm_l2/seed44/cube_hwm_l2_object.ckpt",
+     "bytes": 92641901,
+     "format": "ckpt"
+    },
+    {
+     "path": "cube/cube_hwm_l3/seed42/cube_hwm_l3_object.ckpt",
+     "bytes": 139942035,
+     "format": "ckpt"
+    },
+    {
+     "path": "cube/cube_hwm_l3/seed43/cube_hwm_l3_object.ckpt",
+     "bytes": 139942035,
+     "format": "ckpt"
+    },
+    {
+     "path": "cube/cube_hwm_l3/seed44/cube_hwm_l3_object.ckpt",
+     "bytes": 139942035,
+     "format": "ckpt"
+    },
+    {
+     "path": "cube/cube_hwm_l4/seed42/cube_hwm_l4_object.ckpt",
+     "bytes": 187242105,
+     "format": "ckpt"
+    },
+    {
+     "path": "cube/cube_hwm_l4/seed43/cube_hwm_l4_object.ckpt",
+     "bytes": 187242105,
+     "format": "ckpt"
+    },
+    {
+     "path": "cube/cube_hwm_l4/seed44/cube_hwm_l4_object.ckpt",
+     "bytes": 187242105,
+     "format": "ckpt"
+    },
+    {
+     "path": "cube/cube_lewm/seed42/cube_lewm_object.ckpt",
+     "bytes": 45340303,
+     "format": "ckpt"
+    },
+    {
+     "path": "cube/cube_lewm/seed43/cube_lewm_object.ckpt",
+     "bytes": 45340303,
+     "format": "ckpt"
+    },
+    {
+     "path": "cube/cube_lewm/seed44/cube_lewm_object.ckpt",
+     "bytes": 45340303,
+     "format": "ckpt"
+    },
+    {
+     "path": "droid/droid_hjepa_l2/seed1/droid_hjepa_l2_object.ckpt",
+     "bytes": 348191861,
+     "format": "ckpt"
+    },
+    {
+     "path": "droid/droid_hjepa_l2/seed1000/droid_hjepa_l2_object.ckpt",
+     "bytes": 348191861,
+     "format": "ckpt"
+    },
+    {
+     "path": "droid/droid_hjepa_l2/seed10000/droid_hjepa_l2_object.ckpt",
+     "bytes": 348191861,
+     "format": "ckpt"
+    },
+    {
+     "path": "droid/droid_hwm_l2/seed1/droid_hwm_l2_object.ckpt",
+     "bytes": 344759325,
+     "format": "ckpt"
+    },
+    {
+     "path": "droid/droid_hwm_l2/seed1000/droid_hwm_l2_object.ckpt",
+     "bytes": 344759325,
+     "format": "ckpt"
+    },
+    {
+     "path": "droid/droid_hwm_l2/seed10000/droid_hwm_l2_object.ckpt",
+     "bytes": 344759325,
+     "format": "ckpt"
+    },
+    {
+     "path": "droid/droid_lewm/seed1/droid_lewm_object.ckpt",
+     "bytes": 216271049,
+     "format": "ckpt"
+    },
+    {
+     "path": "droid/droid_lewm/seed1000/droid_lewm_object.ckpt",
+     "bytes": 216271049,
+     "format": "ckpt"
+    },
+    {
+     "path": "droid/droid_lewm/seed10000/droid_lewm_object.ckpt",
+     "bytes": 216271049,
+     "format": "ckpt"
+    },
+    {
+     "path": "fourroom/fourroom_hjepa_l2/seed42/fourroom_hjepa_l2_object.ckpt",
+     "bytes": 66234541,
+     "format": "ckpt"
+    },
+    {
+     "path": "fourroom/fourroom_hjepa_l2/seed43/fourroom_hjepa_l2_object.ckpt",
+     "bytes": 66234541,
+     "format": "ckpt"
+    },
+    {
+     "path": "fourroom/fourroom_hjepa_l2/seed44/fourroom_hjepa_l2_object.ckpt",
+     "bytes": 66234541,
+     "format": "ckpt"
+    },
+    {
+     "path": "fourroom/fourroom_hjepa_l3/seed42/fourroom_hjepa_l3_object.ckpt",
+     "bytes": 87128555,
+     "format": "ckpt"
+    },
+    {
+     "path": "fourroom/fourroom_hjepa_l3/seed43/fourroom_hjepa_l3_object.ckpt",
+     "bytes": 87128555,
+     "format": "ckpt"
+    },
+    {
+     "path": "fourroom/fourroom_hjepa_l3/seed44/fourroom_hjepa_l3_object.ckpt",
+     "bytes": 87128555,
+     "format": "ckpt"
+    },
+    {
+     "path": "fourroom/fourroom_hjepa_l4/seed42/fourroom_hjepa_l4_object.ckpt",
+     "bytes": 108022569,
+     "format": "ckpt"
+    },
+    {
+     "path": "fourroom/fourroom_hjepa_l4/seed43/fourroom_hjepa_l4_object.ckpt",
+     "bytes": 108022569,
+     "format": "ckpt"
+    },
+    {
+     "path": "fourroom/fourroom_hjepa_l4/seed44/fourroom_hjepa_l4_object.ckpt",
+     "bytes": 108022569,
+     "format": "ckpt"
+    },
+    {
+     "path": "fourroom/fourroom_hwm_l2/seed42/fourroom_hwm_l2_object.ckpt",
+     "bytes": 65636963,
+     "format": "ckpt"
+    },
+    {
+     "path": "fourroom/fourroom_hwm_l2/seed43/fourroom_hwm_l2_object.ckpt",
+     "bytes": 65636963,
+     "format": "ckpt"
+    },
+    {
+     "path": "fourroom/fourroom_hwm_l2/seed44/fourroom_hwm_l2_object.ckpt",
+     "bytes": 65636963,
+     "format": "ckpt"
+    },
+    {
+     "path": "fourroom/fourroom_hwm_l3/seed42/fourroom_hwm_l3_object.ckpt",
+     "bytes": 85933967,
+     "format": "ckpt"
+    },
+    {
+     "path": "fourroom/fourroom_hwm_l3/seed43/fourroom_hwm_l3_object.ckpt",
+     "bytes": 85933967,
+     "format": "ckpt"
+    },
+    {
+     "path": "fourroom/fourroom_hwm_l3/seed44/fourroom_hwm_l3_object.ckpt",
+     "bytes": 85933967,
+     "format": "ckpt"
+    },
+    {
+     "path": "fourroom/fourroom_hwm_l4/seed42/fourroom_hwm_l4_object.ckpt",
+     "bytes": 106231035,
+     "format": "ckpt"
+    },
+    {
+     "path": "fourroom/fourroom_hwm_l4/seed43/fourroom_hwm_l4_object.ckpt",
+     "bytes": 106231035,
+     "format": "ckpt"
+    },
+    {
+     "path": "fourroom/fourroom_hwm_l4/seed44/fourroom_hwm_l4_object.ckpt",
+     "bytes": 106231035,
+     "format": "ckpt"
+    },
+    {
+     "path": "fourroom/fourroom_lewm/seed42/fourroom_lewm_object.ckpt",
+     "bytes": 59070834,
+     "format": "ckpt"
+    },
+    {
+     "path": "fourroom/fourroom_lewm/seed43/fourroom_lewm_object.ckpt",
+     "bytes": 59070834,
+     "format": "ckpt"
+    },
+    {
+     "path": "fourroom/fourroom_lewm/seed44/fourroom_lewm_object.ckpt",
+     "bytes": 59070834,
+     "format": "ckpt"
+    },
+    {
+     "path": "pusht/pusht_hjepa_l2/seed42/pusht_hjepa_l2_object.ckpt",
+     "bytes": 93237739,
+     "format": "ckpt"
+    },
+    {
+     "path": "pusht/pusht_hjepa_l2/seed43/pusht_hjepa_l2_object.ckpt",
+     "bytes": 93237739,
+     "format": "ckpt"
+    },
+    {
+     "path": "pusht/pusht_hjepa_l2/seed44/pusht_hjepa_l2_object.ckpt",
+     "bytes": 93237739,
+     "format": "ckpt"
+    },
+    {
+     "path": "pusht/pusht_hjepa_l3/seed42/pusht_hjepa_l3_object.ckpt",
+     "bytes": 141134971,
+     "format": "ckpt"
+    },
+    {
+     "path": "pusht/pusht_hjepa_l3/seed43/pusht_hjepa_l3_object.ckpt",
+     "bytes": 141134971,
+     "format": "ckpt"
+    },
+    {
+     "path": "pusht/pusht_hjepa_l3/seed44/pusht_hjepa_l3_object.ckpt",
+     "bytes": 141134971,
+     "format": "ckpt"
+    },
+    {
+     "path": "pusht/pusht_hjepa_l4/seed42/pusht_hjepa_l4_object.ckpt",
+     "bytes": 189032203,
+     "format": "ckpt"
+    },
+    {
+     "path": "pusht/pusht_hjepa_l4/seed43/pusht_hjepa_l4_object.ckpt",
+     "bytes": 189032203,
+     "format": "ckpt"
+    },
+    {
+     "path": "pusht/pusht_hjepa_l4/seed44/pusht_hjepa_l4_object.ckpt",
+     "bytes": 189032203,
+     "format": "ckpt"
+    },
+    {
+     "path": "pusht/pusht_hwm_l2/seed42/pusht_hwm_l2_object.ckpt",
+     "bytes": 92640063,
+     "format": "ckpt"
+    },
+    {
+     "path": "pusht/pusht_hwm_l2/seed43/pusht_hwm_l2_object.ckpt",
+     "bytes": 92640063,
+     "format": "ckpt"
+    },
+    {
+     "path": "pusht/pusht_hwm_l2/seed44/pusht_hwm_l2_object.ckpt",
+     "bytes": 92640063,
+     "format": "ckpt"
+    },
+    {
+     "path": "pusht/pusht_hwm_l3/seed42/pusht_hwm_l3_object.ckpt",
+     "bytes": 139940315,
+     "format": "ckpt"
+    },
+    {
+     "path": "pusht/pusht_hwm_l3/seed43/pusht_hwm_l3_object.ckpt",
+     "bytes": 139940315,
+     "format": "ckpt"
+    },
+    {
+     "path": "pusht/pusht_hwm_l3/seed44/pusht_hwm_l3_object.ckpt",
+     "bytes": 139940315,
+     "format": "ckpt"
+    },
+    {
+     "path": "pusht/pusht_hwm_l4/seed42/pusht_hwm_l4_object.ckpt",
+     "bytes": 187240567,
+     "format": "ckpt"
+    },
+    {
+     "path": "pusht/pusht_hwm_l4/seed43/pusht_hwm_l4_object.ckpt",
+     "bytes": 187240567,
+     "format": "ckpt"
+    },
+    {
+     "path": "pusht/pusht_hwm_l4/seed44/pusht_hwm_l4_object.ckpt",
+     "bytes": 187240567,
+     "format": "ckpt"
+    },
+    {
+     "path": "pusht/pusht_lewm/seed42/pusht_lewm_object.ckpt",
+     "bytes": 45338347,
+     "format": "ckpt"
+    },
+    {
+     "path": "pusht/pusht_lewm/seed43/pusht_lewm_object.ckpt",
+     "bytes": 45338347,
+     "format": "ckpt"
+    },
+    {
+     "path": "pusht/pusht_lewm/seed44/pusht_lewm_object.ckpt",
+     "bytes": 45338347,
+     "format": "ckpt"
+    }
+   ],
+   "safetensors": false,
+   "gated": false,
+   "licence": "mit",
+   "licence_url": "https://huggingface.co/jepa-world-models/h-jepa/blob/main/LICENSE",
+   "non_commercial": false,
+   "official": true,
+   "architecture": "hierarchy of action-conditioned JEPAs, 2 to 4 levels (architecture details not read)",
+   "parameters": null,
+   "dtypes": null,
+   "operations": [],
+   "verified": "primary",
+   "notes": "Official: linked from the README of github.com/kevinghst/H-JEPA (MIT, copyright of the paper's authors). Card: \"_object.ckpt\" files are pickled HJEPA modules, loading needs the code release (torch.load(..., weights_only=False)); each run also has a small normalizer.pt. Environments: ant, fourroom, cube, pusht (3 seeds x 7 models) and droid (9). Card: DROID checkpoints were trained on DROID (CC BY 4.0). UNOFFICIAL GGUF conversion: jepacpp/h-jepa-GGUF (mit, base_model jepa-world-models/h-jepa)."
+  },
+  {
+   "id": "psg-jepa-libero",
+   "bibliography": "Yan 2026",
+   "model": "PSG-JEPA (LIBERO-Goal encoder + OFT head)",
+   "source": "huggingface",
+   "repo": "Haodong082399/PSG-JEPA-LIBERO",
+   "repo_type": "model",
+   "revision": "a7e59d2854deab8ae4cfe3ca5e902501854385b2",
+   "files": [
+    {
+     "path": "psgjepa/seed3072/encoder_epoch40.ckpt",
+     "bytes": 74199388,
+     "format": "ckpt"
+    },
+    {
+     "path": "psgjepa/seed3072/oft_head_epoch30.ckpt",
+     "bytes": 281862050,
+     "format": "ckpt"
+    }
+   ],
+   "safetensors": false,
+   "gated": false,
+   "licence": "mit",
+   "licence_url": "https://huggingface.co/Haodong082399/PSG-JEPA-LIBERO",
+   "non_commercial": false,
+   "official": true,
+   "architecture": "LeWM-style JEPA encoder (\"encoder\": \"lewm\" in the manifest) + OFT action head",
+   "parameters": null,
+   "dtypes": null,
+   "operations": [],
+   "verified": "primary",
+   "notes": "Official: the card and the README of github.com/Haodong-Yan/PSG-JEPA point to each other; libero/weights/manifest.json in the code repo records sha256 and size (total_bytes 356061438). The card metadata says mit; the GitHub repo itself has no LICENSE file (API: no licence). One training seed (3072). OGBench checkpoints: \"coming soon\" in the README."
+  },
+  {
+   "id": "jepa-anything",
+   "bibliography": "Cui T. 2026",
+   "model": "JEPA-Anything task checkpoints (36 files)",
+   "source": "huggingface",
+   "repo": "Gen-Verse/jepa-anything",
+   "repo_type": "dataset",
+   "revision": "9e427c3e0d43bd14e7e7785257cc0b173b43279e",
+   "files": [
+    {
+     "path": "01_Vision_Controlled_Binding/Shapes3D_JEPA_Pretraining/checkpoints/Shapes3D_JEPA_Pretraining_final_checkpoint.pt",
+     "bytes": 13442535,
+     "format": "pt"
+    },
+    {
+     "path": "01_Vision_Controlled_Binding/Shapes3D_Main_Factor_Prediction/checkpoints/Shapes3D_Main_Factor_Prediction_final_checkpoint.pt",
+     "bytes": 11158321,
+     "format": "pt"
+    },
+    {
+     "path": "02_Single_Cell/Norman_Single_Cell_Perturbation_Prediction/checkpoints/Norman_Single_Cell_Perturbation_Prediction_final_checkpoint.pt",
+     "bytes": 419246117,
+     "format": "pt"
+    },
+    {
+     "path": "04_CITRIS_Intervention/CITRIS_Interventional_Pong/checkpoints/CITRIS_Interventional_Pong_final_checkpoint.pt",
+     "bytes": 14708921,
+     "format": "pt"
+    },
+    {
+     "path": "04_CITRIS_Intervention/six_step_one_step/checkpoints/seed11/h6_dense.pt",
+     "bytes": 18641046,
+     "format": "pt"
+    },
+    {
+     "path": "04_CITRIS_Intervention/six_step_one_step/checkpoints/seed11/h6_opf.pt",
+     "bytes": 18640980,
+     "format": "pt"
+    },
+    {
+     "path": "04_CITRIS_Intervention/six_step_one_step/checkpoints/seed23/h6_dense.pt",
+     "bytes": 18641046,
+     "format": "pt"
+    },
+    {
+     "path": "04_CITRIS_Intervention/six_step_one_step/checkpoints/seed23/h6_opf.pt",
+     "bytes": 18640980,
+     "format": "pt"
+    },
+    {
+     "path": "04_CITRIS_Intervention/six_step_one_step/checkpoints/seed37/h6_dense.pt",
+     "bytes": 18641046,
+     "format": "pt"
+    },
+    {
+     "path": "04_CITRIS_Intervention/six_step_one_step/checkpoints/seed37/h6_opf.pt",
+     "bytes": 18640980,
+     "format": "pt"
+    },
+    {
+     "path": "04_CITRIS_Intervention/six_step_one_step/checkpoints/seed53/h6_dense.pt",
+     "bytes": 18641046,
+     "format": "pt"
+    },
+    {
+     "path": "04_CITRIS_Intervention/six_step_one_step/checkpoints/seed53/h6_opf.pt",
+     "bytes": 18640980,
+     "format": "pt"
+    },
+    {
+     "path": "04_CITRIS_Intervention/six_step_one_step/checkpoints/seed71/h6_dense.pt",
+     "bytes": 18641046,
+     "format": "pt"
+    },
+    {
+     "path": "04_CITRIS_Intervention/six_step_one_step/checkpoints/seed71/h6_opf.pt",
+     "bytes": 18640980,
+     "format": "pt"
+    },
+    {
+     "path": "05_Ten_Task_Dynamics/CLEVRER_Visual_Dynamics/checkpoints/CLEVRER_Visual_Dynamics_final_checkpoint.pt",
+     "bytes": 39657148,
+     "format": "pt"
+    },
+    {
+     "path": "05_Ten_Task_Dynamics/CausalWorld_Pushing/checkpoints/CausalWorld_Pushing_final_checkpoint.pt",
+     "bytes": 2039520,
+     "format": "pt"
+    },
+    {
+     "path": "05_Ten_Task_Dynamics/CausalWorld_Pushing_Long_Horizon/checkpoints/CausalWorld_Pushing_Long_Horizon_final_checkpoint.pt",
+     "bytes": 2040091,
+     "format": "pt"
+    },
+    {
+     "path": "05_Ten_Task_Dynamics/DMC_Cartpole_Pixels/checkpoints/DMC_Cartpole_Pixels_final_checkpoint.pt",
+     "bytes": 39656992,
+     "format": "pt"
+    },
+    {
+     "path": "05_Ten_Task_Dynamics/DMC_VB_Cheetah_Run/checkpoints/DMC_VB_Cheetah_Run_final_checkpoint.pt",
+     "bytes": 39662073,
+     "format": "pt"
+    },
+    {
+     "path": "05_Ten_Task_Dynamics/Distracting_Control_Cartpole/checkpoints/Distracting_Control_Cartpole_final_checkpoint.pt",
+     "bytes": 39657343,
+     "format": "pt"
+    },
+    {
+     "path": "05_Ten_Task_Dynamics/PDEBench_Burgers/checkpoints/PDEBench_Burgers_final_checkpoint.pt",
+     "bytes": 5008747,
+     "format": "pt"
+    },
+    {
+     "path": "05_Ten_Task_Dynamics/PDEBench_Navier_Stokes/checkpoints/PDEBench_Navier_Stokes_final_checkpoint.pt",
+     "bytes": 8158869,
+     "format": "pt"
+    },
+    {
+     "path": "05_Ten_Task_Dynamics/PDEBench_Reaction_Diffusion_1D/checkpoints/PDEBench_Reaction_Diffusion_1D_final_checkpoint.pt",
+     "bytes": 5009357,
+     "format": "pt"
+    },
+    {
+     "path": "05_Ten_Task_Dynamics/PDEBench_Reaction_Diffusion_2D/checkpoints/PDEBench_Reaction_Diffusion_2D_final_checkpoint.pt",
+     "bytes": 8159181,
+     "format": "pt"
+    },
+    {
+     "path": "05_Ten_Task_Dynamics/PDEBench_Shallow_Water/checkpoints/PDEBench_Shallow_Water_final_checkpoint.pt",
+     "bytes": 5009045,
+     "format": "pt"
+    },
+    {
+     "path": "05_Ten_Task_Dynamics/Synthetic_Causal_Dynamics/checkpoints/Synthetic_Causal_Dynamics_final_checkpoint.pt",
+     "bytes": 1872586,
+     "format": "pt"
+    },
+    {
+     "path": "05_Ten_Task_Dynamics/Synthetic_PDE/checkpoints/Synthetic_PDE_final_checkpoint.pt",
+     "bytes": 5008630,
+     "format": "pt"
+    },
+    {
+     "path": "05_Ten_Task_Dynamics/Synthetic_Pixel_Dynamics/checkpoints/Synthetic_Pixel_Dynamics_final_checkpoint.pt",
+     "bytes": 11309795,
+     "format": "pt"
+    },
+    {
+     "path": "05_Ten_Task_Dynamics/WeatherBench2/checkpoints/WeatherBench2_final_checkpoint.pt",
+     "bytes": 20757750,
+     "format": "pt"
+    },
+    {
+     "path": "06_APEBench_PDE/APEBench_Burgers/checkpoints/APEBench_Burgers_final_checkpoint.pt",
+     "bytes": 2055787,
+     "format": "pt"
+    },
+    {
+     "path": "06_APEBench_PDE/APEBench_Kuramoto_Sivashinsky/checkpoints/APEBench_Kuramoto_Sivashinsky_final_checkpoint.pt",
+     "bytes": 2056294,
+     "format": "pt"
+    },
+    {
+     "path": "07_Burgers_Long_Rollout/Burgers_H20_H50_Long_Rollout/checkpoints/Burgers_H20_H50_Long_Rollout_final_checkpoint.pt",
+     "bytes": 9882639,
+     "format": "pt"
+    },
+    {
+     "path": "08_Locomotion/HalfCheetah_20_step/checkpoints/HalfCheetah_20_step_final_checkpoint.pt",
+     "bytes": 2879750,
+     "format": "pt"
+    },
+    {
+     "path": "08_Locomotion/Hopper_20_step/checkpoints/Hopper_20_step_final_checkpoint.pt",
+     "bytes": 2826925,
+     "format": "pt"
+    },
+    {
+     "path": "08_Locomotion/Walker2d_20_step/checkpoints/Walker2d_20_step_final_checkpoint.pt",
+     "bytes": 2879287,
+     "format": "pt"
+    },
+    {
+     "path": "09_Molecular_Forecasting/TiTo_Molecular_Dynamics_Forecasting/checkpoints/TiTo_Molecular_Dynamics_Forecasting_final_checkpoint.ckpt",
+     "bytes": 3149355,
+     "format": "ckpt"
+    }
+   ],
+   "safetensors": false,
+   "gated": false,
+   "licence": "apache-2.0",
+   "licence_url": "https://huggingface.co/datasets/Gen-Verse/jepa-anything",
+   "non_commercial": false,
+   "official": true,
+   "architecture": "domain-specific encoders with a shared predictive core (orthogonal predictive factorization); per-task architectures not read",
+   "parameters": null,
+   "dtypes": null,
+   "operations": [],
+   "verified": "primary",
+   "notes": "Published as a hub DATASET repository (not a model repository): the README of github.com/Gen-Verse/JEPA-Anything links the collection Gen-Verse/jepa-anything, whose items are this dataset repo and Gen-Verse/RSI-Anything. The GitHub repo itself says it holds no trained weights. Tasks: Shapes3D, Norman single-cell, CITRIS Pong, ten dynamics tasks (CLEVRER, DMC, PDEBench, WeatherBench2...), APEBench, locomotion, molecular dynamics. No medical-imaging checkpoint. A download tool must use the datasets API."
+  },
+  {
+   "id": "vla-jepa-official",
+   "bibliography": "Sun 2026",
+   "model": "VLA-JEPA (Pretrain, LIBERO, SimplerEnv, Real-world)",
+   "source": "huggingface",
+   "repo": "ginwind/VLA-JEPA",
+   "repo_type": "model",
+   "revision": "db32b4a4457c39921869f667ac76cf8a8fc39da8",
+   "files": [
+    {
+     "path": "LIBERO/checkpoints/VLA-JEPA-LIBERO.pt",
+     "bytes": 6163579855,
+     "format": "pt"
+    },
+    {
+     "path": "Pretrain/checkpoints/VLA-JEPA-pretrain.pt",
+     "bytes": 6163578232,
+     "format": "pt"
+    },
+    {
+     "path": "Real-world/checkpoints/VLA-JEPA-Real-World.pt",
+     "bytes": 6163571823,
+     "format": "pt"
+    },
+    {
+     "path": "SimplerEnv/checkpoints/VLA-JEPA-SimplerEnv.pt",
+     "bytes": 6163573444,
+     "format": "pt"
+    }
+   ],
+   "safetensors": false,
+   "gated": false,
+   "licence": "apache-2.0",
+   "licence_url": "https://huggingface.co/ginwind/VLA-JEPA",
+   "non_commercial": false,
+   "official": true,
+   "architecture": "Qwen3-VL-2B language backbone + V-JEPA 2 ViT-L encoder (facebook/vjepa2-vitl-fpc64-256) + flow-matching DiT action head (README, LeRobot card)",
+   "parameters": null,
+   "dtypes": null,
+   "operations": [
+    "multi-head self-attention",
+    "cross-attention",
+    "layer norm / RMS norm",
+    "MLP",
+    "flow matching sampler"
+   ],
+   "verified": "primary",
+   "notes": "Official: README of github.com/ginwind/VLA-JEPA (Apache-2.0) says \"Download the model checkpoints from Hugging Face: https://huggingface.co/ginwind/VLA-JEPA\". PyTorch .pt only. Base models (Qwen3-VL-2B, V-JEPA 2 encoder) must be fetched separately and their paths set in config.json."
+  },
+  {
+   "id": "vla-jepa-pretrain-lerobot",
+   "bibliography": "Sun 2026",
+   "model": "VLA-JEPA Pretrain (LeRobot port)",
+   "source": "huggingface",
+   "repo": "lerobot/VLA-JEPA-Pretrain",
+   "repo_type": "model",
+   "revision": "e946c3e5b538d760f4b4ff239d1b1c12090c041d",
+   "files": [
+    {
+     "path": "model.safetensors",
+     "bytes": 6163212550,
+     "format": "safetensors"
+    }
+   ],
+   "safetensors": true,
+   "gated": false,
+   "licence": "apache-2.0",
+   "licence_url": "https://huggingface.co/lerobot/VLA-JEPA-Pretrain",
+   "non_commercial": false,
+   "official": false,
+   "architecture": "Qwen3-VL language backbone + V-JEPA 2 world model + flow-matching DiT action head (card)",
+   "parameters": 3081498247,
+   "dtypes": {
+    "BF16": 3081498247
+   },
+   "operations": [
+    "multi-head self-attention",
+    "cross-attention",
+    "layer norm / RMS norm",
+    "MLP",
+    "flow matching sampler"
+   ],
+   "verified": "primary",
+   "notes": "Port published by the Hugging Face LeRobot organisation, not by the paper's authors. LeRobot docs: \"converted from ginwind/VLA-JEPA\" and \"Weights are distributed under the license terms of the original ginwind/VLA-JEPA repository (Apache 2...\" . Single safetensors file, element type BF16."
+  },
+  {
+   "id": "vla-jepa-libero-lerobot",
+   "bibliography": "Sun 2026",
+   "model": "VLA-JEPA LIBERO (LeRobot port)",
+   "source": "huggingface",
+   "repo": "lerobot/VLA-JEPA-LIBERO",
+   "repo_type": "model",
+   "revision": "735d9f692981e286ade093b5046627eda876e5d0",
+   "files": [
+    {
+     "path": "model.safetensors",
+     "bytes": 6163212550,
+     "format": "safetensors"
+    }
+   ],
+   "safetensors": true,
+   "gated": false,
+   "licence": "apache-2.0",
+   "licence_url": "https://huggingface.co/lerobot/VLA-JEPA-LIBERO",
+   "non_commercial": false,
+   "official": false,
+   "architecture": "Qwen3-VL language backbone + V-JEPA 2 world model + flow-matching DiT action head (card)",
+   "parameters": 3081498247,
+   "dtypes": {
+    "BF16": 3081498247
+   },
+   "operations": [
+    "multi-head self-attention",
+    "cross-attention",
+    "layer norm / RMS norm",
+    "MLP",
+    "flow matching sampler"
+   ],
+   "verified": "primary",
+   "notes": "Port published by the Hugging Face LeRobot organisation, not by the paper's authors. LeRobot docs: \"converted from ginwind/VLA-JEPA\" and \"Weights are distributed under the license terms of the original ginwind/VLA-JEPA repository (Apache 2...\" . Single safetensors file, element type BF16."
+  },
+  {
+   "id": "vla-jepa-simplerenv-lerobot",
+   "bibliography": "Sun 2026",
+   "model": "VLA-JEPA SimplerEnv (LeRobot port)",
+   "source": "huggingface",
+   "repo": "lerobot/VLA-JEPA-SimplerEnv",
+   "repo_type": "model",
+   "revision": "8b9ec33f57d8cdc0e064873a637a1f92e3164e53",
+   "files": [
+    {
+     "path": "model.safetensors",
+     "bytes": 6163212550,
+     "format": "safetensors"
+    }
+   ],
+   "safetensors": true,
+   "gated": false,
+   "licence": "apache-2.0",
+   "licence_url": "https://huggingface.co/lerobot/VLA-JEPA-SimplerEnv",
+   "non_commercial": false,
+   "official": false,
+   "architecture": "Qwen3-VL language backbone + V-JEPA 2 world model + flow-matching DiT action head (card)",
+   "parameters": 3081498247,
+   "dtypes": {
+    "BF16": 3081498247
+   },
+   "operations": [
+    "multi-head self-attention",
+    "cross-attention",
+    "layer norm / RMS norm",
+    "MLP",
+    "flow matching sampler"
+   ],
+   "verified": "primary",
+   "notes": "Port published by the Hugging Face LeRobot organisation, not by the paper's authors. LeRobot docs: \"converted from ginwind/VLA-JEPA\" and \"Weights are distributed under the license terms of the original ginwind/VLA-JEPA repository (Apache 2...\" . Single safetensors file, element type BF16."
+  },
+  {
+   "id": "jepa-wam",
+   "bibliography": "Lin 2026",
+   "model": "JEPA-WAM (base VLM + LIBERO policy)",
+   "source": "huggingface",
+   "repo": "CokeAnd1ce/JEPA_WAM",
+   "repo_type": "model",
+   "revision": "ca10ccbc191d8f56b4346487913e043b2722b6d2",
+   "files": [
+    {
+     "path": "checkpoints/libero/jepavla-qwen25-vjepa-224px+0_5b+mx-libero-90+n1+b32+x7--visual-cosine-projector-allviews--20260723_232305/checkpoints/step-040000-epoch-37-loss=0.0262.pt",
+     "bytes": 5355388110,
+     "format": "pt"
+    },
+    {
+     "path": "checkpoints/pretrained_vlm/prism-qwen25-vjepa21-vitl-384px+0_5b+stage-finetune+x7/checkpoints/latest-checkpoint.pt",
+     "bytes": 2525831255,
+     "format": "pt"
+    },
+    {
+     "path": "checkpoints/pretrained_vlm/prism-qwen25-vjepa21-vitl-384px+0_5b+stage-finetune+x7/checkpoints/step-010396-epoch-01-loss=1.3664.pt",
+     "bytes": 2525831255,
+     "format": "pt"
+    }
+   ],
+   "safetensors": false,
+   "gated": false,
+   "licence": "mit",
+   "licence_url": "https://huggingface.co/CokeAnd1ce/JEPA_WAM",
+   "non_commercial": false,
+   "official": true,
+   "architecture": "frozen V-JEPA 2.1 ViT-L/16 384 px visual encoder + Qwen2.5-0.5B + action expert (README)",
+   "parameters": null,
+   "dtypes": null,
+   "operations": [
+    "multi-head self-attention",
+    "layer norm / RMS norm",
+    "MLP",
+    "flow matching sampler"
+   ],
+   "verified": "primary",
+   "notes": "Official: the paper's project page (spritewithoutice.github.io/JEPA_WAM, linked from arXiv 2608.09381) links github.com/SpriteWithoutIce/JEPA_WAM (MIT), whose README says \"The released checkpoints are hosted at CokeAnd1ce/JEPA_WAM\". Needs Qwen/Qwen2.5-0.5B and vjepa2_1_vitl_dist_vitG_384.pt separately. The repo also holds an OpenPI pi0.5 LIBERO checkpoint as OCDBT shards (436 files in total; shards not listed here). Beware the name clash with another paper called JEPA-WAM (arXiv 2609.20277)."
+  },
+  {
+   "id": "wa-jepa",
+   "bibliography": "Wang X. 2026",
+   "model": "WA-JEPA (stage-2 checkpoint + stage-1 step 24000)",
+   "source": "huggingface",
+   "repo": "AFARI-Research/WA-JEPA",
+   "repo_type": "model",
+   "revision": "09335874cfa16d7c3e284a14490db721ff937f17",
+   "files": [
+    {
+     "path": "model_state_dict.pt",
+     "bytes": 1575763741,
+     "format": "pt"
+    },
+    {
+     "path": "stage1/step_24000/model_state_dict.pt",
+     "bytes": 1459076695,
+     "format": "pt"
+    }
+   ],
+   "safetensors": false,
+   "gated": false,
+   "licence": "apache-2.0",
+   "licence_url": "https://huggingface.co/AFARI-Research/WA-JEPA",
+   "non_commercial": false,
+   "official": true,
+   "architecture": "multi-view causal future-prediction JEPA built on V-JEPA 2.1 ViT-L/16 (install doc: needs vjepa2_1_vitl_dist_vitG_384.pt)",
+   "parameters": null,
+   "dtypes": null,
+   "operations": [
+    "3D tubelet patch embedding (3D convolution)",
+    "multi-head self-attention",
+    "layer norm",
+    "MLP (linear + GELU)",
+    "rotary position embedding",
+    "flow matching sampler"
+   ],
+   "verified": "primary",
+   "notes": "Official: README and docs/installation.md of github.com/AFARI-Research/WA-JEPA (Apache-2.0) name this repo. The root model_state_dict.pt is the stage-2 output used for evaluation. Pretrained on nuPlan video and fine-tuned on NAVSIM navtrain: the datasets' own terms (nuPlan is distributed under non-commercial terms according to a third-party card, not checked at the source) are not covered by the Apache-2.0 tag. UNOFFICIAL: larsbackup/WA-JEPA_ckpts_and_exp (license: other) re-hosts a third party's own stage-1 runs."
+  },
+  {
+   "id": "drive-jepa",
+   "bibliography": "Wang L. 2026",
+   "model": "Drive-JEPA (agents + pretrained ViT-L encoder)",
+   "source": "huggingface",
+   "repo": "LinhanWang/Drive-JEPA",
+   "repo_type": "dataset",
+   "revision": "65e0d7284f69bf29d1a4864affcfd84ca4e97a2e",
+   "files": [
+    {
+     "path": "drive_jepa_perception_based_agent_resnet34.ckpt",
+     "bytes": 116957319,
+     "format": "ckpt"
+    },
+    {
+     "path": "drive_jepa_perception_based_agent_resnet34_v2.ckpt",
+     "bytes": 116644878,
+     "format": "ckpt"
+    },
+    {
+     "path": "drive_jepa_perception_based_agent_vitl.ckpt",
+     "bytes": 3735352913,
+     "format": "ckpt"
+    },
+    {
+     "path": "drive_jepa_perception_based_agent_vitl_v2.ckpt",
+     "bytes": 3735352913,
+     "format": "ckpt"
+    },
+    {
+     "path": "drive_jepa_perception_free_agent_vitl.ckpt",
+     "bytes": 3720285081,
+     "format": "ckpt"
+    },
+    {
+     "path": "vitl_merge_3dataset_e50.pt",
+     "bytes": 5127748765,
+     "format": "pt"
+    }
+   ],
+   "safetensors": false,
+   "gated": false,
+   "licence": "cc0-1.0",
+   "licence_url": "https://huggingface.co/datasets/LinhanWang/Drive-JEPA",
+   "non_commercial": false,
+   "official": true,
+   "architecture": "V-JEPA-pretrained ViT-L encoder; perception-based agents with ViT-L or ResNet34, perception-free agent with ViT-L (file names)",
+   "parameters": null,
+   "dtypes": null,
+   "operations": [
+    "patch embedding (convolution)",
+    "multi-head self-attention",
+    "layer norm",
+    "MLP (linear + GELU)",
+    "convolution (ResNet34 variant)",
+    "batch norm (ResNet34 variant)"
+   ],
+   "verified": "primary",
+   "notes": "Published as a hub DATASET repository that also holds metric caches (.tar, tens of GB, not listed here). Official: README of github.com/linhanwang/Drive-JEPA (Apache-2.0): \"huggingface-cli download LinhanWang/Drive-JEPA --repo-type dataset\". The card tag is cc0-1.0; the models are trained on NAVSIM / nuPlan-derived driving data, whose terms were not checked. Bench2Drive checkpoints: not released (TODO)."
+  },
+  {
+   "id": "vl-jepa-placeholder",
+   "bibliography": "Chen D. 2026",
+   "model": "VL-JEPA (placeholder repos, no weights)",
+   "source": "huggingface",
+   "repo": "delong-chen/VL-JEPA",
+   "repo_type": "model",
+   "revision": "20f7f0e71f43e00e579df9a1814c5b9f519b45ea",
+   "files": [],
+   "safetensors": false,
+   "gated": true,
+   "licence": "fair-noncommercial-research-license",
+   "licence_url": "https://huggingface.co/delong-chen/VL-JEPA",
+   "non_commercial": true,
+   "official": true,
+   "architecture": "not read",
+   "parameters": null,
+   "dtypes": null,
+   "operations": [],
+   "verified": "primary",
+   "notes": "NO WEIGHTS: the repo (owner name matches the first author; not a Meta organisation repo) holds only .gitattributes and README.md, used_storage 0, manual gating with a Meta form; card body: \"for sanction testing\". delong-chen/VL-JEPA-SFT is the same (license_link to facebook/VLWM LICENSE). No official code repository found (github.com/facebookresearch/vl-jepa, vljepa: 404)."
+  },
+  {
+   "id": "dseq-jepa",
+   "bibliography": "He 2025",
+   "model": "DSeq-JEPA (ViT-B, ViT-H)",
+   "source": "url",
+   "repo": "https://drive.google.com/drive/folders/1a6HA5BKXohARqpP6BrRqgQhbWxyRFSJG",
+   "repo_type": null,
+   "revision": null,
+   "files": [
+    {
+     "path": "dseqjepa_vit_base_latest.pth",
+     "bytes": null,
+     "format": "pth"
+    },
+    {
+     "path": "dseqjepa_vit_huge_latest.pth",
+     "bytes": null,
+     "format": "pth"
+    }
+   ],
+   "safetensors": false,
+   "gated": false,
+   "licence": "MIT for the code repository; no separate statement for the weights",
+   "licence_url": "https://github.com/SkyShunsuke/DSeq-JEPA/blob/main/LICENSE",
+   "non_commercial": null,
+   "official": true,
+   "architecture": "ViT-Base and ViT-Huge image encoders, I-JEPA style (file names)",
+   "parameters": null,
+   "dtypes": null,
+   "operations": [
+    "patch embedding (convolution)",
+    "multi-head self-attention",
+    "layer norm",
+    "MLP (linear + GELU)"
+   ],
+   "verified": "primary",
+   "notes": "Google Drive folder linked from the README of github.com/SkyShunsuke/DSeq-JEPA (repository named in the arXiv paper according to a search result; MIT LICENSE, \"Copyright (c) 2025 Swapman\"). Sizes not shown. README: pretraining uses ImageNet."
+  },
+  {
+   "id": "nv-jepa-dna-dnabert2",
+   "bibliography": "Larey 2026",
+   "model": "JEPA-DNA (DNABERT-2 backbone)",
+   "source": "huggingface",
+   "repo": "nvidia/NV-JEPA-DNA-DNABERT2",
+   "repo_type": "model",
+   "revision": "77aafcf92a35a6fdfcf598f33733cd02ae737888",
+   "files": [
+    {
+     "path": "jepa_dna_dnabert2_target.pt",
+     "bytes": 468358734,
+     "format": "pt"
+    }
+   ],
+   "safetensors": false,
+   "gated": false,
+   "licence": "other: nvidia-noncommercial-license (NVIDIA OneWay Noncommercial License, 22 Mar 2022)",
+   "licence_url": "https://developer.download.nvidia.com/licenses/NVIDIA-OneWay-Noncommercial-License-22Mar2022.pdf",
+   "non_commercial": true,
+   "official": true,
+   "architecture": "DNABERT-2 Transformer encoder, 117M parameters (card), BPE tokens; 4-layer Transformer predictor used in training",
+   "parameters": null,
+   "dtypes": null,
+   "operations": [
+    "token embedding",
+    "multi-head self-attention",
+    "layer norm",
+    "MLP"
+   ],
+   "verified": "primary",
+   "notes": "Official NVIDIA repo, named in the README of github.com/NVIDIA-Digital-Bio/JEPA-DNA (code under Apache-2.0). Card: \"This model is ready for non-commercial use\"; \"not intended to be used as diagnostic tools, clinical decision systems\". The file is the EMA target encoder (.pt). Genomics, not imaging."
+  },
+  {
+   "id": "nv-jepa-dna-ntv3",
+   "bibliography": "Larey 2026",
+   "model": "JEPA-DNA (NTv3 backbone)",
+   "source": "huggingface",
+   "repo": "nvidia/NV-JEPA-DNA-NTv3",
+   "repo_type": "model",
+   "revision": "be526df5438b375223017051b1a36d8b9dee2f59",
+   "files": [
+    {
+     "path": "jepa_dna_ntv3_target.pt",
+     "bytes": 426046427,
+     "format": "pt"
+    }
+   ],
+   "safetensors": false,
+   "gated": false,
+   "licence": "other: nvidia-noncommercial-license (NVIDIA OneWay Noncommercial License, 22 Mar 2022)",
+   "licence_url": "https://developer.download.nvidia.com/licenses/NVIDIA-OneWay-Noncommercial-License-22Mar2022.pdf",
+   "non_commercial": true,
+   "official": true,
+   "architecture": "NTv3 backbone (card not read in detail)",
+   "parameters": null,
+   "dtypes": null,
+   "operations": [],
+   "verified": "primary",
+   "notes": "Official NVIDIA repo, named in the README of github.com/NVIDIA-Digital-Bio/JEPA-DNA (code under Apache-2.0). Card: \"This model is ready for non-commercial use\"; \"not intended to be used as diagnostic tools, clinical decision systems\". The file is the EMA target encoder (.pt). Genomics, not imaging."
+  },
+  {
+   "id": "nv-jepa-dna-hyenadna",
+   "bibliography": "Larey 2026",
+   "model": "JEPA-DNA (HyenaDNA backbone)",
+   "source": "huggingface",
+   "repo": "nvidia/NV-JEPA-DNA-HyenaDNA",
+   "repo_type": "model",
+   "revision": "d519028d5bdfe6a1d8bb130638b49a1d7ec4bdd4",
+   "files": [
+    {
+     "path": "jepa_dna_hyenadna_target.pt",
+     "bytes": 2564262,
+     "format": "pt"
+    }
+   ],
+   "safetensors": false,
+   "gated": false,
+   "licence": "other: nvidia-noncommercial-license (NVIDIA OneWay Noncommercial License, 22 Mar 2022)",
+   "licence_url": "https://developer.download.nvidia.com/licenses/NVIDIA-OneWay-Noncommercial-License-22Mar2022.pdf",
+   "non_commercial": true,
+   "official": true,
+   "architecture": "HyenaDNA backbone (card not read in detail)",
+   "parameters": null,
+   "dtypes": null,
+   "operations": [],
+   "verified": "primary",
+   "notes": "Official NVIDIA repo, named in the README of github.com/NVIDIA-Digital-Bio/JEPA-DNA (code under Apache-2.0). Card: \"This model is ready for non-commercial use\"; \"not intended to be used as diagnostic tools, clinical decision systems\". The file is the EMA target encoder (.pt). Genomics, not imaging."
+  },
+  {
+   "id": "models-genesis",
+   "bibliography": "Zhou 2019",
+   "model": "Models Genesis (Genesis Chest CT, 3D U-Net)",
+   "source": "huggingface",
+   "repo": "MrGiovanni/ModelsGenesis",
+   "repo_type": "model",
+   "revision": "4f4e9cbe3a7b8ef5c7813e2d1ac38d23561e1993",
+   "files": [
+    {
+     "path": "Genesis_Chest_CT.h5",
+     "bytes": 130755568,
+     "format": "h5"
+    },
+    {
+     "path": "Genesis_Chest_CT.pt",
+     "bytes": 152639120,
+     "format": "pt"
+    },
+    {
+     "path": "genesis_nnunet_luna16_006.model",
+     "bytes": 246317023,
+     "format": "model (pickle)"
+    }
+   ],
+   "safetensors": false,
+   "gated": false,
+   "licence": "CONFLICT: hub card metadata \"apache-2.0\"; GitHub LICENSE is the ASU licence \"solely for non-commercial use\" (Arizona Board of Regents, patent pending)",
+   "licence_url": "https://github.com/MrGiovanni/ModelsGenesis/blob/master/LICENSE",
+   "non_commercial": null,
+   "official": true,
+   "architecture": "3D U-Net (Keras .h5 and PyTorch .pt), plus an nnU-Net model pretrained on LUNA16 (README)",
+   "parameters": null,
+   "dtypes": null,
+   "operations": [
+    "3D convolution",
+    "3D transposed convolution / upsampling",
+    "batch norm",
+    "ReLU",
+    "max pooling"
+   ],
+   "verified": "primary",
+   "notes": "Official: pytorch/README.md and keras/README.md of github.com/MrGiovanni/ModelsGenesis link these three files on the hub. The two licence statements disagree: the hub card says apache-2.0 (card body is empty), the code repository's LICENSE grants rights \"solely for academic and other non-commercial research purposes\". Treat as non-commercial until the authors clarify. Training data not read today (one file name mentions LUNA16)."
+  },
+  {
+   "id": "monet",
+   "bibliography": "Kim 2023",
+   "model": "MONET (CLIP ViT-L/14, dermatology)",
+   "source": "huggingface",
+   "repo": "suinleelab/monet",
+   "repo_type": "model",
+   "revision": "1d1efd0b8d61bde82cde22d2e93c28d73441f29e",
+   "files": [
+    {
+     "path": "model.safetensors",
+     "bytes": 1710537716,
+     "format": "safetensors"
+    }
+   ],
+   "safetensors": true,
+   "gated": false,
+   "licence": "not stated in the hub card metadata; GitHub LICENSE: CC-BY-NC-SA-4.0 (\"Attribution-NonCommercial-ShareAlike 4.0 International\")",
+   "licence_url": "https://github.com/suinleelab/MONET/blob/main/LICENSE",
+   "non_commercial": true,
+   "official": true,
+   "architecture": "CLIP ViT-L/14 image encoder + masked self-attention Transformer text encoder (card)",
+   "parameters": 427616512,
+   "dtypes": {
+    "F32": 427616512
+   },
+   "operations": [
+    "patch embedding (convolution)",
+    "multi-head self-attention",
+    "layer norm",
+    "MLP (linear + GELU)",
+    "text token embedding",
+    "causal self-attention (text)",
+    "contrastive projection"
+   ],
+   "verified": "primary",
+   "notes": "Official: README of github.com/suinleelab/MONET loads \"chanwkim/monet\", which the hub resolves to suinleelab/monet (same sha). Also a direct file: https://aimslab.cs.washington.edu/MONET/weight_clip.pt (932220741 bytes by HTTP HEAD; the README loads it into OpenAI CLIP ViT-L/14). Card: trained on 105,550 dermatology image-text pairs from medical literature; card text (inherited from OpenAI CLIP) puts any deployed use out of scope."
+  },
+  {
+   "id": "medversa",
+   "bibliography": "Zhou H.-Y. 2024",
+   "model": "MedVersa",
+   "source": "huggingface",
+   "repo": "hyzhou/MedVersa",
+   "repo_type": "model",
+   "revision": "23c7cd57626d299e2639cb2ec1ebae07acf818e6",
+   "files": [
+    {
+     "path": "medversa.pth",
+     "bytes": 14424110219,
+     "format": "pth"
+    },
+    {
+     "path": "model.safetensors",
+     "bytes": 14423571380,
+     "format": "safetensors"
+    }
+   ],
+   "safetensors": true,
+   "gated": true,
+   "licence": "Harvard \"Non-Commercial Research Use Only Software License and Terms of Use\" (read in the ungated sibling repo hyzhou/MedVersa_Internal; the LICENSE of the gated repo could not be read without login)",
+   "licence_url": "https://huggingface.co/hyzhou/MedVersa_Internal/blob/main/LICENSE",
+   "non_commercial": true,
+   "official": true,
+   "architecture": "compound vision-language system, model_type \"medomni\" (LLM + 2D/3D vision encoders + 3D U-Net segmentation modules); details not read",
+   "parameters": 6974946503,
+   "dtypes": {
+    "I64": 115248,
+    "F32": 236374679,
+    "BF16": 6738456576
+   },
+   "operations": [
+    "multi-head self-attention",
+    "layer norm / RMS norm",
+    "MLP",
+    "convolution",
+    "3D convolution (U-Net)"
+   ],
+   "verified": "primary",
+   "notes": "GATED (gated: \"auto\": terms must be accepted while logged in; not done). Listing and safetensors metadata are readable: I64 115248, F32 236374679, BF16 6738456576 parameters. Licence clauses read in the sibling repo: \"NO REDISTRIBUTION\", \"NO COMMERCIAL USE\", internal non-commercial research only. hyzhou/MedVersa_Internal (ungated, pytorch_model.bin 13993804625 bytes, no safetensors) is an older upload by the same author. Training data not read today."
+  },
+  {
+   "id": "ijepa-vith14-1k",
+   "bibliography": null,
+   "model": "I-JEPA ViT-H/14 (ImageNet-1k)",
+   "source": "huggingface",
+   "repo": "facebook/ijepa_vith14_1k",
+   "repo_type": "model",
+   "revision": "f157467ea509bc356ff9f61fd3c0d840eec5e04e",
+   "files": [
+    {
+     "path": "model.safetensors",
+     "bytes": 2523108984,
+     "format": "safetensors"
+    }
+   ],
+   "safetensors": true,
+   "gated": false,
+   "licence": "cc-by-nc-4.0",
+   "licence_url": "https://huggingface.co/facebook/ijepa_vith14_1k",
+   "non_commercial": true,
+   "official": true,
+   "architecture": "ViT-H/14 image encoder (IJepaModel; config.json: 32 layers, hidden 1280, 16 heads, patch 14, 224 px)",
+   "parameters": 630762240,
+   "dtypes": {
+    "F32": 630762240
+   },
+   "operations": [
+    "patch embedding (convolution)",
+    "multi-head self-attention",
+    "layer norm",
+    "MLP (linear + GELU)"
+   ],
+   "verified": "primary",
+   "notes": "Official Meta repo. Other official variants seen in the search: facebook/ijepa_vith14_22k, facebook/ijepa_vith16_1k, facebook/ijepa_vitg16_22k (not inspected)."
+  },
+  {
+   "id": "vjepa2.1-direct",
+   "bibliography": null,
+   "model": "V-JEPA 2.1 (ViT-B/16, ViT-L/16, ViT-g/16, ViT-G/16, 384 px)",
+   "source": "url",
+   "repo": "https://dl.fbaipublicfiles.com/vjepa2/",
+   "repo_type": null,
+   "revision": null,
+   "files": [
+    {
+     "path": "vjepa2_1_vitb_dist_vitG_384.pt",
+     "bytes": 1664223428,
+     "format": "pt"
+    },
+    {
+     "path": "vjepa2_1_vitl_dist_vitG_384.pt",
+     "bytes": 5151198524,
+     "format": "pt"
+    },
+    {
+     "path": "vjepa2_1_vitg_384.pt",
+     "bytes": 16878318788,
+     "format": "pt"
+    },
+    {
+     "path": "vjepa2_1_vitG_384.pt",
+     "bytes": 30238058912,
+     "format": "pt"
+    }
+   ],
+   "safetensors": false,
+   "gated": false,
+   "licence": "MIT (repository LICENSE)",
+   "licence_url": "https://github.com/facebookresearch/vjepa2/blob/main/LICENSE",
+   "non_commercial": false,
+   "official": true,
+   "architecture": "ViT-B/16 (80M), ViT-L/16 (300M), ViT-g/16 (1B), ViT-G/16 (2B) video encoders at 384 px (README table)",
+   "parameters": null,
+   "dtypes": null,
+   "operations": [
+    "3D tubelet patch embedding (3D convolution)",
+    "multi-head self-attention",
+    "layer norm",
+    "MLP (linear + GELU)",
+    "rotary position embedding"
+   ],
+   "verified": "primary",
+   "notes": "Direct files listed in the README of github.com/facebookresearch/vjepa2 (released 2026-03-16). Sizes from HTTP HEAD. No official hub repo found; apiantonio/vjepa2.1-* are third-party ports (not inspected). Used as the encoder by JEPA-WAM, WA-JEPA and EchoJEPA."
+  },
+  {
+   "id": "dinov2-small",
+   "bibliography": null,
+   "model": "DINOv2 ViT-S/14",
+   "source": "huggingface",
+   "repo": "facebook/dinov2-small",
+   "repo_type": "model",
+   "revision": "ed25f3a31f01632728cabb09d1542f84ab7b0056",
+   "files": [
+    {
+     "path": "model.safetensors",
+     "bytes": 88249960,
+     "format": "safetensors"
+    },
+    {
+     "path": "pytorch_model.bin",
+     "bytes": 88297097,
+     "format": "bin"
+    }
+   ],
+   "safetensors": true,
+   "gated": false,
+   "licence": "apache-2.0",
+   "licence_url": "https://huggingface.co/facebook/dinov2-small",
+   "non_commercial": false,
+   "official": true,
+   "architecture": "ViT-S/14 image encoder (Dinov2Model; config.json: 12 layers, hidden 384, 6 heads, patch 14, GELU, layer norm eps 1e-6)",
+   "parameters": 22056576,
+   "dtypes": {
+    "F32": 22056576
+   },
+   "operations": [
+    "patch embedding (convolution)",
+    "multi-head self-attention",
+    "layer norm",
+    "MLP (linear + GELU)"
+   ],
+   "verified": "primary",
+   "notes": "Official Meta repo. Both model.safetensors and pytorch_model.bin are present."
+  },
+  {
+   "id": "dinov2-base",
+   "bibliography": null,
+   "model": "DINOv2 ViT-B/14",
+   "source": "huggingface",
+   "repo": "facebook/dinov2-base",
+   "repo_type": "model",
+   "revision": "f9e44c814b77203eaa57a6bdbbd535f21ede1415",
+   "files": [
+    {
+     "path": "model.safetensors",
+     "bytes": 346345912,
+     "format": "safetensors"
+    },
+    {
+     "path": "pytorch_model.bin",
+     "bytes": 346392713,
+     "format": "bin"
+    }
+   ],
+   "safetensors": true,
+   "gated": false,
+   "licence": "apache-2.0",
+   "licence_url": "https://huggingface.co/facebook/dinov2-base",
+   "non_commercial": false,
+   "official": true,
+   "architecture": "ViT-B/14 image encoder (Dinov2Model; config.json: 12 layers, hidden 768, 12 heads, patch 14, GELU, layer norm eps 1e-6)",
+   "parameters": 86580480,
+   "dtypes": {
+    "F32": 86580480
+   },
+   "operations": [
+    "patch embedding (convolution)",
+    "multi-head self-attention",
+    "layer norm",
+    "MLP (linear + GELU)"
+   ],
+   "verified": "primary",
+   "notes": "Official Meta repo. Both model.safetensors and pytorch_model.bin are present."
+  },
+  {
+   "id": "dinov3-vits16",
+   "bibliography": null,
+   "model": "DINOv3 ViT-S/16 (LVD-1689M)",
+   "source": "huggingface",
+   "repo": "facebook/dinov3-vits16-pretrain-lvd1689m",
+   "repo_type": "model",
+   "revision": "114c1379950215c8b35dfcd4e90a5c251dde0d32",
+   "files": [
+    {
+     "path": "model.safetensors",
+     "bytes": 86406384,
+     "format": "safetensors"
+    }
+   ],
+   "safetensors": true,
+   "gated": true,
+   "licence": "other: dinov3-license",
+   "licence_url": "https://ai.meta.com/resources/models-and-libraries/dinov3-license",
+   "non_commercial": null,
+   "official": true,
+   "architecture": "ViT-S/16 image encoder (DINOv3ViTModel; config.json not readable without access)",
+   "parameters": 21596544,
+   "dtypes": {
+    "F32": 21596544
+   },
+   "operations": [
+    "patch embedding (convolution)",
+    "multi-head self-attention",
+    "layer norm",
+    "MLP (linear + GELU)"
+   ],
+   "verified": "primary",
+   "notes": "GATED (gated: \"manual\", Meta access form). Custom licence, text not read: check before any use. Larger variants exist (facebook/dinov3-vitb16-pretrain-lvd1689m, ...), not inspected."
+  },
+  {
+   "id": "videomae-base",
+   "bibliography": null,
+   "model": "VideoMAE base (self-supervised pretraining)",
+   "source": "huggingface",
+   "repo": "MCG-NJU/videomae-base",
+   "repo_type": "model",
+   "revision": "dc740ceda42fce44faed2ea03c6d447db72f6af9",
+   "files": [
+    {
+     "path": "model.safetensors",
+     "bytes": 376873760,
+     "format": "safetensors"
+    },
+    {
+     "path": "pytorch_model.bin",
+     "bytes": 376924301,
+     "format": "bin"
+    }
+   ],
+   "safetensors": true,
+   "gated": false,
+   "licence": "cc-by-nc-4.0",
+   "licence_url": "https://huggingface.co/MCG-NJU/videomae-base",
+   "non_commercial": true,
+   "official": true,
+   "architecture": "ViT-B video masked autoencoder (VideoMAEForPreTraining; config.json: 12 layers, hidden 768, 12 heads, patch 16, tubelet 2, 16 frames, 224 px, 4-layer decoder)",
+   "parameters": 94210944,
+   "dtypes": {
+    "F32": 94210944
+   },
+   "operations": [
+    "3D tubelet patch embedding (3D convolution)",
+    "multi-head self-attention",
+    "layer norm",
+    "MLP (linear + GELU)"
+   ],
+   "verified": "primary",
+   "notes": "Official repo of the authors' group (MCG-NJU). safetensors and .bin both present."
+  },
+  {
+   "id": "echojepa",
+   "bibliography": null,
+   "model": "EchoJEPA-L (echocardiography, V-JEPA 2 / 2.1 based)",
+   "source": "url",
+   "repo": "https://drive.google.com/drive/folders/1RFEXMe8TTcABMBz4H_qtiLB43K9jD_lf",
+   "repo_type": null,
+   "revision": null,
+   "files": [
+    {
+     "path": "vitl-vmix22m-pt220-c55.pt",
+     "bytes": null,
+     "format": "pt"
+    },
+    {
+     "path": "vitl-scratch-pt-210-c25.pt",
+     "bytes": null,
+     "format": "pt"
+    },
+    {
+     "path": "vjepa 2.1/vjepa21_vitl_mimic_pt100.pt",
+     "bytes": null,
+     "format": "pt"
+    },
+    {
+     "path": "vjepa 2.1/vjepa21_vitl_mimic_pt117.pt",
+     "bytes": null,
+     "format": "pt"
+    },
+    {
+     "path": "vjepa 2.1/vjepa2_1_vitb_mimic_pt169_c60.pt",
+     "bytes": null,
+     "format": "pt"
+    }
+   ],
+   "safetensors": false,
+   "gated": false,
+   "licence": "no statement specific to the checkpoints; GitHub API reports Apache-2.0 for the repository, whose README keeps the V-JEPA 2 text \"The majority of V-JEPA 2 is licensed under MIT\"",
+   "licence_url": "https://github.com/bowang-lab/EchoJEPA",
+   "non_commercial": null,
+   "official": true,
+   "architecture": "V-JEPA 2 ViT-L/16 (README: 300M params) and V-JEPA 2.1 ViT-L / ViT-B (80M) video encoders",
+   "parameters": null,
+   "dtypes": null,
+   "operations": [
+    "3D tubelet patch embedding (3D convolution)",
+    "multi-head self-attention",
+    "layer norm",
+    "MLP (linear + GELU)",
+    "rotary position embedding"
+   ],
+   "verified": "primary",
+   "notes": "Google Drive folder linked from the README of github.com/bowang-lab/EchoJEPA (arXiv 2602.02603). README sizes: 4.8 GB per ViT-L file, 1.5 GB for ViT-B (exact bytes not read). Trained on MIMIC-IV-ECHO (patient echocardiograms, \"accessed through PhysioNet\" per the README): the terms under which weights trained on it may be reused are not addressed in what was read. The larger EchoJEPA-G (18M proprietary videos) is not released (secondary source). No hub repository found."
+  },
+  {
+   "id": "echo-clip",
+   "bibliography": null,
+   "model": "EchoCLIP (echocardiography image-text)",
+   "source": "huggingface",
+   "repo": "mkaichristensen/echo-clip",
+   "repo_type": "model",
+   "revision": "2c66a65d0693e2fefda093de7fc8b05b2f8031ee",
+   "files": [
+    {
+     "path": "open_clip_pytorch_model.bin",
+     "bytes": 606262375,
+     "format": "bin"
+    }
+   ],
+   "safetensors": false,
+   "gated": false,
+   "licence": "CONFLICT: hub card metadata \"mit\"; GitHub LICENSE is the Cedars-Sinai \"Academic Software License\" (academic or nonprofit researchers, educational or academic research purposes only)",
+   "licence_url": "https://github.com/echonet/echo_CLIP/blob/main/LICENSE",
+   "non_commercial": null,
+   "official": true,
+   "architecture": "open_clip: ConvNeXt-Base image tower (timm convnext_base, 224 px) + 12-layer text Transformer (width 512, 8 heads), embed dim 512 (open_clip_config.json)",
+   "parameters": null,
+   "dtypes": null,
+   "operations": [
+    "convolution (ConvNeXt: depthwise 7x7, 1x1)",
+    "layer norm",
+    "GELU",
+    "multi-head self-attention (text)",
+    "contrastive projection"
+   ],
+   "verified": "primary",
+   "notes": "Official: zero_shot_example.py in github.com/echonet/echo_CLIP loads \"hf-hub:mkaichristensen/echo-clip\". open_clip .bin (pickle), no safetensors. Sibling mkaichristensen/echo-clip-r not inspected. README: fine-tuned on more than 1M echocardiogram image / report pairs (Cedars-Sinai patient data, not public)."
+  },
+  {
+   "id": "echoprime",
+   "bibliography": null,
+   "model": "EchoPrime (echocardiography video-text)",
+   "source": "github",
+   "repo": "echonet/EchoPrime",
+   "repo_type": null,
+   "revision": "v1.0.0",
+   "files": [
+    {
+     "path": "model_data.zip",
+     "bytes": 1338009590,
+     "format": "zip"
+    },
+    {
+     "path": "candidate_embeddings_p1.pt",
+     "bytes": 1260213315,
+     "format": "pt"
+    },
+    {
+     "path": "candidate_embeddings_p2.pt",
+     "bytes": 1260213315,
+     "format": "pt"
+    }
+   ],
+   "safetensors": false,
+   "gated": false,
+   "licence": "Cedars-Sinai \"Academic Software License\" (academic or nonprofit researchers; educational or academic research purposes only; further transfer prohibited)",
+   "licence_url": "https://github.com/echonet/EchoPrime/blob/main/LICENSE",
+   "non_commercial": true,
+   "official": true,
+   "architecture": "video encoder + text encoder (details not read)",
+   "parameters": null,
+   "dtypes": null,
+   "operations": [],
+   "verified": "primary",
+   "notes": "Assets of GitHub release v1.0.0 (published 2024-10-15), sizes from the GitHub API. model_data.zip holds the encoder weights; the two .pt files are retrieval candidate embeddings, not model weights. amn23/echo-prime on the hub is a gated third-party copy labelled mit (UNOFFICIAL, conflicts with the authors' licence)."
+  },
+  {
+   "id": "usfm",
+   "bibliography": null,
+   "model": "USFM (universal ultrasound foundation model)",
+   "source": "url",
+   "repo": "https://drive.google.com/file/d/1KRwXZgYterH895Z8EpXpR1L1eSMMJo4q/view",
+   "repo_type": null,
+   "revision": null,
+   "files": [
+    {
+     "path": "USFM_latest.pth",
+     "bytes": null,
+     "format": "pth"
+    }
+   ],
+   "safetensors": false,
+   "gated": false,
+   "licence": "CC-BY-NC-4.0",
+   "licence_url": "https://github.com/openmedlab/USFM/blob/master/LICENSE",
+   "non_commercial": true,
+   "official": true,
+   "architecture": "ViT-B/16 (BEiT-style) image encoder, masked image modelling with frequency-domain masking (README; the hub port loads it as BeitModel)",
+   "parameters": null,
+   "dtypes": null,
+   "operations": [
+    "patch embedding (convolution)",
+    "multi-head self-attention",
+    "layer norm",
+    "MLP (linear + GELU)",
+    "relative position bias"
+   ],
+   "verified": "primary",
+   "notes": "Official: Google Drive file linked from the README of github.com/openmedlab/USFM (\"The latest weight of USFM has been released\"). README: pretrained on about two million ultrasound images, multi-organ, multi-centre (the database itself is not public). UNOFFICIAL safetensors port: Larxel/USFM (cc-by-nc-4.0, model.safetensors 343072880 bytes, F32 85761984 parameters, \"converted from the official ... USFM_latest.pth\")."
+  },
+  {
+   "id": "usfm-safetensors-unofficial",
+   "bibliography": null,
+   "model": "USFM (third-party transformers port)",
+   "source": "huggingface",
+   "repo": "Larxel/USFM",
+   "repo_type": "model",
+   "revision": "0a70731bcf51c73594f7151bf0a480ea13447451",
+   "files": [
+    {
+     "path": "model.safetensors",
+     "bytes": 343072880,
+     "format": "safetensors"
+    }
+   ],
+   "safetensors": true,
+   "gated": false,
+   "licence": "cc-by-nc-4.0",
+   "licence_url": "https://huggingface.co/Larxel/USFM",
+   "non_commercial": true,
+   "official": false,
+   "architecture": "BeitModel ViT-B/16, output [1, 197, 768] (card)",
+   "parameters": 85761984,
+   "dtypes": {
+    "F32": 85761984
+   },
+   "operations": [
+    "patch embedding (convolution)",
+    "multi-head self-attention",
+    "layer norm",
+    "MLP (linear + GELU)",
+    "relative position bias"
+   ],
+   "verified": "primary",
+   "notes": "UNOFFICIAL mirror: card says \"Weights converted from the official openmedlab/USFM checkpoint USFM_latest.pth to BeitModel\". Same licence identifier as the official repo. Conversion fidelity not checked."
+  },
+  {
+   "id": "echofm",
+   "bibliography": null,
+   "model": "EchoFM (echocardiography video MAE, ViT-L)",
+   "source": "huggingface",
+   "repo": "sekeun/EchoFM",
+   "repo_type": "model",
+   "revision": "7cad99f6adcb0e209dd4a8134af22dc2d3e59bf6",
+   "files": [
+    {
+     "path": "echofm_vitl.pth",
+     "bytes": 1378254190,
+     "format": "pth"
+    }
+   ],
+   "safetensors": false,
+   "gated": false,
+   "licence": "cc-by-nc-4.0",
+   "licence_url": "https://huggingface.co/sekeun/EchoFM",
+   "non_commercial": true,
+   "official": true,
+   "architecture": "ViT-L video masked autoencoder, input [B, 3, 32, 224, 224] (card)",
+   "parameters": null,
+   "dtypes": null,
+   "operations": [
+    "3D tubelet patch embedding (3D convolution)",
+    "multi-head self-attention",
+    "layer norm",
+    "MLP (linear + GELU)"
+   ],
+   "verified": "primary",
+   "notes": "Hub repo whose card points to github.com/SekeunKim/EchoFM (owner name matches; the GitHub README was not read, so \"official\" rests on the card). .pth dict {\"model\", \"model_args\"}. Card: pretrained on about 41k apical echocardiogram clips (source of the clips not read)."
+  }
+ ]
+}

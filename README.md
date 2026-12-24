@@ -86,6 +86,12 @@ build-gcc/app/worldbolt --frames 120 --model learned --weights models/patch-pred
 # --plan prints the whole plan: what each memory keeps and what moves at each step
 build-gcc/app/worldbolt --frames 120 --model learned --weights models/patch-predictor-v1.safetensors --plan
 
+# What a weights file holds; and weights published by others: search the Hugging Face Hub, fetch a
+# file pinned and checked, list where the models of the bibliography are (tools/weights/README.md)
+build-gcc/app/worldbolt --weights-info models/patch-predictor-v3.safetensors
+python3 tools/weights/worldbolt_weights.py search "vjepa2" --safetensors
+python3 tools/weights/worldbolt_weights.py catalogue
+
 # The weights by direct reads past the page cache, and what each way of reading a file measures
 build-gcc/app/worldbolt --frames 120 --model learned --weights models/patch-predictor-v1.safetensors --lane direct
 build-gcc/app/worldbolt --probe-read models/patch-predictor-v1.safetensors

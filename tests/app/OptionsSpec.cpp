@@ -113,6 +113,9 @@ const speclab::Register everyOption{"Every option is read", "app,unit", [] {
             Assertions::assertTrue(parse({"--source", "simulated", "--robot", "--guide", "none"})->guide == GuideKind::None, "or by nothing");
             Assertions::assertTrue(!simulated->robot, "and no arm unless asked");
 
+            const auto described = parse({"--weights-info", "model.safetensors"});
+            Assertions::require(described.has_value() && described->weightsInfo == "model.safetensors", "--weights-info FILE is valid alone");
+
             const auto probe = parse({"--probe"});
             Assertions::require(probe.has_value(), "--probe is valid");
             Assertions::assertTrue(probe->probe && probe->probeRead.empty(), "--probe alone reads no file");
@@ -147,6 +150,8 @@ const speclab::Register refusals{"A command line that cannot be honoured is refu
                 {"--source", "nifti"},
                 {"--model", "learned", "--weights", "w.safetensors", "--adapter", "0"},
                 {"--plan"},
+                {"--weights-info"},
+                {"--weights-info", "model.safetensors", "--frames", "3"},
                 {"--source", "dicom"},
                 {"--probe-sweep", "5:4"},
                 {"--robot"},

@@ -222,6 +222,43 @@ using JsonObject = std::vector<std::pair<std::string, JsonValue>>;
     return found == object.end() ? nullptr : &found->second;
 }
 
+/// The bytes one element takes in the file, for the element types safetensors names. 0: unknown.
+[[nodiscard]] constexpr std::size_t storedElementBytes(std::string_view type) noexcept {
+    if (type == "F64" || type == "I64" || type == "U64") { return 8; }
+    if (type == "F32" || type == "I32" || type == "U32") { return 4; }
+    if (type == "F16" || type == "BF16" || type == "I16" || type == "U16") { return 2; }
+    if (type == "I8" || type == "U8" || type == "BOOL") { return 1; }
+    return 0;
+}
+
+/// True for the element types the engine reads: floats of 32 bits, and of 16 bits widened.
+[[nodiscard]] constexpr bool readableElementType(std::string_view type) noexcept {
+    return type == "F32" || type == "F16" || type == "BF16";
+}
+
+/// The 32-bit float with the value of an IEEE half-precision float: every half is one exactly.
+export [[nodiscard]] constexpr float widenHalf(std::uint16_t half) noexcept {
+    const std::uint32_t sign = static_cast<std::uint32_t>(half >> 15) << 31;
+    const std::uint32_t exponent = (half >> 10) & 0x1FU;
+    std::uint32_t fraction = half & 0x3FFU;
+    if (exponent == 0x1FU) {
+        return std::bit_cast<float>(sign | 0x7F80'0000U | (fraction << 13)); // infinity or not a number
+    }
+    if (exponent != 0) {
+        return std::bit_cast<float>(sign | ((exponent + 112U) << 23) | (fraction << 13));
+    }
+    if (fraction == 0) {
+        return std::bit_cast<float>(sign); // zero, with its sign
+    }
+    // A subnormal half: shift its fraction until its leading bit is the implicit one.
+    std::uint32_t shifted = 113U;
+    while ((fraction & 0x400U) == 0) {
+        fraction <<= 1;
+        --shifted;
+    }
+    return std::bit_cast<float>(sign | (shifted << 23) | ((fraction & 0x3FFU) << 13));
+}
+
 } // namespace worldbolt::compute
 
 export namespace worldbolt::compute {
@@ -232,6 +269,9 @@ struct WeightsFile {
     std::map<std::string, std::string, std::less<>> metadata{};
     std::string sha256{};       ///< Of the whole file: what identifies the model.
     std::uint64_t bytes{0};
+    /// Tensors that were left out because the engine does not read their element type, with that
+    /// type. Empty unless the reader was told to leave them out.
+    std::map<std::string, std::string, std::less<>> skipped{};
 
     [[nodiscard]] const Tensor* find(std::string_view name) const {
         const auto found = tensors.find(name);
@@ -242,9 +282,18 @@ struct WeightsFile {
 /// The largest header this reader accepts.
 constexpr std::uint64_t maxSafetensorsHeader = 16ULL << 20;
 
-/// Reads safetensors bytes. Fails with Format when the layout is not respected, and with
-/// Unsupported when a tensor has an element type the engine does not read yet.
-[[nodiscard]] Result<WeightsFile> parseSafetensors(std::span<const std::uint8_t> file) {
+struct SafetensorsOptions {
+    /// A tensor of an element type the engine does not read is left out and named in `skipped`,
+    /// instead of refusing the file. Files published by others often carry a few such tensors
+    /// (integer buffers); the workshop's own files never do.
+    bool skipUnreadable{false};
+};
+
+/// Reads safetensors bytes. Tensors of 32-bit floats are read as they are; tensors of 16-bit
+/// floats, IEEE half precision (`F16`) or the truncated 32-bit kind (`BF16`), are widened to 32-bit
+/// floats, exactly. Fails with Format when the layout is not respected, and with Unsupported when
+/// a tensor has another element type, unless the options say to leave such tensors out.
+[[nodiscard]] Result<WeightsFile> parseSafetensors(std::span<const std::uint8_t> file, const SafetensorsOptions& options = {}) {
     if (file.size() < 8) {
         return fail(ErrorCode::Format, "the file is too short to be a safetensors file");
     }
@@ -293,7 +342,12 @@ constexpr std::uint64_t maxSafetensorsHeader = 16ULL << 20;
         if (dtypeText == nullptr || shapeItems == nullptr || offsetItems == nullptr || offsetItems->size() != 2) {
             return fail(ErrorCode::Format, std::format("the tensor '{}' lacks its type, its shape or its offsets", name));
         }
-        if (*dtypeText != "F32") {
+        const std::size_t storedBytes = storedElementBytes(*dtypeText);
+        if (!readableElementType(*dtypeText)) {
+            if (options.skipUnreadable) {
+                weights.skipped.emplace(name, *dtypeText);
+                continue;
+            }
             return fail(ErrorCode::Unsupported,
                         std::format("the tensor '{}' holds {} elements, which the engine does not read yet", name, *dtypeText));
         }
@@ -314,17 +368,27 @@ constexpr std::uint64_t maxSafetensorsHeader = 16ULL << 20;
         if (!tensor) {
             return fail(ErrorCode::Format, std::format("the shape of '{}' is refused: {}", name, tensor.error().message));
         }
-        if (tensor->byteSize() != *end - *begin) {
-            return fail(ErrorCode::Format,
-                        std::format("'{}' declares {} bytes for a shape of {} bytes", name, *end - *begin, tensor->byteSize()));
+        if (tensor->elementCount() * storedBytes != *end - *begin) {
+            return fail(ErrorCode::Format, std::format("'{}' declares {} bytes for a shape of {} bytes", name, *end - *begin,
+                                                       tensor->elementCount() * storedBytes));
         }
+        // Whatever the file stores, the engine computes in 32-bit floats: 16-bit floats of either
+        // kind are widened, which changes no value.
         const auto elements = *tensor->floats();
         const std::uint8_t* source = data.data() + static_cast<std::size_t>(*begin);
-        for (std::size_t i = 0; i < elements.size(); ++i) {
-            const std::uint32_t bits = static_cast<std::uint32_t>(source[4 * i]) | (static_cast<std::uint32_t>(source[4 * i + 1]) << 8) |
-                                       (static_cast<std::uint32_t>(source[4 * i + 2]) << 16) |
-                                       (static_cast<std::uint32_t>(source[4 * i + 3]) << 24);
-            elements[i] = std::bit_cast<float>(bits);
+        if (storedBytes == 4) {
+            for (std::size_t i = 0; i < elements.size(); ++i) {
+                const std::uint32_t bits = static_cast<std::uint32_t>(source[4 * i]) | (static_cast<std::uint32_t>(source[4 * i + 1]) << 8) |
+                                           (static_cast<std::uint32_t>(source[4 * i + 2]) << 16) |
+                                           (static_cast<std::uint32_t>(source[4 * i + 3]) << 24);
+                elements[i] = std::bit_cast<float>(bits);
+            }
+        } else {
+            const bool brainFloat = *dtypeText == "BF16";
+            for (std::size_t i = 0; i < elements.size(); ++i) {
+                const auto bits = static_cast<std::uint16_t>(source[2 * i] | (source[2 * i + 1] << 8));
+                elements[i] = brainFloat ? std::bit_cast<float>(static_cast<std::uint32_t>(bits) << 16) : widenHalf(bits);
+            }
         }
         weights.tensors.emplace(name, std::move(*tensor));
     }
@@ -333,7 +397,8 @@ constexpr std::uint64_t maxSafetensorsHeader = 16ULL << 20;
 
 /// Reads a safetensors file whole through a read lane (ADR-012): its bytes arrive as one contiguous
 /// range, by several requests at a time, and are then read as `parseSafetensors` reads them.
-[[nodiscard]] Result<WeightsFile> readSafetensors(ReadLane& lane, const ReadThroughOptions& options = {}) {
+[[nodiscard]] Result<WeightsFile> readSafetensors(ReadLane& lane, const ReadThroughOptions& options = {},
+                                                  const SafetensorsOptions& reading = {}) {
     ReadThroughOptions whole = options;
     whole.limitBytes = std::numeric_limits<std::uint64_t>::max();
     const auto file = readThrough(lane, whole);
@@ -341,7 +406,112 @@ constexpr std::uint64_t maxSafetensorsHeader = 16ULL << 20;
         return std::unexpected(file.error());
     }
     const std::span<const std::byte> bytes = file->bytes();
-    return parseSafetensors(std::span<const std::uint8_t>{reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size()});
+    return parseSafetensors(std::span<const std::uint8_t>{reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size()}, reading);
+}
+
+/// What a file says of one tensor, without its values.
+struct TensorDescription {
+    std::string name{};
+    std::string elementType{}; ///< As the file names it: "F32", "BF16", "I64" ...
+    std::vector<std::uint64_t> shape{};
+    std::uint64_t elements{0};
+    std::uint64_t bytes{0};    ///< In the file.
+    bool readable{false};      ///< The engine reads this element type.
+};
+
+/// What a weights file says of itself: its tensors by name, and its metadata. No value is read.
+struct WeightsDescription {
+    std::vector<TensorDescription> tensors{}; ///< By name.
+    std::map<std::string, std::string, std::less<>> metadata{};
+    std::uint64_t fileBytes{0};
+    std::uint64_t headerBytes{0};
+};
+
+/// Describes a safetensors file from its header alone, read through a lane: the file may be far
+/// larger than memory. The same checks as for reading are made on what the header says: lengths,
+/// offsets inside the data, sizes that fit the shapes. An element type the file names and this
+/// reader does not know is listed, with the size its offsets give.
+[[nodiscard]] Result<WeightsDescription> describeSafetensors(ReadLane& lane) {
+    const std::uint64_t fileBytes = lane.fileBytes();
+    const auto start = readThrough(lane, {.chunkBytes = 4096, .inFlight = 1, .limitBytes = 8});
+    if (!start) {
+        return std::unexpected(start.error());
+    }
+    if (fileBytes < 8 || start->size() < 8) {
+        return fail(ErrorCode::Format, "the file is too short to be a safetensors file");
+    }
+    std::uint64_t headerBytes = 0;
+    for (std::size_t i = 0; i < 8; ++i) {
+        headerBytes |= static_cast<std::uint64_t>(std::to_integer<std::uint8_t>(start->bytes()[i])) << (8 * i);
+    }
+    if (headerBytes > maxSafetensorsHeader || headerBytes > fileBytes - 8) {
+        return fail(ErrorCode::Format, std::format("the file declares a header of {} bytes", headerBytes));
+    }
+    const auto head = readThrough(lane, {.chunkBytes = 1ULL << 20, .inFlight = 4, .limitBytes = 8 + headerBytes});
+    if (!head) {
+        return std::unexpected(head.error());
+    }
+    if (head->size() < 8 + headerBytes) {
+        return fail(ErrorCode::Io, "the header of the file could not be read whole");
+    }
+    const std::string_view headerText{reinterpret_cast<const char*>(head->bytes().data()) + 8, static_cast<std::size_t>(headerBytes)};
+    auto header = JsonReader{headerText}.document();
+    if (!header) {
+        return std::unexpected(header.error());
+    }
+    const auto* root = std::get_if<JsonObject>(&header->value);
+    if (root == nullptr) {
+        return fail(ErrorCode::Format, "the header is not a JSON object");
+    }
+    const std::uint64_t dataBytes = fileBytes - 8 - headerBytes;
+    WeightsDescription description{.tensors = {}, .metadata = {}, .fileBytes = fileBytes, .headerBytes = headerBytes};
+    for (const auto& [name, value] : *root) {
+        const auto* object = std::get_if<JsonObject>(&value.value);
+        if (object == nullptr) {
+            return fail(ErrorCode::Format, std::format("'{}' is not described by an object", name));
+        }
+        if (name == "__metadata__") {
+            for (const auto& [key, text] : *object) {
+                const auto* string = std::get_if<std::string>(&text.value);
+                if (string == nullptr) {
+                    return fail(ErrorCode::Format, std::format("the metadata '{}' is not text", key));
+                }
+                description.metadata.emplace(key, *string);
+            }
+            continue;
+        }
+        const JsonValue* dtype = member(*object, "dtype");
+        const JsonValue* shape = member(*object, "shape");
+        const JsonValue* offsets = member(*object, "data_offsets");
+        const auto* dtypeText = dtype != nullptr ? std::get_if<std::string>(&dtype->value) : nullptr;
+        const auto* shapeItems = shape != nullptr ? std::get_if<std::vector<JsonValue>>(&shape->value) : nullptr;
+        const auto* offsetItems = offsets != nullptr ? std::get_if<std::vector<JsonValue>>(&offsets->value) : nullptr;
+        if (dtypeText == nullptr || shapeItems == nullptr || offsetItems == nullptr || offsetItems->size() != 2) {
+            return fail(ErrorCode::Format, std::format("the tensor '{}' lacks its type, its shape or its offsets", name));
+        }
+        const auto* begin = std::get_if<std::uint64_t>(&(*offsetItems)[0].value);
+        const auto* end = std::get_if<std::uint64_t>(&(*offsetItems)[1].value);
+        if (begin == nullptr || end == nullptr || *begin > *end || *end > dataBytes) {
+            return fail(ErrorCode::Format, std::format("the offsets of '{}' are outside the data", name));
+        }
+        TensorDescription tensor{.name = name, .elementType = *dtypeText, .shape = {}, .elements = 1, .bytes = *end - *begin,
+                                 .readable = readableElementType(*dtypeText)};
+        for (const JsonValue& item : *shapeItems) {
+            const auto* extent = std::get_if<std::uint64_t>(&item.value);
+            if (extent == nullptr || (*extent != 0 && tensor.elements > std::numeric_limits<std::uint64_t>::max() / *extent)) {
+                return fail(ErrorCode::Format, std::format("the shape of '{}' is not a list of whole numbers that fit", name));
+            }
+            tensor.shape.push_back(*extent);
+            tensor.elements *= *extent;
+        }
+        if (const std::size_t stored = storedElementBytes(*dtypeText); stored != 0 && tensor.elements * stored != tensor.bytes) {
+            return fail(ErrorCode::Format,
+                        std::format("'{}' declares {} bytes for a shape of {} bytes", name, tensor.bytes, tensor.elements * stored));
+        }
+        description.tensors.push_back(std::move(tensor));
+    }
+    std::ranges::sort(description.tensors, {}, &TensorDescription::name);
+    return description;
 }
 
 /// Reads a safetensors file whole through the reference lane, the mapping of the file. Fails with
