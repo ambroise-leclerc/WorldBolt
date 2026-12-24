@@ -14,6 +14,9 @@ import worldbolt.app.probe;
 import worldbolt.app.options;
 import worldbolt.app.engine;
 import worldbolt.compute.backend;
+import worldbolt.compute.plan;
+import worldbolt.compute.safetensors;
+import worldbolt.models;
 import worldbolt.sources;
 
 namespace {
@@ -134,6 +137,156 @@ const speclab::Register cardChoice{"The Vulkan backend computes on the accelerat
                 Assertions::require(here.error().code == ErrorCode::Unsupported && !here.error().message.empty(),
                                     "a machine that cannot compute with Vulkan says why");
             }
+        })
+        .Execute();
+}};
+
+const std::filesystem::path committedWeights = std::filesystem::path{WORLDBOLT_MODELS_DIR} / "patch-predictor-v1.safetensors";
+
+const speclab::Register programOfTheModel{"The program of the patch predictor is traced without computing it", "app,integration", [] {
+    return speclab::Test("APP-ENGINE-004")
+        .Then("for a frame of 128 x 128 it has 19 operations, keeps its weights, places two frames and fetches one; another geometry is another program", [] {
+            const auto weights = compute::readSafetensors(committedWeights);
+            Assertions::require(weights.has_value(), "the committed weights must be readable");
+            std::uint64_t layers = 0;
+            for (const auto& [name, tensor] : weights->tensors) {
+                layers += name.starts_with("golden.") ? 0 : tensor.byteSize();
+            }
+            const auto program = traceProgram(*weights, {128, 128});
+            Assertions::require(program.has_value(), "the program must be traceable: {}", program ? "" : program.error().message);
+            Assertions::assertEqual(19, program->operations.size());
+            Assertions::assertEqual(layers, program->weightBytes);
+            Assertions::assertEqual(2 * 128 * 128 * 4, program->placedBytesPerStep);
+            Assertions::assertEqual(128 * 128 * 4, program->fetchedBytesPerStep);
+            Assertions::assertEqual("linear", program->operations.front().name);
+            Assertions::assertTrue(program->operations.front().operands.front() == std::vector<std::size_t>{256, 64},
+                                   "256 patches of 64 pixels enter the encoder");
+            Assertions::assertEqual("clamp", program->operations.back().name);
+            Assertions::assertTrue(program->resultBytesPerStep > program->placedBytesPerStep, "the results of a step outweigh its frames");
+
+            const auto wider = traceProgram(*weights, {256, 128});
+            Assertions::require(wider.has_value(), "a wider frame has a program too");
+            Assertions::assertEqual(2 * program->placedBytesPerStep, wider->placedBytesPerStep);
+            Assertions::assertEqual(program->weightBytes, wider->weightBytes);
+            Assertions::assertTrue(compute::digestOf(*program) != compute::digestOf(*wider), "and it is another program");
+            const auto odd = traceProgram(*weights, {100, 128});
+            Assertions::require(!odd.has_value() && odd.error().code == ErrorCode::ShapeMismatch, "a frame the model cannot take has none");
+        })
+        .Execute();
+}};
+
+/// A model that counts its predictions, takes a chosen time for each and can be made to fail.
+class TimedModel final : public WorldModel {
+public:
+    [[nodiscard]] std::string_view name() const noexcept override { return "timed"; }
+    [[nodiscard]] Result<void> observe(const Frame& frame) override {
+        last = frame;
+        ++observed;
+        return {};
+    }
+    [[nodiscard]] Result<Frame> predict(std::uint32_t) const override {
+        ++predicted;
+        if (failAt != 0 && predicted == failAt) {
+            return fail(ErrorCode::Io, "the recorded failure");
+        }
+        std::this_thread::sleep_for(predicted == 1 ? firstStep : nextSteps);
+        return *last;
+    }
+    void reset() noexcept override {
+        last.reset();
+        ++resets;
+    }
+
+    std::optional<Frame> last;
+    int observed{0};
+    mutable int predicted{0};
+    int resets{0};
+    int failAt{0};
+    std::chrono::milliseconds firstStep{1};
+    std::chrono::milliseconds nextSteps{1};
+};
+
+const speclab::Register stepIsMeasured{"The time of a step is measured on the model itself, after a first step that is not counted", "app,unit", [] {
+    return speclab::Test("APP-ENGINE-006")
+        .Then("the passes asked are timed, a slow first step ends the measure when a bound says so, and a failure is reported", [] {
+            TimedModel model;
+            const auto measure = measureStep(model, {16, 16}, {.passes = 4, .budgetSeconds = 10.0});
+            Assertions::require(measure.has_value(), "the step must be measurable");
+            Assertions::assertEqual(2, model.observed);
+            Assertions::assertEqual(5, model.predicted);
+            Assertions::assertEqual(4, measure->time.passes);
+            Assertions::assertTrue(!measure->firstStepOnly, "four steps after the first");
+            Assertions::assertTrue(measure->time.medianSeconds >= 0.001 && measure->time.percentile95Seconds >= measure->time.medianSeconds,
+                                   "each took a millisecond at least");
+            Assertions::assertEqual(2, model.resets);
+
+            // The budget ends a measure once three steps are timed.
+            TimedModel bounded;
+            bounded.nextSteps = std::chrono::milliseconds{5};
+            const auto within = measureStep(bounded, {16, 16}, {.passes = 50, .budgetSeconds = 0.0});
+            Assertions::require(within.has_value(), "the bounded measure must succeed");
+            Assertions::assertEqual(3, within->time.passes);
+
+            // A first step beyond the bound is all that is measured.
+            TimedModel slow;
+            slow.firstStep = std::chrono::milliseconds{20};
+            const auto gaveUp = measureStep(slow, {16, 16}, {.passes = 4, .budgetSeconds = 10.0, .giveUpAboveSeconds = 0.005});
+            Assertions::require(gaveUp.has_value(), "giving up is still a measure");
+            Assertions::assertTrue(gaveUp->firstStepOnly && gaveUp->time.passes == 1 && slow.predicted == 1, "one step and no more");
+            Assertions::assertTrue(gaveUp->time.medianSeconds >= 0.020, "the time of that step");
+            TimedModel quick;
+            const auto under = measureStep(quick, {16, 16}, {.passes = 2, .budgetSeconds = 10.0, .giveUpAboveSeconds = 5.0});
+            Assertions::require(under.has_value() && !under->firstStepOnly && quick.predicted == 3, "a first step under the bound goes on");
+
+            TimedModel failing;
+            failing.failAt = 2;
+            const auto failed = measureStep(failing, {16, 16});
+            Assertions::require(!failed.has_value() && failed.error().code == ErrorCode::Io, "a step that fails is not a measure");
+            Assertions::assertTrue(!measureStep(model, {16, 16}, {.passes = 0}).has_value(), "no step is not a measure");
+        })
+        .Execute();
+}};
+
+const speclab::Register preparesWithAPlan{"A learned model comes with the plan it is computed with and how it was chosen", "app,integration", [] {
+    return speclab::Test("APP-ENGINE-005")
+        .Then("a backend named on the command line gives its plan; left to the workshop, a step is measured on every candidate and the fastest is taken", [] {
+            Options options;
+            options.model = ModelKind::Learned;
+            options.weights = committedWeights;
+            options.backend = BackendKind::Reference;
+            const auto named = prepareLearnedModel(options, {64, 64});
+            Assertions::require(named.has_value(), "the reference always gives a plan: {}", named ? "" : named.error().message);
+            Assertions::assertEqual("by the command line", named->choice);
+            Assertions::assertEqual("reference", named->plan.executor.name);
+            Assertions::assertTrue(!named->plan.executor.accelerator && named->plan.transfersPerStep.empty(), "on the processor, without transfer");
+            Assertions::assertEqual(19, named->plan.operations);
+            Assertions::assertEqual("reference", named->backend->name());
+            Assertions::assertTrue(&named->model->backend() == named->backend.get(), "the model is on the backend of its plan");
+
+            options.backend = BackendKind::Fastest;
+            const auto measured = prepareLearnedModel(options, {64, 64});
+            Assertions::require(measured.has_value(), "a machine always has a fastest plan: {}", measured ? "" : measured.error().message);
+            Assertions::require(measured->choice.starts_with("by measuring a step: ") && measured->choice.contains("reference") &&
+                                    measured->choice.contains(" ms"),
+                                "the choice names every candidate and its time: {}", measured->choice);
+            Assertions::assertTrue(measured->choice.substr(21).starts_with(
+                                       measured->plan.executor.accelerator
+                                           ? std::format("Vulkan on accelerator {}", *measured->plan.executor.accelerator)
+                                           : measured->plan.executor.name),
+                                   "and the one taken comes first");
+            Assertions::assertEqual(named->plan.programDigest, measured->plan.programDigest);
+            // The model that was measured is handed over ready for a stream: it has observed nothing.
+            Assertions::assertTrue(measured->model->predict(1).error().code == ErrorCode::NotReady, "not ready before its first frames");
+
+            options.backend = BackendKind::Vulkan;
+            options.adapter = 99;
+            const auto absent = prepareLearnedModel(options, {64, 64});
+            Assertions::require(!absent.has_value() &&
+                                    (absent.error().code == ErrorCode::InvalidArgument || absent.error().code == ErrorCode::Unsupported),
+                                "an accelerator the machine does not have is refused with its own error");
+            options = {};
+            options.weights = "/nonexistent/worldbolt/weights.safetensors";
+            Assertions::assertTrue(!prepareLearnedModel(options, {64, 64}).has_value(), "weights that cannot be read give no plan");
         })
         .Execute();
 }};

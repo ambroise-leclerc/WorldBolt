@@ -13,8 +13,8 @@ export namespace worldbolt::app {
 
 enum class SourceKind : std::uint8_t { Synthetic, Replay, Nifti };
 enum class ModelKind : std::uint8_t { Persistence, Linear, Learned };
-/// Which backend computes a learned model. Fastest: the fastest this machine has among those that
-/// compute in host memory; a card computes only when Vulkan is asked for.
+/// Which backend computes a learned model. Fastest: the one on which a step of the model was
+/// measured to be the fastest, among all those this machine can run.
 enum class BackendKind : std::uint8_t { Fastest, Reference, Avx2, Vulkan };
 
 struct Options {
@@ -33,6 +33,7 @@ struct Options {
     std::uint64_t seed{1};
     bool ui{false};        ///< Serve the interface instead of printing a summary.
     bool noBrowser{false}; ///< With the interface: do not open the system browser.
+    bool plan{false};      ///< With a learned model: print the whole plan it is computed with.
     bool probe{false};     ///< Print the inventory of the machine and its measured links, then stop.
     std::filesystem::path probeRead; ///< With the probe: a file whose storage is read directly.
     bool help{false};
@@ -53,10 +54,11 @@ constexpr std::string_view usage =
     "                              the predictor (default: persistence)\n"
     "  --weights FILE              weights of the learned predictor (safetensors)\n"
     "  --backend fastest|reference|avx2|vulkan\n"
-    "                              what computes the learned predictor (default: fastest, which is the\n"
-    "                              fastest in host memory: a card is used only when vulkan is asked)\n"
+    "                              what computes the learned predictor (default: fastest, the one on\n"
+    "                              which a step is measured to be the fastest when the workshop starts)\n"
     "  --adapter N                 with --backend vulkan, the accelerator numbered N by --probe\n"
     "                              (default: the first one a Vulkan driver shows that is a card)\n"
+    "  --plan                      with a learned predictor, print the whole plan it is computed with\n"
     "  --frames N                  steps to run, 0 until the source ends (default: 300)\n"
     "  --size WIDTHxHEIGHT         geometry of the synthetic source (default: 128x128)\n"
     "  --seed N                    seed of the synthetic source (default: 1)\n"
@@ -95,6 +97,8 @@ template <typename Integer>
             options.ui = true;
         } else if (argument == "--no-browser") {
             options.noBrowser = true;
+        } else if (argument == "--plan") {
+            options.plan = true;
         } else if (argument == "--probe") {
             options.probe = true;
         } else if (argument == "--probe-read") {
@@ -253,6 +257,9 @@ template <typename Integer>
     }
     if (options.backend != BackendKind::Fastest && options.weights.empty()) {
         return fail(ErrorCode::InvalidArgument, "--backend is only used with a learned model");
+    }
+    if (options.plan && (options.model != ModelKind::Learned || options.ui)) {
+        return fail(ErrorCode::InvalidArgument, "--plan is only used with --model learned, without --ui");
     }
     if (options.adapter && options.backend != BackendKind::Vulkan) {
         return fail(ErrorCode::InvalidArgument, "--adapter is only used with --backend vulkan");
