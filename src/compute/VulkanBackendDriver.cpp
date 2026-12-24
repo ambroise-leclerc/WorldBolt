@@ -21,6 +21,7 @@ module worldbolt.compute.vulkan.backend;
 
 import std;
 import worldbolt.core;
+import worldbolt.events;
 import worldbolt.compute.inventory;
 import worldbolt.compute.tensor;
 import worldbolt.compute.backend;
@@ -91,6 +92,10 @@ const std::uint32_t presentWords[] = {
 #include "present.spv.inc"
 };
 
+/// The names the kernels have in what the backend publishes, in the order of `Kernel`.
+constexpr std::array<std::string_view, kernelCount> kernelNames{"linear",       "gelu",       "add",   "copy_columns",
+                                                                "mean_of_rows", "repeat_row", "clamp", "present"};
+
 [[nodiscard]] std::span<const std::uint32_t> wordsOf(std::size_t kernel) {
     switch (kernel) {
     case LinearKernel: return linearWords;
@@ -137,6 +142,7 @@ struct Target {
     std::uint32_t offset{0};
     std::uint32_t rowBytes{0};
     std::uint64_t ticket{0};
+    std::uint64_t reserved{0}; ///< What the driver took for it.
     bool out{false}; ///< Handed over and not released: it must not be drawn again.
 };
 
@@ -164,6 +170,7 @@ public:
             if (target.backing != VK_NULL_HANDLE && api.FreeMemory != nullptr) {
                 api.FreeMemory(device, target.backing, nullptr);
             }
+            publish({.kind = EventKind::Released, .domain = domain.value, .bytes = target.reserved});
         }
         for (const VkPipeline pipeline : pipelines) {
             if (pipeline != VK_NULL_HANDLE && api.DestroyPipeline != nullptr) {
@@ -224,6 +231,17 @@ public:
     VkPhysicalDeviceMemoryProperties memory{};
     std::string description;
     DomainId domain{};
+    std::shared_ptr<EventStream> events;                ///< Where what the adapter does is published. Null: nowhere.
+    std::uint32_t executor{0};                          ///< The number of this adapter's name in the stream.
+    std::array<std::uint32_t, kernelCount> kernelName{}; ///< The numbers of the kernels' names.
+
+    /// Says what was done, when someone gave a stream to say it in.
+    void publish(Event event) const {
+        if (events) {
+            event.executor = executor;
+            events->publish(event);
+        }
+    }
     std::uint64_t largestBuffer{0};
     std::uint32_t widestRow{0};
     std::uint32_t mostRows{0};
@@ -250,6 +268,9 @@ public:
         if (backing != VK_NULL_HANDLE) {
             owner->api.FreeMemory(owner->device, backing, nullptr); // unmaps
         }
+        if (reserved != 0) {
+            owner->publish({.kind = EventKind::Released, .domain = inDomain, .bytes = reserved});
+        }
     }
 
     [[nodiscard]] const void* holder() const noexcept override { return owner.get(); }
@@ -260,6 +281,8 @@ public:
     std::uint64_t bytes{0};
     void* mapped{nullptr};
     bool coherent{true}; ///< False: what the adapter wrote must be asked for before it is read.
+    std::uint64_t reserved{0};  ///< What the driver took for it, once it was published as taken.
+    std::uint32_t inDomain{0};  ///< The memory domain it was taken in.
 };
 
 } // namespace
@@ -307,6 +330,11 @@ Result<std::shared_ptr<Buffer>> VulkanBackend::Device::allocate(std::uint64_t by
     }
     result->bytes = bytes;
     result->coherent = (memory.memoryTypes[*type].propertyFlags & coherent) != 0;
+    // Memory of the adapter is in its domain; memory shared with the adapter, through which bytes
+    // go to it and come back, is the host's.
+    result->inDomain = kind == Memory::OnAdapter ? domain.value : hostDomain.value;
+    result->reserved = needed.size;
+    publish({.kind = EventKind::Reserved, .domain = result->inDomain, .bytes = needed.size});
     if (kind != Memory::OnAdapter &&
         api.MapMemory(device, result->backing, 0, VK_WHOLE_SIZE, 0, &result->mapped) != VK_SUCCESS) {
         return fail(ErrorCode::Io, "memory shared with the adapter could not be mapped");
@@ -370,6 +398,7 @@ Result<void> VulkanBackend::Device::handOver() {
         return {};
     }
     recording = false;
+    const auto handedAt = std::chrono::steady_clock::now();
     VkSubmitInfo submission{};
     submission.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
     submission.commandBufferCount = 1;
@@ -380,7 +409,11 @@ Result<void> VulkanBackend::Device::handOver() {
     if (!done) {
         api.DeviceWaitIdle(device); // nothing of the batch may still run when its buffers go
     }
+    const auto waited = std::chrono::steady_clock::now() - handedAt;
     api.ResetDescriptorPool(device, descriptors, 0);
+    publish({.kind = EventKind::Batch,
+             .count = kernelsRecorded,
+             .took = std::chrono::duration_cast<std::chrono::nanoseconds>(waited)});
     kernelsRecorded = 0;
     stagedBytes = 0;
     inBatch.clear();
@@ -451,6 +484,7 @@ Result<void> VulkanBackend::Device::run(Kernel kernel, std::initializer_list<con
     separate();
     ++kernelsRecorded;
     ++activity.dispatches;
+    publish({.kind = EventKind::Kernel, .what = kernelName[kernel], .count = parameters.count});
     return {};
 }
 
@@ -484,7 +518,8 @@ Result<Tensor> VulkanBackend::Device::produce(Kernel kernel, std::initializer_li
     return Tensor::held(std::move(shape), ElementType::Float32, domain, std::move(*output));
 }
 
-Result<std::shared_ptr<const VulkanBackend>> VulkanBackend::create(std::size_t adapterIndex, DomainId domain) {
+Result<std::shared_ptr<const VulkanBackend>> VulkanBackend::create(std::size_t adapterIndex, DomainId domain,
+                                                                   std::shared_ptr<EventStream> events) {
     auto opened = openSession();
     if (!opened) {
         return std::unexpected(opened.error());
@@ -683,7 +718,20 @@ Result<std::shared_ptr<const VulkanBackend>> VulkanBackend::create(std::size_t a
             return fail(ErrorCode::Unsupported, std::format("the driver of {} could not build a kernel", d->description));
         }
     }
-    return std::shared_ptr<const VulkanBackend>{new VulkanBackend{std::move(d)}};
+    std::shared_ptr<const VulkanBackend> backend{new VulkanBackend{d}};
+    if (events) {
+        // From here on: nothing was taken or moved while the adapter was being opened.
+        const std::lock_guard lock{d->mutex};
+        d->executor = events->name(backend->device());
+        if (d->domain != hostDomain) {
+            events->describeDomain(d->domain.value, std::format("memory of {}", d->description));
+        }
+        for (std::size_t kernel = 0; kernel < kernelCount; ++kernel) {
+            d->kernelName[kernel] = events->name(kernelNames[kernel]);
+        }
+        d->events = std::move(events);
+    }
+    return backend;
 }
 
 VulkanBackend::VulkanBackend(std::shared_ptr<Device> device) : device_{std::move(device)} {}
@@ -738,6 +786,7 @@ Result<Tensor> VulkanBackend::place(Tensor tensor) const {
     d.inBatch.push_back(*target);
     d.stagedBytes += *bytes;
     d.activity.bytesPlaced += *bytes;
+    d.publish({.kind = EventKind::Placed, .domain = d.domain.value, .bytes = *bytes});
     auto placed = Tensor::held({tensor.shape().begin(), tensor.shape().end()}, ElementType::Float32, d.domain, std::move(*target));
     if (d.stagedBytes > stagedBeforeHandover) {
         if (auto handed = d.handOver(); !handed) {
@@ -784,6 +833,7 @@ Result<Tensor> VulkanBackend::fetch(Tensor tensor) const {
     }
     std::memcpy(result->floats()->data(), (*readback)->mapped, static_cast<std::size_t>((*source)->bytes));
     d.activity.bytesFetched += (*source)->bytes;
+    d.publish({.kind = EventKind::Fetched, .domain = d.domain.value, .bytes = (*source)->bytes});
     return result;
 }
 
@@ -1047,6 +1097,7 @@ Result<Target*> VulkanBackend::Device::targetFor(std::uint32_t width, std::uint3
         ::close(spare->descriptor);
         api.DestroyImage(device, spare->image, nullptr);
         api.FreeMemory(device, spare->backing, nullptr);
+        publish({.kind = EventKind::Released, .domain = domain.value, .bytes = spare->reserved});
         targets.erase(spare);
     }
     if (targets.size() >= maxExportedImages) {
@@ -1123,6 +1174,8 @@ Result<Target*> VulkanBackend::Device::targetFor(std::uint32_t width, std::uint3
     api.GetImageSubresourceLayout(device, target.image, &plane, &layoutOfPlane);
     target.offset = static_cast<std::uint32_t>(layoutOfPlane.offset);
     target.rowBytes = static_cast<std::uint32_t>(layoutOfPlane.rowPitch);
+    target.reserved = needed.size;
+    publish({.kind = EventKind::Reserved, .domain = domain.value, .bytes = needed.size});
     targets.push_back(target);
     return &targets.back();
 }
@@ -1207,6 +1260,7 @@ Result<VulkanBackend::ExportedImage> VulkanBackend::exportImage(const Tensor& ma
     image.out = true;
     image.ticket = d.nextTicket++;
     ++d.activity.imagesExported;
+    d.publish({.kind = EventKind::HandedOver, .domain = d.domain.value, .count = 1});
     return ExportedImage{.width = width,
                          .height = height,
                          .format = format,
@@ -1253,6 +1307,7 @@ Result<std::vector<std::uint8_t>> VulkanBackend::drawToHost(const Tensor& matrix
     std::vector<std::uint8_t> bytes(static_cast<std::size_t>((*pixels)->bytes));
     std::memcpy(bytes.data(), (*readback)->mapped, bytes.size());
     d.activity.bytesFetched += bytes.size();
+    d.publish({.kind = EventKind::Fetched, .domain = d.domain.value, .bytes = bytes.size()});
     return bytes;
 }
 

@@ -23,7 +23,8 @@ flowchart TB
         sources["worldbolt.sources"]
         recording["worldbolt.recording"]
         learned["worldbolt.models.learned"]
-        compute["worldbolt.compute.* (inventory, links, host, vulkan, machine; tensor, backend, avx2, vulkan.backend, bricks, plan, lanes, safetensors, sha256)"]
+        compute["worldbolt.compute.* (inventory, links, host, vulkan, machine; tensor, backend, watched, avx2, vulkan.backend, bricks, plan, lanes, safetensors, sha256)"]
+        events["worldbolt.events"]
         core["worldbolt.core"]
     end
     probe["worldbolt.app.probe"]
@@ -56,6 +57,7 @@ flowchart TB
 | Item | Role | Imports |
 |---|---|---|
 | `worldbolt.core` | Errors, stream description, frame, measures | standard library |
+| `worldbolt.events` | What the engine does, told as it does it: the event, the stream a backend or a session publishes in and a view reads, the replay of events into totals (ADR-017, point 7) | core |
 | `worldbolt.compute.inventory` | Processor, memory domains, accelerators; grouping of adapter views (ADR-012) | standard library |
 | `worldbolt.compute.links` | Description and statistics of a measured link; probes of host copies and of direct reads | core |
 | `worldbolt.compute.host` | What Linux and the processor say of the host and of the storage of a file | core, inventory |
@@ -66,10 +68,11 @@ flowchart TB
 | `worldbolt.compute.lanes` | Read lanes: how the bytes of a file reach memory, by its mapping or by direct reads, and the reader of a whole range (ADR-012) | core |
 | `worldbolt.compute.safetensors` | Reading a weights file as untrusted input, through a read lane | core, tensor, sha256, lanes |
 | `worldbolt.compute.backend` | The operations of the engine; the reference backend that defines them | core, inventory, tensor |
+| `worldbolt.compute.watched` | A backend in host memory, watched: each operation that succeeds is published as a kernel with its time | core, events, inventory, tensor, backend |
 | `worldbolt.compute.bricks` | Linear layer and two-layer perceptron, assembled into models | core, tensor, backend, safetensors |
 | `worldbolt.compute.plan` | The program a model asks of a backend, the plan that puts it on an executor of a machine, and the choice among plans by measurement (ADR-012) | core, inventory, links, tensor, sha256, backend |
 | `worldbolt.compute.avx2` | A backend whose linear layer uses 256-bit vector instructions | core, inventory, tensor, backend; `Avx2Kernels.cpp` through a plain header |
-| `worldbolt.compute.vulkan.backend` | A backend that computes on an adapter a Vulkan driver shows | core, inventory, tensor, backend; the Vulkan loader, opened at run time |
+| `worldbolt.compute.vulkan.backend` | A backend that computes on an adapter a Vulkan driver shows; draws a matrix it holds and hands the image over; publishes what it does when given a stream | core, events, inventory, tensor, backend; the Vulkan loader, opened at run time |
 | `src/compute/shaders/*.comp` | The seven kernels of the Vulkan backend, compiled to SPIR-V when the project is built | - |
 | `worldbolt.recording` | Reading and writing `.wbrec` files (ADR-011) | core |
 | `worldbolt.sources` | `Source`; synthetic ultrasound phantom; replay | core, recording |
@@ -107,6 +110,14 @@ system, a lane chosen by measurement, reading only part of the weights, and read
 into the memory of a card. The whole file is still brought into host memory. The one learned model runs on one
 backend, in host memory or on one adapter, named on the command line or chosen by measurement when
 the workshop starts.
+The engine tells what it does (ADR-017, point 7): a backend on an adapter, a watched backend in
+host memory and a session publish events into a stream they are given, and know nothing of who
+reads it. The stream keeps the latest 65,536 events and the totals of all. Today its one reader is
+the summary of `worldbolt --events`. What is not published: the memory of the tensors the program
+reads, which are the program's own allocations; the time of one kernel on an adapter, which is
+only known for its batch; the links of ADR-012, which an event does not name: an event says the
+memory domain bytes went to or came from. A run is replayed from its events in memory; they are
+not written to a file.
 The simulated robot is a sink paired with what the simulated source asks for the pose of its
 probe (ADR-007): they share one simulation of the arm. The page does not show the arm.
 

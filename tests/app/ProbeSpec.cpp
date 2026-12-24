@@ -7,6 +7,9 @@
 import std;
 import speclab;
 import worldbolt.core;
+import worldbolt.events;
+import worldbolt.session;
+import worldbolt.sinks;
 import worldbolt.compute.inventory;
 import worldbolt.compute.links;
 import worldbolt.compute.machine;
@@ -521,6 +524,54 @@ const speclab::Register memoryIsNotStorage{"A file held in memory is not measure
             Assertions::require(text.contains("storage -> host: unknown (no block device is behind this file"),
                                 "the link must be unknown and say why: {}", text);
             Assertions::require(!text.contains("per transfer"), "no figure may be given: {}", text);
+        })
+        .Execute();
+}};
+
+const speclab::Register runIsToldOf{"The summary of a run says what the engine published of it", "app,integration", [] {
+    return speclab::Test("APP-ENGINE-009")
+        .Then("the kernels, what moved, the parts of a step and the memory held are those of the run, and what prepared it is not counted", [] {
+            Options options;
+            options.model = ModelKind::Learned;
+            options.weights = committedWeights;
+            options.frames = 5;
+            for (const BackendKind kind : {BackendKind::Reference, BackendKind::Vulkan}) {
+                options.backend = kind;
+                auto source = makeSource(options);
+                Assertions::require(source.has_value(), "the source must be made");
+                const auto events = std::make_shared<EventStream>();
+                auto prepared = prepareLearnedModel(options, (*source)->description().geometry, events);
+                if (!prepared) {
+                    Assertions::require(kind == BackendKind::Vulkan && prepared.error().code == ErrorCode::Unsupported,
+                                        "only a machine without Vulkan refuses: {}", prepared.error().message);
+                    continue;
+                }
+                MetricsSink metrics;
+                Session session{**source, *prepared->model};
+                session.attach(metrics);
+                session.publishTo(events);
+                const Totals before = events->totals();
+                Assertions::require(session.run(options.frames).has_value(), "the session must run");
+                const std::string text = eventsReport(*events, before, events->totals());
+                // Five frames: the model predicts from the third on, 19 operations a step.
+                Assertions::require(text.starts_with("events      "), "the report has its heading: {}", text);
+                Assertions::require(text.contains("    source    ") && text.contains(" over 5 times\n"), "the source gave five frames: {}", text);
+                Assertions::require(text.contains("    predict   ") && text.contains(" over 3 times\n"), "three predictions: {}", text);
+                if (kind == BackendKind::Reference) {
+                    Assertions::require(text.contains("  processor (reference backend)\n    computed  57 kernels in "),
+                                        "19 operations for each of three predictions: {}", text);
+                    Assertions::assertTrue(!text.contains(" held by the engine"), "a backend in host memory publishes no memory");
+                } else {
+                    // 128x128 frames: two placed and one fetched for each prediction; concatenating four parts is four kernels.
+                    Assertions::require(text.contains("    moved     384 KiB placed, 192 KiB fetched\n"), "what a step moves, three times: {}", text);
+                    Assertions::require(text.contains("    computed  66 kernels in 3 batches, "), "a step is one batch of 22 kernels: {}", text);
+                    Assertions::require(text.contains("  host memory: ") && text.contains("held by the engine at the end, "),
+                                        "what each memory holds: {}", text);
+                    // The weights were placed before the run: they are held, and not counted as moved by it.
+                    Assertions::assertTrue(before.executors.size() == 1 && before.executors.begin()->second.bytesPlaced > 0,
+                                           "the weights were placed while the model was prepared");
+                }
+            }
         })
         .Execute();
 }};

@@ -6,6 +6,7 @@
 
 import std;
 import worldbolt.core;
+import worldbolt.events;
 import worldbolt.sources;
 import worldbolt.models;
 import worldbolt.models.learned;
@@ -39,7 +40,8 @@ struct ChosenModel {
     std::string engine;
 };
 
-Result<ChosenModel> makeModel(const app::Options& options, FrameGeometry geometry, double metresPerColumn) {
+Result<ChosenModel> makeModel(const app::Options& options, FrameGeometry geometry, double metresPerColumn,
+                              const std::shared_ptr<EventStream>& events) {
     if (options.model == app::ModelKind::Shift) {
         auto shifted = ProbeShiftModel::create(metresPerColumn);
         if (!shifted) {
@@ -48,7 +50,7 @@ Result<ChosenModel> makeModel(const app::Options& options, FrameGeometry geometr
         return ChosenModel{std::move(*shifted), {}};
     }
     if (options.model == app::ModelKind::Learned) {
-        auto prepared = app::prepareLearnedModel(options, geometry);
+        auto prepared = app::prepareLearnedModel(options, geometry, events);
         if (!prepared) {
             return std::unexpected(prepared.error());
         }
@@ -81,13 +83,16 @@ int runHeadless(const app::Options& options) {
         return report(scene.error());
     }
     const StreamDescription& stream = scene->source->description();
-    auto chosen = makeModel(options, stream.geometry, scene->metresPerColumn);
+    // With --events the engine is given a stream to tell what it does in; without, it tells nobody.
+    const std::shared_ptr<EventStream> events = options.events ? std::make_shared<EventStream>() : nullptr;
+    auto chosen = makeModel(options, stream.geometry, scene->metresPerColumn, events);
     if (!chosen) {
         return report(chosen.error());
     }
     const std::unique_ptr<WorldModel> model = std::move(chosen->model);
 
     Session session{*scene->source, *model};
+    session.publishTo(events);
     if (ActionSource* actions = scene->actions(); actions != nullptr) {
         session.setActions(*actions);
     }
@@ -111,6 +116,7 @@ int runHeadless(const app::Options& options) {
         session.attach(*recording);
     }
 
+    const Totals beforeRun = events ? events->totals() : Totals{};
     const auto steps = session.run(options.frames);
     if (!steps) {
         return report(steps.error());
@@ -150,6 +156,9 @@ int runHeadless(const app::Options& options) {
     }
     if (recording) {
         std::println("recording   {} frames in {}", recording->frameCount(), options.record.string());
+    }
+    if (events) {
+        std::print("{}", app::eventsReport(*events, beforeRun, events->totals()));
     }
     return 0;
 }
