@@ -767,6 +767,16 @@ const speclab::Register computesATransformer{"The Vulkan backend normalises rows
                 Assertions::assertTrue(std::isnan(small[2]) && std::isnan(small[3]) && std::isnan(small[4]) && std::isnan(small[5]) && std::isnan(smallWanted[2]) &&
                                            std::isnan(smallWanted[4]),
                                        "a row with no variance and nothing added to it is not a number, on the adapter as with the reference");
+                // Small numbers, something added to their variance, and large weights: 1e-25 over the root of 1e-6, times
+                // 1e25, is 1000, on the adapter as with the reference.
+                auto largeWeights = Tensor::fromFloats({2}, std::vector<float>{1e25F, 1e25F});
+                Assertions::require(largeWeights.has_value(), "the weights must be creatable");
+                const auto weighed = fetched(vulkan, vulkan.normaliseRows(placed(vulkan, smallRows), placed(vulkan, *largeWeights), placed(vulkan, *noBias), 1e-6F));
+                const auto weighedWanted = elements(reference.normaliseRows(smallRows, *largeWeights, *noBias, 1e-6F));
+                Assertions::assertNear(1000.0, static_cast<double>(weighedWanted[0]), 1e-2, "which the reference gives");
+                Assertions::assertNear(static_cast<double>(weighedWanted[0]), static_cast<double>(weighed[0]), VulkanBackend::normaliseTolerance * 1000.0,
+                                       "small numbers under large weights are what the reference makes of them");
+                Assertions::assertNear(static_cast<double>(weighedWanted[1]), static_cast<double>(weighed[1]), VulkanBackend::normaliseTolerance * 1000.0, "both of them");
                 const auto withSomething = fetched(vulkan, vulkan.normaliseRows(placed(vulkan, smallRows), placed(vulkan, *onesHost), placed(vulkan, *noBias), 1e-6F));
                 Assertions::assertTrue(withSomething[2] == 0.0F && withSomething[3] == 0.0F && withSomething[4] == 0.0F && withSomething[5] == 0.0F,
                                        "and its bias when something is added to its variance");

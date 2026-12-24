@@ -85,23 +85,27 @@ void main() {
             }
             return;
         }
+        // The elements are divided by the largest of them, or by the root of what is added to the variance when that
+        // is larger: neither a square nor what is added, once divided, is then more than a 32-bit float holds, and
+        // whichever of the two is lost by being too small is small beside the other.
+        const float scale = max(largest, sqrt(p.low));
         float scaledSum = 0.0;
         for (k = 0; k < columns; ++k) {
-            scaledSum += over(x[first + k], largest);
+            scaledSum += over(x[first + k], scale);
         }
         const float scaledMean = scaledSum / float(columns);
         float scaledSquares = 0.0;
         for (k = 0; k < columns; ++k) {
-            const float apart = over(x[first + k], largest) - scaledMean;
+            const float apart = over(x[first + k], scale) - scaledMean;
             scaledSquares += apart * apart;
         }
-        const float scaledDeviation = sqrt(scaledSquares / float(columns) + over(over(p.low, largest), largest));
+        const float scaledDeviation = sqrt(scaledSquares / float(columns) + over(over(p.low, scale), scale));
         // A row of one large value has no variance, and what is added to it, divided twice by that value, is less than
         // a 32-bit float holds: nothing is left of the row, as when the root is not nothing. With nothing added to the
         // variance, the row is what is not a number, as everywhere.
         const bool nothingLeft = scaledDeviation == 0.0 && p.low > 0.0;
         for (k = 0; k < columns; ++k) {
-            const float left = nothingLeft ? 0.0 : (over(x[first + k], largest) - scaledMean) / scaledDeviation;
+            const float left = nothingLeft ? 0.0 : (over(x[first + k], scale) - scaledMean) / scaledDeviation;
             y[first + k] = left * w[k] + b[k];
         }
         return;
