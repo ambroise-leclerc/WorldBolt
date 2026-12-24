@@ -734,18 +734,28 @@ const speclab::Register computesATransformer{"The Vulkan backend normalises rows
                 const auto cancelled = fetched(vulkan, vulkan.attention(placed(vulkan, largeQuery), placed(vulkan, cancelling), placed(vulkan, twoValues), 1));
                 Assertions::assertTrue(cancelled == elements(reference.attention(largeQuery, cancelling, twoValues, 1)) && cancelled == std::vector<float>{2.0F, 20.0F},
                                        std::format("products that cancel beyond a 32-bit float are 0, as with the reference: {} and {}", cancelled[0], cancelled[1]));
+                // The same with numbers near the largest a 32-bit float holds, whose inverse an adapter may take for 0.
+                const Tensor largestQuery = rowsOf(1, 2, {3e38F, 3e38F});
+                const Tensor largestKeys = rowsOf(2, 2, {3e38F, -3e38F, 0.0F, 0.0F});
+                const auto largestCancelled = fetched(vulkan, vulkan.attention(placed(vulkan, largestQuery), placed(vulkan, largestKeys), placed(vulkan, twoValues), 1));
+                Assertions::assertTrue(largestCancelled == std::vector<float>{2.0F, 20.0F},
+                                       std::format("near the largest number of a 32-bit float too: {} and {}", largestCancelled[0], largestCancelled[1]));
                 // A row whose squares are more than a 32-bit float holds is normalised all the same.
-                const Tensor largeRow = rowsOf(2, 2, {1e20F, -1e20F, 3e25F, 1e25F});
+                // And so is a row whose sum itself is more than a 32-bit float holds: 3e38 twice is its bias, 3e38 and -3e38
+                // are 1 and -1.
+                const Tensor largeRow = rowsOf(4, 2, {1e20F, -1e20F, 3e25F, 1e25F, 3e38F, 3e38F, 3e38F, -3e38F});
                 auto onesHost = Tensor::fromFloats({2}, std::vector<float>{1.0F, 1.0F});
                 auto noBias = Tensor::fromFloats({2}, std::vector<float>{0.0F, 0.0F});
                 Assertions::require(onesHost.has_value() && noBias.has_value(), "the weight and the bias must be creatable");
                 const auto normalised = fetched(vulkan, vulkan.normaliseRows(placed(vulkan, largeRow), placed(vulkan, *onesHost), placed(vulkan, *noBias), 1e-6F));
                 const auto wanted = elements(reference.normaliseRows(largeRow, *onesHost, *noBias, 1e-6F));
-                for (std::size_t at = 0; at < 4; ++at) {
+                for (std::size_t at = 0; at < 8; ++at) {
                     Assertions::assertNear(static_cast<double>(wanted[at]), static_cast<double>(normalised[at]), VulkanBackend::normaliseTolerance,
                                            "a row of numbers whose squares overflow a 32-bit float is normalised as the reference normalises it");
                 }
                 Assertions::assertNear(1.0, static_cast<double>(normalised[0]), 1e-5, "1e20 and -1e20 are 1 and -1 once normalised");
+                Assertions::assertTrue(normalised[4] == 0.0F && normalised[5] == 0.0F, "3e38 twice is its bias");
+                Assertions::assertNear(-1.0, static_cast<double>(normalised[7]), 1e-5, "3e38 and -3e38 are 1 and -1");
 
                 // What does not fit is refused before anything is asked of the adapter.
                 const Tensor some = placed(vulkan, patternedTensor({3, 6}, 51));

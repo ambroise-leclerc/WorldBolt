@@ -38,9 +38,8 @@ public:
     /// this much times the larger of 1 and the magnitude of the reference's output. It holds for
     /// rows whose deviation, with what is added to their variance, is a thousandth of their
     /// largest magnitude at least: a row nearly without variance is divided by nearly nothing.
-    /// A row whose squares are more than a 32-bit float holds is normalised all the same, each of
-    /// its elements divided by the largest first; a row whose sum is more than a 32-bit float
-    /// holds is not, and nothing is stated of it.
+    /// A row whose sum, or whose squares, are more than a 32-bit float holds is normalised all the
+    /// same, from its elements divided by the largest magnitude among them.
     static constexpr double normaliseTolerance = 5e-6;
     /// The tolerance of attention: an output may differ from the reference's by this fraction of
     /// the largest magnitude among the values of its column that it weighs. It holds for products

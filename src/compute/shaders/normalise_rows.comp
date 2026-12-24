@@ -30,6 +30,14 @@ layout(std430, set = 0, binding = 1) readonly buffer Weight { float w[]; };
 layout(std430, set = 0, binding = 2) readonly buffer Bias { float b[]; };
 layout(std430, set = 0, binding = 3) writeonly buffer Output { float y[]; };
 
+// A value divided by the largest magnitude of its row. A driver may divide by multiplying by one over the divisor, and
+// one over a number near the largest a 32-bit float holds is less than a normal one, which an adapter may take for 0:
+// both are brought down by the same power of two first.
+float over(float value, float largest) {
+    const float down = 5.421010862427522e-20; // two to the power of -64
+    return largest > 1.0 ? (value * down) / (largest * down) : value / largest;
+}
+
 void main() {
     const uint row = gl_GlobalInvocationID.x + gl_GlobalInvocationID.y * p.stride;
     if (row >= p.count) {
@@ -58,20 +66,35 @@ void main() {
         const float apart = x[first + k] - mean;
         squares += apart * apart;
     }
-    float deviation = sqrt(squares / float(columns) + p.low);
-    if (isinf(squares) || isnan(squares)) {
-        // The squares of a row of large numbers are more than a 32-bit float holds: what is left of each element
-        // is divided by the largest of them first, and the root multiplied by it after.
+    const float deviation = sqrt(squares / float(columns) + p.low);
+    if (isinf(sum) || isnan(sum) || isinf(squares) || isnan(squares)) {
+        // The sum of a row of large numbers, or of their squares, is more than a 32-bit float holds: the row is
+        // normalised from its elements divided by the largest magnitude among them, which changes nothing of what a
+        // normalisation gives but what is added to the variance, divided twice by it too.
         float largest = 0.0;
         for (k = 0; k < columns; ++k) {
-            largest = max(largest, abs(x[first + k] - mean));
+            largest = max(largest, abs(x[first + k]));
         }
-        squares = 0.0;
+        float scaledSum = 0.0;
         for (k = 0; k < columns; ++k) {
-            const float apart = (x[first + k] - mean) / largest;
-            squares += apart * apart;
+            scaledSum += over(x[first + k], largest);
         }
-        deviation = largest * sqrt(squares / float(columns) + (p.low / largest) / largest);
+        const float scaledMean = scaledSum / float(columns);
+        float scaledSquares = 0.0;
+        for (k = 0; k < columns; ++k) {
+            const float apart = over(x[first + k], largest) - scaledMean;
+            scaledSquares += apart * apart;
+        }
+        const float scaledDeviation = sqrt(scaledSquares / float(columns) + over(over(p.low, largest), largest));
+        // A row of one large value has no variance, and what is added to it, divided twice by that value, is less than
+        // a 32-bit float holds: nothing is left of the row, as when the root is not nothing. With nothing added to the
+        // variance, the row is what is not a number, as everywhere.
+        const bool nothingLeft = scaledDeviation == 0.0 && p.low > 0.0;
+        for (k = 0; k < columns; ++k) {
+            const float left = nothingLeft ? 0.0 : (over(x[first + k], largest) - scaledMean) / scaledDeviation;
+            y[first + k] = left * w[k] + b[k];
+        }
+        return;
     }
     for (k = 0; k < columns; ++k) {
         y[first + k] = (x[first + k] - mean) / deviation * w[k] + b[k];

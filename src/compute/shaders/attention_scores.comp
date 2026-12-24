@@ -31,6 +31,14 @@ layout(std430, set = 0, binding = 0) readonly buffer Queries { float q[]; };
 layout(std430, set = 0, binding = 1) readonly buffer Keys { float k[]; };
 layout(std430, set = 0, binding = 2) writeonly buffer Output { float y[]; };
 
+// A value divided by the largest magnitude of its row. A driver may divide by multiplying by one over the divisor, and
+// one over a number near the largest a 32-bit float holds is less than a normal one, which an adapter may take for 0:
+// both are brought down by the same power of two first.
+float over(float value, float largest) {
+    const float down = 5.421010862427522e-20; // two to the power of -64
+    return largest > 1.0 ? (value * down) / (largest * down) : value / largest;
+}
+
 void main() {
     const uint i = gl_GlobalInvocationID.x + gl_GlobalInvocationID.y * p.stride;
     if (i >= p.count) {
@@ -64,7 +72,7 @@ void main() {
         }
         sum = 0.0;
         for (n = 0; n < width; ++n) {
-            sum += (q[qo + n] / ofQuery) * (k[ko + n] / ofKey);
+            sum += over(q[qo + n], ofQuery) * over(k[ko + n], ofKey);
         }
         y[i] = ((sum * p.low) * ofQuery) * ofKey;
         return;
