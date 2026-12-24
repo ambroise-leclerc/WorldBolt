@@ -43,7 +43,8 @@ of 16-bit floats (`F16`, `BF16`), which it widens without changing a value.
 
 **Reading a file is not running a model.** The engine has seven operations, those of the patch
 predictor: no attention, no convolution, no normalisation layer. None of the models below can be
-assembled from its bricks yet. What each would need is in its `operations` field.
+assembled from its bricks yet. What each would need is in its `operations` field, and the
+[roadmap](../../docs/roadmap.md) says in what order it comes (track W).
 
 Tried on 2026-12-24 with `facebook/dinov2-small`: fetched (84 MiB), its digest the one the Hub
 gives; described by the engine as 223 tensors of 32-bit floats; read whole by the engine in 0.4 s.
