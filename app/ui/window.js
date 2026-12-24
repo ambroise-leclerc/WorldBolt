@@ -67,6 +67,11 @@
         .rows:empty { display: none; }
         .rows + .rows, .controls + .rows, .rows + .controls { border-top: 1px solid var(--line); }
         .rows > div { display: grid; grid-template-columns: minmax(96px, auto) 1fr; gap: 12px; }
+        .rows > div.explains { cursor: help; }
+        .rows > div.explains:hover dt { color: var(--text); }
+        .rows > div > .from { grid-column: 1 / -1; margin: 0 0 4px; padding-left: 10px; border-left: 2px solid var(--line); color: var(--muted);
+                              white-space: normal; }
+        .rows > div > .from[hidden] { display: none; }
         dt { color: var(--muted); white-space: pre; }
         dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
         .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; }
@@ -182,10 +187,24 @@
         return panel;
     };
 
-    // A row is a label and its value; its third field says whether it is a detail.
+    // A row is a label and its value; its third field says whether it is a detail, and its fourth, when it has one,
+    // where its value comes from: words the program wrote, shown under the row when the row is pressed, and
+    // kept shown while the rows are read again.
+    const asked = new Set();
     const rows = (list, given) => {
-        list.replaceChildren(...given.map(([label, value]) =>
-            element("div", {}, element("dt", { textContent: label }), element("dd", { textContent: value ?? "" }))));
+        list.replaceChildren(...given.map(([label, value, , from]) => {
+            const row = element("div", {}, element("dt", { textContent: label }), element("dd", { textContent: value ?? "" }));
+            if (!from) return row;
+            const origin = element("p", { className: "from", textContent: from, hidden: !asked.has(label) });
+            row.classList.add("explains");
+            row.title = "Press to see where this comes from";
+            row.append(origin);
+            row.addEventListener("click", () => {
+                if (!asked.delete(label)) asked.add(label);
+                origin.hidden = !asked.has(label);
+            });
+            return row;
+        }));
     };
     const changing = element("dl", { className: "rows" });
     const inScene = element("dl", { className: "rows" });

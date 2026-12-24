@@ -67,7 +67,8 @@ between them as wide as what was measured on them, where the model is computed, 
 what takes the time of a step. With a learned model, another panel shows its latents: the path of the mean latent of a frame
 along the two directions it varies most along, and the patches of the last frame along the first;
 a patch is picked with the pointer, in an image or among them, and followed. With `--train`, a training is started,
-stopped and followed from the window, in a panel of its own: it is the training `worldbolt-train` runs.
+stopped and followed from the window, in a panel of its own: it is the training `worldbolt-train` runs. A line of the
+panel of the session, pressed, says where its value comes from: what counted or measured it, and when.
 The source and the simulated arm are devices of the experiment:
 each can be taken out into a window of its own and brought back, the session running. The view of
 the arm puts the truth of the simulation beside what the guidance estimated: where the cavity is
@@ -85,6 +86,12 @@ source and the arm taken out from the first window.</sub>
 `worldbolt --view --source simulated --model learned --weights models/patch-predictor-v4.safetensors --frames 0`,
 the panel of the latents unfolded, and a patch of the cavity picked with the pointer: green, its
 frame and the path of its own latent. Simulated data.</sub>
+
+![The panel of a session with two of its lines pressed: under each, where its value comes from](docs/images/explained-figures.png)
+
+<sub>Each line of the panel says where its value comes from when it is pressed: here the error of
+the last step and the mean error of version 6 of the patch predictor on scene 3 of the simulated
+source. The words are written by the program beside the figure they explain. Simulated data.</sub>
 
 ![The window with the panel of a training that runs: the loss of its batches, its candidates beside the two persistences, a sample of what goes in, and how far it is](docs/images/training-view.png)
 

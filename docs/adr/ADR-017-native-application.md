@@ -84,6 +84,9 @@ What exists that this builds on:
    one, with its size and its day; a flow that moves is a transfer the engine reported; a budget
    that the driver does not give is drawn as unknown (ADR-012). An element drawn for the eye, a
    projection of a latent space above all, carries what was done to make it and what it loses.
+   *(added on 2026-12-25)* Each line of the panel of a session also says where its value comes
+   from, in words the program writes beside the figure: what counted or measured it, and when
+   (roadmap, A9). The page shows them under a line that is pressed.
 7. **The engine tells what it does.** Views are fed by a stream of events the engine publishes:
    bytes moved over which link, kernels run on which executor, the time of each part of a step.
    Views read that stream and nothing else; the engine does not know that it is watched.

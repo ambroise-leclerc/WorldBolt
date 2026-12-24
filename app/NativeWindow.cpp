@@ -89,7 +89,7 @@ std::string plain(std::string text) {
 std::string lines(const std::vector<Row>& rows) {
     std::string text;
     for (const Row& row : rows) {
-        text += plain(row.label) + '\t' + plain(row.value) + '\t' + (row.detail ? '1' : '0') + '\n';
+        text += plain(row.label) + '\t' + plain(row.value) + '\t' + (row.detail ? '1' : '0') + '\t' + plain(row.from) + '\n';
     }
     return text;
 }
@@ -211,9 +211,12 @@ struct Count {
         }
         char median[32];
         std::snprintf(median, sizeof median, "%.2f ms (median)", quantile(std::move(drawing), 0.5));
-        return {{"Images given", std::to_string(given.size()), true},
-                {"In the last second", std::to_string(recent) + " images", true},
-                {"To draw and hand over", given.empty() ? std::string{"-"} : std::string{median}, true}};
+        return {{"Images given", std::to_string(given.size()), true, "counted by this window: one for each image of the scene it was given since it opened"},
+                {"In the last second", std::to_string(recent) + " images", true,
+                 "counted by this window among the images it was given: those of the last second on the clock of the machine"},
+                {"To draw and hand over", given.empty() ? std::string{"-"} : std::string{median}, true,
+                 "the time from asking the scene for an image to having given it to the window, read by this window on the clock of the machine: the "
+                 "median of the last 120 images at most"}};
     }
 };
 
@@ -576,9 +579,12 @@ int run(const Scene& scene, const Options& options) {
         std::vector<Row> rows = scene.facts(view);
         const std::scoped_lock lock{board.mutex};
         const Facts& facts = view.empty() ? board.main : board.detached[view];
-        rows.push_back({"Drawn on", scene.device(), true});
-        rows.push_back({"Shown by", facts.presentation, true});
-        rows.push_back({"Page", facts.layout == "over" ? "over the scene" : "beside the scene", true});
+        rows.push_back({"Drawn on", scene.device(), true, "the adapter the scene is drawn on, as its driver names it"});
+        rows.push_back({"Shown by", facts.presentation, true,
+                        "how an image drawn on the adapter reaches this window, as the window found when it opened: handed over as it is, with no copy, or "
+                        "brought back through host memory (ADR-017)"});
+        rows.push_back({"Page", facts.layout == "over" ? "over the scene" : "beside the scene", true,
+                        "whether the display lets this page lie over the scene, or only beside it: found by the window when it opened"});
         return {scene.origin(), facts.layout, facts.heading, facts.note, lines(rows)};
     });
     app.cppFunction("window.figures", [&](std::string which) -> WireFigures {

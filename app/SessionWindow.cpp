@@ -23,6 +23,7 @@ import worldbolt.app.shown;
 import worldbolt.app.devices;
 import worldbolt.app.latentview;
 import worldbolt.app.conductor;
+import worldbolt.app.explained;
 import worldbolt.app.places;
 import worldbolt.app.machineview;
 import worldbolt.app.train;
@@ -68,100 +69,10 @@ public:
                                                   : std::format("{}, {}", toString(stream.origin), toString(stream.provenance));
     }
 
-    [[nodiscard]] std::vector<window::Row> facts(const window::View& view) const override {
-        if (view == "arm") {
-            const auto arm = conductor_.state().arm;
-            return {{"Arm", arm ? std::format("{} (simulated: nothing real is moved)", arm->simulator) : std::string{"this session has none"}, false}};
-        }
-        const StreamDescription stream = conductor_.with().stream;
-        return {{"Source", std::format("{} ({}x{}, {})", stream.name, stream.geometry.width, stream.geometry.height, toString(stream.modality)),
-                 false}};
-    }
+    [[nodiscard]] std::vector<window::Row> facts(const window::View& view) const override { return told(explainedFacts(conductor_, view)); }
 
-    [[nodiscard]] std::vector<window::Row> figures(const window::View& view) const override {
-        const Conducted state = conductor_.state();
-        const std::string running = !state.stopped.empty() ? "stopped: " + state.stopped
-                                    : state.over           ? std::string{"over: the last step stays shown"}
-                                    : state.paused         ? std::string{"paused"}
-                                                           : std::string{"running"};
-        if (view == "source") {
-            // The window of the source: what it gave, and whether the session takes it.
-            return {{"Frames", std::format("{} given to the session", state.statistics.frames), false}, {"Session", running, false}};
-        }
-        if (view == "arm") {
-            std::vector<window::Row> rows{{"Session", running, false}};
-            if (state.arm) {
-                for (auto& [label, value] : drawArm({0.0F, 0.0F, 620.0F, 400.0F}, *state.arm).rows) {
-                    rows.push_back({std::move(label), std::move(value), false});
-                }
-            }
-            return rows;
-        }
-        const ConductedWith with = conductor_.with();
-        const PredictionStatistics& measured = state.statistics;
-        std::vector<window::Row> rows{{"Model", state.model, false},
-                                      {"Frames", std::format("{} observed, {} scored", measured.frames, measured.scoredFrames), false}};
-        if (measured.scoredFrames > 0) {
-            rows.push_back({"Error of the last step", std::format("{:.6f} (mean squared)", measured.lastSquaredError), false});
-            rows.push_back({"Mean error", std::format("{:.6f} (mean squared)", measured.meanSquaredError), false});
-            rows.push_back({"To predict", std::format("{:.3f} ms a step (mean), {:.3f} ms at worst", measured.meanPredictionSeconds * 1e3,
-                                                      measured.worstPredictionSeconds * 1e3),
-                            false});
-        }
-        rows.push_back({"Session", running, false});
-        if (state.starts > 1) {
-            rows.push_back({"Started", std::format("{} times: the figures are of the last", state.starts), false});
-        }
-
-        // What explains: the engine of a learned model, then what the engine published since the
-        // session was last started.
-        for (const auto part : std::views::split(std::string_view{with.engine}, '\n')) {
-            const std::string_view line{part};
-            const std::size_t space = line.find(' ');
-            if (line.empty() || line.starts_with(' ') || space == std::string_view::npos) {
-                continue; // the lines of a whole plan are for the terminal
-            }
-            const std::size_t value = line.find_first_not_of(' ', space);
-            rows.push_back({std::string{line.substr(0, space)}, value == std::string_view::npos ? std::string{} : std::string{line.substr(value)},
-                            true});
-        }
-        if (!with.robot.empty()) {
-            rows.push_back({"Robot", std::format("{} (simulated: nothing real is moved)", with.robot), true});
-        }
-        rows.push_back({"Prediction drawn",
-                        state.predictionOnAdapter ? "from the card, where the model computed it" : "after being placed on the card", true});
-        if (const auto& events = conductor_.events(); events) {
-            const Totals during = conductor_.publishedSinceStart();
-            for (const auto& [executor, did] : during.executors) {
-                if (did.kernels == 0 && did.drawn == 0 && did.bytesPlaced == 0 && did.imagesHandedOver == 0) {
-                    continue;
-                }
-                rows.push_back({"Engine", events->nameOf(executor), true});
-                rows.push_back({"  computed",
-                                did.batches != 0 ? std::format("{} kernels in {} batches", did.kernels, did.batches)
-                                                 : std::format("{} kernels", did.kernels),
-                                true});
-                rows.push_back({"  longest", std::format("{} for one kernel or one batch, since the engine started",
-                                                         milliseconds(std::chrono::duration<double>(did.longest).count())),
-                                true});
-                if (did.bytesPlaced != 0 || did.bytesFetched != 0) {
-                    rows.push_back({"  moved",
-                                    std::format("{} placed, {} brought back", byteCount(static_cast<std::int64_t>(did.bytesPlaced)),
-                                                byteCount(static_cast<std::int64_t>(did.bytesFetched))),
-                                    true});
-                }
-                if (did.imagesHandedOver != 0) {
-                    rows.push_back({"  shown", std::format("{} images handed over, no byte moved, made of {} images and shapes drawn",
-                                                          did.imagesHandedOver, did.drawn),
-                                    true});
-                }
-            }
-            for (const auto& [domain, held] : events->totals().held) {
-                rows.push_back({"Held", std::format("{} in {}", byteCount(held), events->domainName(domain)), true});
-            }
-        }
-        return rows;
-    }
+    /// Every line of the session comes with where its value comes from (`worldbolt.app.explained`).
+    [[nodiscard]] std::vector<window::Row> figures(const window::View& view) const override { return told(explainedFigures(conductor_, view)); }
 
     [[nodiscard]] std::vector<window::Caption> captions(const window::View& view, std::uint32_t width, std::uint32_t height) const override {
         std::vector<window::Caption> result;
@@ -533,6 +444,15 @@ private:
         float width{0.0F};
         float height{0.0F};
     };
+
+    static std::vector<window::Row> told(std::vector<Explained> lines) {
+        std::vector<window::Row> rows;
+        rows.reserve(lines.size());
+        for (Explained& line : lines) {
+            rows.push_back({std::move(line.label), std::move(line.value), line.detail, std::move(line.from)});
+        }
+        return rows;
+    }
 
     static window::Caption told(Caption caption) {
         return {.text = std::move(caption.text),
