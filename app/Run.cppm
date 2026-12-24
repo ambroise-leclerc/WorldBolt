@@ -27,9 +27,10 @@ import worldbolt.app.engine;
 
 export namespace worldbolt::app {
 
-/// The file the events of a run are written to, and the stream they are read from. It is the
-/// first thing a run holds and so the last it lets go of: what the engine gives back when the run
-/// is taken down, after its session finished, is written when this is destroyed.
+/// The file the events of a run are written to, and the stream they are read from. Whoever
+/// drives the run adds to it between two steps, outside what the session measures: the session
+/// does not know its events are written down, and measures the same with the file as without.
+/// It is the first thing a run holds and so the last it lets go of.
 class EventsFile {
 public:
     [[nodiscard]] static Result<std::shared_ptr<EventsFile>> create(const std::filesystem::path& path, std::shared_ptr<const EventStream> events) {
@@ -43,9 +44,10 @@ public:
     EventsFile(const EventsFile&) = delete;
     EventsFile& operator=(const EventsFile&) = delete;
     ~EventsFile() {
-        // Nobody is left to tell of a failure here: the file then misses its last events, as one that was not closed does.
-        static_cast<void>(writer_.drain(*events_));
-        static_cast<void>(writer_.close());
+        // A file nobody closed: nobody is left to tell of a failure, and it then misses its last events.
+        if (!closed_) {
+            static_cast<void>(close());
+        }
     }
 
     /// Adds to the file what the stream published since the last time, and lets it be read.
@@ -56,6 +58,15 @@ public:
         return writer_.flush();
     }
 
+    /// Adds what is left and closes the file. What the stream publishes after that is not written.
+    [[nodiscard]] Result<void> close() {
+        closed_ = true;
+        if (const auto drained = writer_.drain(*events_); !drained) {
+            return drained;
+        }
+        return writer_.close();
+    }
+
     [[nodiscard]] const EventsWriter& writer() const noexcept { return writer_; }
 
 private:
@@ -63,24 +74,7 @@ private:
 
     EventsWriter writer_;
     std::shared_ptr<const EventStream> events_;
-};
-
-/// Writes the events of a run to their file as the run goes: after each step, what the stream
-/// published since the step before. It reads the stream, as a view does: the engine and the
-/// session do not know they are written down.
-class EventsFileSink final : public Sink {
-public:
-    explicit EventsFileSink(std::shared_ptr<EventsFile> file) : file_{std::move(file)} {}
-
-    [[nodiscard]] Result<void> consume(const Step& step) override {
-        static_cast<void>(step);
-        return file_->drain();
-    }
-
-    [[nodiscard]] Result<void> finish() override { return file_->drain(); }
-
-private:
-    std::shared_ptr<EventsFile> file_;
+    bool closed_{false};
 };
 
 
@@ -171,7 +165,6 @@ struct Run {
     MetricsSink metrics;
     std::unique_ptr<GuidanceSink> guidance;
     std::unique_ptr<RecordingSink> recording;
-    std::unique_ptr<EventsFileSink> eventsWritten; ///< What writes the events to a file, when one was asked for.
     std::shared_ptr<EventStream> events; ///< Where the engine tells what it does. Null: nowhere.
     Totals beforeRun;                    ///< What the stream counted when the run was ready to start.
 };
@@ -223,17 +216,57 @@ struct Run {
         session.attach(*run->recording);
     }
     if (!options.eventsFile.empty()) {
-        // The last of the sinks: what the others did at a step is published when it reads.
         auto created = EventsFile::create(options.eventsFile, run->events);
         if (!created) {
             return std::unexpected(created.error());
         }
         run->eventsFile = std::move(*created);
-        run->eventsWritten = std::make_unique<EventsFileSink>(run->eventsFile);
-        session.attach(*run->eventsWritten);
     }
     run->beforeRun = run->events ? run->events->totals() : Totals{};
     return run;
+}
+
+/// Drives a run: steps until its source ends or `maxSteps` were run (0: no limit), then finishes
+/// its session. The events of each step are written to their file, when the run has one, between
+/// that step and the next: outside what the session measures. Gives the number of steps run.
+[[nodiscard]] Result<std::uint64_t> drive(Run& run, std::uint64_t maxSteps = 0) {
+    std::uint64_t done = 0;
+    while (maxSteps == 0 || done < maxSteps) {
+        const auto more = run.session->step();
+        if (!more) {
+            return std::unexpected(more.error());
+        }
+        if (run.eventsFile) {
+            if (const auto written = run.eventsFile->drain(); !written) {
+                return std::unexpected(written.error());
+            }
+        }
+        if (!*more) {
+            break;
+        }
+        ++done;
+    }
+    if (const auto finished = run.session->finish(); !finished) {
+        return std::unexpected(finished.error());
+    }
+    if (run.eventsFile) {
+        if (const auto written = run.eventsFile->drain(); !written) {
+            return std::unexpected(written.error());
+        }
+    }
+    return done;
+}
+
+/// Takes a run down and closes the file of its events, when it has one: what the model and its
+/// backend give back when they go is published then, and is written before the file is closed.
+/// A failure to write it is told, where a run that is only dropped would tell nobody.
+[[nodiscard]] Result<void> takeDown(std::unique_ptr<Run> run) {
+    if (run == nullptr) {
+        return {};
+    }
+    const std::shared_ptr<EventsFile> file = std::move(run->eventsFile);
+    run.reset();
+    return file ? file->close() : Result<void>{};
 }
 
 /// What a run measured, as the lines printed when it is over.

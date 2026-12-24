@@ -116,8 +116,8 @@ const speclab::Register writesItsEvents{"A run writes the events of the engine t
             auto run = prepareRun(options, nullptr);
             Assertions::require(run.has_value(), "the run must be preparable: {}", run ? "" : run.error().message);
             Assertions::require((*run)->events != nullptr && (*run)->eventsFile != nullptr, "a file of events gives the run a stream, asked for otherwise or not");
-            Session& session = *(*run)->session;
-            Assertions::require(session.run(options.frames).has_value() && session.finish().has_value(), "the session must run and finish");
+            const auto steps = drive(**run, options.frames);
+            Assertions::require(steps.has_value() && *steps == 12, "the run must be driven to its end: {}", steps ? "" : steps.error().message);
 
             const auto read = readEvents(file.path());
             Assertions::require(read.has_value(), "the file must be read: {}", read ? "" : read.error().message);
@@ -136,8 +136,15 @@ const speclab::Register writesItsEvents{"A run writes the events of the engine t
                 return totals.parts.at(found->first).times;
             };
             Assertions::assertTrue(part("source") == 12 && part("predict") == 10 && part("observe") == 12, "the parts of the twelve steps are there");
-            // The last of the sinks writes the file: the time of the sinks of the last step is published after it wrote, and comes at the finish.
             Assertions::assertEqual(12U, part("sinks"));
+            // The file is written between the steps, outside what the session measures: the run measures the same without it.
+            Options unwritten = options;
+            unwritten.eventsFile.clear();
+            auto plain = prepareRun(unwritten, std::make_shared<EventStream>());
+            Assertions::require(plain.has_value() && drive(**plain, unwritten.frames).has_value(), "the same run must be driven without a file");
+            Assertions::assertEqual((*plain)->metrics.statistics().meanSquaredError, (*run)->metrics.statistics().meanSquaredError);
+            Assertions::assertTrue((*plain)->events->published() == (*run)->events->published() && (*plain)->eventsFile == nullptr,
+                                   "and its engine publishes as many events: writing them down adds none");
             std::uint64_t kernels = 0;
             for (const auto& [executor, done] : totals.executors) {
                 kernels += done.kernels;
@@ -152,7 +159,7 @@ const speclab::Register writesItsEvents{"A run writes the events of the engine t
             // When the run is taken down, what the engine gives back is written too: the file is then the whole stream.
             const std::size_t bySessionEnd = read->events.size();
             const std::shared_ptr<EventStream> stream = (*run)->events;
-            run->reset();
+            Assertions::require(takeDown(std::move(*run)).has_value(), "the run must be taken down, and its file closed");
             const auto whole = readEvents(file.path());
             Assertions::require(whole.has_value(), "the file must be read once the run is gone: {}", whole ? "" : whole.error().message);
             std::println("events of a run of twelve steps: {} by the end of the session, {} once the run is taken down", bySessionEnd, whole->events.size());

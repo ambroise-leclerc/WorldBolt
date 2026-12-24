@@ -162,8 +162,8 @@ them, and CMP-VKB-004 checks it).
 
 ## What is built of the route
 - **The events in a file** (point 7): `--events-file` writes every event of a run to a text file,
-  read from the stream after each step as a view would read it, and once more when the run is
-  taken down; a reader gives them back to be replayed into the same totals. Not written from a
+  read from the stream between two steps as a view would read it, outside what the session
+  measures, and once more when the run is taken down; a reader gives them back to be replayed into the same totals. Not written from a
   window.
 - **The engine tells what it does** (point 7): a stream of events and its replay; `worldbolt
   --events` reads it, and so does the window.

@@ -43,14 +43,14 @@ int runHeadless(const app::Options& options) {
     if (!run) {
         return report(run.error());
     }
-    const auto steps = (*run)->session->run(options.frames);
-    if (!steps) {
+    if (const auto steps = app::drive(**run, options.frames); !steps) {
         return report(steps.error());
     }
-    if (const auto finished = (*run)->session->finish(); !finished) {
-        return report(finished.error());
-    }
     std::print("{}", app::summary(**run, options));
+    // What the run gives back when it goes is still to be written to the file of its events, when it has one.
+    if (const auto down = app::takeDown(std::move(*run)); !down) {
+        return report(down.error());
+    }
     return 0;
 }
 
