@@ -205,9 +205,18 @@ const speclab::Register trainsFromTheCommandLine{"The trainer writes a weights f
             const TempFile small{"small.wbrec"};
             record(small.path(), 6, true, 0.001, {16, 16});
             misfit.recordings = {told.path(), small.path()};
-            misfit.validation = told.path();
+            misfit.validation = untold.path();
             const auto mixed = runTraining(misfit, unsaid);
             Assertions::require(!mixed.has_value() && mixed.error().message.contains("one geometry"), "recordings of two geometries are refused");
+            // The recording kept apart is not among those learned from, under its own name or another.
+            const TempFile copy{"copy.wbrec"};
+            std::filesystem::copy_file(told.path(), copy.path());
+            misfit.recordings = {untold.path(), copy.path()};
+            misfit.validation = told.path();
+            const auto overlap = runTraining(misfit, unsaid);
+            Assertions::require(!overlap.has_value() && overlap.error().code == ErrorCode::InvalidArgument && overlap.error().message.contains("kept out of its training"),
+                                "a validation recording that is also learned from is refused");
+            Assertions::assertTrue(!std::filesystem::exists(never.path()), "and nothing is written");
             TrainOptions missing;
             missing.recordings = {told.path()};
             missing.validation = "/nonexistent/validation.wbrec";

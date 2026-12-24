@@ -207,6 +207,10 @@ struct LoadedStream {
         return fail(ErrorCode::InvalidArgument,
                     std::format("'{}' exists: a weights file is never written over, a new training is a new version", options.output.string()));
     }
+    auto validation = loadStream(options.validation);
+    if (!validation) {
+        return std::unexpected(validation.error());
+    }
     std::vector<training::Stream> streams;
     std::set<std::string> described;
     std::string digests;
@@ -215,13 +219,14 @@ struct LoadedStream {
         if (!loaded) {
             return std::unexpected(loaded.error());
         }
+        // What the model is measured on is kept apart: the same bytes under another name are the same recording.
+        if (loaded->sha256 == validation->sha256) {
+            return fail(ErrorCode::InvalidArgument, std::format("'{}' is the validation recording: what a model is measured on is kept out of its training",
+                                                                path.string()));
+        }
         streams.push_back(std::move(loaded->stream));
         described.insert(loaded->described);
         digests += std::format("{}{}", digests.empty() ? "" : ",", loaded->sha256);
-    }
-    auto validation = loadStream(options.validation);
-    if (!validation) {
-        return std::unexpected(validation.error());
     }
     // The recording kept apart is measured on and gives the example of the file: it has to fit the model too.
     if (const auto fit = training::fits({.actions = options.actions}, validation->stream); !fit) {
@@ -281,7 +286,13 @@ struct LoadedStream {
         return std::unexpected(file.error());
     }
     {
-        std::ofstream written{options.output, std::ios::binary};
+        // The file is created only if it does not exist, at the moment it is written: one that appeared while the
+        // training ran is not written over either.
+        std::ofstream written{options.output, std::ios::binary | std::ios::noreplace};
+        if (!written) {
+            return fail(ErrorCode::Io, std::format("cannot create '{}': it may have appeared during the training, and a weights file is never written over",
+                                                   options.output.string()));
+        }
         written.write(reinterpret_cast<const char*>(file->data()), static_cast<std::streamsize>(file->size()));
         written.close();
         if (!written) {
