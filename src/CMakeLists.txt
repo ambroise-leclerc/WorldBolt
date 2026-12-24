@@ -39,6 +39,7 @@ target_sources(worldbolt
             sources/Simulated.cppm
             models/Models.cppm
             models/Learned.cppm
+            models/Vision.cppm
             training/Training.cppm
             sinks/Sinks.cppm
             robot/Robot.cppm

@@ -49,7 +49,7 @@ worldbolt_add_spec(compute_spec
 worldbolt_add_spec(recording_spec recording/RecordingSpec.cpp)
 worldbolt_add_spec(sources_spec sources/SourcesSpec.cpp sources/NiftiSpec.cpp sources/DicomSpec.cpp
     sources/SimulatedSpec.cpp)
-worldbolt_add_spec(models_spec models/ModelsSpec.cpp models/LearnedSpec.cpp)
+worldbolt_add_spec(models_spec models/ModelsSpec.cpp models/LearnedSpec.cpp models/VisionSpec.cpp)
 target_compile_definitions(models_spec PRIVATE WORLDBOLT_MODELS_DIR="${PROJECT_SOURCE_DIR}/models")
 worldbolt_add_spec(session_spec session/SessionSpec.cpp)
 worldbolt_add_spec(training_spec training/TrainingSpec.cpp)

@@ -62,7 +62,7 @@ flowchart LR
         D2 --> D3["D3 Real probe motion"]
     end
     subgraph W ["W. Weights from elsewhere"]
-        W1["W1 Find, fetch, describe (done)"] --> W2["W2 Operations of a transformer"]
+        W1["W1 Find, fetch, describe (done)"] --> W2["W2 Operations of a transformer (reference: done)"]
         W2 --> W3["W3 A published model reproduced"]
     end
     E1 --> A4
@@ -114,7 +114,7 @@ has the seven operations of the patch predictor.
 | Epic | Goal | Done when |
 |---|---|---|
 | **W1. Find, fetch, describe** | A tool for the Hugging Face Hub and a catalogue of the bibliography's weights | **Done** |
-| **W2. The operations of a transformer** | Normalisation of a layer, attention with several heads, a product of matrices, a softmax, the embedding of patches and of positions. Each enters the engine as ADR-006 asks: with the model that needs it, on the reference backend first, then on the others within a stated tolerance | Each operation has its scenario against values computed independently, on the reference, AVX2 and Vulkan backends |
+| **W2. The operations of a transformer** (on the reference backend, with the image encoder that needs them: done; on AVX2 and Vulkan: next) | Normalisation of a layer, attention with several heads, a product of matrices, a softmax, the embedding of patches and of positions. Each enters the engine as ADR-006 asks: with the model that needs it, on the reference backend first, then on the others within a stated tolerance | Each operation has its scenario against values computed independently, on the reference, AVX2 and Vulkan backends |
 | **W3. A published model reproduced** | DINOv2 small: 22 million weights, 84 MiB, Apache-2.0, in safetensors, already fetched once. An image encoder, not a world model: it is the smallest honest test that the engine computes what someone else trained | On an example computed by the framework that published it, the engine gives the same output within a stated tolerance, as it does for the workshop's own weights |
 | **W4. A video world model** | A V-JEPA 2 encoder (1.3 GB at the smallest): frames in time, another embedding of positions, and weights that no longer fit a small card whole. This is where plans across memories and weights read straight to a card become necessary (track E) | Its latents are computed by the engine and shown; a plan says where its weights are |
 | **W5. A model for ultrasound** | None is both permissively licensed and in a format the engine reads. What it would take, model by model: a conversion made outside the workshop, and a licence the author accepts | A written decision per candidate, in the catalogue |

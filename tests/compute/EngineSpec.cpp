@@ -387,6 +387,87 @@ const speclab::Register referenceIsAccurate{"The reference backend sums without 
         .Execute();
 }};
 
+const speclab::Register normalisesRows{"Rows are normalised, scaled and moved as the definition says", "compute,unit", [] {
+    return speclab::Test("CMP-OP-005")
+        .Then("on rows done by hand the result is the one the definition gives, what is added to the variance counts, and what does not fit is refused", [] {
+            const ReferenceBackend backend;
+            // 1, 2, 3, 4: mean 2.5, variance 1.25. Divided by its root: -1.3416408, -0.4472136, 0.4472136, 1.3416408.
+            // A row of one value has no variance: with 0.25 added to it, what is left of the row is 0, and the bias.
+            const Tensor rows = matrix(2, 4, {1.0F, 2.0F, 3.0F, 4.0F, 5.0F, 5.0F, 5.0F, 5.0F});
+            const std::vector<float> plain = elements(backend.normaliseRows(rows, vector({1.0F, 1.0F, 1.0F, 1.0F}), vector({0.0F, 0.0F, 0.0F, 0.0F}), 0.0F));
+            const std::array<double, 4> byHand{-1.3416407864998738, -0.4472135954999579, 0.4472135954999579, 1.3416407864998738};
+            for (std::size_t i = 0; i < 4; ++i) {
+                Assertions::assertNear(byHand[i], static_cast<double>(plain[i]), 1e-7, "the first row is normalised");
+                Assertions::assertTrue(std::isnan(plain[4 + i]), "a row with no variance and nothing added to it is not a number: nothing hides it");
+            }
+            // Scaled by 1, 2, 1, 2 and moved by 0, 1, 0, -1; 0.31 added to the variance: the root of 1.56 is 1.2489996.
+            const std::vector<float> scaled = elements(backend.normaliseRows(rows, vector({1.0F, 2.0F, 1.0F, 2.0F}), vector({0.0F, 1.0F, 0.0F, -1.0F}), 0.31F));
+            const double root = std::sqrt(1.25 + static_cast<double>(0.31F));
+            const std::array<double, 4> scaledByHand{-1.5 / root, 2.0 * -0.5 / root + 1.0, 0.5 / root, 2.0 * 1.5 / root - 1.0};
+            for (std::size_t i = 0; i < 4; ++i) {
+                Assertions::assertNear(scaledByHand[i], static_cast<double>(scaled[i]), 1e-7, "the first row, scaled and moved");
+            }
+            Assertions::assertTrue(std::vector<float>(scaled.begin() + 4, scaled.end()) == std::vector<float>{0.0F, 1.0F, 0.0F, -1.0F},
+                                   "a row of one value, with something added to its variance, is its bias");
+            Assertions::assertNear(-1.2009612, static_cast<double>(scaled[0]), 1e-6, "which is the figure done by hand");
+            // A row is normalised alone: another row beside it changes nothing of it.
+            const std::vector<float> alone = elements(backend.normaliseRows(matrix(1, 4, {1.0F, 2.0F, 3.0F, 4.0F}), vector({1.0F, 2.0F, 1.0F, 2.0F}),
+                                                                           vector({0.0F, 1.0F, 0.0F, -1.0F}), 0.31F));
+            Assertions::assertTrue(std::ranges::equal(alone, std::span{scaled}.first(4)), "each row is normalised alone");
+
+            requireError(backend.normaliseRows(rows, vector({1.0F, 1.0F, 1.0F}), vector({0.0F, 0.0F, 0.0F, 0.0F}), 0.0F), ErrorCode::ShapeMismatch, "a weight of another size");
+            requireError(backend.normaliseRows(rows, vector({1.0F, 1.0F, 1.0F, 1.0F}), vector({0.0F}), 0.0F), ErrorCode::ShapeMismatch, "a bias of another size");
+            requireError(backend.normaliseRows(vector({1.0F, 2.0F}), vector({1.0F, 1.0F}), vector({0.0F, 0.0F}), 0.0F), ErrorCode::ShapeMismatch, "an operand that is not a matrix");
+            requireError(backend.normaliseRows(rows, vector({1.0F, 1.0F, 1.0F, 1.0F}), vector({0.0F, 0.0F, 0.0F, 0.0F}), -1.0F), ErrorCode::InvalidArgument,
+                         "something negative added to the variance");
+        })
+        .Execute();
+}};
+
+const speclab::Register attends{"Attention with several heads gives what the definition says", "compute,unit", [] {
+    return speclab::Test("CMP-OP-006")
+        .Then("on queries, keys and values done by hand each head weighs the values by the softmax of its own products, divided by the root of its columns; what does not fit is refused", [] {
+            const ReferenceBackend backend;
+            const auto ln3 = static_cast<float>(std::numbers::ln2 * std::log2(3.0));
+            const auto ln2 = static_cast<float>(std::numbers::ln2);
+            // Two heads of one column each. Head 0: a query of 2 against keys 0 and ln(3)/2 gives products 0 and ln 3, weights
+            // 1/4 and 3/4, so 4 and 8 give 7; a query of 0 weighs both the same: 6. Head 1: a query of 0 gives the mean of 10
+            // and 20, 15; a query of 1 against keys 0 and ln 2 gives weights 1/3 and 2/3: 50/3.
+            const Tensor queries = matrix(2, 2, {2.0F, 0.0F, 0.0F, 1.0F});
+            const Tensor keys = matrix(2, 2, {0.0F, 0.0F, ln3 / 2.0F, ln2});
+            const Tensor values = matrix(2, 2, {4.0F, 10.0F, 8.0F, 20.0F});
+            const std::vector<float> twoHeads = elements(backend.attention(queries, keys, values, 2));
+            const std::array<double, 4> byHand{7.0, 15.0, 6.0, 50.0 / 3.0};
+            for (std::size_t i = 0; i < 4; ++i) {
+                Assertions::assertNear(byHand[i], static_cast<double>(twoHeads[i]), 1e-5, "each head weighs its own values by its own products");
+            }
+            // One head of the same two columns: the products are of whole rows, and divided by the root of 2.
+            const std::vector<float> oneHead = elements(backend.attention(queries, keys, values, 1));
+            const double first = std::exp(static_cast<double>(ln3) / std::numbers::sqrt2); // the weight of the second key for the first query, before sharing
+            const double second = std::exp(static_cast<double>(ln2) / std::numbers::sqrt2);
+            Assertions::assertNear((4.0 + first * 8.0) / (1.0 + first), static_cast<double>(oneHead[0]), 1e-5, "one head: the product of the whole row, over the root of its columns");
+            Assertions::assertNear((10.0 + first * 20.0) / (1.0 + first), static_cast<double>(oneHead[1]), 1e-5, "and the same weights for every column of the head");
+            Assertions::assertNear((4.0 + second * 8.0) / (1.0 + second), static_cast<double>(oneHead[2]), 1e-5, "the second query has its own weights");
+            // The root of the columns of a head: four columns, a product of 2 ln 3, halved: weights 1/4 and 3/4 again.
+            const std::vector<float> wide = elements(backend.attention(matrix(1, 4, {2.0F, 0.0F, 0.0F, 0.0F}), matrix(2, 4, {0.0F, 0.0F, 0.0F, 0.0F, ln3, 0.0F, 0.0F, 0.0F}),
+                                                                       matrix(2, 4, {4.0F, 0.0F, 1.0F, -4.0F, 8.0F, 4.0F, 1.0F, 4.0F}), 1));
+            for (const auto& [expected, at] : {std::pair{7.0, 0U}, std::pair{3.0, 1U}, std::pair{1.0, 2U}, std::pair{2.0, 3U}}) {
+                Assertions::assertNear(expected, static_cast<double>(wide[at]), 1e-5, "a head of four columns divides its products by 2");
+            }
+            // As many queries as wanted against the same keys; and products too large for an exponential still give weights.
+            const std::vector<float> sharp = elements(backend.attention(matrix(3, 1, {1000.0F, -1000.0F, 0.0F}), matrix(2, 1, {1.0F, 0.0F}), matrix(2, 1, {4.0F, 8.0F}), 1));
+            Assertions::assertTrue(sharp == std::vector<float>{4.0F, 8.0F, 6.0F}, "a product of 1000 takes all the weight, and overflows nothing");
+
+            requireError(backend.attention(queries, keys, values, 0), ErrorCode::InvalidArgument, "no head");
+            requireError(backend.attention(matrix(1, 3, {1.0F, 2.0F, 3.0F}), matrix(1, 3, {1.0F, 2.0F, 3.0F}), matrix(1, 3, {1.0F, 2.0F, 3.0F}), 2), ErrorCode::InvalidArgument,
+                         "columns that cannot be shared out to the heads");
+            requireError(backend.attention(queries, matrix(2, 1, {0.0F, 1.0F}), values, 1), ErrorCode::ShapeMismatch, "keys of another width");
+            requireError(backend.attention(queries, keys, matrix(3, 2, {1.0F, 2.0F, 3.0F, 4.0F, 5.0F, 6.0F}), 2), ErrorCode::ShapeMismatch, "values that are not as many as the keys");
+            requireError(backend.attention(vector({1.0F, 2.0F}), keys, values, 2), ErrorCode::ShapeMismatch, "queries that are not a matrix");
+        })
+        .Execute();
+}};
+
 /// A value in [-1, 1) that depends only on its arguments.
 float patterned(std::size_t i, std::size_t salt) {
     const std::uint64_t mixed = (i * 0x9E3779B97F4A7C15ULL + salt * 0xBF58476D1CE4E5B9ULL) ^ ((i + salt) << 21);

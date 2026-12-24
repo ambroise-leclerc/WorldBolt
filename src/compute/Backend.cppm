@@ -75,6 +75,26 @@ public:
     [[nodiscard]] virtual Result<Tensor> repeatRow(const Tensor& row, std::size_t rows) const = 0;
     /// Every element brought back into [low, high].
     [[nodiscard]] virtual Result<Tensor> clamp(const Tensor& input, float low, float high) const = 0;
+
+    // The operations of a transformer (roadmap, W2). A backend that does not compute one yet
+    // refuses it with Unsupported: it enters each backend with its scenario against the reference.
+
+    /// Each row of `input` [rows, n] normalised over its n elements, then scaled and moved: from
+    /// each element the mean of its row is taken, the result is divided by the root of the
+    /// variance of the row plus `epsilon`, multiplied by `weight` [n] and added to `bias` [n].
+    /// The variance is the mean of the squares of what is left once the mean is taken.
+    [[nodiscard]] virtual Result<Tensor> normaliseRows(const Tensor& /*input*/, const Tensor& /*weight*/, const Tensor& /*bias*/, float /*epsilon*/) const {
+        return fail(ErrorCode::Unsupported, std::format("the {} backend does not normalise rows", name()));
+    }
+
+    /// Attention with several heads. `queries` [t, n], `keys` [s, n] and `values` [s, n], n a
+    /// multiple of `heads`: each head has n / heads columns of the three, the same ones. For a
+    /// head and a row of the queries, the weight of each row of the keys is the softmax, over
+    /// those rows, of the product of the two rows divided by the root of the columns of a head;
+    /// the result is the rows of the values of that head added with those weights: [t, n].
+    [[nodiscard]] virtual Result<Tensor> attention(const Tensor& /*queries*/, const Tensor& /*keys*/, const Tensor& /*values*/, std::size_t /*heads*/) const {
+        return fail(ErrorCode::Unsupported, std::format("the {} backend does not compute attention", name()));
+    }
 };
 
 /// The definition of each operation. Sums are accumulated in 64-bit floats, in the order of the
@@ -223,6 +243,103 @@ public:
             return fail(ErrorCode::InvalidArgument, "the bounds of a clamp are not ordered");
         }
         return elementwise(input, [low, high](float value) { return std::clamp(value, low, high); });
+    }
+
+    [[nodiscard]] Result<Tensor> normaliseRows(const Tensor& input, const Tensor& weight, const Tensor& bias, float epsilon) const override {
+        const auto x = operand(input, 2, "the operand of a normalisation of rows");
+        const auto w = operand(weight, 1, "the weight of a normalisation of rows");
+        const auto b = operand(bias, 1, "the bias of a normalisation of rows");
+        if (!x || !w || !b) {
+            return std::unexpected(!x ? x.error() : !w ? w.error() : b.error());
+        }
+        const std::size_t rows = input.shape()[0];
+        const std::size_t n = input.shape()[1];
+        if (n == 0 || weight.shape()[0] != n || bias.shape()[0] != n) {
+            return fail(ErrorCode::ShapeMismatch, std::format("a normalisation of weight {} and bias {} cannot take rows of {} elements", weight.shape()[0],
+                                                              bias.shape()[0], n));
+        }
+        if (!(epsilon >= 0.0F)) {
+            return fail(ErrorCode::InvalidArgument, "what is added to the variance of a row is not negative");
+        }
+        auto result = Tensor::create({rows, n});
+        if (!result) {
+            return result;
+        }
+        const auto y = *result->floats();
+        for (std::size_t r = 0; r < rows; ++r) {
+            double mean = 0.0;
+            for (std::size_t i = 0; i < n; ++i) {
+                mean += static_cast<double>((*x)[r * n + i]);
+            }
+            mean /= static_cast<double>(n);
+            double variance = 0.0;
+            for (std::size_t i = 0; i < n; ++i) {
+                const double apart = static_cast<double>((*x)[r * n + i]) - mean;
+                variance += apart * apart;
+            }
+            variance /= static_cast<double>(n);
+            const double deviation = std::sqrt(variance + static_cast<double>(epsilon));
+            for (std::size_t i = 0; i < n; ++i) {
+                y[r * n + i] = static_cast<float>((static_cast<double>((*x)[r * n + i]) - mean) / deviation * static_cast<double>((*w)[i]) +
+                                                  static_cast<double>((*b)[i]));
+            }
+        }
+        return result;
+    }
+
+    [[nodiscard]] Result<Tensor> attention(const Tensor& queries, const Tensor& keys, const Tensor& values, std::size_t heads) const override {
+        const auto q = operand(queries, 2, "the queries of an attention");
+        const auto k = operand(keys, 2, "the keys of an attention");
+        const auto v = operand(values, 2, "the values of an attention");
+        if (!q || !k || !v) {
+            return std::unexpected(!q ? q.error() : !k ? k.error() : v.error());
+        }
+        const std::size_t asking = queries.shape()[0];
+        const std::size_t asked = keys.shape()[0];
+        const std::size_t n = queries.shape()[1];
+        if (heads == 0 || n == 0 || n % heads != 0) {
+            return fail(ErrorCode::InvalidArgument, std::format("{} columns cannot be shared out to {} heads", n, heads));
+        }
+        if (keys.shape()[1] != n || values.shape()[1] != n || values.shape()[0] != asked || asked == 0) {
+            return fail(ErrorCode::ShapeMismatch, std::format("an attention of queries {}x{}, keys {}x{} and values {}x{} cannot be computed", asking, n, asked,
+                                                              keys.shape()[1], values.shape()[0], values.shape()[1]));
+        }
+        auto result = Tensor::create({asking, n});
+        if (!result) {
+            return result;
+        }
+        const auto y = *result->floats();
+        const std::size_t width = n / heads;
+        const double scale = 1.0 / std::sqrt(static_cast<double>(width));
+        std::vector<double> weights(asked);
+        for (std::size_t head = 0; head < heads; ++head) {
+            const std::size_t first = head * width;
+            for (std::size_t t = 0; t < asking; ++t) {
+                // The products, then their softmax: the largest is taken from each first, so that no exponential overflows.
+                double largest = -std::numeric_limits<double>::infinity();
+                for (std::size_t s = 0; s < asked; ++s) {
+                    double product = 0.0;
+                    for (std::size_t c = 0; c < width; ++c) {
+                        product += static_cast<double>((*q)[t * n + first + c]) * static_cast<double>((*k)[s * n + first + c]);
+                    }
+                    weights[s] = product * scale;
+                    largest = std::max(largest, weights[s]);
+                }
+                double sum = 0.0;
+                for (std::size_t s = 0; s < asked; ++s) {
+                    weights[s] = std::exp(weights[s] - largest);
+                    sum += weights[s];
+                }
+                for (std::size_t c = 0; c < width; ++c) {
+                    double added = 0.0;
+                    for (std::size_t s = 0; s < asked; ++s) {
+                        added += weights[s] * static_cast<double>((*v)[s * n + first + c]);
+                    }
+                    y[t * n + first + c] = static_cast<float>(added / sum);
+                }
+            }
+        }
+        return result;
     }
 
 private:

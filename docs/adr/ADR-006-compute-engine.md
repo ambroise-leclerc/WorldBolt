@@ -80,6 +80,17 @@ tolerates.
    and for measures of its own; they are never the basis of a comparison between two models.
    The patch predictor does (`PatchPredictor::latents`), and one measure is made of them: whether
    the phase of the simulated cavity's cycle can be told from them (`worldbolt-train --latents`).
+10. *(added on 2026-12-24)* **The operations of a transformer enter with the model that needs
+    them** (roadmap, W2): an image encoder made of blocks of attention and perceptrons
+    (`worldbolt.models.vision`), which is not a world model and is there to be compared, later,
+    with what a publisher's code gives of published weights. Two operations enter with it: the
+    normalisation of the rows of a matrix, and attention with several heads, which holds its
+    products, their softmax and the sum they weigh in one operation, as a model uses them. What
+    the encoder needs besides, the engine had: a patch becomes a token by a linear layer, the
+    token of the image and the positions are one matrix added to the tokens, and the scale of a
+    half of a block is folded into the layer before it. An operation of a transformer is defined
+    by the reference backend first; a backend that does not compute it refuses it, and computes
+    it once it has its scenario against the reference.
 
 ## Alternatives Considered
 - **ONNX Runtime** (the first text of this record). A model is an opaque graph; two vendor stacks

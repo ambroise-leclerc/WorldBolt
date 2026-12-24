@@ -157,13 +157,19 @@ const speclab::Register processorIsWatched{"A backend in host memory is told of 
             Assertions::assertTrue(same(mean, reference->meanOfRows(*hidden)), "the mean is the reference's");
             Assertions::assertTrue(same(watched.repeatRow(*mean, 3), reference->repeatRow(*mean, 3)), "the repetition is the reference's");
             Assertions::assertTrue(same(watched.clamp(*hidden, 0.0F, 1.0F), reference->clamp(*hidden, 0.0F, 1.0F)), "the clamp is the reference's");
+            // The operations of a transformer are published as the others are.
+            Assertions::assertTrue(same(watched.normaliseRows(*hidden, bias, bias, 1e-6F), reference->normaliseRows(*hidden, bias, bias, 1e-6F)),
+                                   "the normalisation of rows is the reference's");
+            Assertions::assertTrue(same(watched.attention(*hidden, *hidden, *hidden, 2), reference->attention(*hidden, *hidden, *hidden, 2)), "the attention is the reference's");
+            Assertions::assertTrue(!watched.attention(*hidden, *hidden, *hidden, 3).has_value(), "and what it refuses is refused");
             // Refused: not an operation, and not published.
             Assertions::assertTrue(!watched.add(input, weight).has_value() && !watched.clamp(input, 1.0F, 0.0F).has_value(),
                                    "what the backend refuses is refused");
 
             const auto published = events->from(0);
             const std::vector<std::pair<std::string, std::uint64_t>> expected{
-                {"linear", 24}, {"gelu", 24}, {"add", 24}, {"concatenate_columns", 48}, {"mean_of_rows", 4}, {"repeat_row", 12}, {"clamp", 24}};
+                {"linear", 24},      {"gelu", 24},       {"add", 24},  {"concatenate_columns", 48}, {"mean_of_rows", 4},
+                {"repeat_row", 12},  {"clamp", 24},      {"normalise_rows", 24}, {"attention", 24}};
             Assertions::assertEqual(expected.size(), published.size());
             for (std::size_t i = 0; i < published.size(); ++i) {
                 Assertions::assertTrue(published[i].kind == EventKind::Kernel && published[i].executor == watched.executor(),
@@ -172,7 +178,7 @@ const speclab::Register processorIsWatched{"A backend in host memory is told of 
                 Assertions::assertEqual(expected[i].second, published[i].count);
             }
             const Totals totals = events->totals();
-            Assertions::assertEqual(7U, totals.executors.at(watched.executor()).kernels);
+            Assertions::assertEqual(9U, totals.executors.at(watched.executor()).kernels);
             Assertions::assertTrue(totals.held.empty(), "a backend in host memory publishes no memory: its tensors are the program's");
         })
         .Execute();
