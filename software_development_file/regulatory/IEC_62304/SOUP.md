@@ -111,6 +111,7 @@ Not part of the delivered software. A tool that can alter the result is assessed
 | `models/patch-predictor-v2.safetensors` | SHA-256 `161f3be32005a9e37db82ac2c9cd4273be5b55b5c5e7c3837709fcfecaa7a3b4` | the same tool, 24,000 steps, on recordings of the simulated source |
 | `models/patch-predictor-v3.safetensors` | SHA-256 `f52e18f148cc626f468d4651cd5576570cdc2209958603f8defafd7d290e70cc` | the same tool, 24,000 steps, on recordings of the simulated and of the synthetic source |
 | `models/patch-predictor-v4.safetensors` | SHA-256 `97ae5020598942ec1f7e55642fc2ced3f1e64bb7fe450e62c52eef9c943cdd5c` | `worldbolt-train`, the workshop's own trainer (ADR-018), 24,000 steps, seed 1, on 40 recordings of the simulated and of the synthetic source, of which 24 tell the motion of the probe |
+| `models/patch-predictor-v5.safetensors` | SHA-256 `7bf5f2d69b92ff773b757815542d8fecf2a81832a857c2d7687f68862789ee98` | `worldbolt-train --loop`, the weights of step 2,000 of 24,000, chosen as a guide of the simulated arm among the steps that predict better than both persistences; seed 1, on 52 recordings of the simulated and of the synthetic source |
 
 Weights published by others are not in this table: none is committed, and none is part of the
 workshop. A file fetched by the weights tool is kept outside the repository with a record of its

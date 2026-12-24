@@ -18,7 +18,10 @@ import worldbolt.models.learned;
 import worldbolt.compute.tensor;
 import worldbolt.compute.sha256;
 import worldbolt.compute.safetensors;
+import worldbolt.compute.backend;
+import worldbolt.robot;
 import worldbolt.training;
+import worldbolt.app.loop;
 
 export namespace worldbolt::app {
 
@@ -33,6 +36,14 @@ struct TrainOptions {
     bool actions{false};      ///< Train the model that is told the motion of the probe.
     unsigned threads{0};      ///< 0: as many as the machine has.
     std::uint64_t report{1000}; ///< Measure on the validation recording every so many steps.
+    /// Judge each candidate of a training as a guide of the simulated arm, and choose on both the
+    /// image error and that (roadmap, T4).
+    bool loop{false};
+    /// Weights files to judge as guides of the simulated arm, instead of training.
+    std::vector<std::filesystem::path> judge;
+    std::size_t loopRuns{8};        ///< Runs of the arm a model is judged on, one a seed.
+    std::uint64_t loopSeed{101};    ///< The seed of the first of them.
+    std::uint64_t loopFrames{240};  ///< Frames in a run.
     bool help{false};
 };
 
@@ -52,10 +63,27 @@ constexpr std::string_view trainUsage =
     "  --threads N         threads to compute with (default: those of the machine); the weights\n"
     "                      are the same for any number\n"
     "  --report N          measure on the validation recording every N steps (default: 1000)\n"
-    "  --help              print this text\n";
+    "  --loop              at each of those steps, also have the candidate guide the simulated arm,\n"
+    "                      and write the weights of the step that guided best among those whose\n"
+    "                      error on the validation recording is below both persistences. The\n"
+    "                      candidates are compared on seeds kept apart from those the chosen one is\n"
+    "                      then judged on. Needs a build with the simulator of the arm\n"
+    "  --help              print this text\n"
+    "\n"
+    "       worldbolt-train --judge WEIGHTS... [--loop-runs N] [--loop-seed N] [--loop-frames N]\n"
+    "\n"
+    "Judges weights by what they are used for: each guides the simulated arm over tissue that\n"
+    "drifts, beside the reference predictors, and what is printed is how far the cavity was from\n"
+    "the centre of the frames. Nothing real is moved.\n"
+    "\n"
+    "  --judge             the files that follow are weights to judge, not recordings to learn from\n"
+    "  --loop-runs N       runs of the arm for each guide, one a seed (default: 8)\n"
+    "  --loop-seed N       the seed of the first run (default: 101)\n"
+    "  --loop-frames N     frames in a run (default: 240)\n";
 
 [[nodiscard]] Result<TrainOptions> parseTrainOptions(std::span<const std::string_view> arguments) {
     TrainOptions options;
+    bool judging = false;
     const auto number = [](std::string_view name, std::string_view text, std::uint64_t least) -> Result<std::uint64_t> {
         std::uint64_t value = 0;
         const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
@@ -76,18 +104,23 @@ constexpr std::string_view trainUsage =
             options.help = true;
         } else if (argument == "--actions") {
             options.actions = true;
+        } else if (argument == "--loop") {
+            options.loop = true;
+        } else if (argument == "--judge") {
+            judging = true;
         } else if (argument == "--validation" || argument == "--output") {
             const auto text = value();
             if (!text) {
                 return std::unexpected(text.error());
             }
             (argument == "--validation" ? options.validation : options.output) = *text;
-        } else if (argument == "--steps" || argument == "--batch" || argument == "--seed" || argument == "--threads" || argument == "--report") {
+        } else if (argument == "--steps" || argument == "--batch" || argument == "--seed" || argument == "--threads" || argument == "--report" ||
+                   argument == "--loop-runs" || argument == "--loop-seed" || argument == "--loop-frames") {
             const auto text = value();
             if (!text) {
                 return std::unexpected(text.error());
             }
-            const auto parsed = number(argument, *text, argument == "--seed" || argument == "--threads" ? 0 : 1);
+            const auto parsed = number(argument, *text, argument == "--seed" || argument == "--threads" || argument == "--loop-seed" ? 0 : 1);
             if (!parsed) {
                 return std::unexpected(parsed.error());
             }
@@ -99,16 +132,28 @@ constexpr std::string_view trainUsage =
                 options.seed = *parsed;
             } else if (argument == "--threads") {
                 options.threads = static_cast<unsigned>(std::min<std::uint64_t>(*parsed, 1024));
+            } else if (argument == "--loop-runs") {
+                options.loopRuns = static_cast<std::size_t>(std::min<std::uint64_t>(*parsed, 4096));
+            } else if (argument == "--loop-seed") {
+                options.loopSeed = *parsed;
+            } else if (argument == "--loop-frames") {
+                options.loopFrames = *parsed;
             } else {
                 options.report = *parsed;
             }
         } else if (argument.starts_with("--")) {
             return fail(ErrorCode::InvalidArgument, std::format("unknown option '{}'", argument));
         } else {
-            options.recordings.emplace_back(argument);
+            (judging ? options.judge : options.recordings).emplace_back(argument);
         }
     }
     if (options.help) {
+        return options;
+    }
+    if (judging) {
+        if (options.judge.empty() || !options.recordings.empty() || !options.validation.empty() || !options.output.empty()) {
+            return fail(ErrorCode::InvalidArgument, "--judge takes weights files, and neither recordings nor --validation nor --output");
+        }
         return options;
     }
     if (options.recordings.empty() || options.validation.empty() || options.output.empty()) {
@@ -199,6 +244,127 @@ struct LoadedStream {
     return compute::encodeSafetensors(*tensors, metadata);
 }
 
+/// A line of what a guide did, beside the guide it is compared with on the same seeds.
+[[nodiscard]] std::string describeGuide(std::string_view name, const LoopMeasured& measured, const LoopMeasured* against) {
+    std::string line = std::format("  {:<40} {:.3f} mm ({:.3f} from run to run), {:.2f} mm at worst; seen {:.3f} mm from where it was; image error {:.6f}",
+                                   name, measured.offset * 1e3, measured.spread * 1e3, measured.worst * 1e3, measured.estimateError * 1e3,
+                                   measured.imageError);
+    if (against != nullptr) {
+        const LoopDifference apart = difference(measured, *against);
+        line += std::format("; {:+.3f} mm against persistence, give or take {:.3f}", apart.mean * 1e3, apart.standardError * 1e3);
+    }
+    return line + '\n';
+}
+
+/// A maker of patch predictors from one weights file, each computed by the reference backend.
+[[nodiscard]] Result<ModelMaker> makerOf(const std::filesystem::path& path) {
+    auto read = compute::readSafetensors(path);
+    if (!read) {
+        return std::unexpected(read.error());
+    }
+    const auto weights = std::make_shared<const compute::WeightsFile>(std::move(*read));
+    const auto backend = std::make_shared<const compute::ReferenceBackend>();
+    // The weights are checked once here, so that a file that is not a model is refused before any run.
+    if (const auto checked = PatchPredictor::create(*weights, backend); !checked) {
+        return std::unexpected(checked.error());
+    }
+    return ModelMaker{[weights, backend](double metresPerColumn) -> Result<std::unique_ptr<WorldModel>> {
+        auto model = PatchPredictor::create(*weights, backend, metresPerColumn);
+        if (!model) {
+            return std::unexpected(model.error());
+        }
+        return std::unique_ptr<WorldModel>{std::move(*model)};
+    }};
+}
+
+/// A maker of patch predictors from the weights of a training, each computed by the reference backend.
+[[nodiscard]] Result<ModelMaker> makerOf(const training::Weights<float>& weights) {
+    auto tensors = training::tensorsOf(weights);
+    if (!tensors) {
+        return std::unexpected(tensors.error());
+    }
+    auto file = std::make_shared<compute::WeightsFile>();
+    file->tensors = std::move(*tensors);
+    file->metadata["format"] = weights.shape.actions ? PatchPredictor::formatWithActions : PatchPredictor::format;
+    file->metadata["patch"] = std::to_string(weights.shape.patch);
+    const auto backend = std::make_shared<const compute::ReferenceBackend>();
+    return ModelMaker{[file, backend](double metresPerColumn) -> Result<std::unique_ptr<WorldModel>> {
+        auto model = PatchPredictor::create(*file, backend, metresPerColumn);
+        if (!model) {
+            return std::unexpected(model.error());
+        }
+        return std::unique_ptr<WorldModel>{std::move(*model)};
+    }};
+}
+
+/// Whether a candidate predicts well enough for how it guides to count: its error on the
+/// validation recording is below that of persistence and below that of shifted persistence.
+[[nodiscard]] bool predictsBetterThanBothPersistences(const training::Measured& measured) noexcept {
+    return measured.learned < std::min(measured.persistence, measured.shifted);
+}
+
+/// Whether a candidate of a training is chosen over the best so far: on both measures (roadmap,
+/// T4). It has to predict better than both persistences, and then to leave the cavity nearer the
+/// centre of the frames than the best so far did. `best` is null when none was chosen yet.
+[[nodiscard]] bool chosenOver(const training::Measured& measured, double offsetMetres, const double* bestOffsetMetres) noexcept {
+    return predictsBetterThanBothPersistences(measured) && (bestOffsetMetres == nullptr || offsetMetres < *bestOffsetMetres);
+}
+
+/// Judges weights files as guides of the simulated arm, beside the reference predictors, and says
+/// what each did in `out`.
+[[nodiscard]] Result<void> runJudging(const TrainOptions& options, std::ostream& out) {
+    const unsigned threads = options.threads != 0 ? options.threads : std::max(1U, std::thread::hardware_concurrency());
+    LoopConditions conditions{.firstSeed = options.loopSeed, .runs = options.loopRuns, .frames = options.loopFrames, .workers = threads};
+    std::vector<std::pair<std::string, ModelMaker>> guides;
+    for (const std::filesystem::path& path : options.judge) {
+        auto maker = makerOf(path);
+        if (!maker) {
+            return fail(maker.error().code, std::format("'{}': {}", path.string(), maker.error().message));
+        }
+        guides.emplace_back(path.filename().string(), std::move(*maker));
+    }
+    const ModelMaker persistence = [](double) -> Result<std::unique_ptr<WorldModel>> { return std::make_unique<PersistenceModel>(); };
+    out << std::format("judged      as guides of the simulated arm (nothing real is moved): {} runs of {} frames, seeds {} to {}; the tissue drifts "
+                       "{:.1f} mm to each side in {:.1f} s\n",
+                       conditions.runs, conditions.frames, conditions.firstSeed, conditions.firstSeed + conditions.runs - 1,
+                       conditions.drift.amplitudeMetres * 1e3, conditions.drift.periodSeconds);
+    out << "            the cavity off the centre of the frames, on average: the truth of the simulation\n";
+    LoopConditions noDelay = conditions;
+    noDelay.look = GuidanceFrame::Observed;
+    const auto reference = measureLoop(persistence, conditions);
+    const auto acquired = measureLoop(persistence, noDelay);
+    if (!reference || !acquired) {
+        return std::unexpected(!reference ? reference.error() : acquired.error());
+    }
+    out << describeGuide("the frame just acquired, with no delay", *acquired, &*reference);
+    out << describeGuide("persistence", *reference, nullptr);
+    const std::array<std::pair<std::string_view, ModelMaker>, 2> others{
+        {{"shifted persistence",
+          [](double column) -> Result<std::unique_ptr<WorldModel>> {
+              auto model = ProbeShiftModel::create(column);
+              if (!model) {
+                  return std::unexpected(model.error());
+              }
+              return std::unique_ptr<WorldModel>{std::move(*model)};
+          }},
+         {"linear extrapolation", [](double) -> Result<std::unique_ptr<WorldModel>> { return std::make_unique<LinearExtrapolationModel>(); }}}};
+    for (const auto& [name, maker] : others) {
+        const auto measured = measureLoop(maker, conditions);
+        if (!measured) {
+            return std::unexpected(measured.error());
+        }
+        out << describeGuide(name, *measured, &*reference);
+    }
+    for (const auto& [name, maker] : guides) {
+        const auto measured = measureLoop(maker, conditions);
+        if (!measured) {
+            return std::unexpected(measured.error());
+        }
+        out << describeGuide(name, *measured, &*reference) << std::flush;
+    }
+    return {};
+}
+
 /// Runs a training as the options ask and writes its weights. What it reads, measures and writes
 /// is said in `out`.
 [[nodiscard]] Result<void> runTraining(const TrainOptions& options, std::ostream& out) {
@@ -252,18 +418,65 @@ struct LoadedStream {
         out << std::format("  from      {}\n", stream);
     }
     out << std::format("validation  {}, {} frames\n", validation->described, validation->stream.frames.size());
+    // With --loop, the candidates are compared as guides on seeds that are not those the chosen one is judged on.
+    const LoopConditions comparing{.firstSeed = options.loopSeed + 100, .runs = options.loopRuns, .frames = options.loopFrames, .workers = threads};
+    const LoopConditions judging{.firstSeed = options.loopSeed, .runs = options.loopRuns, .frames = options.loopFrames, .workers = threads};
+    const ModelMaker persistence = [](double) -> Result<std::unique_ptr<WorldModel>> { return std::make_unique<PersistenceModel>(); };
+    std::optional<LoopMeasured> persistenceCompared;
+    if (options.loop) {
+        auto reference = measureLoop(persistence, comparing);
+        if (!reference) {
+            return fail(reference.error().code, std::format("--loop: {}", reference.error().message));
+        }
+        persistenceCompared = std::move(*reference);
+        out << std::format("in the loop the simulated arm, {} runs of {} frames (nothing real is moved); candidates compared on seeds {} to {}, where "
+                           "persistence leaves the cavity {:.3f} mm off centre\n",
+                           comparing.runs, comparing.frames, comparing.firstSeed, comparing.firstSeed + comparing.runs - 1, persistenceCompared->offset * 1e3);
+    }
+    struct Chosen {
+        training::Weights<float> weights;
+        std::uint64_t step{0};
+        training::Measured measured;
+        LoopMeasured guided;
+    };
+    std::optional<Chosen> chosen;
     const auto started = std::chrono::steady_clock::now();
     training::Measured measured;
     for (std::uint64_t step = 1; step <= options.steps; ++step) {
         const training::Losses losses = training->step();
         if (step % options.report == 0 || step == options.steps) {
             measured = training::measure(training->weights(), validation->stream, threads);
-            out << std::format("step {:6}  image loss {:.6f}  latent loss {:.6f}  validation MSE {:.6f}  (persistence {:.6f}, shifted persistence {:.6f})\n",
-                               step, losses.image, losses.latent, measured.learned, measured.persistence, measured.shifted)
-                << std::flush;
+            out << std::format("step {:6}  image loss {:.6f}  latent loss {:.6f}  validation MSE {:.6f}  (persistence {:.6f}, shifted persistence {:.6f})",
+                               step, losses.image, losses.latent, measured.learned, measured.persistence, measured.shifted);
+            if (options.loop) {
+                const auto maker = makerOf(training->weights());
+                if (!maker) {
+                    return std::unexpected(maker.error());
+                }
+                const auto guided = measureLoop(*maker, comparing);
+                if (!guided) {
+                    return std::unexpected(guided.error());
+                }
+                // Chosen on both: a candidate has to predict better than both persistences before how it guides counts.
+                const bool predicts = predictsBetterThanBothPersistences(measured);
+                const bool best = chosenOver(measured, guided->offset, chosen ? &chosen->guided.offset : nullptr);
+                out << std::format("  in the loop {:.3f} mm{}", guided->offset * 1e3,
+                                   best ? ": the best so far" : predicts ? "" : ": not counted, its image error is not below both persistences");
+                if (best) {
+                    chosen = Chosen{.weights = training->weights(), .step = step, .measured = measured, .guided = *guided};
+                }
+            }
+            out << std::endl;
         }
     }
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+    if (options.loop && !chosen) {
+        return fail(ErrorCode::Unsupported, "no candidate had an image error below both persistences on the validation recording: nothing is written");
+    }
+    const training::Weights<float>& kept = chosen ? chosen->weights : training->weights();
+    if (chosen) {
+        measured = chosen->measured;
+    }
     std::string from;
     for (const std::string& stream : described) {
         from += std::format("{}{}", from.empty() ? "" : "; ", stream);
@@ -281,7 +494,34 @@ struct LoadedStream {
         {"validation_mse", std::format("{:.8f}", measured.learned)},
         {"validation_mse_persistence", std::format("{:.8f}", measured.persistence)},
         {"validation_mse_shifted_persistence", std::format("{:.8f}", measured.shifted)}};
-    const auto file = weightsFile(training->weights(), validation->stream, std::move(metadata));
+    if (chosen) {
+        // The chosen candidate is judged on seeds none was compared on, beside persistence on the same.
+        const auto maker = makerOf(chosen->weights);
+        if (!maker) {
+            return std::unexpected(maker.error());
+        }
+        const auto guided = measureLoop(*maker, judging);
+        const auto reference = measureLoop(persistence, judging);
+        if (!guided || !reference) {
+            return std::unexpected(!guided ? guided.error() : reference.error());
+        }
+        const LoopDifference apart = difference(*guided, *reference);
+        out << std::format("chosen      the weights of step {}, which guided best among the candidates that predict better than both persistences\n", chosen->step);
+        out << std::format("judged      on seeds {} to {}: the cavity {:.3f} mm off centre, against {:.3f} mm with persistence: {:+.3f} mm, give or take {:.3f}\n",
+                           judging.firstSeed, judging.firstSeed + judging.runs - 1, guided->offset * 1e3, reference->offset * 1e3, apart.mean * 1e3,
+                           apart.standardError * 1e3);
+        metadata["chosen_step"] = std::to_string(chosen->step);
+        metadata["chosen_on"] = std::format("the simulated arm guided by the frame predicted, {} runs of {} frames, seeds {} to {}; among the steps whose validation "
+                                            "error is below both persistences",
+                                            comparing.runs, comparing.frames, comparing.firstSeed, comparing.firstSeed + comparing.runs - 1);
+        metadata["loop_seeds"] = std::format("{} to {}", judging.firstSeed, judging.firstSeed + judging.runs - 1);
+        metadata["loop_frames"] = std::to_string(judging.frames);
+        metadata["loop_offset_mm"] = std::format("{:.4f}", guided->offset * 1e3);
+        metadata["loop_offset_persistence_mm"] = std::format("{:.4f}", reference->offset * 1e3);
+        metadata["loop_offset_difference_mm"] = std::format("{:+.4f}", apart.mean * 1e3);
+        metadata["loop_offset_difference_standard_error_mm"] = std::format("{:.4f}", apart.standardError * 1e3);
+    }
+    const auto file = weightsFile(kept, validation->stream, std::move(metadata));
     if (!file) {
         return std::unexpected(file.error());
     }

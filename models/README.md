@@ -10,10 +10,13 @@ in its metadata and carries a golden example that the engine must reproduce.
 | `patch-predictor-v2.safetensors` | `161f3be32005a9e37db82ac2c9cd4273be5b55b5c5e7c3837709fcfecaa7a3b4` | Patch predictor, same architecture | Recordings of the simulated ultrasound source, seeds 1 to 8, probe still and probe swept, 200 frames each, 128 x 128 | EUPL-1.2 |
 | `patch-predictor-v3.safetensors` | `f52e18f148cc626f468d4651cd5576570cdc2209958603f8defafd7d290e70cc` | Patch predictor, same architecture | The recordings of version 2 and those of version 1 together | EUPL-1.2 |
 | `patch-predictor-v4.safetensors` | `97ae5020598942ec1f7e55642fc2ced3f1e64bb7fe450e62c52eef9c943cdd5c` | Patch predictor told the motion of the probe: another format of weights | 40 recordings of 200 frames, 128 x 128: the simulated source with the probe still, swept at three paces, swept over tissue that stays in place, and held by the simulated arm; and the synthetic source | EUPL-1.2 |
+| `patch-predictor-v5.safetensors` | `7bf5f2d69b92ff773b757815542d8fecf2a81832a857c2d7687f68862789ee98` | Patch predictor told the motion of the probe, chosen as a guide of the simulated arm | The recordings of version 4 and 12 more: the tissue drifting under an arm that is left where it is, and the arm guided by the frame just acquired | EUPL-1.2 |
 
-**Which one to use.** With a probe that moves and something that tells how, the simulated arm, a
-swept probe or a recording that kept its actions, version 4: it is the only one told that motion,
-and the only one below shifted persistence. With a probe that stays still, version 3 and version 4
+**Which one to use.** To guide the simulated arm, version 5: it is the only one that guides it
+better than persistence, by little, and it predicts images worse than version 4. To predict
+images under a probe that moves, with something that tells how, a swept probe or a recording that
+kept its actions, version 4: it is the best of the two that are told that motion, and the only
+one below shifted persistence on every stream. With a probe that stays still, version 3 and version 4
 are close on both sources, and version 2 is a little better on the simulated one and fails on the
 synthetic one. None was trained on an acquired image.
 
@@ -26,21 +29,26 @@ trained that way.
 fetches them into a folder Git ignores, with a record of where each came from
 ([its guide](../tools/weights/README.md)).
 
-## The four versions side by side
+## The five versions side by side
 
 Mean squared error over 200 frames that no training used, at 128 x 128, on the reference backend,
 each stream recorded once and replayed to every model; and, with the simulated arm guided by what
-each predicts, how far the cavity was from the centre of the frames over 240 frames (ADR-007).
-Measured on 2026-12-24.
+each predicts, how far the cavity was from the centre of the frames, on average over 16 runs of
+240 frames, seeds 101 to 116 (ADR-007; `worldbolt-train --judge`). Measured on 2026-12-24.
 
-| Stream | Persistence | Shifted persistence | Linear extrapolation | v1 | v2 | v3 | v4 |
-|---|---|---|---|---|---|---|---|
-| Simulated, probe still, seed 100 | 0.004008 | the same: nothing moves the probe | 0.005966 | 0.007727 | **0.002549** | 0.002752 | 0.002709 |
-| Simulated, probe swept 5 mm in 4 s, seed 101 | 0.005395 | 0.003833 | 0.008235 | 0.008964 | 0.003404 | 0.003663 | **0.002568** |
-| Simulated, probe swept 8 mm in 3 s, seed 100 | 0.008693 | 0.003826 | 0.015635 | 0.012064 | 0.006206 | 0.006259 | **0.002601** |
-| Simulated, tissue that stays in place, probe swept 5 mm in 4 s, seed 100 | 0.002776 | 0.001025 | 0.004226 | 0.006768 | 0.001990 | 0.002129 | **0.000949** |
-| Synthetic, seed 100 | 0.002837 | the same | 0.004073 | 0.001818 | 0.086531 | **0.001781** | 0.001837 |
-| Simulated arm, seed 100: cavity off centre, mean | **0.19 mm** | 0.31 mm | 0.50 mm | 0.64 mm | 0.20 mm | 0.21 mm | 0.21 mm |
+| Stream | Persistence | Shifted persistence | Linear extrapolation | v1 | v2 | v3 | v4 | v5 |
+|---|---|---|---|---|---|---|---|---|
+| Simulated, probe still, seed 100 | 0.004008 | the same: nothing moves the probe | 0.005966 | 0.007727 | **0.002549** | 0.002752 | 0.002709 | 0.003226 |
+| Simulated, probe swept 5 mm in 4 s, seed 101 | 0.005395 | 0.003833 | 0.008235 | 0.008964 | 0.003404 | 0.003663 | **0.002568** | 0.003071 |
+| Simulated, probe swept 8 mm in 3 s, seed 100 | 0.008693 | 0.003826 | 0.015635 | 0.012064 | 0.006206 | 0.006259 | **0.002601** | 0.003108 |
+| Simulated, tissue that stays in place, probe swept 5 mm in 4 s, seed 100 | 0.002776 | 0.001025 | 0.004226 | 0.006768 | 0.001990 | 0.002129 | **0.000949** | 0.001095 |
+| Synthetic, seed 100 | 0.002837 | the same | 0.004073 | 0.001818 | 0.086531 | **0.001781** | 0.001837 | 0.002546 |
+| Simulated arm, 16 seeds: cavity off centre, mean | 0.208 mm | 0.324 mm | 0.518 mm | 0.609 mm | 0.212 mm | 0.251 mm | 0.211 mm | **0.201 mm** |
+| The same, against persistence seed by seed | | +0.116 ± 0.001 | +0.310 ± 0.005 | +0.401 ± 0.024 | +0.004 ± 0.004 | +0.043 ± 0.009 | +0.003 ± 0.002 | **-0.007 ± 0.002** |
+
+Guided by the frame just acquired, with no delay, which no model can do better than by predicting
+that frame: 0.195 mm, -0.013 ± 0.001 against persistence. What follows a ± is the standard error
+of the mean difference over the 16 seeds.
 
 What these figures say and do not say:
 - **Told how the probe moves, a learned model is below shifted persistence**, the reference of its
@@ -52,17 +60,80 @@ What these figures say and do not say:
   frames of that stream, against 0.0026 told): what it gained came from what it was told.
 - **A model trained on one source alone is worse than doing nothing on the other.** Version 2 on
   the synthetic source has thirty times the error of persistence.
-- **As a guide for the arm, no learned model beats persistence**, version 4 no more than the
-  others: 0.21 mm against 0.19 mm, though its worst frame is the best of all, 0.43 mm. There the
-  arm follows the tissue: the image hardly moves, and what the arm says of its own motion is not
-  how the image moves. Shifted persistence, which believes it, is the worst guide but two. Guided
-  by the frame just acquired, with no delay, the arm with version 4 keeps the cavity at 0.18 mm:
-  the delay is what limits the guidance (ADR-007).
+- **As a guide for the arm, one learned model does better than persistence, by little.** Version
+  5: 0.201 mm against 0.208 mm, about half of what guiding with no delay at all would gain. On
+  16 other seeds, 501 to 516, it is 0.200 mm against 0.203 mm (-0.003 ± 0.002). On the one seed of
+  the earlier tables, 100, it is 0.20 mm against 0.19 mm: one seed does not tell two guides
+  apart, which is why they are now compared on several, seed by seed.
+- **The better guide is the worse predictor of images**, and the other way round. Version 5 is
+  the training of step 2,000; left to go on to step 24,000 its error on images fell from 0.0031
+  to 0.0025 and the cavity went from 0.202 mm to 0.211 mm off centre, past persistence. Version 4
+  sees the cavity nearer to where it is than the frame just acquired does (0.051 mm against
+  0.069 mm) and guides no better than persistence. Where the arm follows the tissue, the image
+  hardly moves, and what is left to predict is small against what the arm's own response costs:
+  the arm takes about three frames to settle (ADR-007).
+- **What the arm says of its own motion is not how the image moves there.** Shifted persistence,
+  which believes it, is a far worse guide than persistence.
 - A lower mean squared error on the simulated source is partly a smoother image: what cannot be
   predicted, the speckle of what fills the cavity and the receiver's noise, is best answered by
   its mean. How much of the gain is that and how much is motion was not measured.
 - The simulated source is one scene, a cavity, from a first-order model (ADR-016). Nothing here is
   a statement about ultrasound images of a patient.
+
+## Patch predictor, version 5: chosen in the loop
+
+The model and the format of version 4. What differs is what it learned from and how its weights
+were chosen (roadmap, T4).
+
+It learned from the 40 recordings of version 4 and 12 more, in which what moves the image is not
+what the model is told: 8 of the tissue drifting under an arm that is left where it is (`--robot
+--guide none`, with drifts from 1 mm in 2 s to 8 mm in 6 s, seeds 1 to 8), and 4 of the arm guided
+by the frame just acquired (`--guide observed`, seeds 5 to 8).
+
+Its weights were **chosen on both measures**. Every 2,000 steps, `worldbolt-train --loop` had
+the candidate guide the simulated arm, 8 runs of 240 frames on seeds 201 to 208, and kept the one
+that left the cavity nearest the centre among those whose error on the validation recording was
+below both persistences. The chosen one was then judged on seeds none was compared on, 101 to
+108: 0.201 mm, against 0.204 mm with persistence, -0.003 ± 0.001. The file says the step that was
+chosen, on what, and those figures.
+
+| Step | Validation error on images | In the loop, seeds 201 to 208 |
+|---|---|---|
+| 2,000 | 0.003071 | **0.202 mm**: chosen |
+| 4,000 | 0.002823 | 0.205 mm |
+| 6,000 | 0.002703 | 0.205 mm |
+| 8,000 | 0.002686 | 0.212 mm |
+| 12,000 | 0.002585 | 0.211 mm |
+| 16,000 | 0.002553 | 0.210 mm |
+| 20,000 | 0.002528 | 0.210 mm |
+| 24,000 | 0.002519 | 0.211 mm |
+
+Persistence on the same seeds: 0.208 mm; on the validation recording: 0.005378, and shifted
+persistence 0.003821.
+
+Trained a second time, on 12 threads instead of 24, it chose the same step and wrote a file with
+the same SHA-256: the runs of the arm it is chosen on are the same from one time to the next on
+this machine. 1,191 s the first time, 49.6 ms a step with the twelve judgings in the loop.
+
+The recordings it adds to those of version 4, and its command, to train a new version:
+
+```bash
+# after the recordings of version 4, below
+i=0
+for drift in 4:4 2:3 6:5 3:2 5:6 4:3 8:6 1:2; do
+    i=$((i+1))
+    build-gcc/app/worldbolt --source simulated --frames 200 --seed $i --robot --guide none --drift $drift --record drift$i.wbrec > /dev/null
+done
+for seed in 5 6 7 8; do
+    build-gcc/app/worldbolt --source simulated --frames 200 --seed $seed --robot --guide observed --record armobs$seed.wbrec > /dev/null
+done
+build-gcc/app/worldbolt-train still[1-8].wbrec sweep[1-8].wbrec fast[1-4].wbrec slow[5-8].wbrec \
+    inplace[1-4].wbrec arm[1-4].wbrec armobs[5-8].wbrec drift[1-8].wbrec synthetic[1-8].wbrec \
+    --validation sweep101.wbrec --actions --loop --steps 24000 --report 2000 --output models/patch-predictor-v6.safetensors
+
+# How any weights guide the arm, beside the reference predictors
+build-gcc/app/worldbolt-train --judge models/patch-predictor-v4.safetensors models/patch-predictor-v5.safetensors --loop-runs 16
+```
 
 ## Patch predictor, version 4: told the motion of the probe
 
