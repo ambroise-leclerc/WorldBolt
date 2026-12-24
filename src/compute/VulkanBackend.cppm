@@ -14,6 +14,7 @@ export module worldbolt.compute.vulkan.backend;
 
 import std;
 import worldbolt.core;
+import worldbolt.events;
 import worldbolt.compute.inventory;
 import worldbolt.compute.tensor;
 import worldbolt.compute.backend;
@@ -105,7 +106,8 @@ public:
     /// Fails with Unsupported, and the reason, when this build cannot compute with Vulkan, when
     /// no loader can be opened, or when the adapter has no queue that computes or no memory this
     /// backend can use; and with InvalidArgument when there is no such adapter.
-    [[nodiscard]] static Result<std::shared_ptr<const VulkanBackend>> create(std::size_t adapterIndex, DomainId domain);
+    [[nodiscard]] static Result<std::shared_ptr<const VulkanBackend>> create(std::size_t adapterIndex, DomainId domain,
+                                                                             std::shared_ptr<EventStream> events = nullptr);
 
     ~VulkanBackend() override;
 

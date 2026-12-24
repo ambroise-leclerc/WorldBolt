@@ -100,6 +100,10 @@ build-gcc/app/worldbolt --frames 120 --model learned --weights models/patch-pred
 # --plan prints the whole plan: what each memory keeps and what moves at each step
 build-gcc/app/worldbolt --frames 120 --model learned --weights models/patch-predictor-v1.safetensors --plan
 
+# --events adds what the engine published of the run: bytes moved, kernels and batches, the time
+# of each part of a step, the memory held
+build-gcc/app/worldbolt --frames 120 --model learned --weights models/patch-predictor-v1.safetensors --events
+
 # What a weights file holds; and weights published by others: search the Hugging Face Hub, fetch a
 # file pinned and checked, list where the models of the bibliography are (tools/weights/README.md)
 build-gcc/app/worldbolt --weights-info models/patch-predictor-v3.safetensors

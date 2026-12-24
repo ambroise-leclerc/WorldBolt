@@ -8,6 +8,7 @@
 import std;
 import speclab;
 import worldbolt.core;
+import worldbolt.events;
 import worldbolt.sources;
 import worldbolt.models;
 import worldbolt.sinks;
@@ -316,6 +317,49 @@ const speclab::Register recordThenReplay{"A recorded session replays to the same
             Assertions::require(liveMetrics.statistics().meanSquaredError > 0.0, "the phantom moves, so the error is not 0");
             Assertions::assertEqual(liveMetrics.statistics().meanSquaredError, replayMetrics.statistics().meanSquaredError);
             Assertions::assertEqual(liveMetrics.statistics().worstSquaredError, replayMetrics.statistics().worstSquaredError);
+        })
+        .Execute();
+}};
+
+const speclab::Register tellsItsParts{"A session says what each part of a step took", "session,unit", [] {
+    return speclab::Test("SES-EVT-001")
+        .Then("each step publishes its source, its prediction when there is one, its sinks and its observation, in that order, and nothing changes in what is computed", [] {
+            ScriptedSource source{{0.1F, 0.2F, 0.4F, 0.3F}};
+            PersistenceModel model;
+            MetricsSink metrics;
+            Session session{source, model};
+            session.attach(metrics);
+            const auto events = std::make_shared<EventStream>();
+            session.publishTo(events);
+            const auto steps = session.run();
+            Assertions::require(steps.has_value() && *steps == 4, "the four frames must be run");
+
+            const auto published = events->from(0);
+            std::vector<std::string> parts;
+            for (const Event& event : published) {
+                Assertions::assertTrue(event.kind == EventKind::Part, "a session publishes parts of steps only");
+                Assertions::assertTrue(event.took >= std::chrono::nanoseconds{0}, "a part has a time");
+                parts.push_back(events->nameOf(event.what));
+            }
+            // The first frame has no prediction; after the last, the source is asked once more and says it is over.
+            const std::vector<std::string> expected{"source", "sinks",   "observe", "source", "predict", "sinks",   "observe", "source",
+                                                    "predict", "sinks",   "observe", "source", "predict", "sinks",   "observe", "source"};
+            Assertions::assertTrue(parts == expected, "the parts are those of the steps, in the order of a step");
+            const Totals totals = events->totals();
+            Assertions::assertEqual(5U, totals.parts.at(events->name("source")).times);
+            Assertions::assertEqual(3U, totals.parts.at(events->name("predict")).times);
+            Assertions::assertEqual(4U, totals.parts.at(events->name("observe")).times);
+
+            // The same session without a stream gives the same figures.
+            ScriptedSource again{{0.1F, 0.2F, 0.4F, 0.3F}};
+            PersistenceModel plain;
+            MetricsSink silent;
+            Session quiet{again, plain};
+            quiet.attach(silent);
+            Assertions::require(quiet.run().has_value(), "the session without a stream must run");
+            Assertions::assertEqual(silent.statistics().scoredFrames, metrics.statistics().scoredFrames);
+            Assertions::assertTrue(silent.statistics().meanSquaredError == metrics.statistics().meanSquaredError,
+                                   "telling what it does changes nothing of what a session measures");
         })
         .Execute();
 }};

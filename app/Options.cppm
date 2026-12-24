@@ -46,6 +46,7 @@ struct Options {
     bool ui{false};        ///< Serve the interface instead of printing a summary.
     bool noBrowser{false}; ///< With the interface: do not open the system browser.
     bool plan{false};      ///< With a learned model: print the whole plan it is computed with.
+    bool events{false};    ///< Print what the engine published of the run: what moved, what was computed, what each part of a step took.
     bool probe{false};     ///< Print the inventory of the machine and its measured links, then stop.
     std::filesystem::path probeRead; ///< With the probe: a file whose storage is read directly.
     std::filesystem::path weightsInfo; ///< Print what this weights file holds, then stop.
@@ -86,6 +87,8 @@ constexpr std::string_view usage =
     "  --lane mapping|direct       how the weights are read: through the mapping of the file, or by\n"
     "                              direct reads past the page cache (default: mapping)\n"
     "  --plan                      with a learned predictor, print the whole plan it is computed with\n"
+    "  --events                    print what the engine published of the run: bytes moved, kernels and\n"
+    "                              batches, memory held, and the time of each part of a step\n"
     "  --frames N                  steps to run, 0 until the source ends (default: 300)\n"
     "  --size WIDTHxHEIGHT         geometry of the synthetic or simulated source (default: 128x128)\n"
     "  --seed N                    seed of the synthetic or simulated source (default: 1)\n"
@@ -133,6 +136,8 @@ template <typename Integer>
             options.noBrowser = true;
         } else if (argument == "--plan") {
             options.plan = true;
+        } else if (argument == "--events") {
+            options.events = true;
         } else if (argument == "--probe") {
             options.probe = true;
         } else if (argument == "--weights-info") {
@@ -357,6 +362,9 @@ template <typename Integer>
     }
     if (laneGiven && options.weights.empty()) {
         return fail(ErrorCode::InvalidArgument, "--lane is only used with a learned model");
+    }
+    if (options.events && options.ui) {
+        return fail(ErrorCode::InvalidArgument, "--events is not used with --ui");
     }
     if (options.plan && (options.model != ModelKind::Learned || options.ui)) {
         return fail(ErrorCode::InvalidArgument, "--plan is only used with --model learned, without --ui");

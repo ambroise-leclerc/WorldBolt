@@ -14,6 +14,7 @@ target_sources(worldbolt
         BASE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}
         FILES
             core/Core.cppm
+            core/Events.cppm
             compute/Inventory.cppm
             compute/Links.cppm
             compute/Host.cppm
@@ -24,6 +25,7 @@ target_sources(worldbolt
             compute/Lanes.cppm
             compute/Safetensors.cppm
             compute/Backend.cppm
+            compute/Watched.cppm
             compute/Bricks.cppm
             compute/Plan.cppm
             compute/Avx2.cppm

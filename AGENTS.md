@@ -105,5 +105,9 @@ Warnings are errors.
   the SOUP list.
 - In a module interface, write a defaulted comparison as a member, not as a friend: GCC 16.1 has
   failed with an internal error on the friend form (SOUP list, tools).
+- **The engine publishes what it does into a stream it is given, and never reads it**
+  ([ADR-017](docs/adr/ADR-017-native-application.md), point 7). A view reads the stream; nothing in
+  the engine depends on whether one does, and a session measures the same with a stream as
+  without. What a backend publishes is compared with a counter or a known size in a scenario.
 - **In the compute engine, what is not measured is unknown** ([ADR-012](docs/adr/ADR-012-placement-by-measurement.md)):
   no throughput, memory budget or fast path is assumed from a data sheet or a reputation.

@@ -28,6 +28,8 @@ import worldbolt.compute.links;
 import worldbolt.compute.safetensors;
 import worldbolt.compute.lanes;
 import worldbolt.compute.plan;
+import worldbolt.compute.watched;
+import worldbolt.events;
 import worldbolt.models;
 import worldbolt.robot;
 import worldbolt.app.options;
@@ -37,7 +39,8 @@ export namespace worldbolt::app {
 /// The Vulkan backend on an accelerator of `machine`: the one numbered `accelerator`, or the first
 /// card a Vulkan driver shows. Fails with the reason when there is none, or when it cannot compute.
 [[nodiscard]] Result<std::shared_ptr<const compute::Backend>> makeVulkanBackend(const compute::Machine& machine,
-                                                                               std::optional<std::size_t> accelerator) {
+                                                                               std::optional<std::size_t> accelerator,
+                                                                               std::shared_ptr<EventStream> events = nullptr) {
     if (machine.vulkanAdapters == 0) {
         return fail(ErrorCode::Unsupported,
                     machine.vulkanNote.empty() ? std::string{"no Vulkan driver shows an adapter on this machine"} : machine.vulkanNote);
@@ -52,7 +55,7 @@ export namespace worldbolt::app {
     if (!adapter) {
         return fail(ErrorCode::Unsupported, std::format("no Vulkan driver shows accelerator {}", *chosen));
     }
-    auto backend = compute::VulkanBackend::create(*adapter, machine.inventory.accelerators[*chosen].domain);
+    auto backend = compute::VulkanBackend::create(*adapter, machine.inventory.accelerators[*chosen].domain, std::move(events));
     if (!backend) {
         return std::unexpected(backend.error());
     }
@@ -63,27 +66,98 @@ export namespace worldbolt::app {
 /// said without measuring: AVX2 when the machine has it, the reference otherwise. The choice by
 /// measurement, which may take a card, is `prepareLearnedModel`'s. Asking for a backend the
 /// machine cannot run fails with the reason. `accelerator` is used by the Vulkan backend only.
+/// With `events`, what the backend does is published there: a backend in host memory is watched,
+/// a backend on an adapter publishes by itself.
 [[nodiscard]] Result<std::shared_ptr<const compute::Backend>> makeBackend(BackendKind kind,
-                                                                         std::optional<std::size_t> accelerator = {}) {
+                                                                         std::optional<std::size_t> accelerator = {},
+                                                                         std::shared_ptr<EventStream> events = nullptr) {
+    const auto inHostMemory = [&](std::shared_ptr<const compute::Backend> backend) -> std::shared_ptr<const compute::Backend> {
+        if (!events) {
+            return backend;
+        }
+        return std::make_shared<const compute::WatchedBackend>(std::move(backend), events);
+    };
     if (kind == BackendKind::Reference) {
-        return std::make_shared<const compute::ReferenceBackend>();
+        return inHostMemory(std::make_shared<const compute::ReferenceBackend>());
     }
     if (kind == BackendKind::Vulkan) {
         const auto machine = compute::surveyMachine();
         if (!machine) {
             return std::unexpected(machine.error());
         }
-        return makeVulkanBackend(*machine, accelerator);
+        return makeVulkanBackend(*machine, accelerator, events);
     }
     const compute::Processor processor = compute::probeProcessor();
     auto avx2 = compute::Avx2Backend::create(processor.vectorUnits);
     if (avx2) {
-        return std::shared_ptr<const compute::Backend>{std::move(*avx2)};
+        return inHostMemory(std::move(*avx2));
     }
     if (kind == BackendKind::Avx2) {
         return std::unexpected(avx2.error());
     }
-    return std::make_shared<const compute::ReferenceBackend>();
+    return inHostMemory(std::make_shared<const compute::ReferenceBackend>());
+}
+
+/// "1.93 ms"
+[[nodiscard]] std::string milliseconds(double seconds) { return std::format("{:.2f} ms", seconds * 1e3); }
+
+/// "12.3 MiB", "565 KiB", "96 B"
+[[nodiscard]] std::string byteCount(std::int64_t bytes) {
+    const double size = static_cast<double>(bytes);
+    if (std::abs(size) >= 1024.0 * 1024.0 * 1024.0) {
+        return std::format("{:.2f} GiB", size / (1024.0 * 1024.0 * 1024.0));
+    }
+    if (std::abs(size) >= 1024.0 * 1024.0) {
+        return std::format("{:.1f} MiB", size / (1024.0 * 1024.0));
+    }
+    if (std::abs(size) >= 1024.0) {
+        return std::format("{:.0f} KiB", size / 1024.0);
+    }
+    return std::format("{} B", bytes);
+}
+
+/// What the engine published between two totals of `stream`, as lines for the summary of a run:
+/// each executor that did something, the mean time of each part of a step, and what each memory
+/// domain holds at the end, with the most it held since the stream was opened. `before` is the
+/// totals when the run started: what was done to prepare it, a step measured to choose a
+/// backend, is not the run's.
+[[nodiscard]] std::string eventsReport(const EventStream& stream, const Totals& before, const Totals& after) {
+    const Totals run = since(after, before);
+    std::string text = std::format("events      {} published by the engine during the run\n", run.events);
+    for (const auto& [executor, did] : run.executors) {
+        if (did == ExecutorTotals{}) {
+            continue;
+        }
+        text += std::format("  {}\n", stream.nameOf(executor));
+        if (did.bytesPlaced != 0 || did.bytesFetched != 0 || did.batches != 0) {
+            text += std::format("    moved     {} placed, {} fetched\n", byteCount(static_cast<std::int64_t>(did.bytesPlaced)),
+                                byteCount(static_cast<std::int64_t>(did.bytesFetched)));
+            text += std::format("    computed  {} kernels in {} batches, {} waiting for them\n", did.kernels, did.batches,
+                                milliseconds(std::chrono::duration<double>(did.computing).count()));
+        } else {
+            text += std::format("    computed  {} kernels in {}\n", did.kernels,
+                                milliseconds(std::chrono::duration<double>(did.computing).count()));
+        }
+        if (did.imagesHandedOver != 0) {
+            text += std::format("    shown     {} images handed over\n", did.imagesHandedOver);
+        }
+    }
+    if (!run.parts.empty()) {
+        text += "  a step, the mean of each part\n";
+        for (const auto& [part, took] : run.parts) {
+            if (took.times != 0) {
+                text += std::format("    {:<9} {} over {} times\n", stream.nameOf(part),
+                                    milliseconds(std::chrono::duration<double>(took.total).count() / static_cast<double>(took.times)),
+                                    took.times);
+            }
+        }
+    }
+    for (const auto& [domain, held] : after.held) {
+        const auto most = after.mostHeld.find(domain);
+        text += std::format("  {}: {} held by the engine at the end, {} at most\n", stream.domainName(domain), byteCount(held),
+                            byteCount(most != after.mostHeld.end() ? most->second : held));
+    }
+    return text;
 }
 
 /// "AVX2 backend, float32, host memory", or "Vulkan backend on <adapter> (<driver>), float32,
@@ -341,8 +415,6 @@ struct PreparedModel {
     std::string choice{}; ///< "by the command line", or "by measuring a step: ..." with every candidate's time.
 };
 
-/// "1.93 ms"
-[[nodiscard]] std::string milliseconds(double seconds) { return std::format("{:.2f} ms", seconds * 1e3); }
 
 /// The learned model of the weights the command line names, for frames of `geometry`, with its
 /// plan (ADR-012).
@@ -352,7 +424,8 @@ struct PreparedModel {
 /// is a candidate: the reference, AVX2, and Vulkan on each accelerator a Vulkan driver shows. A
 /// step of the model is measured on each candidate whose plan holds, and the fastest is taken.
 /// What was measured of the others is kept in the text of the choice.
-[[nodiscard]] Result<PreparedModel> prepareLearnedModel(const Options& options, FrameGeometry geometry) {
+[[nodiscard]] Result<PreparedModel> prepareLearnedModel(const Options& options, FrameGeometry geometry,
+                                                        std::shared_ptr<EventStream> events = nullptr) {
     using namespace worldbolt::compute;
     auto read = readWeights(options);
     if (!read) {
@@ -427,20 +500,20 @@ struct PreparedModel {
 
     if (options.backend == BackendKind::Vulkan) {
         const auto accelerator = options.adapter ? options.adapter : machine->firstVulkanAccelerator();
-        offer("Vulkan", makeVulkanBackend(*machine, options.adapter), accelerator);
+        offer("Vulkan", makeVulkanBackend(*machine, options.adapter, events), accelerator);
     } else if (options.backend != BackendKind::Fastest) {
-        offer(options.backend == BackendKind::Avx2 ? "AVX2" : "reference", makeBackend(options.backend), std::nullopt);
+        offer(options.backend == BackendKind::Avx2 ? "AVX2" : "reference", makeBackend(options.backend, {}, events), std::nullopt);
     } else {
         // The order decides nothing but the time the choice takes: see the bound above.
         for (std::size_t accelerator = 0; accelerator < machine->inventory.accelerators.size(); ++accelerator) {
             if (machine->vulkanAdapterOf(accelerator)) {
-                offer(std::format("Vulkan on accelerator {}", accelerator), makeVulkanBackend(*machine, accelerator), accelerator);
+                offer(std::format("Vulkan on accelerator {}", accelerator), makeVulkanBackend(*machine, accelerator, events), accelerator);
             }
         }
-        if (auto avx2 = makeBackend(BackendKind::Avx2)) {
+        if (auto avx2 = makeBackend(BackendKind::Avx2, {}, events)) {
             offer("AVX2", std::move(avx2), std::nullopt);
         }
-        offer("reference", makeBackend(BackendKind::Reference), std::nullopt);
+        offer("reference", makeBackend(BackendKind::Reference, {}, events), std::nullopt);
     }
 
     std::size_t chosen = 0;

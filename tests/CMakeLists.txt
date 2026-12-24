@@ -34,14 +34,14 @@ function(worldbolt_add_spec name)
     set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES ${discovered})
 endfunction()
 
-worldbolt_add_spec(core_spec core/CoreSpec.cpp)
+worldbolt_add_spec(core_spec core/CoreSpec.cpp core/EventsSpec.cpp)
 worldbolt_add_spec(compute_spec
     compute/InventorySpec.cpp
     compute/LinksSpec.cpp
     compute/HostSpec.cpp
     compute/TensorSpec.cpp
     compute/VulkanSpec.cpp
-    compute/VulkanBackendSpec.cpp
+    compute/VulkanBackendSpec.cpp compute/EngineEventsSpec.cpp
     compute/PlanSpec.cpp
     compute/LanesSpec.cpp
     compute/EngineSpec.cpp)
@@ -125,6 +125,13 @@ if(WORLDBOLT_BUILD_APP)
                 --backend vulkan --frames 12 --seed 100)
     set_tests_properties(cli.learned_vulkan PROPERTIES
         PASS_REGULAR_EXPRESSION "engine      Vulkan backend on [^\n]+, float32, (card|host) memory.*plan        [0-9a-f]+: one segment of 19 operations on accelerator [0-9]+, 128 KiB to it per step, 64 KiB back per step.*frames      12 observed, 10 scored.*mean MSE    0\\.00[0-9]+;worldbolt: unsupported: ")
+    # What the engine published of a run: on the reference backend, 19 operations for each of the
+    # ten frames predicted.
+    add_test(NAME cli.events
+        COMMAND worldbolt_app --model learned --weights ${PROJECT_SOURCE_DIR}/models/patch-predictor-v1.safetensors
+                --backend reference --frames 12 --events)
+    set_tests_properties(cli.events PROPERTIES
+        PASS_REGULAR_EXPRESSION "events      [0-9]+ published by the engine during the run.*processor \\(reference backend\\).*computed  190 kernels in [0-9.]+ ms.*source    [0-9.]+ ms over 12 times.*predict   [0-9.]+ ms over 10 times")
     # What a weights file holds, from its header alone.
     add_test(NAME cli.weights_info
         COMMAND worldbolt_app --weights-info ${PROJECT_SOURCE_DIR}/models/patch-predictor-v3.safetensors)

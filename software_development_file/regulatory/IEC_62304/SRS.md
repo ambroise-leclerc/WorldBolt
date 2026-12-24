@@ -16,6 +16,8 @@
 | REQ-CORE-02 | The pixels of a frame are stored row by row. | CORE-FRAME-003 |
 | REQ-CORE-03 | The mean squared error of two frames is the mean of their squared pixel differences. Frames of different geometries cannot be compared, even with the same number of pixels. | CORE-MSE-001, CORE-MSE-002 |
 | REQ-CORE-04 | The peak signal-to-noise ratio is -10 log10 of the mean squared error, infinite for an error of 0. | CORE-PSNR-001 |
+| REQ-CORE-05 | A stream of events gives each name one number, each event its place, from 0 and without a gap, and a time that does not go back. It keeps the latest events, as many as it was told to, and the totals of all of them: an event that was dropped is still counted. | CORE-EVT-001 |
+| REQ-CORE-06 | The replay of a sequence of events is what it amounts to: for each executor the bytes placed and fetched, the kernels, the batches, the images handed over and the time computing; for each memory domain what is held and the most that was; for each part of a step its number of times, its total and its longest time. The replay of every event of a stream is the totals of the stream, the replay of its first events is the totals as they were then, and two totals give what happened between them. | CORE-EVT-002 |
 
 ## 2. Sources
 
@@ -87,6 +89,7 @@
 | REQ-SES-04 | The measured error is the mean, over the scored steps, of the mean squared error of each step; the worst and the last step are kept. | SES-METRICS-001, SES-METRICS-002 |
 | REQ-SES-05 | A recorded session replays to the same figures. | SES-REPLAY-001 |
 | REQ-SES-06 | The time a model takes to predict is measured at each scored step; its mean and its worst are kept. | SES-TIME-001 |
+| REQ-SES-07 | A session given a stream publishes what each part of a step took, in the order of the step: the source, the prediction when the model gave one, the sinks, the observation. It measures the same figures with a stream as without. | SES-EVT-001 |
 
 ## 6. Application
 
@@ -110,6 +113,7 @@
 | REQ-APP-15 | With a file, the probe reads its start once through each lane, prints the throughput of each or the reason it is unknown, says that the mapping reads through the page cache, and compares what the direct lane brings with what the mapping brings. | APP-PROBE-005, cli.probe_read |
 | REQ-APP-17 | `worldbolt --weights-info FILE` prints what a safetensors file holds, from its header alone: its size, its tensors by element type, what the engine reads of them, its metadata and its first tensors. A file that cannot be opened or is not weights is refused with the reason. | APP-PROBE-006, cli.weights_info |
 | REQ-APP-18 | The tool for weights published by others inspects a safetensors file (its tensors, their types, its digest) and lists its catalogue without a network, and refuses a file that is not one. Its searches and its downloads need the network and are not run by the tests. | cli.weights_tool_inspect, cli.weights_tool_catalogue, cli.weights_tool_refusal |
+| REQ-APP-19 | `worldbolt --events` adds to the summary of a run what the engine published during it: for each executor what it moved and computed, the mean time of each part of a step, and what each memory domain holds at the end with the most it held. What was done to prepare the run, the weights placed and the steps measured to choose a backend, is not counted as the run's. It is refused with `--ui`. | APP-ENGINE-009, cli.events |
 
 ## 7. Compute engine: inventory, links and tensors
 
@@ -148,6 +152,8 @@ requirements on operations, backends, plans and read lanes are REQ-MOD-05 to REQ
 | REQ-CMP-28 | Tensors stored as 16-bit floats, IEEE half precision or truncated 32-bit floats, are read as 32-bit floats of exactly the same values: each of the 65,536 halves widens to the value its bits define. | CMP-ST-003 |
 | REQ-CMP-29 | A weights file is described from its header alone, read through a lane: every tensor with its name, its element type as the file names it, its shape and its size, whether the engine reads it or not, and the metadata. A header that does not fit the file is refused as when reading. | CMP-ST-004 |
 | REQ-CMP-30 | The Vulkan backend draws a matrix it holds as an opaque grey image of a size asked, on the adapter: a value of 0 or less is black, 1 or more is white, the matrix keeps its proportions in the middle of the image and what it does not cover is black. It gives the image as pixels in host memory, or hands it over as a DMA-BUF in a format the adapter exports, with no byte brought back; an image handed over is not drawn again until it is released, at most eight are out at a time, and a driver that cannot export gives a reason. A matrix that was not placed, a tensor that is not a matrix and an image without pixels are refused. | CMP-VKB-004 |
+| REQ-CMP-31 | A Vulkan backend given a stream publishes what it does as it does it: the bytes it places and fetches, each kernel by its name, each batch with the kernels handed over in it and the time waited for it, each image handed over, and the memory it takes and gives back, on the adapter and in host memory. The replay of what it published is its counters, and once the backend and its tensors are gone nothing is held. Without a stream it publishes nothing. | CMP-EVT-001 |
+| REQ-CMP-32 | A backend that computes in host memory is watched without knowing it: the watched backend gives what the backend gives, and publishes each operation that succeeded as a kernel, by its name, with the elements of its result and the time it took. What is refused, and placing or fetching, which move nothing, publish nothing. | CMP-EVT-002 |
 
 ## 8. Simulated robot
 

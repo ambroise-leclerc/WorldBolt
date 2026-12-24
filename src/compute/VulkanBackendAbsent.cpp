@@ -8,6 +8,7 @@ module worldbolt.compute.vulkan.backend;
 
 import std;
 import worldbolt.core;
+import worldbolt.events;
 import worldbolt.compute.inventory;
 import worldbolt.compute.tensor;
 
@@ -23,7 +24,9 @@ namespace {
 
 class VulkanBackend::Device {};
 
-Result<std::shared_ptr<const VulkanBackend>> VulkanBackend::create(std::size_t, DomainId) { return std::unexpected(absent()); }
+Result<std::shared_ptr<const VulkanBackend>> VulkanBackend::create(std::size_t, DomainId, std::shared_ptr<EventStream>) {
+    return std::unexpected(absent());
+}
 
 VulkanBackend::VulkanBackend(std::shared_ptr<Device> device) : device_{std::move(device)} {}
 VulkanBackend::~VulkanBackend() = default;
