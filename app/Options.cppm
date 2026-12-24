@@ -55,6 +55,15 @@ struct Options {
     bool beside{false};       ///< With --view: the page beside the scene, without trying to draw it over.
     bool detachSource{false}; ///< With --view: a second window for the source.
     bool measureAgain{false}; ///< With --view: measure the links of the machine now, whatever was kept from earlier runs.
+    /// With --view: a training the window can start and follow (roadmap, T7 and A8). The
+    /// recordings to learn from, the one kept apart, the weights file to write, its steps, the
+    /// frames ahead it is trained on, and whether the model is told the motion of the probe.
+    std::vector<std::filesystem::path> trainOn;
+    std::filesystem::path trainValidation;
+    std::filesystem::path trainOutput;
+    std::uint64_t trainSteps{6000};
+    std::size_t trainAhead{1};
+    bool trainActions{false};
     std::uint64_t closeAfter{0}; ///< With --view: seconds after which the windows close by themselves. 0: when the user closes them.
     bool events{false};    ///< Print what the engine published of the run: what moved, what was computed, what each part of a step took.
     std::filesystem::path eventsFile; ///< Write every event the engine publishes during the run to this file. Empty: to none.
@@ -106,6 +115,14 @@ constexpr std::string_view usage =
     "  --close-after S             with --view, close the windows after S seconds (default: when you close them)\n"
     "  --measure-again             with --view, measure the links of the machine now: by default a measure\n"
     "                              made on this machine in an earlier run is used again, with its day\n"
+    "  --train RECORDING           with --view, a training the window starts and shows, as worldbolt-train\n"
+    "                              runs it: a recording to learn from; give it once for each recording\n"
+    "  --train-validation FILE     the recording kept out of that training, on which its candidates are measured\n"
+    "  --train-output FILE         the weights file it writes when it ends; a file that exists is never\n"
+    "                              written over\n"
+    "  --train-steps N             its steps (default: 6000)\n"
+    "  --train-ahead N             the frames ahead it is trained on, 1 to 16 (default: 1, the next frame)\n"
+    "  --train-actions             train the model that is told how the probe moved\n"
     "  --events                    print what the engine published of the run: bytes moved, kernels and\n"
     "                              batches, memory held, and the time of each part of a step\n"
     "  --events-file FILE          write every event the engine publishes during the run to FILE, as\n"
@@ -149,6 +166,7 @@ template <typename Integer>
     bool driftGiven = false;
     bool guideGiven = false;
     bool pulsationGiven = false;
+    bool trainingTuned = false;
     for (std::size_t i = 0; i < arguments.size(); ++i) {
         const std::string_view argument = arguments[i];
         const auto value = [&]() -> Result<std::string_view> {
@@ -359,6 +377,31 @@ template <typename Integer>
             options.closeAfter = *seconds;
         } else if (argument == "--measure-again") {
             options.measureAgain = true;
+        } else if (argument == "--train" || argument == "--train-validation" || argument == "--train-output") {
+            const auto text = value();
+            if (!text) { return std::unexpected(text.error()); }
+            if (argument == "--train") {
+                options.trainOn.emplace_back(*text);
+            } else {
+                (argument == "--train-validation" ? options.trainValidation : options.trainOutput) = *text;
+            }
+        } else if (argument == "--train-steps" || argument == "--train-ahead") {
+            const auto text = value();
+            if (!text) { return std::unexpected(text.error()); }
+            const auto number = parseInteger<std::uint64_t>(*text);
+            if (!number || *number == 0 || (argument == "--train-ahead" && *number > 16)) {
+                return fail(ErrorCode::InvalidArgument,
+                            std::format("'{}' is not {}", *text, argument == "--train-ahead" ? "a number of frames ahead between 1 and 16" : "a number of steps of 1 at least"));
+            }
+            if (argument == "--train-steps") {
+                options.trainSteps = *number;
+            } else {
+                options.trainAhead = static_cast<std::size_t>(*number);
+            }
+            trainingTuned = true;
+        } else if (argument == "--train-actions") {
+            options.trainActions = true;
+            trainingTuned = true;
         } else if (argument == "--pulsation") {
             const auto text = value();
             if (!text) { return std::unexpected(text.error()); }
@@ -436,6 +479,15 @@ template <typename Integer>
     }
     if ((options.beside || options.detachSource || options.closeAfter != 0 || options.measureAgain) && !options.view) {
         return fail(ErrorCode::InvalidArgument, "--beside, --detach-source, --close-after and --measure-again are only used with --view");
+    }
+    if (!options.trainOn.empty() && !options.view) {
+        return fail(ErrorCode::InvalidArgument, "--train is only used with --view: without a window, worldbolt-train trains");
+    }
+    if (options.trainOn.empty() && (!options.trainValidation.empty() || !options.trainOutput.empty() || trainingTuned)) {
+        return fail(ErrorCode::InvalidArgument, "--train-validation, --train-output, --train-steps, --train-ahead and --train-actions are only used with --train");
+    }
+    if (!options.trainOn.empty() && (options.trainValidation.empty() || options.trainOutput.empty())) {
+        return fail(ErrorCode::InvalidArgument, "--train needs --train-validation, the recording kept apart, and --train-output, the weights file to write");
     }
     if (options.events && options.ui) {
         return fail(ErrorCode::InvalidArgument, "--events is not used with --ui");

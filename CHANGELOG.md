@@ -39,6 +39,10 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- A training started, stopped and followed from the window (`worldbolt --view --train RECORDING...
+  --train-validation FILE --train-output FILE`): a panel shows the loss of its batches, each
+  candidate beside the two persistences, and a sample of what goes in. It is the training
+  `worldbolt-train` runs, by the same code, and writes the same file.
 - Version 7 of the patch predictor, trained three frames ahead in the latent space: on scenes no
   training used it is 4 % nearer than version 6 three frames ahead, and 2 % further one frame
   ahead.

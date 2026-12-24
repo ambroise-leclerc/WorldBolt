@@ -75,6 +75,14 @@ training. Extending the script would have kept what was already uncomfortable:
    a frame is. One frame ahead is the training of before, bit for bit: the same recordings,
    options and seed give the file they gave.
 
+9. *(added on 2026-12-24)* **A training can be followed, and following changes nothing.** It
+   tells whoever started it its steps, its candidates and a sample of what goes in, and can be
+   stopped after a step, with nothing written. The window starts and shows such a training
+   (`worldbolt --view --train`; roadmap, T7 and A8): it is the training of point 1, by the same
+   code, on a thread of its own, and it writes the bytes it would have written unwatched. Whether
+   the engine itself learns is still the decision ADR-006, point 8, leaves open: this point does
+   not take it.
+
 ## Alternatives Considered
 - **Go on with PyTorch.** The least work, and everything listed under Context.
 - **The framework's C++ library.** No Python, and the same item of unknown provenance, larger to

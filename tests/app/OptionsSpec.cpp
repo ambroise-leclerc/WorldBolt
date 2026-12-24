@@ -126,6 +126,15 @@ const speclab::Register everyOption{"Every option is read", "app,unit", [] {
                 Assertions::assertTrue(parse({"--source", "dicom", "--input", folder, option, beside}).has_value(), "and beside that folder it is not");
             }
             std::filesystem::remove_all(series);
+            const auto trained = parse({"--view", "--train", "a.wbrec", "--train", "b.wbrec", "--train-validation", "v.wbrec", "--train-output", "o.safetensors",
+                                        "--train-steps", "1200", "--train-ahead", "3", "--train-actions"});
+            Assertions::require(trained.has_value() && trained->trainOn.size() == 2 && trained->trainOn[1] == "b.wbrec" && trained->trainValidation == "v.wbrec" &&
+                                    trained->trainOutput == "o.safetensors" && trained->trainSteps == 1200 && trained->trainAhead == 3 && trained->trainActions,
+                                "a training the window starts is asked with its recordings, the one kept apart, its file, its steps and its frames ahead");
+            const auto trainedPlainly = parse({"--view", "--train", "a.wbrec", "--train-validation", "v.wbrec", "--train-output", "o.safetensors"});
+            Assertions::require(trainedPlainly.has_value() && trainedPlainly->trainSteps == 6000 && trainedPlainly->trainAhead == 1 && !trainedPlainly->trainActions,
+                                "by default 6,000 steps, one frame ahead, told nothing");
+            Assertions::assertTrue(parse({"--view"})->trainOn.empty(), "and no training without --train");
             Assertions::assertTrue(parse({"--view", "--measure-again"}).has_value() && parse({"--view", "--measure-again"})->measureAgain && !parse({"--view"})->measureAgain,
                                    "new measures of the links are asked for with the window");
             const auto written = parse({"--events-file", "events.txt"});
@@ -198,6 +207,15 @@ const speclab::Register refusals{"A command line that cannot be honoured is refu
                 {"--source", "simulated", "--model", "shift", "--ui"},
                 {"--source", "nifti", "--input", "volume.nii", "--model", "shift"},
                 {"--pulsation", "0"},
+                {"--train", "a.wbrec", "--train-validation", "v.wbrec", "--train-output", "o.safetensors"},
+                {"--view", "--train", "a.wbrec", "--train-output", "o.safetensors"},
+                {"--view", "--train", "a.wbrec", "--train-validation", "v.wbrec"},
+                {"--view", "--train-steps", "100"},
+                {"--view", "--train-actions"},
+                {"--view", "--train-validation", "v.wbrec"},
+                {"--view", "--train", "a.wbrec", "--train-validation", "v.wbrec", "--train-output", "o.safetensors", "--train-steps", "0"},
+                {"--view", "--train", "a.wbrec", "--train-validation", "v.wbrec", "--train-output", "o.safetensors", "--train-ahead", "17"},
+                {"--view", "--train", "a.wbrec", "--train-validation", "v.wbrec", "--train-output", "o.safetensors", "--train-ahead", "none"},
                 {"--scene", "3"},
                 {"--source", "simulated", "--scene", "third"},
                 {"--source", "simulated", "--robot", "--scene", "3"},

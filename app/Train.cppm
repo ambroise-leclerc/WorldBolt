@@ -817,7 +817,40 @@ struct AheadMeasured {
 
 /// Runs a training as the options ask and writes its weights. What it reads, measures and writes
 /// is said in `out`.
-[[nodiscard]] Result<void> runTraining(const TrainOptions& options, std::ostream& out) {
+/// What a training tells whoever follows it, as it goes. Following changes nothing of the
+/// training: the same recordings, options and seed give the same file, followed or not.
+struct TrainingFollowed {
+    /// Once the recordings are read, before the first step.
+    struct Begun {
+        std::size_t recordings{0};
+        std::size_t frames{0};
+        std::size_t validationFrames{0};
+        unsigned threads{0};
+    };
+    /// After each step: its losses, and the three frames of the first sample of its batch.
+    struct Stepped {
+        std::uint64_t step{0};
+        training::Losses losses;
+        const Frame* previous{nullptr};
+        const Frame* last{nullptr};
+        const Frame* following{nullptr};
+    };
+    /// Each time the weights are measured on the recording kept apart.
+    struct Candidate {
+        std::uint64_t step{0};
+        training::Measured measured;
+        std::optional<double> offsetMetres; ///< In the loop of the simulated arm, with `--loop`.
+        bool best{false};                   ///< With `--loop`: the best so far on both measures.
+    };
+    std::function<void(const Begun&)> begun;
+    /// Returning false stops the training there: nothing is written.
+    std::function<bool(const Stepped&)> stepped;
+    std::function<void(const Candidate&)> candidate;
+};
+
+/// Trains as the options say and writes the weights file, saying what it does in `out`. When
+/// `followed` stops it, nothing is written and that is said.
+[[nodiscard]] Result<void> runTraining(const TrainOptions& options, std::ostream& out, const TrainingFollowed* followed = nullptr) {
     std::error_code ignored;
     if (std::filesystem::exists(options.output, ignored)) {
         return fail(ErrorCode::InvalidArgument,
@@ -878,6 +911,9 @@ struct AheadMeasured {
         out << std::format("  from      {}\n", stream);
     }
     out << std::format("validation  {}, {} frames\n", validation->described, validation->stream.frames.size());
+    if (followed != nullptr && followed->begun) {
+        followed->begun({.recordings = streams.size(), .frames = frames, .validationFrames = validation->stream.frames.size(), .threads = threads});
+    }
     // With --loop, the candidates are compared as guides on seeds that are not those the chosen one is judged on.
     const auto comparisonSeed = firstComparisonSeed(options.loopSeed, options.loopRuns);
     if (options.loop && !comparisonSeed) {
@@ -908,8 +944,22 @@ struct AheadMeasured {
     training::Measured measured;
     for (std::uint64_t step = 1; step <= options.steps; ++step) {
         const training::Losses losses = training->step();
+        if (followed != nullptr && followed->stepped) {
+            const auto& drawn = training->firstOfLastBatch();
+            const bool goesOn = followed->stepped({.step = step,
+                                                   .losses = losses,
+                                                   .previous = drawn ? &drawn->stream->frames[drawn->last - 1] : nullptr,
+                                                   .last = drawn ? &drawn->stream->frames[drawn->last] : nullptr,
+                                                   .following = drawn ? &drawn->stream->frames[drawn->last + 1] : nullptr});
+            if (!goesOn) {
+                out << std::format("stopped     at step {} of {}: nothing is written\n", step, options.steps);
+                return {};
+            }
+        }
         if (step % options.report == 0 || step == options.steps) {
             measured = training::measure(training->weights(), validation->stream, threads);
+            std::optional<double> offset;
+            bool bestSoFar = false;
             out << std::format("step {:6}  image loss {:.6f}  latent loss {:.6f}  {}validation MSE {:.6f}  (persistence {:.6f}, shifted persistence {:.6f})",
                                step, losses.image, losses.latent, options.latentSteps > 1 ? std::format("ahead loss {:.6f}  ", losses.ahead) : std::string{},
                                measured.learned, measured.persistence, measured.shifted);
@@ -930,8 +980,13 @@ struct AheadMeasured {
                 if (best) {
                     chosen = Chosen{.weights = training->weights(), .step = step, .measured = measured, .guided = *guided};
                 }
+                offset = guided->offset;
+                bestSoFar = best;
             }
             out << std::endl;
+            if (followed != nullptr && followed->candidate) {
+                followed->candidate({.step = step, .measured = measured, .offsetMetres = offset, .best = bestSoFar});
+            }
         }
     }
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();

@@ -44,7 +44,7 @@ flowchart LR
         A3 --> A7["A7 Simulated outputs"]
         A4 --> A6["A6 Assembly"]
         A5 --> A6
-        A6 --> A8["A8 Training view"]
+        A6 --> A8["A8 Training view (partly built)"]
     end
     subgraph E ["E. Engine"]
         E1["E1 Events of the engine"] --> E2["E2 Stored measures, under load"]
@@ -55,7 +55,7 @@ flowchart LR
         T1 --> T3["T3 Actions in training"]
         T3 --> T4["T4 Judged in the loop"]
         T2 --> T5["T5 Latents that mean something (done, probe in place)"]
-        T4 --> T7["T7 Training from the workshop"]
+        T4 --> T7["T7 Training from the workshop (partly done)"]
     end
     subgraph D ["D. Data"]
         D1["D1 Import path"] --> D2["D2 A first real set"]
@@ -89,7 +89,7 @@ error than persistence and be a worse guide. The track follows from those four f
 | **T4. Judged in the loop** (done; its criterion restated) | A trial of 6,000 steps looked better than persistence on images and guided worse. The training tool runs each candidate in the simulated loop and reports the task measure beside the image error; weights are chosen on both | A learned model guides the arm better than persistence: under 0.19 mm off centre in the conditions of ADR-007, which none does today. **Done:** `worldbolt-train --loop` judges each candidate in the loop and chooses on both measures; `--judge` judges any weights over several seeds. Version 5 guides better than persistence on average: 0.201 mm against 0.208 mm over 16 seeds, -0.007 ± 0.002 seed by seed, and -0.003 ± 0.002 over 16 others. **The criterion was restated:** 0.19 mm was one seed, which does not tell two guides apart; and over 16 seeds the frame just acquired, with no delay, guides at 0.195 mm, which is the floor of what predicting that frame can reach. **Not done:** going under that floor, which the arm's response sets and not the prediction: it would take a guide that anticipates, and another record (ADR-007) |
 | **T5. Latents that mean something** (done where the probe stays in place; under a probe that moves, not done) | The predictor's latent is trained to serve a decoder. Train the prediction in the latent space over several steps, and expose the latents of a run: per patch, per frame | The latents of a run can be read by a view, and a measure says what they hold: the phase of the cavity's cycle can be told from them, or it cannot. **Done:** the model gives the latents of a step, per patch, to whoever asks (MOD-LEARNED-013), and `worldbolt-train --latents` asks them for the phase: from two frames it is told to about 5 degrees, from one it is not, and the latent the model predicts holds it by itself; the pixels tell nearly as much (APP-LATENT-002). The latents are shown (A5). The prediction is trained in the latent space over three frames (version 7, `worldbolt-train --latent-steps`): on scenes no training used it is 4 % nearer than version 6 three frames ahead, and 2 % further one frame ahead (`worldbolt-train --ahead`). **Not done:** carrying a prediction in the latent space under a probe that moves, since a latent cannot be displaced as a frame is; a guide that uses frames ahead |
 | **T6. From simulation to acquired images** | With track D: train on simulation, measure on real sequences, then train on both | The figures of a simulated-only model and of a mixed one on a real held-out set, whatever they are |
-| **T7. Training from the workshop** | Training is a script run by hand. First the workshop launches it and shows it: the data, the loss, the candidates. Then a decision, with its own record: does the engine learn (differentiation, optimisers), or does training stay outside (ADR-006, point 8) | A training is started, followed and compared from the application; the record on training in the engine is written |
+| **T7. Training from the workshop** (started, stopped and followed from the window: done; the record on training in the engine: not written) | Training is a script run by hand. First the workshop launches it and shows it: the data, the loss, the candidates. Then a decision, with its own record: does the engine learn (differentiation, optimisers), or does training stay outside (ADR-006, point 8) | A training is started, followed and compared from the application; the record on training in the engine is written |
 
 ## Track D. Data
 
@@ -142,7 +142,7 @@ What the application draws, the engine must first know and say.
 | **A5. Inference view and latent space** (the latents: a view, and a patch picked and followed; the bricks of the model: not done) | The model as its bricks, with what passes between them; the latents of the patches of a frame, and their path over time, projected to be seen; a patch can be picked in the image and followed in the latent space, and back | A user can see that two frames of the same phase of the cycle are near each other in the latent space, or see that they are not. The projection says what it loses |
 | **A6. Assembly** | Sources, models, sinks and the trainer as a graph the user builds and places on the hardware; the graph is data, saved and replayed, and the command line reads the same data | An experiment built in the window is run again from its file, with the same plan and the same figures |
 | **A7. Simulated outputs** (done for the arm, seen from above) | The arm drawn from the state of its simulation, the tissue, the image plane, the cavity and where the guidance thinks it is | A session with the arm is watched in the window; what the guidance estimated and the truth are both visible. **Done:** the view of the arm shows the tissue, what the image covers, where the cavity is and where the guidance saw it, now and over the last 120 frames (APP-DEVICE-001, APP-DEVICE-003, ROB-LOOP-001). **Not done:** the arm, the tissue and the image plane drawn in three dimensions; a model told the arm's motion, which waits for T3 |
-| **A8. Training view** | With T7: the data that goes in, the loss, each candidate measured on images and in the loop | A training is followed and its candidates compared without leaving the application |
+| **A8. Training view** (the loss, the candidates on images, a sample of the data: done; a candidate judged in the loop or put in the session from the window: not done) | With T7: the data that goes in, the loss, each candidate measured on images and in the loop | A training is followed and its candidates compared without leaving the application |
 | **A9. A tool for understanding** | Each element says what it is and where its number comes from; guided paths through one experiment: where the weights travel, what a latent is, why a model that predicts well can guide badly | Someone who has never seen the workshop follows one experiment from disk to arm with no other help |
 | **A10. Verified like the rest** | Scenarios for what is drawn, not only for what is computed; the usability file rewritten for the application; the risks of a display that is taken for a measure | The regulatory file describes the application that exists |
 
