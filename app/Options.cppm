@@ -441,6 +441,21 @@ template <typename Integer>
     if (same(options.record, options.input) || same(options.record, options.weights)) {
         return fail(ErrorCode::InvalidArgument, "--record names a file the run reads: recording would empty it");
     }
+    // The input can be a folder, that of a series of images: nothing is written among what it holds.
+    const auto within = [](const std::filesystem::path& file, const std::filesystem::path& folder) {
+        std::error_code ignored;
+        if (file.empty() || folder.empty() || !std::filesystem::is_directory(folder, ignored)) {
+            return false;
+        }
+        const auto inside = std::filesystem::weakly_canonical(std::filesystem::absolute(file, ignored), ignored)
+                                .lexically_relative(std::filesystem::weakly_canonical(std::filesystem::absolute(folder, ignored), ignored));
+        return !inside.empty() && *inside.begin() != "..";
+    };
+    for (const auto& [written, what] : {std::pair{&options.eventsFile, "--events-file"}, std::pair{&options.record, "--record"}}) {
+        if (within(*written, options.input)) {
+            return fail(ErrorCode::InvalidArgument, std::format("{} names a file in the folder --input reads: writing it could empty one of its images", what));
+        }
+    }
     if (!options.eventsFile.empty() && (options.ui || options.view)) {
         return fail(ErrorCode::InvalidArgument, "--events-file is not used with --ui or --view: a session of a window is started again, and its file would be");
     }
