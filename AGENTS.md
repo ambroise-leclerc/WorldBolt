@@ -50,6 +50,12 @@ Warnings are errors.
 - **A document states what exists.** Write a gap as a gap. Do not state a figure that was not
   measured, or a check that was not run.
 - **Never commit** `bibliography/`, a `.wbrec` recording, or any patient data.
+- **A committed weights file is never modified**: a new training is a new version, with its
+  provenance, its golden example and its comparison with the reference predictors
+  ([ADR-013](docs/adr/ADR-013-weights-as-configuration-items.md)). Do not commit weights from
+  elsewhere without a record of their licence.
+- **An operation enters the engine when a model needs it**, with its reference implementation and
+  its scenario ([ADR-006](docs/adr/ADR-006-compute-engine.md)).
 - Dependencies are pinned by commit and listed in the SOUP list.
 - In a module interface, write a defaulted comparison as a member, not as a friend: GCC 16.1 has
   failed with an internal error on the friend form (SOUP list, tools).

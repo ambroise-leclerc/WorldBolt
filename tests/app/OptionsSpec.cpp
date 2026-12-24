@@ -52,6 +52,12 @@ const speclab::Register everyOption{"Every option is read", "app,unit", [] {
             Assertions::require(interface.has_value(), "--ui --no-browser is valid");
             Assertions::assertTrue(interface->ui && interface->noBrowser, "--ui and --no-browser");
 
+            const auto learned = parse({"--model", "learned", "--weights", "w.safetensors"});
+            Assertions::require(learned.has_value(), "--model learned --weights FILE is valid");
+            Assertions::assertTrue(learned->model == ModelKind::Learned, "learned");
+            Assertions::assertEqual("w.safetensors", learned->weights.string());
+            Assertions::assertTrue(parse({"--ui", "--weights", "w.safetensors"}).has_value(), "the interface may be given weights to offer");
+
             const auto probe = parse({"--probe"});
             Assertions::require(probe.has_value(), "--probe is valid");
             Assertions::assertTrue(probe->probe && probe->probeRead.empty(), "--probe alone reads no file");
@@ -83,6 +89,9 @@ const speclab::Register refusals{"A command line that cannot be honoured is refu
                 {"--input", "in.wbrec"},
                 {"--no-browser"},
                 {"--probe-read"},
+                {"--model", "learned"},
+                {"--weights", "w.safetensors"},
+                {"--model", "linear", "--weights", "w.safetensors"},
                 {"--probe", "--ui"},
                 {"--ui", "--record", "out.wbrec"},
             };

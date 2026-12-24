@@ -25,7 +25,7 @@ images que n'importe quel autre. L'atelier est écrit en C++23 avec des modules 
 | | Disponible | Prévu |
 |---|---|---|
 | **Sources** | Un fantôme échographique synthétique à dynamique connue ; la relecture d'un enregistrement | Données réelles lues dans les formats médicaux standards ; simulation physique de la chaîne d'imagerie |
-| **Modèles** | Deux prédicteurs de référence qui n'apprennent rien : persistance et extrapolation linéaire | Prédicteurs appris, assemblés à partir de briques réutilisables, sur le moteur de calcul propre à WorldBolt ([ADR-006](adr/ADR-006-compute-engine.md)) |
+| **Modèles** | Deux prédicteurs de référence qui n'apprennent rien : persistance et extrapolation linéaire. Un prédicteur appris, le [prédicteur par patchs](../models/README.md), assemblé à partir de briques du moteur de calcul propre à WorldBolt ([ADR-006](adr/ADR-006-compute-engine.md)) | D'autres modèles appris ; des backends plus rapides |
 | **Sorties** | Mesures (erreur quadratique moyenne, PSNR) ; enregistrements ; une page dans le navigateur | Un robot simulé tenant la sonde ([ADR-007](adr/ADR-007-robotic-simulation-output.md), proposé) |
 | **Moteur de calcul** | L'inventaire de la machine, avec les cartes que montrent le noyau et les pilotes Vulkan, et les liens mesurés sur elle : mémoire, stockage, hôte vers carte et retour (`worldbolt --probe`) ; un tenseur qui connaît son domaine mémoire | Opérations, backends, plans d'exécution, lecture des poids en flux ([ADR-012](adr/ADR-012-placement-by-measurement.md)) |
 
@@ -34,9 +34,18 @@ qu'à côté de ceux d'un prédicteur qui n'apprend rien, sur les mêmes images 
 modèle sur chaque image avant de la lui montrer
 ([ADR-005](adr/ADR-005-sources-models-sinks-session.md)).
 
-Sur le fantôme synthétique (graine 1, 120 images en 128 x 128), la persistance obtient une erreur
-quadratique moyenne de 0,0028 (25,5 dB) et l'extrapolation linéaire 0,0041 (23,9 dB) : extrapoler
-double le bruit d'une image à l'autre. Tout modèle apporté à l'atelier part de là.
+Sur 200 images du fantôme synthétique, avec une graine absente de l'entraînement du modèle appris :
+
+| Prédicteur | Erreur quadratique moyenne | PSNR |
+|---|---|---|
+| Extrapolation linéaire | 0,0041 | 23,9 dB |
+| Persistance | 0,0028 | 25,5 dB |
+| Prédicteur par patchs (appris) | 0,0018 | 27,4 dB |
+
+Extrapoler double le bruit d'une image à l'autre, et perd donc contre le fait de ne rien faire. La
+première version du modèle appris perdait elle aussi contre la persistance ; c'est la comparaison
+qui l'a montré ([ADR-013](adr/ADR-013-weights-as-configuration-items.md)). Ces chiffres portent sur
+une mire procédurale et ne disent rien des images médicales.
 
 ## Compiler
 
@@ -66,12 +75,16 @@ build-gcc/app/worldbolt --frames 120
 # La même avec l'autre prédicteur de référence
 build-gcc/app/worldbolt --frames 120 --model linear
 
+# Le prédicteur appris : le résumé nomme ses poids et le moteur qui l'a calculé
+build-gcc/app/worldbolt --frames 120 --model learned --weights models/patch-predictor-v1.safetensors
+
 # Enregistrer une session, puis rejouer l'enregistrement
 build-gcc/app/worldbolt --frames 120 --record session.wbrec
 build-gcc/app/worldbolt --source replay --input session.wbrec --frames 0
 
-# La page, dans votre navigateur (Entrée dans le terminal pour arrêter)
-build-gcc/app/worldbolt --ui
+# La page, dans votre navigateur (Entrée dans le terminal pour arrêter) ; avec des poids, elle
+# propose aussi le prédicteur appris
+build-gcc/app/worldbolt --ui --weights models/patch-predictor-v1.safetensors
 ```
 
 ```bash
@@ -92,6 +105,8 @@ pendant qu'elle est servie.
 src/        la bibliothèque : modules C++23 (core, recording, sources, models, sinks, session)
             et les premières parties du moteur de calcul (inventory, links, host, tensor)
 app/        l'application : ligne de commande, établi, et la page servie avec WebFront
+models/     les poids des modèles appris, avec leur provenance
+tools/      l'outil qui les entraîne
 tests/      les spécifications, écrites avec SpecLab ; un test CTest par scénario
 docs/adr/   les décisions d'architecture (ADR)
 docs/bibliography.md   les lectures dont part le projet

@@ -23,10 +23,15 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
 - The cards of the machine in the inventory: the views Vulkan drivers give, with the loader opened
   at run time, and the kernel's, merged by bus address. Transfers between host memory and each
   card measured in both directions.
-- Architecture decision records ADR-001 to ADR-012.
+- Architecture decision records ADR-001 to ADR-013.
 - The software development file: development plan, requirements, architecture, detailed design,
   SOUP, risk management, usability, security, and a note on what learned models will add.
 - An index of the bibliography the project starts from.
+- The first learned model, the patch predictor, with its weights (`models/`), the tool that trained
+  them (`tools/train/`), and what it runs on: a safetensors reader, SHA-256, seven operations on
+  the reference backend and two bricks. On a stream kept out of its training it scores a mean
+  squared error of 0.0018 against 0.0028 for persistence. `--model learned --weights FILE` on the
+  command line; the page offers it when given weights.
 
 ### Changed
 - ADR-006 now decides that learned models run on a compute engine of WorldBolt's own (dynamic,

@@ -50,14 +50,17 @@
 | REQ-MOD-02 | A model that has not observed enough frames answers `NotReady`; a horizon of 0 is refused. | MOD-PERSIST-002, MOD-LINEAR-003 |
 | REQ-MOD-03 | Linear extrapolation continues the change between the last two frames, and its result stays in [0, 1]. | MOD-LINEAR-001, MOD-LINEAR-002 |
 | REQ-MOD-04 | A model refuses a frame whose geometry differs from the stream's and keeps its state. | MOD-SHAPE-001 |
-| REQ-MOD-05 | *Planned.* A learned model runs behind the same interface and is identified by the digest of its weights file. | - (ADR-006) |
-| REQ-MOD-06 | *Planned.* Each operation of the compute engine has a reference implementation, and every other backend and precision agrees with it within the tolerance stated for that operation. | - (ADR-006) |
-| REQ-MOD-07 | *Planned.* A result computed by the engine states the backend and the precision it was computed with. | - (ADR-006) |
-| REQ-MOD-08 | *Planned.* A weights file is read as untrusted input: every size is bounded before it is used. | - (ADR-006) |
+| REQ-MOD-05 | A learned model runs behind the same interface as any other and is identified by the digest of its weights file. | MOD-LEARNED-002, cli.learned |
+| REQ-MOD-06 | *Planned.* Every backend and precision other than the reference agrees with it within the tolerance stated for each operation. | - (ADR-006) |
+| REQ-MOD-07 | A result computed by the engine states the backend and the precision it was computed with, next to the digest of the weights. | cli.learned, APP-BENCH-005 |
+| REQ-MOD-08 | A weights file is read as untrusted input: every length and offset is checked before it is used, and what the reader does not know how to read is refused. | CMP-ST-002 |
 | REQ-MOD-09 | The inventory counts a card once however many drivers show it, never adds up the memories its views announce, and never uses together two views it cannot tell apart. | CMP-CAT-002, CMP-CAT-003, CMP-CAT-004, CMP-CAT-005, CMP-CAT-009 |
 | REQ-MOD-10 | *Planned.* A plan that exceeds a memory domain or relies on a link that was not measured is refused with the reason. | - (ADR-012) |
 | REQ-MOD-11 | *Planned.* Every read lane gives the bytes of the reference lane and exactly one completion per request. | - (ADR-012) |
 | REQ-MOD-12 | *Planned.* A result computed by the engine names the plan it was computed with. | - (ADR-012) |
+| REQ-MOD-13 | On the example stored with its weights, the patch predictor computed by the engine differs from the output of the framework that trained it by at most 1e-5 on any pixel. | MOD-LEARNED-001 |
+| REQ-MOD-14 | Weights that are not those of a patch predictor, or whose layers do not fit, are refused. | MOD-LEARNED-003 |
+| REQ-MOD-15 | On a stream kept out of its training, the committed patch predictor has a lower mean squared error than both reference predictors. | MOD-LEARNED-004 |
 
 ## 5. Sessions and measures
 
@@ -83,6 +86,7 @@
 | REQ-APP-08 | *Planned.* A simulated robot is an output of a session. | - (ADR-007) |
 | REQ-APP-09 | `worldbolt --probe` prints the inventory of the machine, with each accelerator and the views that show it, and the links measured on it, and with a file the storage of that file. A size that was not measured, and a link that cannot be measured, are reported as unknown with the reason. | cli.probe, cli.probe_read, APP-PROBE-001, APP-PROBE-002, APP-PROBE-004 |
 | REQ-APP-10 | A file with no block device behind it is not measured as storage. | APP-PROBE-003 |
+| REQ-APP-11 | The interface offers the learned model only when the workshop was given its weights, under a label that names them and the engine. | APP-BENCH-005 |
 
 ## 7. Compute engine: inventory, links and tensors
 
@@ -103,3 +107,7 @@ requirements on operations, backends, plans and read lanes are REQ-MOD-05 to REQ
 | REQ-CMP-10 | Vulkan drivers are asked at run time. A build without Vulkan support, a machine without a loader and a loader without a driver each give a reason or an empty list, never a failure to start. | CMP-VK-003 |
 | REQ-CMP-11 | Transfers between host memory and an adapter are measured in both directions, and what comes back is compared with what was sent. | CMP-VK-003 |
 | REQ-CMP-12 | The kernel's views of display adapters each carry the bus address of the card and the driver that holds it. | CMP-HOST-003 |
+| REQ-CMP-13 | The digest that identifies a file is its SHA-256. | CMP-SHA-001 |
+| REQ-CMP-14 | A safetensors file gives its tensors by name with their shapes and values, its metadata, and its digest. | CMP-ST-001 |
+| REQ-CMP-15 | The reference backend defines each operation a model of the workshop uses: linear layer, Gaussian error linear unit, sum, concatenation of columns, mean of rows, repetition of a row, clamp. It sums without the loss of a 32-bit accumulation, and refuses operands that do not fit. | CMP-OP-001, CMP-OP-002, CMP-OP-003, CMP-OP-004 |
+| REQ-CMP-16 | A brick reads its weights by name, checks that they fit, and computes through the backend it is given. | CMP-BRICK-001 |

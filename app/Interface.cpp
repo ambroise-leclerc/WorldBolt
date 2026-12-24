@@ -20,6 +20,16 @@ std::string describe(const Error& error) {
     return std::format("{}: {}", toString(error.code), error.message);
 }
 
+/// The name a model kind has on the wire and in the page.
+constexpr std::string_view key(ModelKind kind) {
+    switch (kind) {
+    case ModelKind::Persistence: return "persistence";
+    case ModelKind::Linear: return "linear";
+    case ModelKind::Learned: return "learned";
+    }
+    return "persistence";
+}
+
 class WorkbenchBackend final : public bridge::Backend {
 public:
     explicit WorkbenchBackend(std::unique_ptr<Workbench> workbench) : workbench_{std::move(workbench)} {}
@@ -33,7 +43,8 @@ public:
                 .width = stream.geometry.width,
                 .height = stream.geometry.height,
                 .framesPerSecond = stream.framesPerSecond,
-                .model = workbench_->modelKind() == ModelKind::Linear ? "linear" : "persistence"};
+                .model = std::string{key(workbench_->modelKind())},
+                .learned = workbench_->learnedLabel()};
     }
 
     [[nodiscard]] bridge::StepReply step() override {
@@ -57,10 +68,16 @@ public:
     }
 
     [[nodiscard]] bridge::Outcome restart(const std::string& model) override {
-        if (model != "persistence" && model != "linear") {
+        std::optional<ModelKind> kind;
+        for (const ModelKind candidate : {ModelKind::Persistence, ModelKind::Linear, ModelKind::Learned}) {
+            if (model == key(candidate)) {
+                kind = candidate;
+            }
+        }
+        if (!kind) {
             return {.ok = false, .error = std::format("unknown model '{}'", model)};
         }
-        const auto restarted = workbench_->restart(model == "linear" ? ModelKind::Linear : ModelKind::Persistence);
+        const auto restarted = workbench_->restart(*kind);
         if (!restarted) {
             return {.ok = false, .error = app::describe(restarted.error())};
         }

@@ -19,9 +19,14 @@ target_sources(worldbolt
             compute/Host.cppm
             compute/Tensor.cppm
             compute/Vulkan.cppm
+            compute/Sha256.cppm
+            compute/Safetensors.cppm
+            compute/Backend.cppm
+            compute/Bricks.cppm
             recording/Recording.cppm
             sources/Sources.cppm
             models/Models.cppm
+            models/Learned.cppm
             sinks/Sinks.cppm
             session/Session.cppm)
 

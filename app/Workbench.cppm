@@ -12,6 +12,8 @@ import std;
 import worldbolt.core;
 import worldbolt.sources;
 import worldbolt.models;
+import worldbolt.models.learned;
+import worldbolt.compute.backend;
 import worldbolt.sinks;
 import worldbolt.session;
 import worldbolt.app.options;
@@ -47,6 +49,9 @@ class Workbench {
 public:
     [[nodiscard]] static Result<std::unique_ptr<Workbench>> create(const Options& options) {
         std::unique_ptr<Workbench> workbench{new Workbench{options}};
+        if (auto checked = workbench->checkLearned(); !checked) {
+            return std::unexpected(checked.error());
+        }
         if (auto started = workbench->restart(options.model); !started) {
             return std::unexpected(started.error());
         }
@@ -62,13 +67,26 @@ public:
         if (!source) {
             return std::unexpected(source.error());
         }
+        std::unique_ptr<WorldModel> model;
+        if (kind == ModelKind::Learned) {
+            if (options_.weights.empty()) {
+                return fail(ErrorCode::InvalidArgument, "no weights were given for a learned model (start with --weights FILE)");
+            }
+            auto learned = PatchPredictor::load(options_.weights, std::make_shared<compute::ReferenceBackend>());
+            if (!learned) {
+                return std::unexpected(learned.error());
+            }
+            learnedLabel_ = std::format("Patch predictor (weights {}, {} backend, float32)",
+                                        (*learned)->weightsDigest().substr(0, 12), (*learned)->backend().name());
+            model = std::move(*learned);
+        } else if (kind == ModelKind::Linear) {
+            model = std::make_unique<LinearExtrapolationModel>();
+        } else {
+            model = std::make_unique<PersistenceModel>();
+        }
         session_.reset();
         source_ = std::move(*source);
-        if (kind == ModelKind::Linear) {
-            model_ = std::make_unique<LinearExtrapolationModel>();
-        } else {
-            model_ = std::make_unique<PersistenceModel>();
-        }
+        model_ = std::move(model);
         kind_ = kind;
         metrics_ = std::make_unique<MetricsSink>();
         capture_ = std::make_unique<CaptureSink>();
@@ -100,6 +118,25 @@ public:
     [[nodiscard]] const StreamDescription& stream() const noexcept { return source_->description(); }
     [[nodiscard]] ModelKind modelKind() const noexcept { return kind_; }
     [[nodiscard]] std::string_view modelName() const noexcept { return model_->name(); }
+
+    /// How the learned model is to be named to the user, with what identifies its weights. Empty
+    /// when no weights were given, or before they were first loaded: see `checkLearned`.
+    [[nodiscard]] const std::string& learnedLabel() const noexcept { return learnedLabel_; }
+
+    /// Loads the weights given on the command line once, to know whether a learned model can be
+    /// offered and under which label. Does nothing when no weights were given.
+    [[nodiscard]] Result<void> checkLearned() {
+        if (options_.weights.empty() || !learnedLabel_.empty()) {
+            return {};
+        }
+        auto learned = PatchPredictor::load(options_.weights, std::make_shared<compute::ReferenceBackend>());
+        if (!learned) {
+            return std::unexpected(learned.error());
+        }
+        learnedLabel_ = std::format("Patch predictor (weights {}, {} backend, float32)",
+                                    (*learned)->weightsDigest().substr(0, 12), (*learned)->backend().name());
+        return {};
+    }
 
 private:
     /// Keeps the last step as 8-bit images.
@@ -133,6 +170,7 @@ private:
     explicit Workbench(const Options& options) : options_{options} {}
 
     Options options_;
+    std::string learnedLabel_;
     ModelKind kind_{ModelKind::Persistence};
     std::unique_ptr<Source> source_;
     std::unique_ptr<WorldModel> model_;

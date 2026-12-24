@@ -33,7 +33,9 @@ as unknown with the reason.
 - a header with the stream's name, modality, geometry and frame rate;
 - a notice of the origin of the data, in a distinct colour for synthetic or simulated data and for
   real data;
-- controls: run or pause, single step, restart, choice of the predictor;
+- controls: run or pause, single step, restart, choice of the predictor. The learned predictor is
+  offered only when the workshop was given its weights, under a label that names the first digits
+  of their digest, the backend and the precision;
 - three images side by side: observed, predicted, absolute error amplified four times, each with a
   caption that says what it is;
 - four figures: frame number, error of the step, mean error, PSNR of the mean error;
@@ -50,6 +52,7 @@ as unknown with the reason.
 | Reading the amplified error image as the true error | The model looks worse than it is | The caption says the difference is shown four times brighter; the figures are not amplified | H-04 |
 | Comparing figures of two runs with different sources | A wrong ranking of two models | The header shows the stream; restart replays the same stream with another model | H-03 |
 | Not noticing that the stream ended or failed | Figures read as still updating | The status line says so; the run control is disabled | H-06 |
+| Believing a learned model is running when another is, or not knowing which weights | Figures attributed to the wrong model | The choice in the page and the summary of the command line name the weights by their digest and the engine | H-15 |
 | Reading a probe's figure as a constant of the machine | A placement decided on a figure that does not hold | Each link states its conditions; the 95th percentile is beside the median; unknown is written, not left blank | H-10 |
 | Reading a figure measured in memory as the disk's | A wrong idea of how fast weights can be streamed | The device behind the file is named; without one, no figure is given | H-11 |
 

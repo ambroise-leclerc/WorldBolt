@@ -62,6 +62,21 @@ public:
         return Tensor{std::move(shape), type, domain, count};
     }
 
+    /// A tensor in host memory holding a copy of `values`, in row-major order. Fails as `create` does,
+    /// and with ShapeMismatch when the number of values is not that of the shape.
+    [[nodiscard]] static Result<Tensor> fromFloats(std::vector<std::size_t> shape, std::span<const float> values) {
+        auto tensor = create(std::move(shape));
+        if (!tensor) {
+            return tensor;
+        }
+        if (values.size() != tensor->count_) {
+            return fail(ErrorCode::ShapeMismatch,
+                        std::format("{} values were given for a tensor of {} elements", values.size(), tensor->count_));
+        }
+        std::ranges::copy(values, tensor->floats_.begin());
+        return tensor;
+    }
+
     [[nodiscard]] std::span<const std::size_t> shape() const noexcept { return shape_; }
     [[nodiscard]] std::size_t rank() const noexcept { return shape_.size(); }
     [[nodiscard]] ElementType elementType() const noexcept { return type_; }

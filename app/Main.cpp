@@ -8,6 +8,9 @@ import std;
 import worldbolt.core;
 import worldbolt.sources;
 import worldbolt.models;
+import worldbolt.models.learned;
+import worldbolt.compute.backend;
+import worldbolt.compute.tensor;
 import worldbolt.sinks;
 import worldbolt.session;
 import worldbolt.app.options;
@@ -34,11 +37,27 @@ Result<std::unique_ptr<Source>> makeSource(const app::Options& options) {
     return SyntheticUltrasoundSource::create({.geometry = options.geometry, .seed = options.seed});
 }
 
-std::unique_ptr<WorldModel> makeModel(const app::Options& options) {
-    if (options.model == app::ModelKind::Linear) {
-        return std::make_unique<LinearExtrapolationModel>();
+/// The model, and for a learned one the line that says what it was computed with.
+struct ChosenModel {
+    std::unique_ptr<WorldModel> model;
+    std::string engine;
+};
+
+Result<ChosenModel> makeModel(const app::Options& options) {
+    if (options.model == app::ModelKind::Learned) {
+        auto learned = PatchPredictor::load(options.weights, std::make_shared<compute::ReferenceBackend>());
+        if (!learned) {
+            return std::unexpected(learned.error());
+        }
+        std::string engine = std::format("weights sha256 {}\nengine      {} backend, {}, host memory",
+                                         (*learned)->weightsDigest(), (*learned)->backend().name(),
+                                         compute::toString((*learned)->backend().precision()));
+        return ChosenModel{std::move(*learned), std::move(engine)};
     }
-    return std::make_unique<PersistenceModel>();
+    if (options.model == app::ModelKind::Linear) {
+        return ChosenModel{std::make_unique<LinearExtrapolationModel>(), {}};
+    }
+    return ChosenModel{std::make_unique<PersistenceModel>(), {}};
 }
 
 int runHeadless(const app::Options& options) {
@@ -46,7 +65,11 @@ int runHeadless(const app::Options& options) {
     if (!source) {
         return report(source.error());
     }
-    const auto model = makeModel(options);
+    auto chosen = makeModel(options);
+    if (!chosen) {
+        return report(chosen.error());
+    }
+    const std::unique_ptr<WorldModel> model = std::move(chosen->model);
     const StreamDescription& stream = (*source)->description();
 
     Session session{**source, *model};
@@ -77,6 +100,9 @@ int runHeadless(const app::Options& options) {
                                        ? std::string{toString(stream.origin)}
                                        : std::format("{}, {}", toString(stream.origin), toString(stream.provenance)));
     std::println("model       {}", model->name());
+    if (!chosen->engine.empty()) {
+        std::println("{}", chosen->engine);
+    }
     std::println("frames      {} observed, {} scored", statistics.frames, statistics.scoredFrames);
     if (statistics.scoredFrames > 0) {
         std::println("mean MSE    {:.6f}", statistics.meanSquaredError);

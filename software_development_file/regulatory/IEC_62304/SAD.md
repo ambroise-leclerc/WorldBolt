@@ -19,12 +19,17 @@ flowchart TB
         models["worldbolt.models"]
         sources["worldbolt.sources"]
         recording["worldbolt.recording"]
-        compute["worldbolt.compute.* (inventory, links, host, tensor, vulkan)"]
+        learned["worldbolt.models.learned"]
+        compute["worldbolt.compute.* (inventory, links, host, vulkan; tensor, backend, bricks, safetensors, sha256)"]
         core["worldbolt.core"]
     end
     probe["worldbolt.app.probe"]
     main --> probe
     probe --> compute
+    learned --> models
+    learned --> compute
+    workbench --> learned
+    main --> learned
     compute --> core
     main --> options
     main --> session
@@ -49,9 +54,15 @@ flowchart TB
 | `worldbolt.compute.host` | What Linux and the processor say of the host and of the storage of a file | core, inventory |
 | `worldbolt.compute.tensor` | The engine's operand, with its memory domain (ADR-006) | core, inventory |
 | `worldbolt.compute.vulkan` | The views Vulkan drivers give of adapters; transfers between host memory and an adapter | core, inventory, links; the Vulkan loader, opened at run time |
+| `worldbolt.compute.sha256` | The digest that identifies a weights file | standard library |
+| `worldbolt.compute.safetensors` | Reading a weights file as untrusted input | core, tensor, sha256 |
+| `worldbolt.compute.backend` | The operations of the engine; the reference backend that defines them | core, inventory, tensor |
+| `worldbolt.compute.bricks` | Linear layer and two-layer perceptron, assembled into models | core, tensor, backend, safetensors |
 | `worldbolt.recording` | Reading and writing `.wbrec` files (ADR-011) | core |
 | `worldbolt.sources` | `Source`; synthetic ultrasound phantom; replay | core, recording |
 | `worldbolt.models` | `WorldModel`; persistence; linear extrapolation | core |
+| `worldbolt.models.learned` | The patch predictor: a learned model assembled from bricks | core, models, compute |
+| `models/patch-predictor-v1.safetensors` | The weights of the patch predictor: a configuration item (ADR-013) | - |
 | `worldbolt.sinks` | `Sink`; recording sink; metrics sink | core, recording |
 | `worldbolt.session` | Runs a source, a model and sinks step by step | core, sources, models, sinks |
 | `worldbolt.app.options` | Command line parsed into a value | core |
@@ -61,12 +72,12 @@ flowchart TB
 | `InterfaceServer.cpp` | Serves the page and its three functions | WebFront, `InterfaceBridge.hpp` |
 | `app/ui/workshop.js` | The page, embedded in the executable | - |
 
-Not yet present, and where they will fit: a learned model is a `WorldModel`
-assembled from bricks of WorldBolt's own compute engine (ADR-006). Of that engine, the inventory
-with the adapters the kernel and Vulkan drivers show, the links of the host and of each card, and
-the tensor exist; operations, backends, executors, the execution plan and read lanes do not
-(ADR-012). Nothing in the library imports the
-compute modules yet: only `worldbolt --probe` uses them; a simulated robot is a `Sink` paired with a
+Of the compute engine (ADR-006, ADR-012), what exists: the inventory with the adapters the kernel
+and Vulkan drivers show, the links of the host and of each card, the tensor, the operations one
+model needs on the reference backend, two bricks, and the reading of weights. What does not: any
+other backend, executors, the execution plan and read lanes. The inventory and the links are not
+used to place anything yet: the one learned model runs on the reference backend in host memory.
+Not yet present, and where they will fit: a simulated robot is a `Sink` paired with a
 `Source` (ADR-007, proposed); a source of real data is a `Source` (REQ-SRC-08).
 
 ## 2. Interfaces (§5.3.2)
@@ -78,6 +89,8 @@ compute modules yet: only `worldbolt --probe` uses them; a simulated robot is a 
 | `Sink::consume` / `finish` | The observed frame and the prediction made for it, or none | References valid during the call only; `finish` once |
 | `Session::step` | - | Predict, then consume, then observe (ADR-005) |
 | `.wbrec` file | A stream description and its frames | ADR-011; treated as untrusted on reading |
+| Weights file (safetensors) | Named tensors of 32-bit floats and text metadata | ADR-013; treated as untrusted on reading; identified by its SHA-256 |
+| `Backend` | Tensors in, a tensor out, for each operation | Operands in the backend's memory domain and of its element type; shapes checked; no operand is modified |
 | `bridge::Backend` | Description, step reply, outcome, as standard types | One call at a time; the server serialises calls |
 | Bridge to the page | Three functions: `workshop.describe`, `workshop.step`, `workshop.restart` | Field order documented in `InterfaceServer.cpp` and `workshop.js` |
 | Command line | Options as text | `worldbolt --help`; anything else is refused with exit status 2 |

@@ -16,9 +16,15 @@
 | `worldbolt.compute.host` | `src/compute/Host.cppm` | `compute_spec` |
 | `worldbolt.compute.tensor` | `src/compute/Tensor.cppm` | `compute_spec` |
 | `worldbolt.compute.vulkan` | `src/compute/Vulkan.cppm`, `VulkanLoader.cpp` or `VulkanAbsent.cpp` | `compute_spec` |
+| `worldbolt.compute.sha256` | `src/compute/Sha256.cppm` | `compute_spec` |
+| `worldbolt.compute.safetensors` | `src/compute/Safetensors.cppm` | `compute_spec` |
+| `worldbolt.compute.backend` | `src/compute/Backend.cppm` | `compute_spec` |
+| `worldbolt.compute.bricks` | `src/compute/Bricks.cppm` | `compute_spec` |
 | `worldbolt.recording` | `src/recording/Recording.cppm` | `recording_spec` |
 | `worldbolt.sources` | `src/sources/Sources.cppm` | `sources_spec` |
 | `worldbolt.models` | `src/models/Models.cppm` | `models_spec` |
+| `worldbolt.models.learned` | `src/models/Learned.cppm` | `models_spec`, `cli.learned` |
+| Training tool | `tools/train/train_patch_predictor.py` | by its golden example, reproduced by `MOD-LEARNED-001` |
 | `worldbolt.sinks` | `src/sinks/Sinks.cppm` | `session_spec` |
 | `worldbolt.session` | `src/session/Session.cppm` | `session_spec` |
 | `worldbolt.app.options` | `app/Options.cppm` | `app_spec` |
@@ -111,6 +117,28 @@ plan exists: there is nothing to place.
 **Tensor.** A `Tensor` owns its elements and records the memory domain that holds them. The only
 storage is 32-bit floats in host memory; creating a tensor in another domain is refused, because a
 tensor that claimed to be on a card without being there would defeat the purpose of the field.
+
+**Reference backend.** Each operation is a loop written to be read. Sums (a linear layer, a mean)
+are accumulated in 64-bit floats in the order of the indices and rounded once to 32 bits: the
+result is the nearest a 32-bit float can be to the exact value, which makes it a fair point of
+comparison for backends that will sum in another order. Every operation returns a new tensor; none
+modifies an operand. Nothing is optimised: one step of the patch predictor on a 128 x 128 frame
+took about 25 ms on the development machine, which is slower than a source at 30 frames per
+second delivers them.
+
+**Weights reader.** The whole file is read in memory, its digest computed, and its header parsed
+by a JSON reader written for it: objects, arrays, strings and non-negative whole numbers, with a
+bound on nesting. A header longer than 16 MiB or than the file, a name given twice, an offset
+outside the data, a size that does not match the shape and an element type other than 32-bit
+floats are refused. Values are read byte by byte, so the file does not depend on the machine.
+
+**Patch predictor.** A frame becomes one row per patch of 8 x 8 pixels, patches and pixels in
+row-major order. The encoder gives a latent per patch for the last two frames; the mean latent of
+each frame is repeated on every row; the predictor takes the four side by side and gives the next
+latent; the decoder turns it into a change, which is added to the last frame's patches and clamped
+to [0, 1]. A horizon beyond 1 feeds the model its own predictions. The model was first written to
+decode the whole patch and scored worse than persistence (ADR-013); the comparison with the
+reference predictors is what showed it.
 
 **A compiler defect met here.** With GCC 16.1, comparison operators declared as defaulted friends
 in `worldbolt.compute.inventory` stopped the compiler with an internal error in the files that

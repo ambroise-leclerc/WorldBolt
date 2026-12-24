@@ -2,9 +2,8 @@
 
 > Scope: see [`../../README.md`](../../README.md). Version described: 0.1.0.
 >
-> **The workshop contains no learned model today.** Its two predictors are fixed formulas. This
-> document records, before the first learned model arrives (ADR-006), what the other documents of
-> the file will have to answer then, so that the questions are not discovered afterwards. It
+> The workshop contains one learned model, the patch predictor (section 5). This document records
+> what each learned model has to answer in the other documents of the file. It
 > refers to Regulation (EU) 2024/1689 and to BS/AAMI 34971:2023, the guidance on applying
 > ISO 14971 to machine learning; neither was read clause by clause for this note.
 
@@ -46,3 +45,18 @@ is a reading, not an opinion from a lawyer or an authority.
 - Reproducibility across backends. The compute engine of ADR-006 trades it for flexibility on
   purpose: results agree within stated tolerances, not bit for bit.
 - Data governance for real data: consent, de-identification, retention.
+
+## 5. Patch predictor, version 1
+
+| Question | Answer |
+|---|---|
+| Which file? | `models/patch-predictor-v1.safetensors`, SHA-256 `ad4fa03a…e9697` (full digest in `models/README.md`); EUPL-1.2 (ADR-013) |
+| What is it? | A latent predictor per patch of 8 x 8 pixels with a decoder of the change, about 95,000 weights (`src/models/Learned.cppm`) |
+| Trained on what? | Recordings of the workshop's synthetic ultrasound source, seeds 1 to 8, 200 frames each, 128 x 128. No acquired image, no patient data |
+| Can training and evaluation data overlap? | Evaluation uses seed 100, which was not used for training. The digests of the training and validation recordings are in the file's metadata |
+| Does the engine compute what was trained? | On the golden example, to within 1.0e-6 per pixel; over the validation stream, the same mean squared error to six digits |
+| Reproducible? | The engine's result is, on one build. The training is not: it ran on a graphics card and another run gives other weights |
+| Against the reference predictors? | Mean squared error 0.001818 against 0.002837 for persistence and 0.004073 for linear extrapolation, 200 frames of seed 100 |
+| On data unlike its training data? | **Not tested.** Sides that are not multiples of 8 are refused. On another modality, another generator or a real image, nothing is known |
+| Failure modes observed | A first version decoded the whole patch and scored worse than persistence (0.0064). The reference backend takes about 25 ms a step: no margin at 30 frames per second |
+| What the user is shown | The model's name, the first digits of the digest, the backend and the precision, in the page and in the command line's summary |

@@ -109,6 +109,38 @@ const speclab::Register restartStartsAgain{"A restart goes back to the first fra
         .Execute();
 }};
 
+const speclab::Register learnedModel{"A workbench offers the learned model only when it was given weights", "app,integration", [] {
+    return speclab::Test("APP-BENCH-005")
+        .Then("with weights it names them and runs the model; without, asking for it is refused and nothing changes", [] {
+            Options plain;
+            plain.geometry = {32, 32};
+            const auto without = makeWorkbench(plain);
+            Assertions::assertTrue(without->learnedLabel().empty(), "no weights, no learned model to offer");
+            const auto refused = without->restart(ModelKind::Learned);
+            Assertions::require(!refused.has_value() && refused.error().code == ErrorCode::InvalidArgument, "it cannot be asked for");
+            Assertions::assertTrue(advance(*without).more, "and the session that was running still runs");
+
+            Options withWeights = plain;
+            withWeights.weights = std::filesystem::path{WORLDBOLT_MODELS_DIR} / "patch-predictor-v1.safetensors";
+            const auto workbench = makeWorkbench(withWeights);
+            Assertions::require(workbench->learnedLabel().starts_with("Patch predictor (weights ") &&
+                                    workbench->learnedLabel().ends_with(", reference backend, float32)"),
+                                "the label names the weights and the engine: {}", workbench->learnedLabel());
+            Assertions::assertEqual("persistence", workbench->modelName());
+            Assertions::require(workbench->restart(ModelKind::Learned).has_value(), "the learned model can be chosen");
+            Assertions::assertEqual("patch predictor", workbench->modelName());
+            (void)advance(*workbench);
+            Assertions::assertTrue(!advance(*workbench).hasPrediction, "it needs two frames");
+            const StepView third = advance(*workbench);
+            Assertions::assertTrue(third.hasPrediction && third.stepError > 0.0, "then it is scored");
+
+            Options broken = plain;
+            broken.weights = "/nonexistent/worldbolt/weights.safetensors";
+            Assertions::assertTrue(!Workbench::create(broken).has_value(), "weights that cannot be read are refused at once");
+        })
+        .Execute();
+}};
+
 const speclab::Register missingRecording{"A workbench on a recording that does not exist is refused", "app,unit", [] {
     return speclab::Test("APP-BENCH-004")
         .Then("create gives the error of the source", [] {
