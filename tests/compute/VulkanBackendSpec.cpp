@@ -756,6 +756,20 @@ const speclab::Register computesATransformer{"The Vulkan backend normalises rows
                 Assertions::assertNear(1.0, static_cast<double>(normalised[0]), 1e-5, "1e20 and -1e20 are 1 and -1 once normalised");
                 Assertions::assertTrue(normalised[4] == 0.0F && normalised[5] == 0.0F, "3e38 twice is its bias");
                 Assertions::assertNear(-1.0, static_cast<double>(normalised[7]), 1e-5, "3e38 and -3e38 are 1 and -1");
+                // Rows of small numbers, whose squares are less than a 32-bit float holds, with nothing added to their variance:
+                // 1e-25 and -1e-25 are 1 and -1 too. A row of one value, and a row of nothing, are what is not a number, as with
+                // the reference; with something added to their variance they are their bias.
+                const Tensor smallRows = rowsOf(3, 2, {1e-25F, -1e-25F, 2.5F, 2.5F, 0.0F, 0.0F});
+                const auto small = fetched(vulkan, vulkan.normaliseRows(placed(vulkan, smallRows), placed(vulkan, *onesHost), placed(vulkan, *noBias), 0.0F));
+                const auto smallWanted = elements(reference.normaliseRows(smallRows, *onesHost, *noBias, 0.0F));
+                Assertions::assertNear(1.0, static_cast<double>(small[0]), 1e-5, "1e-25 and -1e-25 are 1 and -1 once normalised");
+                Assertions::assertNear(static_cast<double>(smallWanted[1]), static_cast<double>(small[1]), VulkanBackend::normaliseTolerance, "as the reference normalises them");
+                Assertions::assertTrue(std::isnan(small[2]) && std::isnan(small[3]) && std::isnan(small[4]) && std::isnan(small[5]) && std::isnan(smallWanted[2]) &&
+                                           std::isnan(smallWanted[4]),
+                                       "a row with no variance and nothing added to it is not a number, on the adapter as with the reference");
+                const auto withSomething = fetched(vulkan, vulkan.normaliseRows(placed(vulkan, smallRows), placed(vulkan, *onesHost), placed(vulkan, *noBias), 1e-6F));
+                Assertions::assertTrue(withSomething[2] == 0.0F && withSomething[3] == 0.0F && withSomething[4] == 0.0F && withSomething[5] == 0.0F,
+                                       "and its bias when something is added to its variance");
 
                 // What does not fit is refused before anything is asked of the adapter.
                 const Tensor some = placed(vulkan, patternedTensor({3, 6}, 51));

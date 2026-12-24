@@ -67,13 +67,23 @@ void main() {
         squares += apart * apart;
     }
     const float deviation = sqrt(squares / float(columns) + p.low);
-    if (isinf(sum) || isnan(sum) || isinf(squares) || isnan(squares)) {
-        // The sum of a row of large numbers, or of their squares, is more than a 32-bit float holds: the row is
-        // normalised from its elements divided by the largest magnitude among them, which changes nothing of what a
-        // normalisation gives but what is added to the variance, divided twice by it too.
+    if (isinf(sum) || isnan(sum) || isinf(squares) || isnan(squares) || squares == 0.0) {
+        // The sum of a row of large numbers, or of their squares, is more than a 32-bit float holds; or the squares of
+        // a row of small numbers are less than it holds, and came out as nothing. The row is normalised from its
+        // elements divided by the largest magnitude among them, which changes nothing of what a normalisation gives
+        // but what is added to the variance, divided twice by it too.
         float largest = 0.0;
         for (k = 0; k < columns; ++k) {
             largest = max(largest, abs(x[first + k]));
+        }
+        if (largest == 0.0) {
+            // A row of nothing: its bias when something is added to its variance, and what is not a number when
+            // nothing is, as everywhere.
+            const float left = p.low > 0.0 ? 0.0 : p.low / p.low;
+            for (k = 0; k < columns; ++k) {
+                y[first + k] = left * w[k] + b[k];
+            }
+            return;
         }
         float scaledSum = 0.0;
         for (k = 0; k < columns; ++k) {
