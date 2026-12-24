@@ -366,6 +366,9 @@ const speclab::Register sourceChoice{"The source asked for is the one that is op
             options.input = "/nonexistent/worldbolt/volume.nii";
             const auto volume = makeSource(options);
             Assertions::require(!volume.has_value() && volume.error().code == ErrorCode::Io, "a missing volume is an input/output error");
+            options.source = SourceKind::Dicom;
+            const auto image = makeSource(options);
+            Assertions::require(!image.has_value() && image.error().code == ErrorCode::Io, "and so is a missing DICOM image");
             options.source = SourceKind::Replay;
             const auto recording = makeSource(options);
             Assertions::require(!recording.has_value() && recording.error().code == ErrorCode::Io, "and so is a missing recording");

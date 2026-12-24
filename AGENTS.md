@@ -50,6 +50,9 @@ Warnings are errors.
 - **A document states what exists.** Write a gap as a gap. Do not state a figure that was not
   measured, or a check that was not run.
 - **Never commit** `bibliography/`, a `.wbrec` recording, or any patient data.
+- **The DICOM reader keeps only the elements it needs to show pixels**
+  ([ADR-015](docs/adr/ADR-015-dicom-images.md)). Do not make it keep, show or record an element
+  about the patient, and do not describe what it does as de-identification: it is not.
 - **A committed weights file is never modified**: a new training is a new version, with its
   provenance, its golden example and its comparison with the reference predictors
   ([ADR-013](docs/adr/ADR-013-weights-as-configuration-items.md)). Do not commit weights from

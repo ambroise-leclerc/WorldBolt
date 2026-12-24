@@ -67,6 +67,7 @@ flowchart TB
 | `worldbolt.recording` | Reading and writing `.wbrec` files (ADR-011) | core |
 | `worldbolt.sources` | `Source`; synthetic ultrasound phantom; replay | core, recording |
 | `worldbolt.sources.nifti` | A NIfTI-1 volume as a stream of its slices (ADR-014) | core, sources |
+| `worldbolt.sources.dicom` | A DICOM multi-frame image, or a folder of one series, as a stream (ADR-015) | core, sources |
 | `worldbolt.models` | `WorldModel`; persistence; linear extrapolation | core |
 | `worldbolt.models.learned` | The patch predictor: a learned model assembled from bricks | core, models, compute |
 | `models/patch-predictor-v1.safetensors` | The weights of the patch predictor: a configuration item (ADR-013) | - |
@@ -94,7 +95,7 @@ into the memory of a card. The whole file is still brought into host memory. The
 backend, in host memory or on one adapter, named on the command line or chosen by measurement when
 the workshop starts.
 Not yet present, and where they will fit: a simulated robot is a `Sink` paired with a
-`Source` (ADR-007, proposed); a DICOM source is a `Source` (REQ-SRC-12).
+`Source` (ADR-007, proposed).
 
 ## 2. Interfaces (§5.3.2)
 
@@ -106,6 +107,7 @@ Not yet present, and where they will fit: a simulated robot is a `Sink` paired w
 | `Session::step` | - | Predict, then consume, then observe (ADR-005) |
 | `.wbrec` file | A stream description and its frames | ADR-011; treated as untrusted on reading |
 | NIfTI-1 volume (`.nii`) | Voxels and their geometry; nothing of the file's text | ADR-014; treated as untrusted on reading; real data unless stated otherwise |
+| DICOM image, or folder of one series | Pixels, and the few elements that describe them; nothing about the patient | ADR-015; treated as untrusted on reading; real data unless stated otherwise; the identity the file carries is the user's responsibility |
 | Weights file (safetensors) | Named tensors of 32-bit floats and text metadata | ADR-013; treated as untrusted on reading; identified by its SHA-256 |
 | Execution plan | A text, and an identity of 12 hexadecimal digits | The same for the same program on the same executor; printed with every result of a learned model (ADR-012) |
 | `Backend` | Tensors in, a tensor out, for each operation; `place` and `fetch` between host memory and where the backend computes | Operands placed on the backend or produced by it, and of its element type; shapes checked; no operand is modified |

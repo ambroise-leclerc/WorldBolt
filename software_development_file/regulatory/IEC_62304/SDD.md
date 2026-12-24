@@ -28,6 +28,7 @@
 | `worldbolt.recording` | `src/recording/Recording.cppm` | `recording_spec` |
 | `worldbolt.sources` | `src/sources/Sources.cppm` | `sources_spec` |
 | `worldbolt.sources.nifti` | `src/sources/Nifti.cppm` | `sources_spec` |
+| `worldbolt.sources.dicom` | `src/sources/Dicom.cppm` | `sources_spec` |
 | `worldbolt.models` | `src/models/Models.cppm` | `models_spec` |
 | `worldbolt.models.learned` | `src/models/Learned.cppm` | `models_spec`, `cli.learned` |
 | Training tool | `tools/train/train_patch_predictor.py` | by its golden example, reproduced by `MOD-LEARNED-001` |
@@ -64,6 +65,26 @@ it reads a voxel. Slices are read one at a time into one buffer; the file is nev
 Without a window, the volume is read once at opening to find its smallest and largest finite
 values. A frame gets the rank of its slice as its sequence number and that many seconds as its
 time, since slices are not instants. The orientation stored in the header is not read.
+
+**DICOM source.** A file is read from its start, element by element, and never past its end: the
+128 bytes and the mark, the first group, which is always written with explicit value
+representations and gives the transfer syntax, then the elements in the form that syntax says. For
+each element the reader takes its tag and its length; eighteen tags are kept, with a value of at
+most 1024 bytes, and every other element is skipped by its length. A sequence that does not state
+its length is walked item by item to its delimiter, to a depth of sixteen. Reading stops at the
+pixel data, whose position and length are kept; a length that passes the end of the file, at any
+level, is a format error. Nothing about the patient is among the eighteen tags. A folder is listed
+once: files with the mark are read as above, those without pixels are left aside, and the images
+are ordered by instance number when every one has it. Frames are read one at a time; the file of
+a frame is opened when the frame is asked. A value is the stored bits masked to those the file
+says are stored, sign-extended from them when it says two's complement, times the slope plus the
+intercept of its image. The window of the first image is DICOM's linear one: a center c and a
+width w show the values from c - 0.5 - (w - 1) / 2 to c - 0.5 + (w - 1) / 2. Without a window from
+the user or from the file, the stream is read once at opening to find its range.
+
+The one real-world file at hand is compressed with lossless JPEG and is refused. With its header
+kept, its transfer syntax declared uncompressed and synthetic pixels in place of its own, it was
+read as four frames of 512 x 512, which is what an independent reading of the same bytes gives.
 
 **Reference predictors.** Persistence keeps the last frame. Linear extrapolation keeps the last
 two and predicts `last + (last - previous) * horizon`, clamped to [0, 1]. Both give the predicted

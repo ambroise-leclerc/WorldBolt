@@ -85,6 +85,12 @@ const speclab::Register everyOption{"Every option is read", "app,unit", [] {
             Assertions::assertTrue(plain->origin == Provenance::Real && plain->modality == Modality::Unknown && !plain->window,
                                    "real data of unknown modality over its own range, unless told otherwise");
 
+            const auto images = parse({"--source", "dicom", "--input", "series/", "--origin", "synthetic", "--window", "-160:240"});
+            Assertions::require(images.has_value(), "DICOM images with their options are valid");
+            Assertions::assertTrue(images->source == SourceKind::Dicom && images->origin == Provenance::Synthetic &&
+                                       images->window == std::pair{-160.0, 240.0} && images->input == "series/",
+                                   "the source, the origin, the window and the path given");
+
             const auto probe = parse({"--probe"});
             Assertions::require(probe.has_value(), "--probe is valid");
             Assertions::assertTrue(probe->probe && probe->probeRead.empty(), "--probe alone reads no file");
@@ -119,6 +125,8 @@ const speclab::Register refusals{"A command line that cannot be honoured is refu
                 {"--source", "nifti"},
                 {"--model", "learned", "--weights", "w.safetensors", "--adapter", "0"},
                 {"--plan"},
+                {"--source", "dicom"},
+                {"--source", "dicom", "--input", "image.dcm", "--modality", "ct"},
                 {"--lane", "direct"},
                 {"--model", "learned", "--weights", "w.safetensors", "--lane", "tape"},
                 {"--ui", "--weights", "w.safetensors", "--plan"},

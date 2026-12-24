@@ -25,6 +25,7 @@ cites them.
 | [ADR-012](ADR-012-placement-by-measurement.md) | Placement by measurement: inventory, links, executors and execution plans | Accepted |
 | [ADR-013](ADR-013-weights-as-configuration-items.md) | Weights are configuration items, committed with what proves them | Accepted |
 | [ADR-014](ADR-014-real-images-through-nifti.md) | Real images enter through NIfTI first, read by the workshop's own reader | Accepted |
+| [ADR-015](ADR-015-dicom-images.md) | DICOM images, read by the workshop's own reader, the patient's identity left to the user | Accepted |
 
 To add a record: copy [`template.md`](template.md), take the next number, add a line to this table,
 and update the documents of the regulatory file that the decision changes in the same commit.

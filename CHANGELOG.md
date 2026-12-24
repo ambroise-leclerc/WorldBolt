@@ -23,7 +23,7 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
 - The cards of the machine in the inventory: the views Vulkan drivers give, with the loader opened
   at run time, and the kernel's, merged by bus address. Transfers between host memory and each
   card measured in both directions.
-- Architecture decision records ADR-001 to ADR-014.
+- Architecture decision records ADR-001 to ADR-015.
 - The software development file: development plan, requirements, architecture, detailed design,
   SOUP, risk management, usability, security, and a note on what learned models will add.
 - An index of the bibliography the project starts from.
@@ -47,6 +47,11 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   the lanes on that file.
 - A source that reads a NIfTI-1 volume as the stream of its slices, the first way real images
   enter the workshop: `--source nifti --input FILE`, with `--modality`, `--origin` and `--window`.
+
+- A source that reads DICOM images, in the two uncompressed little-endian transfer syntaxes: a
+  multi-frame image as the stream of its frames, or a folder that holds one series
+  (`--source dicom --input PATH`). The workshop does nothing about the identity of the patient
+  the files carry (ADR-015).
 
 ### Changed
 - Without `--backend`, a learned model is now computed by the backend on which a step was measured

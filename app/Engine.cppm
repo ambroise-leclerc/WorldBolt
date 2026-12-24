@@ -14,6 +14,7 @@ import worldbolt.core;
 import worldbolt.models.learned;
 import worldbolt.sources;
 import worldbolt.sources.nifti;
+import worldbolt.sources.dicom;
 import worldbolt.compute.inventory;
 import worldbolt.compute.tensor;
 import worldbolt.compute.host;
@@ -98,6 +99,7 @@ export namespace worldbolt::app {
     case SourceKind::Replay: return ReplaySource::open(options.input);
     case SourceKind::Nifti:
         return NiftiSource::open(options.input, {.modality = options.modality, .origin = options.origin, .window = options.window});
+    case SourceKind::Dicom: return DicomSource::open(options.input, {.origin = options.origin, .window = options.window});
     case SourceKind::Synthetic: break;
     }
     return SyntheticUltrasoundSource::create({.geometry = options.geometry, .seed = options.seed});
