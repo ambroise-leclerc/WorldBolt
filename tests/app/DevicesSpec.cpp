@@ -45,7 +45,9 @@ std::string rowOf(const DeviceDrawing& drawing, std::string_view label) {
 }
 
 /// An arm whose every figure is chosen: at rest in shape, its tip 10 mm along its line, asked at
-/// 20 mm, the cavity at -25 mm, with a reach of 50 mm.
+/// 20 mm, the cavity at -25 mm and seen at -23 mm in an image that covers 40 mm, with a reach of
+/// 50 mm, and a past of five moments in which the cavity went from -5 to -25 mm and the tip from
+/// 0 to 10 mm, the cavity not being seen at the third.
 ArmShown chosenArm() {
     ArmShown arm;
     arm.simulator = "a test simulator";
@@ -55,7 +57,20 @@ ArmShown chosenArm() {
     arm.outOfPlaneMetres = 0.0005;
     arm.tissueMetres = -0.025;
     arm.reachMetres = 0.050;
-    arm.tracking = {.frames = 40, .guided = 38, .meanAbsoluteOffsetMetres = 0.0003, .worstAbsoluteOffsetMetres = 0.0011};
+    arm.imageMetres = 0.040;
+    arm.seenMetres = -0.023;
+    arm.tracking = {.frames = 40,
+                    .guided = 38,
+                    .meanAbsoluteOffsetMetres = 0.0003,
+                    .worstAbsoluteOffsetMetres = 0.0011,
+                    .meanAbsoluteEstimateErrorMetres = 0.00025};
+    for (int moment = 0; moment < 5; ++moment) {
+        const double cavity = -0.005 - 0.005 * moment;
+        arm.past.push_back({.tissueMetres = cavity,
+                            .tipMetres = 0.0025 * moment,
+                            .seenMetres = moment == 2 ? std::nullopt : std::optional<double>{cavity + 0.002}});
+    }
+    arm.secondsBetween = 0.5;
     return arm;
 }
 
@@ -69,17 +84,88 @@ const speclab::Register drawsTheArm{"The simulated arm is drawn from what its si
             const Shape axis = *std::ranges::max_element(lines, {}, [](const Shape& line) { return std::abs(line.x1 - line.x0); });
             const float perMillimetre = (axis.x1 - axis.x0) / 100.0F;
             const float centre = 0.5F * (axis.x0 + axis.x1);
-            const auto cavity = coloured(drawing, DeviceColours::cavity);
+            // The cavity is the blue ring on the line; the arm drawn beside it has a blue dot too, which is not a ring.
+            auto cavity = coloured(drawing, DeviceColours::cavity);
+            std::erase_if(cavity, [](const Shape& shape) { return shape.outline == 0.0F; });
             const auto asked = coloured(drawing, DeviceColours::commanded);
             Assertions::require(cavity.size() == 1 && asked.size() == 1, "one mark for the cavity and one for the place asked");
             Assertions::assertTrue(std::abs(middleOf(cavity[0]) - (centre - 25.0F * perMillimetre)) < 0.01F, "the cavity is 25 mm to the left of the middle");
+            // Where the guidance saw it: a green cross, both strokes centred 23 mm to the left.
+            const auto cross = coloured(drawing, DeviceColours::seen);
+            Assertions::require(cross.size() == 2, "the place where the cavity was seen is a cross of two strokes");
+            for (const Shape& stroke : cross) {
+                Assertions::assertTrue(std::abs(middleOf(stroke) - (centre - 23.0F * perMillimetre)) < 0.01F && std::abs(0.5F * (stroke.y0 + stroke.y1) - axis.y0) < 0.01F,
+                                       "the cross is on the line, 23 mm to the left");
+            }
+            // What the image covers: a band of 40 mm centred on the tip.
+            const auto band = coloured(drawing, DeviceColours::image);
+            Assertions::require(band.size() == 1, "one band for what the image covers");
+            Assertions::assertTrue(std::abs(band[0].x0 - (centre - 10.0F * perMillimetre)) < 0.01F && std::abs(band[0].x1 - (centre + 30.0F * perMillimetre)) < 0.01F,
+                                   "the image covers from 10 mm left of the middle to 30 mm right of it: 20 mm to each side of the tip");
+            // The tissue: a mark every 10 mm of it, which has drifted by 25 mm with the cavity; none where the cavity is.
+            const auto tissue = coloured(drawing, DeviceColours::tissue);
+            std::vector<int> marksAt;
+            for (const Shape& mark : tissue) {
+                marksAt.push_back(static_cast<int>(std::lround((middleOf(mark) - centre) / perMillimetre)));
+            }
+            std::ranges::sort(marksAt);
+            Assertions::assertTrue(marksAt == std::vector<int>{-45, -35, -15, -5, 5, 15, 25, 35, 45}, "the marks of the tissue are every 10 mm from the cavity, within the reach");
             Assertions::assertTrue(std::abs(middleOf(asked[0]) - (centre + 20.0F * perMillimetre)) < 0.01F, "the place asked is 20 mm to the right");
             // The tip is the white dot on the line; the wrist of the arm drawn below is white too, and is not on it.
             const auto white = coloured(drawing, DeviceColours::tip);
             const auto tip = std::ranges::find_if(white, [&](const Shape& shape) { return std::abs(0.5F * (shape.y0 + shape.y1) - axis.y0) < 0.01F; });
             Assertions::require(tip != white.end(), "the tip is on its line");
             Assertions::assertTrue(std::abs(middleOf(*tip) - (centre + 10.0F * perMillimetre)) < 0.01F, "the tip is 10 mm to the right");
-            Assertions::assertTrue(wordsOf(drawing, "tip ") == "tip +10.0 mm, asked +20.0 mm\ncavity -25.0 mm: 35.0 mm from the tip", "the words say the same millimetres");
+            Assertions::assertTrue(wordsOf(drawing, "tip ") == "tip +10.0 mm, asked +20.0 mm\ncavity -25.0 mm, seen at -23.0 mm in the predicted frame",
+                                   "the words say the same millimetres, and in which frame the cavity was seen");
+
+            // Over time, under the line: the newest moment at the top, every moment drawn.
+            const auto cavityPast = coloured(drawing, DeviceColours::pastCavity);
+            const auto tipPast = coloured(drawing, DeviceColours::pastTip);
+            const auto seenPast = coloured(drawing, DeviceColours::pastSeen);
+            Assertions::require(cavityPast.size() == 4 && tipPast.size() == 4, "five moments are four strokes for the cavity and four for the tip");
+            Assertions::assertTrue(std::abs(cavityPast[0].x0 - (centre - 25.0F * perMillimetre)) < 0.01F && std::abs(cavityPast[0].x1 - (centre - 20.0F * perMillimetre)) < 0.01F &&
+                                       std::abs(cavityPast[3].x1 - (centre - 5.0F * perMillimetre)) < 0.01F,
+                                   "the cavity was at -25, then -20 mm, and at -5 mm four moments before, the newest first");
+            Assertions::assertTrue(std::abs(tipPast[0].x0 - (centre + 10.0F * perMillimetre)) < 0.01F && std::abs(tipPast[3].x1 - centre) < 0.01F,
+                                   "the tip was at +10 mm and, four moments before, at the middle");
+            Assertions::assertTrue(cavityPast[0].y0 > axis.y0 && cavityPast[0].y1 > cavityPast[0].y0 && cavityPast[1].y0 == cavityPast[0].y1,
+                                   "time goes down from the line: an older moment is lower");
+            const float perMoment = cavityPast[0].y1 - cavityPast[0].y0;
+            Assertions::assertTrue(std::abs(perMoment * static_cast<float>(ArmShown::momentsKept - 1) - (area.height - 26.0F - cavityPast[0].y0)) < 0.05F,
+                                   "a moment has the height that lets all those kept fit, however few there are yet");
+            // The moment at which the cavity was not seen has no dot.
+            Assertions::require(seenPast.size() == 4, "of the five moments, the cavity was seen at four");
+            Assertions::assertTrue(std::abs(middleOf(seenPast[0]) - (centre - 23.0F * perMillimetre)) < 0.01F && std::abs(middleOf(seenPast[3]) - (centre - 3.0F * perMillimetre)) < 0.01F,
+                                   "it was seen 2 mm to the right of where it was");
+            Assertions::assertTrue(std::abs(0.5F * (seenPast[2].y0 + seenPast[2].y1) - (cavityPast[0].y0 + 3.0F * perMoment)) < 0.01F,
+                                   "the third dot is of the fourth moment: the third moment, at which it was not seen, has none");
+            Assertions::assertTrue(wordsOf(drawing, "the last ") == "the last 2.0 s, newest at the top: 50 mm to each side",
+                                   "the time the past covers is said, and its scale: the cavity was 25 mm away, which only the whole reach holds");
+            Assertions::assertEqual(1U, coloured(drawing, DeviceColours::guide).size());
+
+            // A past that stays near the middle is enlarged again: to the smallest part of the reach that holds it.
+            ArmShown near = arm;
+            near.past = {{.tissueMetres = 0.0, .tipMetres = 0.0, .seenMetres = std::nullopt},
+                         {.tissueMetres = 0.002, .tipMetres = 0.001, .seenMetres = 0.0025},
+                         {.tissueMetres = 0.004, .tipMetres = 0.003, .seenMetres = 0.0045}};
+            const DeviceDrawing enlarged = drawArm(area, near);
+            const auto nearCavity = coloured(enlarged, DeviceColours::pastCavity);
+            const auto nearSeen = coloured(enlarged, DeviceColours::pastSeen);
+            Assertions::require(nearCavity.size() == 2 && nearSeen.size() == 2, "three moments are two strokes, and the two newest were seen");
+            Assertions::assertTrue(std::abs(nearCavity[0].x0 - (centre + 40.0F * perMillimetre)) < 0.01F && std::abs(nearCavity[1].x1 - centre) < 0.01F,
+                                   "4 mm is drawn where 40 mm is on the line: the past is ten times larger");
+            Assertions::assertTrue(std::abs(middleOf(nearSeen[0]) - (centre + 45.0F * perMillimetre)) < 0.01F, "and where the cavity was seen is at the same scale");
+            Assertions::assertTrue(wordsOf(enlarged, "the last ") == "the last 1.0 s, newest at the top: 5 mm to each side", "the scale of the past is said");
+            // Two strokes go from the part of the line that is enlarged, 5 mm to each side of its middle, to the sides of the past.
+            auto funnel = coloured(enlarged, DeviceColours::guide);
+            std::erase_if(funnel, [](const Shape& shape) { return shape.x0 == shape.x1; });
+            Assertions::require(funnel.size() == 2, "two strokes say which part of the line is enlarged");
+            Assertions::assertTrue(std::abs(funnel[0].x0 - (centre - 5.0F * perMillimetre)) < 0.01F && funnel[0].x1 == axis.x0 &&
+                                       std::abs(funnel[1].x0 - (centre + 5.0F * perMillimetre)) < 0.01F && funnel[1].x1 == axis.x1,
+                                   "they start 5 mm to each side of the middle of the line and end at its ends");
+            near.past[1].tipMetres = 0.0051;
+            Assertions::assertTrue(wordsOf(drawArm(area, near), "the last ").ends_with("10 mm to each side"), "a tip that went past 5 mm needs the next scale");
             Assertions::assertTrue(wordsOf(drawing, "the line of the tip") == "the line of the tip, enlarged: 50 mm to each side", "the enlargement is said");
 
             // The arm from above: its two links are the two thickest lines of the colour of a stroke, joined at the elbow.
@@ -92,12 +178,26 @@ const speclab::Register drawsTheArm{"The simulated arm is drawn from what its si
                                        1e-3F * scale,
                                    "both links are drawn at one scale");
             Assertions::assertTrue(links[0].y0 > links[1].y1, "the base is below the wrist: behind the image plane");
+            Assertions::assertTrue(links[0].x0 > axis.x1, "the arm is beside the line and its past, not over them");
+            // The probe at the wrist is as wide as its image at the scale of the arm, and the cavity is a dot beyond the image plane.
+            auto probe = coloured(drawing, DeviceColours::tip);
+            std::erase_if(probe, [&](const Shape& shape) { return shape.x0 < axis.x1; });
+            Assertions::require(probe.size() == 1, "the probe is the one white shape of the arm");
+            Assertions::assertNear(0.040 * static_cast<double>(scale), static_cast<double>(probe[0].x1 - probe[0].x0), 0.01 * static_cast<double>(scale) / 10.0,
+                                   "the probe is as wide as what its image covers");
+            Assertions::assertNear(static_cast<double>(links[1].x1), static_cast<double>(middleOf(probe[0])), 0.01, "and is at the wrist");
             Assertions::assertTrue(wordsOf(drawing, "the arm, seen from above") == "the arm, seen from above", "what is drawn is said");
 
             Assertions::assertTrue(rowOf(drawing, "Arm") == "a test simulator (simulated: nothing real is moved)", "the arm says that it is simulated");
             Assertions::assertTrue(rowOf(drawing, "Tip") == "+10.0 mm along its line, asked +20.0 mm, +0.5 mm off its line", "the row has what the picture cannot");
-            Assertions::assertTrue(rowOf(drawing, "Tracking") == "cavity off centre by 0.30 mm on average, 1.10 mm at worst; found in 38 of 40 frames",
+            Assertions::assertTrue(rowOf(drawing, "Tracking") ==
+                                       "cavity off centre by 0.30 mm on average, 1.10 mm at worst; found in 38 of 40 frames, and seen 0.25 mm from where it was on average",
                                    "how well the cavity was kept is the guidance's own figures");
+            Assertions::assertTrue(rowOf(drawing, "Cavity") == "-25.0 mm along the line, 35.0 mm from the tip: the truth of the simulation; seen at -23.0 mm, 2.0 mm from where it is",
+                                   "the truth and what was estimated are side by side");
+            Assertions::assertTrue(rowOf(drawing, "Guidance") ==
+                                       "commands the arm from where it sees the cavity in the frame the model predicted, before it was acquired; the image covers 40 mm of the line",
+                                   "which frame guides the arm is said");
             Assertions::assertTrue(!rowOf(drawing, "The marks").empty() && rowOf(drawing, "Simulation").empty(), "the marks are explained, and nothing failed");
             for (const Caption& caption : drawing.captions) {
                 Assertions::assertTrue(caption.x >= 0.0 && caption.y >= 0.0 && caption.x + caption.width <= 1.0 && caption.y + caption.height <= 1.0,
@@ -107,15 +207,41 @@ const speclab::Register drawsTheArm{"The simulated arm is drawn from what its si
         .Then("a mark beyond the reach stays at the end of the line, a failed simulation says so, and a view too small is left empty", [] {
             ArmShown arm = chosenArm();
             arm.tissueMetres = 0.2;
+            arm.seenMetres.reset();
+            arm.looksAtPrediction = false;
+            arm.guided = false;
+            arm.past.resize(1);
             arm.failure = "io: the simulation of the arm became unstable";
             const DeviceDrawing drawing = drawArm(area, arm);
             const auto lines = coloured(drawing, DeviceColours::line);
             const Shape axis = *std::ranges::max_element(lines, {}, [](const Shape& line) { return std::abs(line.x1 - line.x0); });
             Assertions::assertTrue(std::abs(middleOf(coloured(drawing, DeviceColours::cavity)[0]) - axis.x1) < 0.01F, "a cavity beyond the reach is drawn at the end");
-            Assertions::assertTrue(wordsOf(drawing, "tip ").contains("cavity +200.0 mm"), "and its words keep its true place");
+            Assertions::assertTrue(wordsOf(drawing, "tip ").ends_with("cavity +200.0 mm, not seen in the observed frame"), "and its words keep its true place, and say that it was not seen");
+            Assertions::assertTrue(coloured(drawing, DeviceColours::seen).empty(), "a cavity that was not seen has no cross");
+            Assertions::assertTrue(coloured(drawing, DeviceColours::pastCavity).empty() && wordsOf(drawing, "the last ").empty(), "one moment is no past to draw");
+            Assertions::assertTrue(rowOf(drawing, "Cavity").ends_with("not seen in the last frame"), "the row says so too");
+            Assertions::assertTrue(rowOf(drawing, "Guidance").starts_with("none: the arm is left where it is, and the cavity is only looked for in the frame that was just acquired"),
+                                   "an arm that is not guided says so");
             Assertions::assertTrue(rowOf(drawing, "Simulation") == "failed: io: the simulation of the arm became unstable: from then on its figures mean nothing",
                                    "a simulation that failed says that its figures mean nothing");
             Assertions::assertTrue(drawArm({0.0F, 0.0F, 200.0F, 150.0F}, arm).shapes.empty(), "a view too small is left empty");
+
+            // In a view that is not wider than high, as the window of the arm can be, the arm is under its line and
+            // the past of the line, which have the whole width.
+            const Area high{10.0F, 20.0F, 480.0F, 600.0F};
+            const DeviceDrawing stacked = drawArm(high, chosenArm());
+            const auto highLines = coloured(stacked, DeviceColours::line);
+            const Shape highAxis = *std::ranges::max_element(highLines, {}, [](const Shape& line) { return std::abs(line.x1 - line.x0); });
+            Assertions::assertTrue(highAxis.x1 - highAxis.x0 > 0.9F * high.width, "the line has the whole width");
+            auto highLinks = coloured(stacked, DeviceColours::stroke);
+            std::erase_if(highLinks, [](const Shape& shape) { return shape.kind != Shape::Kind::Line; });
+            const auto highPast = coloured(stacked, DeviceColours::pastCavity);
+            Assertions::require(highLinks.size() == 2 && highPast.size() == 4, "the arm and the past are both drawn");
+            Assertions::assertTrue(highLinks[1].y1 > highPast.back().y1 && highLinks[0].y0 < high.y + high.height, "the arm is under the past, in the view");
+            for (const Caption& caption : stacked.captions) {
+                Assertions::assertTrue(caption.x >= 0.0 && caption.y >= 0.0 && caption.x + caption.width <= 1.0 && caption.y + caption.height <= 1.0,
+                                       std::format("the words '{}' are in the view", caption.text.substr(0, 20)));
+            }
             arm.reachMetres = 0.0;
             Assertions::assertTrue(drawArm(area, arm).shapes.empty(), "an arm without a reach has no line to draw");
         })
@@ -159,7 +285,7 @@ const speclab::Register standsForADevice{"A device taken out of the first window
 
 const speclab::Register conductsAnArm{"A conducted session keeps what its simulated arm was at the last step", "app,integration", [] {
     return speclab::Test("APP-DEVICE-003")
-        .Then("with the arm, the session tells where its tip, its joints and the cavity are after each step; without it, it tells nothing of an arm", [] {
+        .Then("with the arm, the session tells where its tip, its joints and the cavity are after each step, where the guidance saw the cavity, and the last moments; without it, it tells nothing of an arm", [] {
             Options options;
             options.source = SourceKind::Simulated;
             options.frames = 0;
@@ -200,9 +326,31 @@ const speclab::Register conductsAnArm{"A conducted session keeps what its simula
             Assertions::assertTrue(std::abs(later->tipMetres) > 0.0005 && std::abs(later->tipMetres - later->tissueMetres) < 0.002,
                                    "guided by the frames, the tip has followed the cavity to within 2 mm");
             Assertions::assertNear(later->tipMetres, later->joints.wrist[0], 1e-9, "the wrist is over the tip");
+            // What the guidance estimated is beside the truth: where it saw the cavity along the line, in the predicted frame.
+            Assertions::assertTrue(later->guided && later->looksAtPrediction, "by default the arm is guided by the frame the model predicted");
+            Assertions::assertNear(0.040, later->imageMetres, 1e-12, "the image of the simulated source covers 40 mm of the line");
+            Assertions::require(later->seenMetres.has_value(), "the cavity was seen in the last frame");
+            Assertions::assertTrue(std::abs(*later->seenMetres - later->tissueMetres) < 0.0015, "and seen within a millimetre and a half of where it was");
+            // The moments kept: one a step, the oldest first, each with the truth of its frame.
+            Assertions::require(later->past.size() == 45, "one moment is kept for each of the 45 steps, not {}", later->past.size());
+            Assertions::assertNear(1.0 / 30.0, later->secondsBetween, 1e-12, "a moment is a frame period");
+            for (const std::size_t moment : {std::size_t{0}, std::size_t{10}, std::size_t{44}}) {
+                Assertions::assertNear(TissueDrift{0.004, 4.0}.at(static_cast<double>(moment) / 30.0), later->past[moment].tissueMetres, 1e-9,
+                                       std::format("at moment {} the cavity is where the drift of the tissue put it at that frame", moment));
+            }
+            Assertions::assertTrue(later->past.back().tipMetres == later->tipMetres && later->past.back().seenMetres == later->seenMetres,
+                                   "the last moment is this one");
+            Assertions::assertTrue(!later->past.front().seenMetres.has_value(), "the first frame had no prediction to see the cavity in");
+            for (int step = 0; step < 85; ++step) {
+                Assertions::require(conductor.tick().has_value(), "step {} must run", 45 + step);
+            }
+            const auto full = conductor.state().arm;
+            Assertions::require(full.has_value() && full->past.size() == ArmShown::momentsKept, "only the last moments are kept");
+            Assertions::assertNear(TissueDrift{0.004, 4.0}.at(10.0 / 30.0), full->past.front().tissueMetres, 1e-9, "after 130 steps the oldest kept is the eleventh");
             // A session started again has a new arm, at rest.
             Assertions::require(conductor.restart().has_value(), "the session must start again");
             Assertions::assertNear(0.0, conductor.state().arm->tipMetres, 1e-9, "a session started again has its arm at rest");
+            Assertions::assertTrue(conductor.state().arm->past.empty() && !conductor.state().arm->seenMetres.has_value(), "and no past");
         })
         .Execute();
 }};

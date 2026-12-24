@@ -63,7 +63,9 @@ fil du temps. Une petite vue de la machine flotte au-dessus de la session quand 
 panneau : une image pour la source, le processeur, la mémoire hôte, la carte et la fenêtre, les
 liens entre eux, larges comme ce qui y a été mesuré, l'endroit où le modèle est calculé, ce qui
 circule, et ce qui prend le temps d'un pas. La source et le bras simulé sont des appareils de l'expérience :
-chacun peut être sorti dans sa propre fenêtre puis ramené, la session continuant. `worldbolt-native-trial` est l'essai qui a mesuré,
+chacun peut être sorti dans sa propre fenêtre puis ramené, la session continuant. La vue du bras
+met la vérité de la simulation à côté de ce que le guidage a estimé : où est la cavité et où elle a
+été vue, à l'instant et sur les quatre dernières secondes. `worldbolt-native-trial` est l'essai qui a mesuré,
 sur la machine de développement, que cette voie tient. La [feuille de route](roadmap.md) donne les épiques qui y mènent, et la page
 [jeux de données](datasets.md) recense des données qui pourraient améliorer l'entraînement. Ces
 deux documents sont en anglais.

@@ -215,6 +215,14 @@ struct GuidanceStatistics {
     double meanAbsoluteEstimateErrorMetres{0.0}; ///< Of the estimated offset against the true one of the same frame, over guided frames.
 };
 
+/// What the guidance made of one frame: the truth of the simulation beside what it estimated.
+struct GuidanceLook {
+    std::uint64_t frame{0};               ///< The frame it received.
+    double tipMetres{0.0};                ///< Where the arm held the probe at that frame, along the line.
+    double trueOffsetMetres{0.0};         ///< How far the cavity really was from the centre of the image, to the right when positive.
+    std::optional<double> estimateMetres; ///< How far it estimated it to be, or nothing when it did not find it.
+};
+
 /// Guides the arm from the frames: finds the cavity in the frame it is told to look at, and
 /// commands the arm to bring the probe over it. It also keeps the truth of the simulation, how
 /// far the cavity really was from the centre of each frame, which is what the guidance is judged on.
@@ -234,6 +242,7 @@ public:
             return std::unexpected(*failure);
         }
         ++statistics_.frames;
+        last_ = GuidanceLook{.frame = frame, .tipMetres = probe_->tipAt(frame), .trueOffsetMetres = trueOffset, .estimateMetres = std::nullopt};
         absoluteOffsets_ += std::abs(trueOffset);
         statistics_.meanAbsoluteOffsetMetres = absoluteOffsets_ / static_cast<double>(statistics_.frames);
         statistics_.worstAbsoluteOffsetMetres = std::max(statistics_.worstAbsoluteOffsetMetres, std::abs(trueOffset));
@@ -247,6 +256,7 @@ public:
             return {}; // the cavity is not in view: the arm keeps its command
         }
         const double estimate = *columns * metresPerColumn_;
+        last_->estimateMetres = estimate;
         ++statistics_.guided;
         estimateErrors_ += std::abs(estimate - trueOffset);
         statistics_.meanAbsoluteEstimateErrorMetres = estimateErrors_ / static_cast<double>(statistics_.guided);
@@ -259,6 +269,10 @@ public:
 
     [[nodiscard]] const GuidanceStatistics& statistics() const noexcept { return statistics_; }
     [[nodiscard]] GuidanceFrame look() const noexcept { return look_; }
+    /// Whether it commands the arm: with a gain of zero it watches, and the arm stays where it is.
+    [[nodiscard]] bool commands() const noexcept { return gain_ > 0.0; }
+    /// What it made of the last frame it received, or nothing before the first.
+    [[nodiscard]] const std::optional<GuidanceLook>& last() const noexcept { return last_; }
 
 private:
     std::shared_ptr<HeldProbe> probe_;
@@ -266,6 +280,7 @@ private:
     double metresPerColumn_;
     double gain_;
     GuidanceStatistics statistics_{};
+    std::optional<GuidanceLook> last_;
     double absoluteOffsets_{0.0};
     double estimateErrors_{0.0};
 };

@@ -125,7 +125,7 @@ public:
             state_.errors.push_back(static_cast<float>(statistics.lastSquaredError));
         }
         state_.statistics = statistics;
-        state_.arm = armOf(*run_, statistics.frames);
+        state_.arm = armOf(*run_, statistics.frames, past_);
         state_.predictionOnAdapter = shown_->predictionWasOnTheAdapter();
         state_.over = options_.frames != 0 && state_.steps >= options_.frames;
         return true;
@@ -294,7 +294,8 @@ private:
         state_.model = std::string{run->chosen.model->name()};
         state_.paused = paused;
         state_.starts = starts;
-        state_.arm = armOf(*run, 0);
+        past_.clear();
+        state_.arm = armOf(*run, 0, past_);
         single_ = false;
         options_.model = kind;
         // The session that ran goes first: its sinks point to what is replaced next.
@@ -306,23 +307,43 @@ private:
 
     /// The arm of a run as its simulation has it after `frames` frames, or nothing without one. On
     /// the thread of the beats, or before the first: the simulation is advanced by the steps and by
-    /// nothing else. The tissue is where its drift puts it at the time of the last frame.
-    [[nodiscard]] static std::optional<ArmShown> armOf(const Run& run, std::uint64_t frames) {
+    /// nothing else. The tissue is where its drift puts it at the time of the last frame. After a
+    /// frame, the moment is added to `past`, which keeps the last of them.
+    [[nodiscard]] static std::optional<ArmShown> armOf(const Run& run, std::uint64_t frames, std::deque<ArmMoment>& past) {
         if (run.scene.held == nullptr) {
             return std::nullopt;
         }
         const HeldProbe& held = *run.scene.held;
         const ProbeHolder& holder = held.holder();
         const auto failure = held.failure();
-        return ArmShown{.simulator = holder.description(),
-                        .joints = holder.joints(),
-                        .tipMetres = holder.lateralMetres(),
-                        .commandedMetres = holder.commandedMetres(),
-                        .outOfPlaneMetres = holder.outOfPlaneMetres(),
-                        .tissueMetres = held.drift().at(frames > 0 ? static_cast<double>(frames - 1) / held.framesPerSecond() : 0.0),
-                        .reachMetres = ProbeHolder::reachMetres,
-                        .tracking = run.guidance ? run.guidance->statistics() : GuidanceStatistics{},
-                        .failure = failure ? std::format("{}: {}", toString(failure->code), failure->message) : std::string{}};
+        ArmShown arm{.simulator = holder.description(),
+                     .joints = holder.joints(),
+                     .tipMetres = holder.lateralMetres(),
+                     .commandedMetres = holder.commandedMetres(),
+                     .outOfPlaneMetres = holder.outOfPlaneMetres(),
+                     .tissueMetres = held.drift().at(frames > 0 ? static_cast<double>(frames - 1) / held.framesPerSecond() : 0.0),
+                     .reachMetres = ProbeHolder::reachMetres,
+                     .imageMetres = run.scene.metresPerColumn * static_cast<double>(run.scene.source->description().geometry.width),
+                     .seenMetres = std::nullopt,
+                     .looksAtPrediction = run.guidance == nullptr || run.guidance->look() == GuidanceFrame::Predicted,
+                     .guided = run.guidance != nullptr && run.guidance->commands(),
+                     .tracking = run.guidance ? run.guidance->statistics() : GuidanceStatistics{},
+                     .past = {},
+                     .secondsBetween = 1.0 / held.framesPerSecond(),
+                     .failure = failure ? std::format("{}: {}", toString(failure->code), failure->message) : std::string{}};
+        if (frames > 0) {
+            // Where the guidance saw the cavity along the line: where the probe was, plus how far from the centre of
+            // its image the cavity was estimated to be.
+            if (run.guidance != nullptr && run.guidance->last() && run.guidance->last()->frame == frames - 1 && run.guidance->last()->estimateMetres) {
+                arm.seenMetres = run.guidance->last()->tipMetres + *run.guidance->last()->estimateMetres;
+            }
+            past.push_back({.tissueMetres = arm.tissueMetres, .tipMetres = arm.tipMetres, .seenMetres = arm.seenMetres});
+            while (past.size() > ArmShown::momentsKept) {
+                past.pop_front();
+            }
+        }
+        arm.past.assign(past.begin(), past.end());
+        return arm;
     }
 
     /// The adapter that draws a run: the one its model is computed on, so that its prediction is
@@ -376,6 +397,7 @@ private:
     Totals beforeStart_;
     bool shiftOffered_{false};
     bool single_{false}; ///< One step was asked of a paused session.
+    std::deque<ArmMoment> past_; ///< The last moments of the arm of the run, the oldest first.
     mutable std::atomic<std::uint64_t> broughtBack_{0};
 };
 

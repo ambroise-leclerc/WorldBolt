@@ -39,6 +39,11 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- The view of the simulated arm shows what the guidance estimated beside the truth of the
+  simulation: on the line of the tip, the tissue, what the image covers, where the cavity is and
+  where the guidance saw it; under the line, the same over the last 120 frames, enlarged to what
+  they hold; beside them, the arm seen from above with its probe as wide as its image. The
+  guidance keeps what it made of its last frame.
 - The source and the simulated arm are devices of the experiment in the window: each is taken out
   into a window of its own by a control of the first window, the session running, and brought
   back by the same control or by closing its window; where its view was, the first window keeps
