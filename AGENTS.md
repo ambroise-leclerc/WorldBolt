@@ -69,6 +69,10 @@ Warnings are errors.
   ([ADR-012](docs/adr/ADR-012-placement-by-measurement.md)). A plan that does not hold is refused
   with its reason, not adjusted. The text of a plan holds nothing that changes from one run to the
   next, or its identity would.
+- **A read lane gives exactly one completion per request it accepted**, and whoever asked keeps the
+  destination valid until that completion is handed out. A reader that meets an error still waits
+  for everything it asked before it returns. A new lane is compared with the mapping, and adopted
+  on a measurement.
 - Dependencies are pinned by commit and listed in the SOUP list.
 - In a module interface, write a defaulted comparison as a member, not as a friend: GCC 16.1 has
   failed with an internal error on the friend form (SOUP list, tools).

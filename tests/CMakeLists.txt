@@ -43,6 +43,7 @@ worldbolt_add_spec(compute_spec
     compute/VulkanSpec.cpp
     compute/VulkanBackendSpec.cpp
     compute/PlanSpec.cpp
+    compute/LanesSpec.cpp
     compute/EngineSpec.cpp)
 worldbolt_add_spec(recording_spec recording/RecordingSpec.cpp)
 worldbolt_add_spec(sources_spec sources/SourcesSpec.cpp sources/NiftiSpec.cpp)
@@ -75,18 +76,24 @@ if(WORLDBOLT_BUILD_APP)
     add_test(NAME cli.probe_read COMMAND worldbolt_app --probe-read ${worldbolt_cli_recording})
     set_tests_properties(cli.probe_read PROPERTIES
         FIXTURES_REQUIRED cli_recording
-        PASS_REGULAR_EXPRESSION "storage of .*cli.wbrec.*  storage -> host(, one transfer at a time|: unknown)")
+        PASS_REGULAR_EXPRESSION "storage of .*cli.wbrec.*  storage -> host(, one transfer at a time|: unknown).*lanes, each reading the whole of the file once.*  mapping lane .*direct lane, 4 reads of 8 MiB at a time")
     # The learned model from the command line: its summary names the weights and the engine.
     add_test(NAME cli.learned
         COMMAND worldbolt_app --model learned --weights ${PROJECT_SOURCE_DIR}/models/patch-predictor-v1.safetensors
                 --frames 12 --seed 100)
     set_tests_properties(cli.learned PROPERTIES
-        PASS_REGULAR_EXPRESSION "model       patch predictor.*weights sha256 [0-9a-f]+.*engine      (reference|AVX2|Vulkan) backend[^\n]*, float32, (host|card) memory.*plan        [0-9a-f]+: one segment of 19 operations on .*chosen      by measuring a step: [^\n]* ms.*frames      12 observed, 10 scored.*predict     mean [0-9.]+ ms")
+        PASS_REGULAR_EXPRESSION "model       patch predictor.*weights sha256 [0-9a-f]+.*read        565 KiB through the mapping lane in [0-9.]+ ms.*engine      (reference|AVX2|Vulkan) backend[^\n]*, float32, (host|card) memory.*plan        [0-9a-f]+: one segment of 19 operations on .*chosen      by measuring a step: [^\n]* ms.*frames      12 observed, 10 scored.*predict     mean [0-9.]+ ms")
     add_test(NAME cli.learned_reference
         COMMAND worldbolt_app --model learned --weights ${PROJECT_SOURCE_DIR}/models/patch-predictor-v1.safetensors
                 --backend reference --frames 6 --seed 100)
     set_tests_properties(cli.learned_reference PROPERTIES
         PASS_REGULAR_EXPRESSION "engine      reference backend, float32, host memory.*plan        [0-9a-f]+: one segment of 19 operations on the processor, no transfer.*chosen      by the command line")
+    # The weights by direct reads: the same model, or the file system's refusal and nothing else.
+    add_test(NAME cli.learned_direct
+        COMMAND worldbolt_app --model learned --weights ${PROJECT_SOURCE_DIR}/models/patch-predictor-v1.safetensors
+                --backend reference --lane direct --frames 6 --seed 100)
+    set_tests_properties(cli.learned_direct PROPERTIES
+        PASS_REGULAR_EXPRESSION "read        565 KiB through the direct lane in [0-9.]+ ms.*frames      6 observed, 4 scored;worldbolt: unsupported: the file system of .* refuses direct reads")
     # The whole plan: what each memory keeps, and that nothing moves on the processor.
     add_test(NAME cli.plan
         COMMAND worldbolt_app --model learned --weights ${PROJECT_SOURCE_DIR}/models/patch-predictor-v1.safetensors

@@ -42,6 +42,9 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
 - Execution plans of one executor (ADR-012): the program of a model traced without computing it,
   a plan that says what each memory keeps and what moves over which measured link, refused when it
   does not hold. Every result of a learned model names its plan; `--plan` prints it whole.
+- Read lanes (ADR-012): the weights reach memory through the mapping of their file, the reference,
+  or through direct reads made several at a time, with `--lane`. `--probe-read FILE` now compares
+  the lanes on that file.
 - A source that reads a NIfTI-1 volume as the stream of its slices, the first way real images
   enter the workshop: `--source nifti --input FILE`, with `--modality`, `--origin` and `--window`.
 

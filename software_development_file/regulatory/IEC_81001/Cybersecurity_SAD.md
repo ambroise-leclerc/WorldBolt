@@ -30,7 +30,7 @@ interface, opens one network port on the local machine.
 | `.wbrec` file written by a recording | out | - | Written where the user says; replaces an existing file without asking |
 | HTTP and WebSocket port of the interface | in | Local machine only | Loopback address; WebFront refuses a bridge whose origin is not the one it listens on; a content security policy is set by WebFront |
 | Bridge functions | in | The page | Three functions; `restart` accepts two literal values and refuses others |
-| File named by `--probe-read` | in | The user | Opened read-only with the user's rights and read directly; never written; its content is not interpreted, only timed and compared with itself |
+| File named by `--probe-read` | in | The user | Opened read-only with the user's rights, read directly and through its mapping; never written; its content is not interpreted, only timed and compared with itself |
 | `/proc`, `/sys`, CPUID | in | The system | Trusted; values are parsed strictly and an unreadable one is left absent |
 | Vulkan loader and graphics drivers | in and out | The system's installed software | Opened by the fixed name `libvulkan.so.1` through the system's search path, only when the probe runs or a model is computed with `--backend vulkan`; their code then runs in the program with the user's rights. The backend gives the driver kernels built from the project's own sources, never code read from a file at run time |
 | Dependencies fetched at configuration | in | Their publishers | Pinned by commit (SOUP list) |

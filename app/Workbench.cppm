@@ -15,6 +15,7 @@ import worldbolt.models;
 import worldbolt.models.learned;
 import worldbolt.compute.backend;
 import worldbolt.compute.plan;
+import worldbolt.compute.safetensors;
 import worldbolt.sinks;
 import worldbolt.session;
 import worldbolt.app.options;
@@ -79,7 +80,7 @@ public:
             if (spare_ != nullptr) {
                 model = std::move(spare_);
             } else {
-                auto learned = PatchPredictor::load(options_.weights, backend_);
+                auto learned = PatchPredictor::create(*weights_, backend_);
                 if (!learned) {
                     return std::unexpected(learned.error());
                 }
@@ -189,6 +190,7 @@ private:
                                     prepared->model->weightsDigest().substr(0, 12), prepared->backend->name(),
                                     compute::identityOf(prepared->plan));
         backend_ = std::move(prepared->backend);
+        weights_ = std::move(prepared->weights);
         spare_ = std::move(prepared->model);
         plan_ = std::move(prepared->plan);
         choice_ = std::move(prepared->choice);
@@ -198,6 +200,7 @@ private:
     Options options_;
     std::string learnedLabel_;
     std::shared_ptr<const compute::Backend> backend_; ///< Of the learned model, once prepared.
+    std::shared_ptr<const compute::WeightsFile> weights_; ///< As they were read: a restart does not read them again.
     std::unique_ptr<PatchPredictor> spare_;           ///< The model the preparation made, until a restart takes it.
     std::optional<compute::ExecutionPlan> plan_;
     std::string choice_;

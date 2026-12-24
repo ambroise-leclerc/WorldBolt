@@ -24,6 +24,7 @@ import worldbolt.compute.vulkan;
 import worldbolt.compute.vulkan.backend;
 import worldbolt.compute.links;
 import worldbolt.compute.safetensors;
+import worldbolt.compute.lanes;
 import worldbolt.compute.plan;
 import worldbolt.models;
 import worldbolt.app.options;
@@ -229,10 +230,52 @@ struct StepMeasure {
     return links;
 }
 
+/// A weights file as a read lane brought it, and what the reading took.
+struct WeightsRead {
+    compute::WeightsFile weights{};
+    std::string lane{};  ///< The name of the lane.
+    double seconds{0.0}; ///< From opening the lane to the last byte arriving. The parsing is not counted.
+};
+
+/// Reads the weights file the command line names through the lane it names (ADR-012). The whole
+/// file arrives as one range, by requests of 8 MiB, four at a time. Fails with Unsupported when
+/// the file system refuses the direct lane: the mapping is not taken in its place silently.
+[[nodiscard]] Result<WeightsRead> readWeights(const Options& options) {
+    using namespace worldbolt::compute;
+    const auto before = std::chrono::steady_clock::now();
+    std::unique_ptr<ReadLane> lane;
+    if (options.lane == LaneKind::Direct) {
+        auto direct = DirectLane::open(options.weights);
+        if (!direct) {
+            return std::unexpected(direct.error());
+        }
+        lane = std::move(*direct);
+    } else {
+        auto mapping = MappedLane::open(options.weights);
+        if (!mapping) {
+            return std::unexpected(mapping.error());
+        }
+        lane = std::move(*mapping);
+    }
+    const auto file = readThrough(*lane);
+    if (!file) {
+        return fail(file.error().code, std::format("'{}': {}", options.weights.string(), file.error().message));
+    }
+    const std::chrono::duration<double> elapsed = std::chrono::steady_clock::now() - before;
+    const std::span<const std::byte> bytes = file->bytes();
+    auto weights = parseSafetensors(std::span<const std::uint8_t>{reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size()});
+    if (!weights) {
+        return fail(weights.error().code, std::format("'{}': {}", options.weights.string(), weights.error().message));
+    }
+    return WeightsRead{.weights = std::move(*weights), .lane = std::string{lane->name()}, .seconds = elapsed.count()};
+}
+
 /// A learned model ready to run, with the plan it is computed with and how the plan was chosen.
 struct PreparedModel {
     std::unique_ptr<PatchPredictor> model;
     std::shared_ptr<const compute::Backend> backend; ///< What computes it: a new model of the same weights can reuse it.
+    std::shared_ptr<const compute::WeightsFile> weights; ///< As they were read, for another model on the same backend.
+    std::string weightsRead{}; ///< "565 KiB through the mapping lane in 0.21 ms"
     compute::ExecutionPlan plan{};
     std::string choice{}; ///< "by the command line", or "by measuring a step: ..." with every candidate's time.
 };
@@ -250,10 +293,11 @@ struct PreparedModel {
 /// What was measured of the others is kept in the text of the choice.
 [[nodiscard]] Result<PreparedModel> prepareLearnedModel(const Options& options, FrameGeometry geometry) {
     using namespace worldbolt::compute;
-    const auto weights = readSafetensors(options.weights);
-    if (!weights) {
-        return std::unexpected(weights.error());
+    auto read = readWeights(options);
+    if (!read) {
+        return std::unexpected(read.error());
     }
+    const auto weights = std::make_shared<const WeightsFile>(std::move(read->weights));
     const auto program = traceProgram(*weights, geometry);
     if (!program) {
         return std::unexpected(program.error());
@@ -372,6 +416,9 @@ struct PreparedModel {
     Offer& taken = offers[chosen];
     return PreparedModel{.model = std::move(taken.model),
                          .backend = std::move(taken.backend),
+                         .weights = weights,
+                         .weightsRead = std::format("{} through the {} lane in {}", planBytes(weights->bytes), read->lane,
+                                                    milliseconds(read->seconds)),
                          .plan = std::move(*taken.candidate.plan),
                          .choice = std::move(choice)};
 }

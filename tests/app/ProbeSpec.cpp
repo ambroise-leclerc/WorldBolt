@@ -291,6 +291,68 @@ const speclab::Register preparesWithAPlan{"A learned model comes with the plan i
         .Execute();
 }};
 
+const speclab::Register weightsThroughALane{"The weights come through the lane the command line names", "app,integration", [] {
+    return speclab::Test("APP-ENGINE-007")
+        .Then("both lanes give the same weights, the summary names the lane, and a lane the file system refuses is not replaced silently", [] {
+            Options options;
+            options.weights = committedWeights;
+            const auto mapped = readWeights(options);
+            Assertions::require(mapped.has_value(), "the committed weights must be readable through the mapping");
+            Assertions::assertEqual("mapping", mapped->lane);
+            Assertions::assertTrue(mapped->seconds > 0.0, "the reading is timed");
+            Assertions::assertEqual(std::filesystem::file_size(committedWeights), mapped->weights.bytes);
+
+            options.lane = LaneKind::Direct;
+            const auto direct = readWeights(options);
+            if (direct) {
+                Assertions::assertEqual("direct", direct->lane);
+                Assertions::assertEqual(mapped->weights.sha256, direct->weights.sha256);
+                Assertions::assertEqual(mapped->weights.tensors.size(), direct->weights.tensors.size());
+            } else {
+                Assertions::require(direct.error().code == ErrorCode::Unsupported, "only a refusal of direct reads is accepted: {}",
+                                    direct.error().message);
+            }
+
+            options.lane = LaneKind::Mapping;
+            options.model = ModelKind::Learned;
+            options.backend = BackendKind::Reference;
+            const auto prepared = prepareLearnedModel(options, {64, 64});
+            Assertions::require(prepared.has_value(), "the model must be preparable");
+            Assertions::require(prepared->weightsRead.starts_with("565 KiB through the mapping lane in ") && prepared->weightsRead.ends_with(" ms"),
+                                "what the reading took is said: {}", prepared->weightsRead);
+            Assertions::assertEqual(mapped->weights.sha256, prepared->weights->sha256);
+
+            options.weights = "/nonexistent/worldbolt/weights.safetensors";
+            Assertions::assertTrue(readWeights(options).error().code == ErrorCode::Io, "a missing file through the mapping");
+            options.lane = LaneKind::Direct;
+            Assertions::assertTrue(readWeights(options).error().code == ErrorCode::Io, "and through direct reads");
+        })
+        .Execute();
+}};
+
+const speclab::Register lanesAreCompared{"The probe compares the read lanes on the file it is given", "app,integration", [] {
+    return speclab::Test("APP-PROBE-005")
+        .Then("each lane has its line with a throughput or the reason it is unknown, and the direct lane is checked against the mapping", [] {
+            std::string text;
+            describeLanes(text, committedWeights);
+            Assertions::require(text.starts_with("lanes, each reading the whole of the file once\n"), "the whole of a small file is read: {}", text);
+            Assertions::require(text.contains("  mapping lane ") && text.contains("through the page cache"), "the mapping lane and its caveat: {}", text);
+            Assertions::require(text.contains("direct lane, one read of 8 MiB at a time") && text.contains("direct lane, 4 reads of 8 MiB at a time"),
+                                "the direct lane alone and four at a time: {}", text);
+            Assertions::require(text.contains("the bytes of the mapping lane") || text.contains("refuses direct reads"),
+                                "the direct lane is checked, or said to be refused: {}", text);
+            Assertions::assertTrue(!text.contains("BYTES DIFFER"), "and its bytes are those of the mapping");
+
+            std::string limited;
+            describeLanes(limited, committedWeights, 8192);
+            Assertions::require(limited.starts_with("lanes, each reading the first 8 KiB of the file once\n"), "a limit reads the start only: {}", limited);
+            std::string missing;
+            describeLanes(missing, "/nonexistent/worldbolt/file.bin");
+            Assertions::require(missing.starts_with("lanes: unknown ("), "a file that cannot be opened is said so: {}", missing);
+        })
+        .Execute();
+}};
+
 const speclab::Register sourceChoice{"The source asked for is the one that is opened", "app,integration", [] {
     return speclab::Test("APP-ENGINE-002")
         .Then("the synthetic source is described as synthetic, and a volume or a recording that cannot be opened gives its error", [] {

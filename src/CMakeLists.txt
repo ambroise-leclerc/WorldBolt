@@ -21,6 +21,7 @@ target_sources(worldbolt
             compute/Vulkan.cppm
             compute/Machine.cppm
             compute/Sha256.cppm
+            compute/Lanes.cppm
             compute/Safetensors.cppm
             compute/Backend.cppm
             compute/Bricks.cppm

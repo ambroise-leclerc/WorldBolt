@@ -26,7 +26,7 @@ second, as shown by `worldbolt --ui`.</sub>
 | **Sources** | A synthetic ultrasound phantom with known dynamics; the replay of a recording; a NIfTI-1 volume read slice by slice ([ADR-014](docs/adr/ADR-014-real-images-through-nifti.md)) | DICOM; physical simulation of the imaging chain |
 | **Models** | Two reference predictors that learn nothing: persistence and linear extrapolation. One learned predictor, the [patch predictor](models/README.md), assembled from bricks of WorldBolt's own compute engine ([ADR-006](docs/adr/ADR-006-compute-engine.md)) | Other learned models; faster backends |
 | **Outputs** | Measures (mean squared error, PSNR); recordings; a browser page | A simulated robot holding the probe ([ADR-007](docs/adr/ADR-007-robotic-simulation-output.md), proposed) |
-| **Compute engine** | The inventory of the machine, with the cards the kernel and Vulkan drivers show, and the links measured on it: memory, storage, and host to card and back (`worldbolt --probe`); a tensor that knows its memory domain; the operations one model needs, on a scalar reference backend, and on an AVX2 backend and a Vulkan backend for graphics cards, each compared with it; an execution plan for each learned model, refused when it does not fit a memory or relies on a link that was not measured, and chosen by measuring a step | Plans across several executors, weight streaming ([ADR-012](docs/adr/ADR-012-placement-by-measurement.md)) |
+| **Compute engine** | The inventory of the machine, with the cards the kernel and Vulkan drivers show, and the links measured on it: memory, storage, and host to card and back (`worldbolt --probe`); a tensor that knows its memory domain; the operations one model needs, on a scalar reference backend, and on an AVX2 backend and a Vulkan backend for graphics cards, each compared with it; an execution plan for each learned model, refused when it does not fit a memory or relies on a link that was not measured, and chosen by measuring a step; weights read through a lane, the mapping of the file or parallel direct reads | Plans across several executors, weights read straight into a card's memory ([ADR-012](docs/adr/ADR-012-placement-by-measurement.md)) |
 
 The two reference predictors are there on purpose. A learned model's figures mean something only
 next to those of a predictor that learns nothing, on the same frames; and the workshop scores a
@@ -83,6 +83,10 @@ build-gcc/app/worldbolt --frames 120 --model learned --weights models/patch-pred
 # Without --backend, a step is measured on every backend the machine can run and the fastest is taken.
 # --plan prints the whole plan: what each memory keeps and what moves at each step
 build-gcc/app/worldbolt --frames 120 --model learned --weights models/patch-predictor-v1.safetensors --plan
+
+# The weights by direct reads past the page cache, and what each way of reading a file measures
+build-gcc/app/worldbolt --frames 120 --model learned --weights models/patch-predictor-v1.safetensors --lane direct
+build-gcc/app/worldbolt --probe-read models/patch-predictor-v1.safetensors
 
 # Record a session, then replay the recording
 build-gcc/app/worldbolt --frames 120 --record session.wbrec

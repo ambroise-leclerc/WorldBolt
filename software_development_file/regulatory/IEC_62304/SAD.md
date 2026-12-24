@@ -20,7 +20,7 @@ flowchart TB
         sources["worldbolt.sources"]
         recording["worldbolt.recording"]
         learned["worldbolt.models.learned"]
-        compute["worldbolt.compute.* (inventory, links, host, vulkan, machine; tensor, backend, avx2, vulkan.backend, bricks, plan, safetensors, sha256)"]
+        compute["worldbolt.compute.* (inventory, links, host, vulkan, machine; tensor, backend, avx2, vulkan.backend, bricks, plan, lanes, safetensors, sha256)"]
         core["worldbolt.core"]
     end
     probe["worldbolt.app.probe"]
@@ -56,7 +56,8 @@ flowchart TB
 | `worldbolt.compute.vulkan` | The views Vulkan drivers give of adapters; transfers between host memory and an adapter | core, inventory, links; the Vulkan loader, opened at run time |
 | `worldbolt.compute.machine` | The inventory of the machine the program runs on, from the views of the system and of Vulkan | core, inventory, host, vulkan |
 | `worldbolt.compute.sha256` | The digest that identifies a weights file | standard library |
-| `worldbolt.compute.safetensors` | Reading a weights file as untrusted input | core, tensor, sha256 |
+| `worldbolt.compute.lanes` | Read lanes: how the bytes of a file reach memory, by its mapping or by direct reads, and the reader of a whole range (ADR-012) | core |
+| `worldbolt.compute.safetensors` | Reading a weights file as untrusted input, through a read lane | core, tensor, sha256, lanes |
 | `worldbolt.compute.backend` | The operations of the engine; the reference backend that defines them | core, inventory, tensor |
 | `worldbolt.compute.bricks` | Linear layer and two-layer perceptron, assembled into models | core, tensor, backend, safetensors |
 | `worldbolt.compute.plan` | The program a model asks of a backend, the plan that puts it on an executor of a machine, and the choice among plans by measurement (ADR-012) | core, inventory, links, tensor, sha256, backend |
@@ -86,7 +87,10 @@ a card, two bricks, the reading of weights, and the execution plan of one execut
 program, what its plan keeps in each memory and moves over each measured link, the refusal of a
 plan that does not hold, and the choice among plans by the measured time of a step. What does not:
 plans across several executors or several cards, executors that announce which operations they
-accept, measures under load, stored measures, and read lanes. The one learned model runs on one
+accept, measures under load and stored measures. Weights reach memory through a read lane, the
+mapping of the file or direct reads; what is not there: a fast path of a particular operating
+system, a lane chosen by measurement, reading only part of the weights, and reading them straight
+into the memory of a card. The whole file is still brought into host memory. The one learned model runs on one
 backend, in host memory or on one adapter, named on the command line or chosen by measurement when
 the workshop starts.
 Not yet present, and where they will fit: a simulated robot is a `Sink` paired with a
@@ -109,7 +113,8 @@ Not yet present, and where they will fit: a simulated robot is a `Sink` paired w
 | Bridge to the page | Three functions: `workshop.describe`, `workshop.step`, `workshop.restart` | Field order documented in `InterfaceServer.cpp` and `workshop.js` |
 | Command line | Options as text | `worldbolt --help`; anything else is refused with exit status 2 |
 | Linux and the processor | CPUID, `/proc/meminfo`, `/sys/devices/system`, `/sys/dev/block`, `statfs` | Read only; a value that is absent or unreadable is left absent |
-| File given to `--probe-read` | Bytes read directly, bypassing the page cache | Only read, with the user's rights |
+| File given to `--probe-read` | Bytes read directly, bypassing the page cache, and through its mapping | Only read, with the user's rights |
+| `ReadLane` | Requests in, each a range of a file, a destination and a ticket; completions out | Exactly one completion per accepted request; the destination stays valid until its completion is handed out; a lane that goes away writes nothing afterwards |
 | Vulkan loader and drivers | Adapter properties; buffers and copy commands for the transfer probe; for the backend, buffers, compute pipelines built from the kernels, and batches of commands | Opened at run time by name; absent or refusing, they give a reason. Their types stay in `VulkanLoader.cpp` and `VulkanBackendDriver.cpp` |
 | `/sys/bus/pci/devices` | Class, vendor, device, driver and memory of display adapters | Read only |
 
