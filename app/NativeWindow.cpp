@@ -687,17 +687,20 @@ int run(const Scene& scene, const Options& options) {
         std::unique_ptr<Presenter> presenter;
         Clock::time_point asked;
         Clock::time_point ready;
+        Clock::time_point until; ///< When it was closed: what is measured of it ends there.
         std::vector<gtk::FrameTiming> painted;
         std::uint64_t shown{0};
         bool open{false};
     };
     std::vector<std::unique_ptr<Detached>> everDetached; // in the order they were opened: the report is of the first
     std::string detachNote;
+    bool deviceNotShown = false; // a window the scene asked for could not be opened: the run did not show what it was asked to
     const auto closeDetached = [&](Detached& one) {
         if (!one.open) {
             return;
         }
         one.open = false;
+        one.until = Clock::now();
         {
             const std::scoped_lock lock{board.mutex};
             board.detached.erase(one.view);
@@ -792,7 +795,9 @@ int run(const Scene& scene, const Options& options) {
         for (const DetachedView& view : wanted) {
             const bool isOpen = std::ranges::any_of(everDetached, [&](const auto& one) { return one->open && one->view == view.view; });
             if (!isOpen && !viewOf(view.view).empty() && !openDetached(view)) {
-                scene.closed(view.view); // it could not be opened: the scene stops asking
+                scene.closed(view.view); // it could not be opened: the scene stops asking, and the run says so when it ends
+                deviceNotShown = true;
+                std::cerr << "a window that was asked for could not be opened: " << detachNote << '\n';
             }
         }
     }
@@ -848,11 +853,16 @@ int run(const Scene& scene, const Options& options) {
             std::printf("detaching: the second window was open, validated and attached %.0f ms after it was asked; its first image was given "
                         "after %.0f ms\n",
                         milliseconds(second->ready - second->asked), firstImage ? milliseconds(*firstImage - second->asked) : 0.0);
+            // Both are open until the second is closed, which may be before the first.
             reportGiven("first window while the second was opening", presenter.count(), second->asked, second->ready);
-            reportGiven("first window, both open", presenter.count(), second->ready, finished);
-            reportPainted("first window, both open", painted, second->ready, finished);
-            reportGiven("second window", second->presenter->count(), second->ready, finished);
-            reportPainted("second window", second->painted, second->ready, finished);
+            const auto both = std::min(second->until, finished); // a window still open at the end is closed after it
+            reportGiven("first window, both open", presenter.count(), second->ready, both);
+            reportPainted("first window, both open", painted, second->ready, both);
+            reportGiven("second window", second->presenter->count(), second->ready, both);
+            reportPainted("second window", second->painted, second->ready, both);
+            if (finished - both > 100ms) {
+                reportGiven("first window alone again, the second closed", presenter.count(), both, finished);
+            }
             std::printf("second window: GTK made a texture of %llu of the images it was given\n", static_cast<unsigned long long>(second->shown));
         }
         if (!detachNote.empty()) {
@@ -887,7 +897,7 @@ int run(const Scene& scene, const Options& options) {
         std::cerr << "a surface was not given back\n";
         return failed;
     }
-    if (shown == 0 || !good) {
+    if (shown == 0 || !good || deviceNotShown) {
         std::cerr << "the window did not show what it was asked to\n";
         return failed;
     }
