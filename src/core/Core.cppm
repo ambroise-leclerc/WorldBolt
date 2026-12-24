@@ -123,6 +123,17 @@ struct StreamDescription {
     Provenance provenance{Provenance::Synthetic};
     Provenance origin{Provenance::Synthetic};
     double framesPerSecond{0.0};
+    /// What one column of a frame covers across, in metres: what turns a displacement of the
+    /// probe into a displacement of the image. 0 when the stream does not say.
+    double metresPerColumn{0.0};
+};
+
+/// What is done to the scene between two frames, as far as whoever does it knows: here, how far
+/// the probe was moved along the surface (ADR-007). It is what a robot knows of itself, with no
+/// image: an action says what was done, never what was seen.
+struct Action {
+    double probeLateralMetres{0.0};
+    bool operator==(const Action&) const = default;
 };
 
 // ---------------------------------------------------------------------------------------------

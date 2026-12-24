@@ -73,7 +73,8 @@ constexpr std::string_view usage =
     "                              for DICOM images the window they state, or else their range)\n"
     "  --model persistence|linear|learned|shift\n"
     "                              the predictor (default: persistence). shift is persistence told how\n"
-    "                              far the probe moved, with the simulated source\n"
+    "                              far the probe moved, with the simulated source or with a recording\n"
+    "                              that tells it\n"
     "  --weights FILE              weights of the learned predictor (safetensors)\n"
     "  --robot                     with --source simulated, a simulated arm holds the probe over tissue\n"
     "                              that drifts, and is guided by the frames. Nothing real is moved\n"
@@ -420,8 +421,8 @@ template <typename Integer>
     if ((driftGiven || guideGiven) && !options.robot) {
         return fail(ErrorCode::InvalidArgument, "--guide and --drift are only used with --robot");
     }
-    if (options.model == ModelKind::Shift && (options.source != SourceKind::Simulated || options.ui)) {
-        return fail(ErrorCode::InvalidArgument, "--model shift is only used with --source simulated, without --ui");
+    if (options.model == ModelKind::Shift && ((options.source != SourceKind::Simulated && options.source != SourceKind::Replay) || options.ui)) {
+        return fail(ErrorCode::InvalidArgument, "--model shift is only used with --source simulated or --source replay, without --ui");
     }
     if (options.probeSweep && options.source != SourceKind::Simulated) {
         return fail(ErrorCode::InvalidArgument, "--probe-sweep is only used with --source simulated");

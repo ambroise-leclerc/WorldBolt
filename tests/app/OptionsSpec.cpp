@@ -168,6 +168,7 @@ const speclab::Register refusals{"A command line that cannot be honoured is refu
                 {"--source", "simulated", "--drift", "4:4"},
                 {"--model", "shift"},
                 {"--source", "simulated", "--model", "shift", "--ui"},
+                {"--source", "nifti", "--input", "volume.nii", "--model", "shift"},
                 {"--source", "simulated", "--probe-sweep", "5"},
                 {"--source", "simulated", "--probe-sweep", "5:0"},
                 {"--source", "simulated", "--probe-sweep", "-5:4"},

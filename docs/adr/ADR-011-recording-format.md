@@ -1,7 +1,8 @@
 # ADR-011: The recording file format
 
 ## Status
-Accepted (2026-12-23)
+Accepted (2026-12-23). Amended on 2026-12-24: version 2 of the format, which keeps what a column
+covers and the action that led to each frame (points 1, 3, 4 and 6).
 
 ## Context
 A prerecorded stream is one of the sources the workshop must offer, and a way to run the same
@@ -21,17 +22,26 @@ ADR-010 exists to prevent.
   data (ADR-010). A recording of real data is as sensitive as its source.
 
 ## Decision
-1. The format is `.wbrec`, version 1, identified by the eight bytes `WBREC001`. Its layout is
-   documented at the top of `src/recording/Recording.cppm`.
+1. The format is `.wbrec`. What the workshop writes is version 2, identified by the eight bytes
+   `WBREC002`; version 1, `WBREC001`, is still read. Both layouts are documented at the top of
+   `src/recording/Recording.cppm`.
 2. Every integer is **little-endian** and every real an IEEE 754 value, written byte by byte: the
    file does not depend on the machine that wrote it.
-3. The header holds the geometry, the modality, the origin, the frame rate and the name of the
-   stream. Each frame holds its sequence number, its time and its intensities as 32-bit floats,
+3. The header holds the geometry, the modality, the origin, the frame rate, what one column covers
+   across in metres (0 when the stream does not say) and the name of the stream. Each frame holds
+   its sequence number, its time, the action that led to it and its intensities as 32-bit floats,
    uncompressed.
 4. **The reader refuses** a wrong signature, a side outside 1 to 8192, an unknown modality, an
-   origin of `Replayed` or beyond, a frame rate that is not a finite non-negative number, and a
-   name longer than 256 bytes. **A frame cut short is a `Format` error**, not an end of stream.
+   origin of `Replayed` or beyond, a flag the version does not know, a frame rate or a width of a
+   column that is not a finite non-negative number, a name longer than 256 bytes, and an action
+   that is not a finite number. **A frame cut short is a `Format` error**, not an end of stream.
 5. A change of layout takes a new signature. Version 1 files stay readable.
+6. **A recording says whether it knows what was done.** An action is what a model may be told
+   before it predicts (ADR-007): how far the probe was moved along the surface since the frame
+   before. A flag of the header says whether the frames carry actions. A recording made by a
+   session that was told nothing does not set it, and a reader gives no action for it: an unknown
+   action is not written as a probe that stayed still, which the zero of a frame would otherwise
+   mean. A model told nothing and a model told zero are not the same experiment (hazard H-45).
 
 ## Alternatives Considered
 - **DICOM multi-frame or NIfTI.** Right for exchange with clinical tools, and they need a library
@@ -42,11 +52,16 @@ ADR-010 exists to prevent.
 
 ## Consequences
 ### Positive
-- A replay gives the same figures as the live run, bit for bit (checked by `session_spec`).
+- A replay gives the same figures as the live run, bit for bit (checked by `session_spec`), and
+  since version 2 for a model that is told the motion of the probe too (`app_spec`).
+- Recordings are what a training reads: with the action of each frame in them, a model can be
+  trained to use it (roadmap, T3).
 - No dependency.
 
 ### Negative
 - Large files: 120 frames at 128 x 128 are 7.9 MB. No compression and no index for seeking.
+- Two versions to read. A recording of version 1 cannot be given actions afterwards.
+- An action is one number. Another kind of action will take another version.
 - One channel, 2D, one stream per file.
 
 ### Risks
@@ -54,5 +69,7 @@ ADR-010 exists to prevent.
   version for that reason.
 
 ## Verification
-`recording_spec` checks a round trip bit for bit, the documented bytes of a small file, and each
-refusal listed in point 4.
+`recording_spec` checks a round trip bit for bit, with and without actions, the documented bytes
+of a small file, a file of version 1 written byte by byte, and each refusal listed in point 4.
+`session_spec` checks that the action of a step reaches a recording, and `app_spec` that a
+replayed recording tells its actions again.

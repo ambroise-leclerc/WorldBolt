@@ -49,6 +49,9 @@ struct ChosenModel {
 [[nodiscard]] Result<ChosenModel> makeModel(const Options& options, FrameGeometry geometry, double metresPerColumn,
                                             const std::shared_ptr<EventStream>& events, const LearnedKept* kept = nullptr) {
     if (options.model == ModelKind::Shift) {
+        if (options.source == SourceKind::Replay && !(metresPerColumn > 0.0)) {
+            return fail(ErrorCode::Unsupported, "this recording does not say what a column covers: a motion of the probe in metres cannot move its image");
+        }
         auto shifted = ProbeShiftModel::create(metresPerColumn);
         if (!shifted) {
             return std::unexpected(shifted.error());
@@ -121,6 +124,10 @@ struct Run {
     }
     run->scene = std::move(*scene);
     run->events = std::move(events);
+    if (options.model == ModelKind::Shift && options.source == SourceKind::Replay && run->scene.actions() == nullptr) {
+        // Told nothing, shifted persistence is persistence: on a recording it would be measured under a name it does not earn.
+        return fail(ErrorCode::Unsupported, "this recording does not tell how the probe moved: --model shift would be persistence");
+    }
     const StreamDescription& stream = run->scene.source->description();
     auto chosen = makeModel(options, stream.geometry, run->scene.metresPerColumn, run->events, kept);
     if (!chosen) {
@@ -142,7 +149,8 @@ struct Run {
         session.attach(*run->guidance);
     }
     if (!options.record.empty()) {
-        auto created = RecordingSink::create(options.record, stream);
+        // A session that is told what was done records it with each frame.
+        auto created = RecordingSink::create(options.record, stream, run->scene.actions() != nullptr);
         if (!created) {
             return std::unexpected(created.error());
         }
@@ -186,8 +194,15 @@ struct Run {
                      tracked.meanAbsoluteOffsetMetres * 1e3, tracked.worstAbsoluteOffsetMetres * 1e3, tracked.guided, tracked.frames,
                      run.scene.held->farthestOutOfPlaneMetres() * 1e3);
     }
+    if (run.scene.actions() != nullptr) {
+        text += std::format("actions     told to the model before each prediction, {}\n",
+                            run.scene.held != nullptr       ? "by the simulated arm, from its joints"
+                            : run.scene.scripted != nullptr ? "by the script of the swept probe"
+                                                            : "by the recording");
+    }
     if (run.recording) {
-        text += std::format("recording   {} frames in {}\n", run.recording->frameCount(), options.record.string());
+        text += std::format("recording   {} frames in {}{}\n", run.recording->frameCount(), options.record.string(),
+                            run.scene.actions() != nullptr ? ", each with the action that led to it" : ", without actions: nothing told how the probe moved");
     }
     if (run.events) {
         text += eventsReport(*run.events, run.beforeRun, run.events->totals());

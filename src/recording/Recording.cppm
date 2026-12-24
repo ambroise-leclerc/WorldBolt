@@ -5,20 +5,26 @@
 // Role: the recording file of the workshop (.wbrec): a stream description followed by its frames.
 //       The writer is used by the recording sink, the reader by the replay source.
 //
-// Layout, every integer little-endian whatever the machine:
+// Layout of version 2, every integer little-endian whatever the machine:
 //
-//   header   8 bytes  "WBREC001"
+//   header   8 bytes  "WBREC002"
 //            u32      width
 //            u32      height
 //            u8       modality          (worldbolt::Modality)
 //            u8       origin            (worldbolt::Provenance of the recorded stream)
-//            u16      reserved, 0
+//            u16      flags: bit 0, the frames carry actions; the others 0
 //            f64      frames per second (IEEE 754 binary64)
+//            f64      metres one column covers across, or 0 when the stream does not say
 //            u32      length of the name, at most 256
 //            bytes    name, UTF-8, not terminated
 //   frame    u64      sequence
 //            i64      time in nanoseconds since the first frame of the stream
+//            f64      how far the probe was moved along the surface since the frame before, in
+//                     metres: the action that led to the frame (ADR-007). 0 without the flag
 //            f32[]    width * height intensities, row-major (IEEE 754 binary32)
+//
+// Version 1, "WBREC001", is still read: it has neither the metres of a column nor the action of a
+// frame, and its two bytes of flags were reserved and are not looked at.
 //
 // A reader treats the file as untrusted: sizes are bounded before anything is allocated, and a
 // frame cut short is a Format error, not an end of stream.
@@ -30,7 +36,9 @@ import worldbolt.core;
 
 namespace worldbolt {
 
-constexpr std::string_view recordingMagic = "WBREC001";
+constexpr std::string_view recordingMagic = "WBREC002";
+constexpr std::string_view recordingMagicOfVersion1 = "WBREC001";
+constexpr std::uint16_t recordingCarriesActions = 1;
 constexpr std::uint32_t maxNameLength = 256;
 
 void putU32(std::string& out, std::uint32_t value) {
@@ -68,9 +76,11 @@ export namespace worldbolt {
 class RecordingWriter {
 public:
     /// Creates (or replaces) the file and writes its header. The description's provenance is not
-    /// stored: a recording keeps the origin of its data, and is `Replayed` when read back.
+    /// stored: a recording keeps the origin of its data, and is `Replayed` when read back. With
+    /// `withActions`, each frame is written with the action that led to it; without, the
+    /// recording says that nothing told it what was done.
     [[nodiscard]] static Result<RecordingWriter> create(const std::filesystem::path& path,
-                                                        const StreamDescription& description) {
+                                                        const StreamDescription& description, bool withActions = false) {
         if (!description.geometry.valid()) {
             return fail(ErrorCode::InvalidArgument, "cannot record a stream with an invalid geometry");
         }
@@ -81,6 +91,9 @@ public:
         if (description.origin == Provenance::Replayed) {
             return fail(ErrorCode::InvalidArgument, "the origin of a stream cannot be 'replayed'");
         }
+        if (!std::isfinite(description.metresPerColumn) || description.metresPerColumn < 0.0) {
+            return fail(ErrorCode::InvalidArgument, "what a column covers is a finite number of metres, or 0 when it is not known");
+        }
         std::ofstream file{path, std::ios::binary | std::ios::trunc};
         if (!file) {
             return fail(ErrorCode::Io, std::format("cannot create '{}'", path.string()));
@@ -90,25 +103,40 @@ public:
         putU32(header, description.geometry.height);
         header.push_back(static_cast<char>(description.modality));
         header.push_back(static_cast<char>(description.origin));
-        header.push_back('\0');
+        header.push_back(static_cast<char>(withActions ? recordingCarriesActions : 0));
         header.push_back('\0');
         putU64(header, std::bit_cast<std::uint64_t>(description.framesPerSecond));
+        putU64(header, std::bit_cast<std::uint64_t>(description.metresPerColumn));
         putU32(header, static_cast<std::uint32_t>(description.name.size()));
         header += description.name;
         file.write(header.data(), static_cast<std::streamsize>(header.size()));
         if (!file) {
             return fail(ErrorCode::Io, std::format("cannot write the header of '{}'", path.string()));
         }
-        return RecordingWriter{std::move(file), path, description.geometry};
+        return RecordingWriter{std::move(file), path, description.geometry, withActions};
     }
 
-    [[nodiscard]] Result<void> write(const Frame& frame) {
+    /// Writes a frame, with the action that led to it when the recording carries actions. An
+    /// action given to a recording that carries none is refused: it would be lost without a word.
+    /// So is a frame without its action in a recording that carries them: a zero written in its
+    /// place would say that the probe stayed still.
+    [[nodiscard]] Result<void> write(const Frame& frame, const Action* action = nullptr) {
         if (frame.geometry() != geometry_) {
             return fail(ErrorCode::ShapeMismatch, "the frame does not have the geometry of the recording");
+        }
+        if (action != nullptr && !withActions_) {
+            return fail(ErrorCode::InvalidArgument, "this recording was created without actions: the action of a frame would be lost");
+        }
+        if (action == nullptr && withActions_) {
+            return fail(ErrorCode::InvalidArgument, "this recording was created with actions: a frame needs the one that led to it");
+        }
+        if (action != nullptr && !std::isfinite(action->probeLateralMetres)) {
+            return fail(ErrorCode::InvalidArgument, "an action is a finite number of metres");
         }
         buffer_.clear();
         putU64(buffer_, frame.sequence());
         putU64(buffer_, static_cast<std::uint64_t>(frame.time().count()));
+        putU64(buffer_, std::bit_cast<std::uint64_t>(action != nullptr ? action->probeLateralMetres : 0.0));
         for (const float pixel : frame.pixels()) {
             putU32(buffer_, std::bit_cast<std::uint32_t>(pixel));
         }
@@ -132,14 +160,16 @@ public:
     }
 
     [[nodiscard]] std::uint64_t frameCount() const noexcept { return frameCount_; }
+    [[nodiscard]] bool carriesActions() const noexcept { return withActions_; }
 
 private:
-    RecordingWriter(std::ofstream file, std::filesystem::path path, FrameGeometry geometry)
-        : file_{std::move(file)}, path_{std::move(path)}, geometry_{geometry} {}
+    RecordingWriter(std::ofstream file, std::filesystem::path path, FrameGeometry geometry, bool withActions)
+        : file_{std::move(file)}, path_{std::move(path)}, geometry_{geometry}, withActions_{withActions} {}
 
     std::ofstream file_;
     std::filesystem::path path_;
     FrameGeometry geometry_;
+    bool withActions_;
     std::string buffer_;
     std::uint64_t frameCount_{0};
 };
@@ -151,16 +181,24 @@ public:
         if (!file) {
             return fail(ErrorCode::Io, std::format("cannot open '{}'", path.string()));
         }
-        // magic, width, height, modality, origin, reserved, frame rate, name length
-        std::array<char, 8 + 4 + 4 + 1 + 1 + 2 + 8 + 4> fixed{};
-        file.read(fixed.data(), static_cast<std::streamsize>(fixed.size()));
-        if (file.gcount() != static_cast<std::streamsize>(fixed.size())) {
+        // magic, width, height, modality, origin, flags, frame rate; then, in version 2, the metres of a column;
+        // then the length of the name
+        std::array<char, 8 + 4 + 4 + 1 + 1 + 2 + 8 + 8 + 4> fixed{};
+        file.read(fixed.data(), 8);
+        if (file.gcount() != 8) {
+            return fail(ErrorCode::Format, std::format("'{}' is too short to be a recording", path.string()));
+        }
+        const std::string_view magic{fixed.data(), recordingMagic.size()};
+        if (magic != recordingMagic && magic != recordingMagicOfVersion1) {
+            return fail(ErrorCode::Format, std::format("'{}' is not a WorldBolt recording", path.string()));
+        }
+        const int version = magic == recordingMagic ? 2 : 1;
+        const std::size_t fixedBytes = version == 2 ? fixed.size() : fixed.size() - 8;
+        file.read(fixed.data() + 8, static_cast<std::streamsize>(fixedBytes - 8));
+        if (file.gcount() != static_cast<std::streamsize>(fixedBytes - 8)) {
             return fail(ErrorCode::Format, std::format("'{}' is too short to be a recording", path.string()));
         }
         const std::span<const char> bytes{fixed};
-        if (std::string_view{fixed.data(), recordingMagic.size()} != recordingMagic) {
-            return fail(ErrorCode::Format, std::format("'{}' is not a WorldBolt recording", path.string()));
-        }
         StreamDescription description;
         description.geometry = FrameGeometry{getU32(bytes.subspan(8)), getU32(bytes.subspan(12))};
         if (!description.geometry.valid()) {
@@ -183,7 +221,19 @@ public:
         if (!std::isfinite(description.framesPerSecond) || description.framesPerSecond < 0.0) {
             return fail(ErrorCode::Format, std::format("'{}' declares an invalid frame rate", path.string()));
         }
-        const std::uint32_t nameLength = getU32(bytes.subspan(28));
+        bool withActions = false;
+        if (version == 2) {
+            const auto flags = static_cast<std::uint16_t>(static_cast<unsigned char>(fixed[18]) | (static_cast<unsigned char>(fixed[19]) << 8));
+            if ((flags & ~recordingCarriesActions) != 0) {
+                return fail(ErrorCode::Format, std::format("'{}' declares flags this version does not know: {:#06x}", path.string(), flags));
+            }
+            withActions = (flags & recordingCarriesActions) != 0;
+            description.metresPerColumn = std::bit_cast<double>(getU64(bytes.subspan(28)));
+            if (!std::isfinite(description.metresPerColumn) || description.metresPerColumn < 0.0) {
+                return fail(ErrorCode::Format, std::format("'{}' declares an invalid width of a column", path.string()));
+            }
+        }
+        const std::uint32_t nameLength = getU32(bytes.subspan(version == 2 ? 36 : 28));
         if (nameLength > maxNameLength) {
             return fail(ErrorCode::Format, std::format("'{}' declares a name of {} bytes", path.string(), nameLength));
         }
@@ -192,14 +242,22 @@ public:
         if (file.gcount() != static_cast<std::streamsize>(nameLength)) {
             return fail(ErrorCode::Format, std::format("'{}' is cut short in its header", path.string()));
         }
-        return RecordingReader{std::move(file), path, std::move(description)};
+        return RecordingReader{std::move(file), path, std::move(description), version, withActions};
     }
 
     [[nodiscard]] const StreamDescription& description() const noexcept { return description_; }
+    /// The version of the format the file is written in: 1 or 2.
+    [[nodiscard]] int version() const noexcept { return version_; }
+    /// Whether the frames carry the actions that led to them.
+    [[nodiscard]] bool carriesActions() const noexcept { return withActions_; }
+    /// The action that led to the frame `next` gave last. Nothing when the recording carries no
+    /// action, and before the first frame.
+    [[nodiscard]] const std::optional<Action>& actionOfLast() const noexcept { return actionOfLast_; }
 
     /// The next frame, EndOfStream after the last one, Format when a frame is cut short.
     [[nodiscard]] Result<Frame> next() {
-        const std::size_t frameBytes = 16 + description_.geometry.pixelCount() * 4;
+        const std::size_t head = version_ == 2 ? 24 : 16;
+        const std::size_t frameBytes = head + description_.geometry.pixelCount() * 4;
         buffer_.resize(frameBytes);
         file_.read(buffer_.data(), static_cast<std::streamsize>(frameBytes));
         const auto read = static_cast<std::size_t>(file_.gcount());
@@ -216,20 +274,30 @@ public:
         if (!frame) {
             return std::unexpected(frame.error());
         }
+        if (withActions_) {
+            const double moved = std::bit_cast<double>(getU64(bytes.subspan(16)));
+            if (!std::isfinite(moved)) {
+                return fail(ErrorCode::Format, std::format("'{}' holds an action that is not a number", path_.string()));
+            }
+            actionOfLast_ = Action{.probeLateralMetres = moved};
+        }
         const auto pixels = frame->pixels();
         for (std::size_t i = 0; i < pixels.size(); ++i) {
-            pixels[i] = std::bit_cast<float>(getU32(bytes.subspan(16 + i * 4)));
+            pixels[i] = std::bit_cast<float>(getU32(bytes.subspan(head + i * 4)));
         }
         return frame;
     }
 
 private:
-    RecordingReader(std::ifstream file, std::filesystem::path path, StreamDescription description)
-        : file_{std::move(file)}, path_{std::move(path)}, description_{std::move(description)} {}
+    RecordingReader(std::ifstream file, std::filesystem::path path, StreamDescription description, int version, bool withActions)
+        : file_{std::move(file)}, path_{std::move(path)}, description_{std::move(description)}, version_{version}, withActions_{withActions} {}
 
     std::ifstream file_;
     std::filesystem::path path_;
     StreamDescription description_;
+    int version_;
+    bool withActions_;
+    std::optional<Action> actionOfLast_;
     std::vector<char> buffer_;
 };
 

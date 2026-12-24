@@ -39,6 +39,11 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- Recordings are of version 2: a recording says what a column of its frames covers and, when the
+  session was told how its probe moved, keeps with each frame the action that led to it. A
+  replayed recording tells those actions again, so that a model told the motion of the probe
+  scores the same on a recording as on the stream. Recordings of version 1 are still read. What a
+  run prints says whether the model was told actions, and by what.
 - The view of the simulated arm shows what the guidance estimated beside the truth of the
   simulation: on the line of the tip, the tissue, what the image covers, where the cavity is and
   where the guidance saw it; under the line, the same over the last 120 frames, enlarged to what

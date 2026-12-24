@@ -170,6 +170,10 @@ public:
 
     [[nodiscard]] const StreamDescription& description() const noexcept override { return reader_.description(); }
     [[nodiscard]] Result<Frame> next() override { return reader_.next(); }
+    /// Whether the recording carries the actions that led to its frames.
+    [[nodiscard]] bool carriesActions() const noexcept { return reader_.carriesActions(); }
+    /// The action that led to the frame `next` gave last, or nothing when the recording has none.
+    [[nodiscard]] const std::optional<Action>& actionOfLast() const noexcept { return reader_.actionOfLast(); }
 
 private:
     explicit ReplaySource(RecordingReader reader) : reader_{std::move(reader)} {}
