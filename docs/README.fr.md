@@ -24,7 +24,7 @@ images que n'importe quel autre. L'atelier est écrit en C++23 avec des modules 
 
 | | Disponible | Prévu |
 |---|---|---|
-| **Sources** | Un fantôme échographique synthétique à dynamique connue ; la relecture d'un enregistrement | Données réelles lues dans les formats médicaux standards ; simulation physique de la chaîne d'imagerie |
+| **Sources** | Un fantôme échographique synthétique à dynamique connue ; la relecture d'un enregistrement ; un volume NIfTI-1 lu coupe par coupe ([ADR-014](adr/ADR-014-real-images-through-nifti.md)) | DICOM ; simulation physique de la chaîne d'imagerie |
 | **Modèles** | Deux prédicteurs de référence qui n'apprennent rien : persistance et extrapolation linéaire. Un prédicteur appris, le [prédicteur par patchs](../models/README.md), assemblé à partir de briques du moteur de calcul propre à WorldBolt ([ADR-006](adr/ADR-006-compute-engine.md)) | D'autres modèles appris ; des backends plus rapides |
 | **Sorties** | Mesures (erreur quadratique moyenne, PSNR) ; enregistrements ; une page dans le navigateur | Un robot simulé tenant la sonde ([ADR-007](adr/ADR-007-robotic-simulation-output.md), proposé) |
 | **Moteur de calcul** | L'inventaire de la machine, avec les cartes que montrent le noyau et les pilotes Vulkan, et les liens mesurés sur elle : mémoire, stockage, hôte vers carte et retour (`worldbolt --probe`) ; un tenseur qui connaît son domaine mémoire ; les opérations dont un modèle a besoin, sur un backend scalaire de référence et sur un backend AVX2 comparé à lui | Un backend sur la carte graphique, plans d'exécution, lecture des poids en flux ([ADR-012](adr/ADR-012-placement-by-measurement.md)) |
@@ -82,6 +82,9 @@ build-gcc/app/worldbolt --frames 120 --model learned --weights models/patch-pred
 # Enregistrer une session, puis rejouer l'enregistrement
 build-gcc/app/worldbolt --frames 120 --record session.wbrec
 build-gcc/app/worldbolt --source replay --input session.wbrec --frames 0
+
+# Un volume NIfTI, coupe par coupe (données réelles sauf indication contraire ; l'orientation n'est pas appliquée)
+build-gcc/app/worldbolt --source nifti --input volume.nii --modality ct --window -160:240 --frames 0
 
 # La page, dans votre navigateur (Entrée dans le terminal pour arrêter) ; avec des poids, elle
 # propose aussi le prédicteur appris

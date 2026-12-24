@@ -23,6 +23,7 @@
 | `worldbolt.compute.avx2` | `src/compute/Avx2.cppm`, `Avx2Kernels.cpp`, `Avx2Kernels.hpp` | `compute_spec`, `models_spec` |
 | `worldbolt.recording` | `src/recording/Recording.cppm` | `recording_spec` |
 | `worldbolt.sources` | `src/sources/Sources.cppm` | `sources_spec` |
+| `worldbolt.sources.nifti` | `src/sources/Nifti.cppm` | `sources_spec` |
 | `worldbolt.models` | `src/models/Models.cppm` | `models_spec` |
 | `worldbolt.models.learned` | `src/models/Learned.cppm` | `models_spec`, `cli.learned` |
 | Training tool | `tools/train/train_patch_predictor.py` | by its golden example, reproduced by `MOD-LEARNED-001` |
@@ -50,6 +51,15 @@ added. Randomness comes from an integer mixing function (the SplitMix64 finalise
 the pixel and the frame, not from the standard library's distributions, whose sequences are
 implementation-defined. The values are reproducible on one build; they go through `std::log`,
 `std::sin` and `std::exp`, so identity across standard libraries is not claimed.
+
+**NIfTI source.** The first field of the header, its size, tells the byte order: 348 read one way
+or the other. The reader then checks the signature of a single-file volume, the number of
+dimensions, the two sides of a slice against the largest frame, the data type against the voxel
+size, the position of the voxels, and the size of the file against the volume it declares, before
+it reads a voxel. Slices are read one at a time into one buffer; the file is never loaded whole.
+Without a window, the volume is read once at opening to find its smallest and largest finite
+values. A frame gets the rank of its slice as its sequence number and that many seconds as its
+time, since slices are not instants. The orientation stored in the header is not read.
 
 **Reference predictors.** Persistence keeps the last frame. Linear extrapolation keeps the last
 two and predicts `last + (last - previous) * horizon`, clamped to [0, 1]. Both give the predicted

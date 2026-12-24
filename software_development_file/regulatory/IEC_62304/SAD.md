@@ -61,6 +61,7 @@ flowchart TB
 | `worldbolt.compute.avx2` | A backend whose linear layer uses 256-bit vector instructions | core, inventory, tensor, backend; `Avx2Kernels.cpp` through a plain header |
 | `worldbolt.recording` | Reading and writing `.wbrec` files (ADR-011) | core |
 | `worldbolt.sources` | `Source`; synthetic ultrasound phantom; replay | core, recording |
+| `worldbolt.sources.nifti` | A NIfTI-1 volume as a stream of its slices (ADR-014) | core, sources |
 | `worldbolt.models` | `WorldModel`; persistence; linear extrapolation | core |
 | `worldbolt.models.learned` | The patch predictor: a learned model assembled from bricks | core, models, compute |
 | `models/patch-predictor-v1.safetensors` | The weights of the patch predictor: a configuration item (ADR-013) | - |
@@ -81,7 +82,7 @@ weights. What does not: a backend on a card, executors, the execution plan and r
 used to place anything yet: the one learned model runs on one backend, in host memory, chosen from
 the command line or as the fastest the processor allows.
 Not yet present, and where they will fit: a simulated robot is a `Sink` paired with a
-`Source` (ADR-007, proposed); a source of real data is a `Source` (REQ-SRC-08).
+`Source` (ADR-007, proposed); a DICOM source is a `Source` (REQ-SRC-12).
 
 ## 2. Interfaces (§5.3.2)
 
@@ -92,6 +93,7 @@ Not yet present, and where they will fit: a simulated robot is a `Sink` paired w
 | `Sink::consume` / `finish` | The observed frame and the prediction made for it, or none | References valid during the call only; `finish` once |
 | `Session::step` | - | Predict, then consume, then observe (ADR-005) |
 | `.wbrec` file | A stream description and its frames | ADR-011; treated as untrusted on reading |
+| NIfTI-1 volume (`.nii`) | Voxels and their geometry; nothing of the file's text | ADR-014; treated as untrusted on reading; real data unless stated otherwise |
 | Weights file (safetensors) | Named tensors of 32-bit floats and text metadata | ADR-013; treated as untrusted on reading; identified by its SHA-256 |
 | `Backend` | Tensors in, a tensor out, for each operation | Operands in the backend's memory domain and of its element type; shapes checked; no operand is modified |
 | `bridge::Backend` | Description, step reply, outcome, as standard types | One call at a time; the server serialises calls |

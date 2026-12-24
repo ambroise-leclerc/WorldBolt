@@ -23,7 +23,7 @@ second, as shown by `worldbolt --ui`.</sub>
 
 | | Available | Planned |
 |---|---|---|
-| **Sources** | A synthetic ultrasound phantom with known dynamics; the replay of a recording | Real data from standard medical formats; physical simulation of the imaging chain |
+| **Sources** | A synthetic ultrasound phantom with known dynamics; the replay of a recording; a NIfTI-1 volume read slice by slice ([ADR-014](docs/adr/ADR-014-real-images-through-nifti.md)) | DICOM; physical simulation of the imaging chain |
 | **Models** | Two reference predictors that learn nothing: persistence and linear extrapolation. One learned predictor, the [patch predictor](models/README.md), assembled from bricks of WorldBolt's own compute engine ([ADR-006](docs/adr/ADR-006-compute-engine.md)) | Other learned models; faster backends |
 | **Outputs** | Measures (mean squared error, PSNR); recordings; a browser page | A simulated robot holding the probe ([ADR-007](docs/adr/ADR-007-robotic-simulation-output.md), proposed) |
 | **Compute engine** | The inventory of the machine, with the cards the kernel and Vulkan drivers show, and the links measured on it: memory, storage, and host to card and back (`worldbolt --probe`); a tensor that knows its memory domain; the operations one model needs, on a scalar reference backend and on an AVX2 backend compared with it | A backend on the graphics card, execution plans, weight streaming ([ADR-012](docs/adr/ADR-012-placement-by-measurement.md)) |
@@ -79,6 +79,9 @@ build-gcc/app/worldbolt --frames 120 --model learned --weights models/patch-pred
 # Record a session, then replay the recording
 build-gcc/app/worldbolt --frames 120 --record session.wbrec
 build-gcc/app/worldbolt --source replay --input session.wbrec --frames 0
+
+# A NIfTI volume, slice by slice (real data unless you say otherwise; orientation is not applied)
+build-gcc/app/worldbolt --source nifti --input volume.nii --modality ct --window -160:240 --frames 0
 
 # The page, in your browser (press Enter in the terminal to stop); with weights, it offers the
 # learned predictor too

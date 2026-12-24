@@ -62,10 +62,7 @@ public:
 
     /// Starts the stream again from its first frame with a new model of the given kind.
     [[nodiscard]] Result<void> restart(ModelKind kind) {
-        Result<std::unique_ptr<Source>> source = options_.source == SourceKind::Replay
-            ? Result<std::unique_ptr<Source>>{ReplaySource::open(options_.input)}
-            : Result<std::unique_ptr<Source>>{SyntheticUltrasoundSource::create(
-                  {.geometry = options_.geometry, .seed = options_.seed})};
+        Result<std::unique_ptr<Source>> source = makeSource(options_);
         if (!source) {
             return std::unexpected(source.error());
         }

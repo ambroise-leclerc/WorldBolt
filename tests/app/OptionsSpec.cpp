@@ -63,6 +63,18 @@ const speclab::Register everyOption{"Every option is read", "app,unit", [] {
             Assertions::require(reference.has_value() && avx2.has_value(), "--backend names a backend");
             Assertions::assertTrue(reference->backend == BackendKind::Reference && avx2->backend == BackendKind::Avx2, "the one named");
 
+            const auto volume = parse({"--source", "nifti", "--input", "head.nii", "--modality", "ct", "--origin", "simulated",
+                                       "--window", "-160:240"});
+            Assertions::require(volume.has_value(), "a volume with its options is valid");
+            Assertions::assertTrue(volume->source == SourceKind::Nifti && volume->modality == Modality::ComputedTomography &&
+                                       volume->origin == Provenance::Simulated,
+                                   "the source, the modality and the origin given");
+            Assertions::assertTrue(volume->window == std::pair{-160.0, 240.0}, "the window given");
+            const auto plain = parse({"--source", "nifti", "--input", "head.nii"});
+            Assertions::require(plain.has_value(), "a volume alone is valid");
+            Assertions::assertTrue(plain->origin == Provenance::Real && plain->modality == Modality::Unknown && !plain->window,
+                                   "real data of unknown modality over its own range, unless told otherwise");
+
             const auto probe = parse({"--probe"});
             Assertions::require(probe.has_value(), "--probe is valid");
             Assertions::assertTrue(probe->probe && probe->probeRead.empty(), "--probe alone reads no file");
@@ -94,6 +106,14 @@ const speclab::Register refusals{"A command line that cannot be honoured is refu
                 {"--input", "in.wbrec"},
                 {"--no-browser"},
                 {"--probe-read"},
+                {"--source", "nifti"},
+                {"--modality", "ct"},
+                {"--source", "nifti", "--input", "head.nii", "--modality", "pet"},
+                {"--source", "nifti", "--input", "head.nii", "--origin", "replayed"},
+                {"--source", "nifti", "--input", "head.nii", "--window", "240:-160"},
+                {"--source", "nifti", "--input", "head.nii", "--window", "240"},
+                {"--source", "nifti", "--input", "head.nii", "--window", "a:b"},
+                {"--source", "replay", "--input", "in.wbrec", "--window", "0:1"},
                 {"--model", "learned"},
                 {"--backend", "avx2"},
                 {"--model", "learned", "--weights", "w.safetensors", "--backend", "gpu"},

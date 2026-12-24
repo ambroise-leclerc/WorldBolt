@@ -13,6 +13,7 @@ import worldbolt.app.probe;
 import worldbolt.app.options;
 import worldbolt.app.engine;
 import worldbolt.compute.backend;
+import worldbolt.sources;
 
 namespace {
 
@@ -75,6 +76,26 @@ const speclab::Register backendChoice{"The backend asked for is the one that com
                                     "a machine without AVX2 says why");
                 Assertions::assertEqual("reference", (*fastest)->name());
             }
+        })
+        .Execute();
+}};
+
+const speclab::Register sourceChoice{"The source asked for is the one that is opened", "app,integration", [] {
+    return speclab::Test("APP-ENGINE-002")
+        .Then("the synthetic source is described as synthetic, and a volume or a recording that cannot be opened gives its error", [] {
+            Options options;
+            options.geometry = {16, 16};
+            const auto synthetic = makeSource(options);
+            Assertions::require(synthetic.has_value(), "the synthetic source must open");
+            Assertions::assertTrue((*synthetic)->description().origin == Provenance::Synthetic, "synthetic data");
+
+            options.source = SourceKind::Nifti;
+            options.input = "/nonexistent/worldbolt/volume.nii";
+            const auto volume = makeSource(options);
+            Assertions::require(!volume.has_value() && volume.error().code == ErrorCode::Io, "a missing volume is an input/output error");
+            options.source = SourceKind::Replay;
+            const auto recording = makeSource(options);
+            Assertions::require(!recording.has_value() && recording.error().code == ErrorCode::Io, "and so is a missing recording");
         })
         .Execute();
 }};

@@ -23,7 +23,7 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
 - The cards of the machine in the inventory: the views Vulkan drivers give, with the loader opened
   at run time, and the kernel's, merged by bus address. Transfers between host memory and each
   card measured in both directions.
-- Architecture decision records ADR-001 to ADR-013.
+- Architecture decision records ADR-001 to ADR-014.
 - The software development file: development plan, requirements, architecture, detailed design,
   SOUP, risk management, usability, security, and a note on what learned models will add.
 - An index of the bibliography the project starts from.
@@ -35,6 +35,8 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
 - An AVX2 backend, compared with the reference within a stated tolerance, and `--backend` to choose
   what computes a learned model. The time a model takes to predict is measured at each step and
   shown in the summary and in the page.
+- A source that reads a NIfTI-1 volume as the stream of its slices, the first way real images
+  enter the workshop: `--source nifti --input FILE`, with `--modality`, `--origin` and `--window`.
 
 ### Changed
 - ADR-006 now decides that learned models run on a compute engine of WorldBolt's own (dynamic,

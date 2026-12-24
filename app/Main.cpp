@@ -31,13 +31,6 @@ int report(const Error& error) {
     return 1;
 }
 
-Result<std::unique_ptr<Source>> makeSource(const app::Options& options) {
-    if (options.source == app::SourceKind::Replay) {
-        return ReplaySource::open(options.input);
-    }
-    return SyntheticUltrasoundSource::create({.geometry = options.geometry, .seed = options.seed});
-}
-
 /// The model, and for a learned one the line that says what it was computed with.
 struct ChosenModel {
     std::unique_ptr<WorldModel> model;
@@ -61,7 +54,7 @@ Result<ChosenModel> makeModel(const app::Options& options) {
 }
 
 int runHeadless(const app::Options& options) {
-    auto source = makeSource(options);
+    auto source = app::makeSource(options);
     if (!source) {
         return report(source.error());
     }
