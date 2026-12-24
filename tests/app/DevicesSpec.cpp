@@ -166,6 +166,12 @@ const speclab::Register drawsTheArm{"The simulated arm is drawn from what its si
                                    "they start 5 mm to each side of the middle of the line and end at its ends");
             near.past[1].tipMetres = 0.0051;
             Assertions::assertTrue(wordsOf(drawArm(area, near), "the last ").ends_with("10 mm to each side"), "a tip that went past 5 mm needs the next scale");
+            near.past[1].tipMetres = 0.001;
+            near.past[1].seenMetres = -0.012;
+            const DeviceDrawing wider = drawArm(area, near);
+            Assertions::assertTrue(wordsOf(wider, "the last ").ends_with("20 mm to each side"), "and so does a place where the cavity was seen: it is not moved to the edge");
+            Assertions::assertTrue(std::abs(middleOf(coloured(wider, DeviceColours::pastSeen)[1]) - (centre - 12.0F * 2.5F * perMillimetre)) < 0.01F,
+                                   "seen 12 mm to the left, it is drawn 12 mm to the left at that scale");
             Assertions::assertTrue(wordsOf(drawing, "the line of the tip") == "the line of the tip, enlarged: 50 mm to each side", "the enlargement is said");
 
             // The arm from above: its two links are the two thickest lines of the colour of a stroke, joined at the elbow.

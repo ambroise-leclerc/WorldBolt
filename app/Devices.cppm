@@ -162,15 +162,16 @@ struct DeviceColours {
           left, lineY + 18.0F, right, lineY + 54.0F, CaptionPlace::Inside);
 
     // The same over time, under the line: the newest moment at the top, one row a moment. The line is enlarged
-    // again to the smallest part of the reach that holds where the cavity and the tip were, and two strokes from
-    // the line say which part that is.
+    // again to the smallest part of the reach that holds where the cavity and the tip were and where the cavity
+    // was seen, so that no mark of the past is moved to its edge; two strokes from the line say which part that is.
     const float pastTop = lineY + 64.0F;
     if (arm.past.size() >= 2 && foot - pastTop >= 40.0F) {
         const std::size_t count = std::min(arm.past.size(), ArmShown::momentsKept);
         const auto moment = [&](std::size_t age) -> const ArmMoment& { return arm.past[arm.past.size() - 1 - age]; };
         double farthest = 0.0;
         for (std::size_t age = 0; age < count; ++age) {
-            farthest = std::max({farthest, std::abs(moment(age).tissueMetres), std::abs(moment(age).tipMetres)});
+            farthest = std::max({farthest, std::abs(moment(age).tissueMetres), std::abs(moment(age).tipMetres),
+                                 std::abs(moment(age).seenMetres.value_or(0.0))});
         }
         double span = arm.reachMetres;
         for (const double part : {0.1, 0.2, 0.4}) {

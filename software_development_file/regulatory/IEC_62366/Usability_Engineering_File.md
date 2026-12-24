@@ -113,7 +113,7 @@ line, the same over the last four seconds, so that what was estimated can be com
 truth and the delay of the arm be seen; beside them, the arm seen from above. Known problems of
 the devices: a window that opens comes over the first one, and its place is the window manager's;
 the three scales of the view of the arm are told in words and by two faint strokes only (H-43),
-and the scale of its past changes when the cavity or the tip goes further; the view shows that
+and the scale of its past changes when the cavity, the tip or an estimate goes further; the view shows that
 the tip swings about the cavity but not why (H-44); taking a device out and bringing it back was done with
 real pointer events in a GNOME Shell without a screen, not by a person, and never across two
 screens.
