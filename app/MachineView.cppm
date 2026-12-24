@@ -120,14 +120,6 @@ struct MachineSurvey {
     return survey;
 }
 
-/// A rectangle of a scene, in pixels.
-struct Area {
-    float x{0.0F};
-    float y{0.0F};
-    float width{0.0F};
-    float height{0.0F};
-};
-
 /// What is drawn of the machine: shapes for the card, words for the page, each in a rectangle
 /// given in fractions of the area of the view, and the lines that say more.
 struct MachineInset {

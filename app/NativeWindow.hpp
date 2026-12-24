@@ -15,6 +15,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -38,9 +39,18 @@ struct Image {
     std::uint64_t ticket{0};
 };
 
-/// What a window shows of a scene: all of it, or its source alone, which is a device of the
-/// experiment and can have a window of its own.
-enum class View : std::uint8_t { Whole, Source };
+/// What a window shows of a scene is named by a word: the empty word is all of it, what the first
+/// window shows; any other is the view of a device of the experiment, a source or a sink, which
+/// can have a window of its own.
+using View = std::string;
+
+/// A view the scene wants in a window of its own, now.
+struct DetachedView {
+    View view;
+    std::string title;   ///< What its window is called, before the statement of status the window adds.
+    std::string heading; ///< What its panel is headed with.
+    std::string note;
+};
 
 /// A line of a panel: what is told, and its value. Both are written by the scene: a page shows
 /// them and computes nothing.
@@ -118,12 +128,18 @@ public:
     /// The origin of the data shown: "synthetic", "real" or "simulated", and "replayed" with it
     /// when it comes from a recording (ADR-010). It is on every window.
     [[nodiscard]] virtual std::string origin() const = 0;
-    /// What is shown and does not change while it is: the source, the model.
-    [[nodiscard]] virtual std::vector<Row> facts() const = 0;
-    /// What was measured so far. Read again and again.
-    [[nodiscard]] virtual std::vector<Row> figures() const = 0;
+    /// What a view shows and does not change while it is shown: the source, the model.
+    [[nodiscard]] virtual std::vector<Row> facts(const View& view) const = 0;
+    /// What was measured so far, as a view tells it. Read again and again.
+    [[nodiscard]] virtual std::vector<Row> figures(const View& view) const = 0;
     /// What each image of a view is, for a scene of that size.
-    [[nodiscard]] virtual std::vector<Caption> captions(View view, std::uint32_t width, std::uint32_t height) const = 0;
+    [[nodiscard]] virtual std::vector<Caption> captions(const View& view, std::uint32_t width, std::uint32_t height) const = 0;
+    /// The views that are to be in windows of their own, now. Read again and again: a window is
+    /// opened for a view that appears here, and closed when the view is gone from here.
+    [[nodiscard]] virtual std::vector<DetachedView> detached() const = 0;
+    /// Says that the window of a view is gone without the scene asking: its user closed it, or it
+    /// could not be opened. The scene stops wanting it.
+    virtual void closed(const View& view) const = 0;
     /// What the user can do now. Read again and again: a control changes with what is shown.
     [[nodiscard]] virtual std::vector<Control> controls() const = 0;
     /// Does what a control stands for: `value` is the answer taken, for a choice. The reason when
@@ -137,8 +153,8 @@ public:
     /// and whether it is open. A width of 0 is a panel that is not over the scene: the scene
     /// then draws the view where it chooses.
     virtual void placeInset(const std::string& id, bool open, double x, double y, double width, double height) const = 0;
-    /// Where the panels of a window were left, as the page said it: `window` is "main" or
-    /// "source". Empty when nothing was kept.
+    /// Where the panels of a window were left, as the page said it: `window` is "main", or the
+    /// word of a detached view. Empty when nothing was kept.
     [[nodiscard]] virtual std::string places(const std::string& window) const = 0;
     /// Keeps where the panels of a window are. False when it is not kept.
     [[nodiscard]] virtual bool keepPlaces(const std::string& window, const std::string& text) const = 0;
@@ -149,12 +165,13 @@ public:
     /// `centre` receives its pixel: blue, green, red, alpha in the four bytes of a little-endian word.
     [[nodiscard]] virtual std::expected<Image, std::string> probe(Format format, std::uint32_t& centre) const = 0;
     /// The view as it is now, drawn on the adapter at that size, and handed over.
-    [[nodiscard]] virtual std::expected<Image, std::string> draw(View view, std::uint32_t width, std::uint32_t height, Format format) const = 0;
+    [[nodiscard]] virtual std::expected<Image, std::string> draw(const View& view, std::uint32_t width, std::uint32_t height,
+                                                                 Format format) const = 0;
     /// Says that the window no longer reads an image.
     virtual void release(std::uint64_t ticket) const = 0;
     /// The same view as pixels in host memory, four bytes each (blue, green, red, alpha): what a
     /// window that cannot import is given. It costs a transfer from the adapter.
-    [[nodiscard]] virtual std::expected<std::vector<std::uint8_t>, std::string> drawToHost(View view, std::uint32_t width,
+    [[nodiscard]] virtual std::expected<std::vector<std::uint8_t>, std::string> drawToHost(const View& view, std::uint32_t width,
                                                                                          std::uint32_t height) const = 0;
     /// Bytes the adapter gave back to host memory to draw, since the scene was made. Handing an
     /// image over moves none.
@@ -172,9 +189,6 @@ struct Options {
     double rate{60.0};
     /// The page lies over the scene, where the display qualifies for it; false: beside it.
     bool overlay{true};
-    /// A second window is opened for the source, this many seconds after the first image.
-    /// Negative: never.
-    double detachAfter{-1.0};
     /// The images go through host memory even where the window could import them.
     bool copy{false};
     /// When the windows are gone, print what giving them images cost: the measures of the trial.
@@ -187,8 +201,9 @@ inline constexpr int failed = 1;
 /// The machine lacks what the window needs (GTK 4, WebKitGTK 6, a display): nothing was shown.
 inline constexpr int notShown = 77;
 
-/// Opens the window, shows the scene under or beside its page, opens the window of the source
-/// when asked, and returns when the first window is closed or the time is over. On the thread of
+/// Opens the window, shows the scene under or beside its page, opens and closes a window for
+/// each view the scene wants detached, and returns when the first window is closed or the time
+/// is over. On the thread of
 /// `main`. Defined in NativeWindow.cpp.
 int run(const Scene& scene, const Options& options);
 

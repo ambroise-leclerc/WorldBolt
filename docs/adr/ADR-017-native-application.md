@@ -169,11 +169,10 @@ them, and CMP-VKB-004 checks it).
   of twelve seconds each, on the session in use: 60 images a second given, 0.53 ms to draw the
   three images and hand them over, no byte brought back to draw; a step of the model took 1.36 to
   1.56 ms under the window against 1.37 ms without one, which is within what two runs differ by.
-- **Panels, controls and a window for the source** (points 4 and 5, in part): three panels are
+- **Panels and controls** (point 4, in part): three panels are
   moved, resized and folded, and found where they were left; the session is paused, stepped,
   started again and given another model from the window, and its error is drawn over time. The
-  source has a window when the command line asks. Nothing is detached from the interface, the
-  scene draws no link, and the pointer does not go to the scene.
+  pointer does not go to the scene.
 - **The machine** (points 2, 4 and 6, in part): a small view that floats over the session, opened
   from the interface by unfolding its panel, moved and resized like any panel. The scene draws it
   where the page says the panel is; the page writes its words. It has a picture for the source,
@@ -187,6 +186,12 @@ them, and CMP-VKB-004 checks it).
   development machine, one run of twelve seconds with the view open: 60 images a second, 0.76 ms
   to draw the session and the view over it and hand them over, against 0.53 ms for the session
   alone.
+- **Devices taken out** (point 5): the source and the simulated arm are devices. A control of the
+  first window takes each out into a window of its own, at any time, and the same control or the
+  closing of that window brings it back; where its view was, the first window keeps a frame, a
+  socket and a link towards the machine, with dots while the session runs. The panels that
+  analyse, the machine and the chart, float and are not taken out. The link is drawn towards the
+  machine inside the first window: a scene does not know where another window is.
 - Nothing of point 8.
 
 ## Alternatives Considered

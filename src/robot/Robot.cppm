@@ -81,6 +81,15 @@ struct TissueDrift {
 /// The arm that holds the probe: two links that turn in the plane of the surface, each joint
 /// driven by a position servo, simulated by MuJoCo. Its tip is commanded along the line the image
 /// plane cuts in the surface; what it does across that line is measured, not controlled.
+/// The arm seen from above: where its shoulder, its elbow and its wrist are, in metres. The first
+/// of each pair is along the line of the tip, from its resting place; the second is across it,
+/// negative behind the image plane, where the base of the arm stands.
+struct ArmJoints {
+    std::array<double, 2> shoulder{};
+    std::array<double, 2> elbow{};
+    std::array<double, 2> wrist{};
+};
+
 class ProbeHolder {
 public:
     /// How far to each side of its resting place the tip may be commanded.
@@ -114,6 +123,8 @@ public:
     [[nodiscard]] double outOfPlaneMetres() const noexcept;
     /// How far the probe has turned about the vertical from the way it faces at rest.
     [[nodiscard]] double yawRadians() const noexcept;
+    /// Where the joints of the arm are now, seen from above: what a view of the arm draws.
+    [[nodiscard]] ArmJoints joints() const noexcept;
 
     /// The simulation. Defined with the functions that call MuJoCo.
     class Simulation;

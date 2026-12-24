@@ -19,8 +19,10 @@
     };
     // Rows, captions, controls and charts come as lines whose fields a tabulation separates.
     const fields = (text) => text.split("\n").filter((line) => line !== "").map((line) => line.split("\t"));
-    // The address tells which window this page is in: the first one, or the detached source.
-    const which = location.hash === "#source" ? "source" : "main";
+    // The address tells which window this page is in: the first one, or the window of a device that was taken out, by
+    // the word of its view.
+    const which = /^#[a-z0-9-]{1,32}$/.test(location.hash) ? location.hash.slice(1) : "main";
+    const device = which === "main" ? "" : which[0].toUpperCase() + which.slice(1);
 
     const [origin, layout, heading, note, facts] = await call("window.describe", which);
     const over = layout === "over";
@@ -31,7 +33,7 @@
     for (const child of [...document.body.children]) {
         if (child.tagName !== "SCRIPT") child.style.display = "none";
     }
-    document.title = which === "source" ? "WorldBolt - source, detached" : "WorldBolt";
+    document.title = device ? `WorldBolt - ${which}, taken out` : "WorldBolt";
     document.documentElement.style.colorScheme = "normal";
     document.head.append(element("style", { textContent: `
         :root { --panel: 22, 27, 34; --line: rgba(255, 255, 255, 0.14); --text: #e6edf3; --muted: #9aa4af;
@@ -194,7 +196,7 @@
     rows(fixed, fields(facts));
 
     const wide = Math.max(260, innerWidth - 32);
-    makePanel("session", which === "source" ? "Source, detached" : "WorldBolt", heading,
+    makePanel("session", device ? `${device}, taken out` : "WorldBolt", heading,
         { left: 16, top: 16, width: wide },
         element("div", { className: "status", textContent: `Research workshop, not a medical device. Data: ${origin}.` }),
         controls, said, changing, inScene);

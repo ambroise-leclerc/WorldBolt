@@ -14,6 +14,7 @@ target_sources(worldbolt_app_support
             Probe.cppm
             Run.cppm
             Shown.cppm
+            Devices.cppm
             Conductor.cppm
             Places.cppm
             MachineView.cppm

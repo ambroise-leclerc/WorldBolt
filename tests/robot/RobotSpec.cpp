@@ -116,6 +116,19 @@ const speclab::Register armAlone{"The arm goes where it is commanded, in time", 
             Assertions::assertNear(0.0, arm->yawRadians(), 0.002, "and facing as at rest");
             Assertions::assertTrue(farthestOff < 0.003, "on the way it stays within 3 mm of its line");
 
+            // Seen from above, the joints are where the geometry of the arm puts them: the shoulder stays 350 mm behind the
+            // image plane, each link is 250 mm long, and the wrist is over the tip.
+            const ArmJoints joints = arm->joints();
+            const auto apart = [](const std::array<double, 2>& first, const std::array<double, 2>& second) {
+                return std::hypot(second[0] - first[0], second[1] - first[1]);
+            };
+            Assertions::assertNear(0.0, joints.shoulder[0], 1e-9, "the shoulder does not move along the line");
+            Assertions::assertNear(-0.35, joints.shoulder[1], 1e-9, "nor across it");
+            Assertions::assertNear(0.25, apart(joints.shoulder, joints.elbow), 1e-9, "the upper arm is 250 mm long");
+            Assertions::assertNear(0.25, apart(joints.elbow, joints.wrist), 1e-9, "and so is the forearm");
+            Assertions::assertNear(arm->lateralMetres(), joints.wrist[0], 1e-9, "the wrist is over the tip, along the line");
+            Assertions::assertNear(arm->outOfPlaneMetres(), joints.wrist[1], 1e-9, "and across it");
+
             const auto beyond = arm->command(0.2);
             Assertions::require(!beyond.has_value() && beyond.error().code == ErrorCode::InvalidArgument, "20 cm is beyond its reach");
             Assertions::assertNear(0.020, arm->commandedMetres(), 1e-15, "and the previous command is kept");
