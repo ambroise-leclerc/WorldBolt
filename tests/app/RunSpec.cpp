@@ -12,6 +12,7 @@ import worldbolt.core;
 import worldbolt.events;
 import worldbolt.events.file;
 import worldbolt.sources;
+import worldbolt.sources.simulated;
 import worldbolt.models;
 import worldbolt.sinks;
 import worldbolt.session;
@@ -98,6 +99,40 @@ const speclab::Register replayTellsItsActions{"A replayed recording tells again 
             Assertions::require(reader.has_value(), "the recording must open");
             Assertions::assertTrue(!(*reader)->carriesActions(), "its recording carries none");
             Assertions::assertNear(0.040 / 64.0, (*reader)->description().metresPerColumn, 1e-15, "but still says what a column covers");
+        })
+        .Execute();
+}};
+
+const speclab::Register scenesStayWhole{"A scene is run with the pulsation it was drawn for, or one that keeps its cavity in the image", "app,unit", [] {
+    return speclab::Test("APP-SCENE-001")
+        .Then("a pulsation that takes the cavity of a scene out of the image is refused with the reason, and one that does not is taken", [] {
+            Options options;
+            options.source = SourceKind::Simulated;
+            options.geometry = {64, 64};
+            options.frames = 2;
+            // Among the first scenes, one whose cavity is near an edge: whole as drawn, and not with half as much again.
+            std::optional<std::uint64_t> near;
+            for (std::uint64_t number = 1; number <= 200 && !near; ++number) {
+                SimulatedUltrasoundConfig scene = sceneOf(number);
+                scene.cavityPulsation = 0.5;
+                if (!keepsItsCavityWhole(scene)) {
+                    near = number;
+                }
+            }
+            Assertions::require(near.has_value(), "one of the first two hundred scenes has its cavity near an edge");
+            options.scene = *near;
+            auto asDrawn = prepareRun(options, nullptr);
+            Assertions::require(asDrawn.has_value(), "the scene as it was drawn must run: {}", asDrawn ? "" : asDrawn.error().message);
+            Assertions::assertTrue(summary(**asDrawn, options).contains(std::format("scene       {}: a cavity of ", *near)), "and the run says which scene it is, in figures");
+            options.pulsation = 0.5;
+            const auto swollen = prepareRun(options, nullptr);
+            Assertions::require(!swollen.has_value() && swollen.error().code == ErrorCode::InvalidArgument && swollen.error().message.contains("leaves the image"),
+                                "a pulsation that takes the cavity out of the image is refused");
+            options.pulsation = 0.0;
+            Assertions::assertTrue(prepareRun(options, nullptr).has_value(), "tissue that stays in place keeps any cavity whole");
+            options.scene = 0;
+            options.pulsation = 0.5;
+            Assertions::assertTrue(prepareRun(options, nullptr).has_value(), "and the scene of today holds its cavity at the largest pulsation there is");
         })
         .Execute();
 }};

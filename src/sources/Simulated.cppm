@@ -167,6 +167,14 @@ struct SimulatedUltrasoundConfig {
     return scene;
 }
 
+/// Whether the cavity, at its largest and with its wall, is whole in the field of view of a probe
+/// that stays over the origin of the tissue.
+[[nodiscard]] bool keepsItsCavityWhole(const SimulatedUltrasoundConfig& config) noexcept {
+    const double reach = config.cavityRadiusMetres * (1.0 + std::abs(config.cavityPulsation)) + config.wallThicknessMetres;
+    return std::abs(config.cavityLateralMetres) + reach <= config.widthMetres / 2.0 && config.cavityDepthMetres - reach >= 0.0 &&
+           config.cavityDepthMetres + reach <= config.depthMetres;
+}
+
 /// What a scene is, in words: the figures a run prints of the stream it was given.
 [[nodiscard]] std::string describeScene(const SimulatedUltrasoundConfig& config) {
     return std::format("{}a cavity of {:.1f} mm of radius, {:+.1f} mm across and {:.1f} mm deep, whose radius changes by {:.0f} % {:.2f} times a second, "

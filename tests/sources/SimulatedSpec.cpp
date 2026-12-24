@@ -420,6 +420,7 @@ const speclab::Register scenesAreDrawn{"A scene is drawn from its number, the sa
                 Assertions::assertTrue(std::abs(scene.cavityLateralMetres) + reach <= 0.018 + 1e-12 && scene.cavityDepthMetres - reach >= 0.002 - 1e-12 &&
                                            scene.cavityDepthMetres + reach <= 0.038 + 1e-12,
                                        std::format("the cavity of scene {} is whole in the image", number));
+                Assertions::assertTrue(keepsItsCavityWhole(scene), "and the source says so of it");
                 seen.insert({scene.cavityLateralMetres, scene.cavityDepthMetres, scene.cavityRadiusMetres, scene.centreFrequencyHertz});
                 if (number <= 6) {
                     auto source = SimulatedUltrasoundSource::create(scene);
@@ -439,6 +440,17 @@ const speclab::Register scenesAreDrawn{"A scene is drawn from its number, the sa
                                        words.contains(" dB per cm and per MHz"),
                                    std::format("a scene is said in figures: {}", words));
             Assertions::assertTrue(describeScene(base).starts_with("a cavity of 8.0 mm of radius, +0.0 mm across and 20.0 mm deep"), "and so is the scene of today, without a number");
+            // A cavity that leaves the image is said to: to the side, above, below, or by pulsating more than it was drawn for.
+            Assertions::assertTrue(keepsItsCavityWhole(base), "the scene of today keeps its cavity whole");
+            SimulatedUltrasoundConfig aside = base;
+            aside.cavityLateralMetres = 0.011; // 8 mm of radius pulsating by 20 %, a wall of 2.5 mm: 12.1 mm of reach, in 20 mm of half width
+            SimulatedUltrasoundConfig above = base;
+            above.cavityDepthMetres = 0.012;
+            SimulatedUltrasoundConfig swollen = base;
+            swollen.cavityLateralMetres = 0.007;
+            Assertions::assertTrue(!keepsItsCavityWhole(aside) && !keepsItsCavityWhole(above) && keepsItsCavityWhole(swollen), "to the side and above it does not");
+            swollen.cavityPulsation = 0.5;
+            Assertions::assertTrue(!keepsItsCavityWhole(swollen), "nor when it pulsates more than its place allows");
             SimulatedUltrasoundConfig lost = base;
             lost.cavityLateralMetres = std::numeric_limits<double>::quiet_NaN();
             Assertions::assertTrue(!SimulatedUltrasoundSource::create(lost).has_value(), "a place that is not a number is refused");

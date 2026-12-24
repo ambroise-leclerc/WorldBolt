@@ -174,10 +174,16 @@ export namespace worldbolt::app {
 
 /// What the simulated source renders for the options: the scene of their number, with their
 /// geometry and seed, and their pulsation when one was given.
-[[nodiscard]] SimulatedUltrasoundConfig simulatedConfig(const Options& options) {
+[[nodiscard]] Result<SimulatedUltrasoundConfig> simulatedConfig(const Options& options) {
     SimulatedUltrasoundConfig config = sceneOf(options.scene, {.geometry = options.geometry, .seed = options.seed});
     if (options.pulsation) {
+        // A scene is drawn so that its cavity is whole with the pulsation it has: another can take it out of the image.
         config.cavityPulsation = *options.pulsation;
+        if (!keepsItsCavityWhole(config)) {
+            return fail(ErrorCode::InvalidArgument,
+                        std::format("with a pulsation of {:g} the cavity of scene {} leaves the image at its largest: it was drawn for {:g}",
+                                    *options.pulsation, options.scene, sceneOf(options.scene).cavityPulsation));
+        }
     }
     return config;
 }
@@ -194,7 +200,11 @@ export namespace worldbolt::app {
         if (options.probeSweep) {
             motion = std::make_shared<SweepingProbe>(options.probeSweep->first, options.probeSweep->second);
         }
-        return SimulatedUltrasoundSource::create(simulatedConfig(options), std::move(motion));
+        const auto config = simulatedConfig(options);
+        if (!config) {
+            return std::unexpected(config.error());
+        }
+        return SimulatedUltrasoundSource::create(*config, std::move(motion));
     }
     case SourceKind::Synthetic: break;
     }
@@ -260,7 +270,11 @@ struct Scene {
         scene.source = std::move(*source);
         return scene;
     }
-    const SimulatedUltrasoundConfig config = simulatedConfig(options);
+    const auto chosen = simulatedConfig(options);
+    if (!chosen) {
+        return std::unexpected(chosen.error());
+    }
+    const SimulatedUltrasoundConfig config = *chosen;
     Scene scene;
     scene.simulated = config;
     scene.metresPerColumn = config.widthMetres / config.geometry.width;
