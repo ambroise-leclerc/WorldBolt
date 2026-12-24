@@ -448,15 +448,28 @@ struct Scored {
     Scored scored;
     scored.recordings.resize(recordings.size());
     std::vector<std::optional<Error>> errors(recordings.size());
-    const auto errorOf = [](const Options& options) -> Result<double> {
+    // What a replay gave: the error of the model, and what the recording says of the motion of the probe.
+    struct Replayed {
+        double error{0.0};
+        bool tellsMotion{false};
+        double metresPerColumn{0.0};
+    };
+    const auto replay = [](const Options& options) -> Result<Replayed> {
         auto run = prepareRun(options, nullptr);
         if (!run) {
             return std::unexpected(run.error());
         }
+        Replayed replayed{.tellsMotion = (*run)->scene.replayed != nullptr, .metresPerColumn = (*run)->scene.metresPerColumn};
         if (const auto driven = drive(**run, 0); !driven) {
             return std::unexpected(driven.error());
         }
-        return (*run)->metrics.statistics().meanSquaredError;
+        const auto statistics = (*run)->metrics.statistics();
+        if (statistics.scoredFrames == 0) {
+            // A mean over no frame is not an error of zero.
+            return fail(ErrorCode::InvalidArgument, "it holds no frame a prediction was scored on");
+        }
+        replayed.error = statistics.meanSquaredError;
+        return replayed;
     };
     const auto one = [&](std::size_t index) {
         Scored::OnOne& on = scored.recordings[index];
@@ -465,29 +478,37 @@ struct Scored {
         options.source = SourceKind::Replay;
         options.input = recordings[index];
         options.frames = 0;
-        const auto persistence = errorOf(options);
+        const auto persistence = replay(options);
         if (!persistence) {
             errors[index] = persistence.error();
             return;
         }
-        on.persistence = *persistence;
-        options.model = ModelKind::Shift;
-        if (const auto shifted = errorOf(options); shifted) {
-            on.shifted = *shifted;
-        } else if (shifted.error().code != ErrorCode::Unsupported) {
-            errors[index] = shifted.error();
-            return;
+        on.persistence = persistence->error;
+        if (persistence->tellsMotion) {
+            // The reference of a recording that tells a motion is shifted persistence: without it, nothing is below both.
+            if (!(persistence->metresPerColumn > 0.0)) {
+                errors[index] = Error{ErrorCode::InvalidArgument,
+                                      "it tells the motion of the probe and not what a column covers: shifted persistence cannot be scored on it"};
+                return;
+            }
+            options.model = ModelKind::Shift;
+            const auto shifted = replay(options);
+            if (!shifted) {
+                errors[index] = shifted.error();
+                return;
+            }
+            on.shifted = shifted->error;
         }
         options.model = ModelKind::Learned;
         options.backend = BackendKind::Reference;
         for (const std::filesystem::path& file : weights) {
             options.weights = file;
-            const auto learned = errorOf(options);
+            const auto learned = replay(options);
             if (!learned) {
                 errors[index] = learned.error();
                 return;
             }
-            on.learned.push_back(*learned);
+            on.learned.push_back(learned->error);
         }
     };
     {

@@ -278,6 +278,28 @@ const speclab::Register scoresOnRecordings{"Weights are scored on recordings, be
             Assertions::assertTrue(!parse({"--score", "a.safetensors"}).has_value() && !parse({"--score", "--on", "x.wbrec"}).has_value() &&
                                        !parse({"x.wbrec", "--score", "a.safetensors", "--on", "y.wbrec"}).has_value(),
                                    "weights without recordings, recordings without weights and a training with them are refused");
+            // A figure that was not measured is not given: a recording too short to score a prediction on, and one
+            // that tells a motion without what a column covers, on which shifted persistence cannot be scored.
+            const TempFile oneFrame{"one-frame.wbrec"};
+            {
+                auto source = SyntheticUltrasoundSource::create({.geometry = {32, 32}, .frameCount = 1, .seed = 13});
+                Assertions::require(source.has_value(), "the synthetic source must be creatable");
+                auto writer = RecordingWriter::create(oneFrame.path(), (*source)->description(), false);
+                Assertions::require(writer.has_value() && writer->write(*(*source)->next(), nullptr).has_value() && writer->close().has_value(),
+                                    "a recording of one frame must be written");
+            }
+            const std::vector<std::filesystem::path> tooShort{told.path(), oneFrame.path()};
+            const auto unscored = score(weights, tooShort, 2);
+            Assertions::require(!unscored.has_value() && unscored.error().message.contains("one-frame.wbrec") &&
+                                    unscored.error().message.contains("no frame a prediction was scored on"),
+                                "a recording with no scored prediction is refused, by its name: {}", unscored ? "" : unscored.error().message);
+            const TempFile noColumn{"no-column.wbrec"};
+            record(noColumn.path(), 14, true, 0.0);
+            const std::vector<std::filesystem::path> unsized{noColumn.path()};
+            const auto unshifted = score(weights, unsized, 1);
+            Assertions::require(!unshifted.has_value() && unshifted.error().message.contains("no-column.wbrec") &&
+                                    unshifted.error().message.contains("shifted persistence cannot be scored"),
+                                "a recording that tells a motion and not what a column covers is refused: {}", unshifted ? "" : unshifted.error().message);
             const std::vector<std::filesystem::path> missing{"/nonexistent/recording.wbrec"};
             const auto refused = score(weights, missing, 1);
             Assertions::require(!refused.has_value() && refused.error().message.contains("recording.wbrec"), "a recording that cannot be read stops the scoring, by its name");
