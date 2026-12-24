@@ -20,6 +20,9 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   tensor that knows its memory domain.
 - `worldbolt --probe` and `--probe-read FILE`, which print the inventory of the machine and its
   measured links.
+- The cards of the machine in the inventory: the views Vulkan drivers give, with the loader opened
+  at run time, and the kernel's, merged by bus address. Transfers between host memory and each
+  card measured in both directions.
 - Architecture decision records ADR-001 to ADR-012.
 - The software development file: development plan, requirements, architecture, detailed design,
   SOUP, risk management, usability, security, and a note on what learned models will add.

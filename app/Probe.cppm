@@ -12,6 +12,7 @@ import worldbolt.core;
 import worldbolt.compute.inventory;
 import worldbolt.compute.links;
 import worldbolt.compute.host;
+import worldbolt.compute.vulkan;
 
 export namespace worldbolt::app {
 
@@ -56,6 +57,40 @@ void describeLink(std::string& out, const compute::Link& link, std::span<const s
     }
 }
 
+/// The lines that describe the accelerators of an inventory: each with its views, what identifies
+/// it, its memory and the memory domain it computes in.
+void describeAccelerators(std::string& out, const compute::Inventory& inventory, std::span<const compute::AdapterView> views) {
+    using namespace worldbolt::compute;
+    if (inventory.accelerators.empty()) {
+        out += "  none shown by the system or by a driver\n";
+    }
+    for (std::size_t i = 0; i < inventory.accelerators.size(); ++i) {
+        const Accelerator& accelerator = inventory.accelerators[i];
+        const std::string_view kind = accelerator.kind == AdapterKind::Discrete     ? "discrete card"
+                                      : accelerator.kind == AdapterKind::Integrated ? "integrated"
+                                      : accelerator.kind == AdapterKind::Software   ? "computed by the processor"
+                                                                                    : "kind unknown";
+        out += std::format("  {}: {} ({})\n", i, accelerator.name, kind);
+        out += std::format("    identity {}, memory {}, {}, domain {}\n",
+                           accelerator.identity.empty() ? "unknown" : accelerator.identity,
+                           accelerator.memoryBytes ? formatBytes(static_cast<double>(*accelerator.memoryBytes)) : "unknown",
+                           accelerator.availableBytes
+                               ? std::format("{} available to this program", formatBytes(static_cast<double>(*accelerator.availableBytes)))
+                               : "available memory unknown",
+                           accelerator.domain == hostDomain ? std::string{"host (shared with the processor)"}
+                                                            : std::format("{} (its own)", accelerator.domain.value));
+        for (const std::size_t index : accelerator.views) {
+            const AdapterView& view = views[index];
+            out += std::format("    seen by {} {}{}\n",
+                               view.source == ViewSource::Vulkan ? "Vulkan driver" : "kernel driver", view.driver,
+                               view.driverInfo.empty() ? "" : " (" + view.driverInfo + ")");
+        }
+        for (const std::size_t other : accelerator.mayBeSameAs) {
+            out += std::format("    may be the same card as {}: the two are never used together\n", other);
+        }
+    }
+}
+
 /// The lines that describe the storage of one file and, when it can be measured, the link from it
 /// to host memory. The file is only read.
 [[nodiscard]] Result<void> describeStorage(std::string& out, const std::filesystem::path& file) {
@@ -97,7 +132,20 @@ void describeLink(std::string& out, const compute::Link& link, std::span<const s
     if (!memory) {
         return std::unexpected(memory.error());
     }
-    const Inventory inventory = catalogue(probeProcessor(), *memory, {});
+    // Vulkan's views first: an accelerator takes the name of its first view, and a driver names a
+    // card better than the bus does.
+    std::vector<AdapterView> views;
+    std::string vulkanNote;
+    if (const auto adapters = enumerateVulkanAdapters()) {
+        for (const VulkanAdapterFacts& facts : *adapters) {
+            views.push_back(viewOf(facts));
+        }
+    } else {
+        vulkanNote = adapters.error().message;
+    }
+    const std::size_t vulkanViews = views.size(); // view i < vulkanViews is Vulkan's adapter i
+    std::ranges::move(probeDisplayAdapters(), std::back_inserter(views));
+    const Inventory inventory = catalogue(probeProcessor(), *memory, views);
     const Processor& processor = inventory.processor;
 
     std::string out;
@@ -141,7 +189,11 @@ void describeLink(std::string& out, const compute::Link& link, std::span<const s
         }
         out += '\n';
     }
-    out += "accelerators\n  not enumerated: no graphics interface is probed yet\n";
+    out += "accelerators\n";
+    describeAccelerators(out, inventory, views);
+    if (!vulkanNote.empty()) {
+        out += std::format("  Vulkan drivers were not asked: {}\n", vulkanNote);
+    }
 
     out += "links\n";
     HostCopyOptions one;
@@ -159,6 +211,29 @@ void describeLink(std::string& out, const compute::Link& link, std::span<const s
             return std::unexpected(together.error());
         }
         describeLink(out, *together, all.sizes);
+    }
+
+    // Between host memory and each card a Vulkan driver shows. A software adapter computes in host
+    // memory: there is no link to measure.
+    for (std::size_t i = 0; i < inventory.accelerators.size(); ++i) {
+        const Accelerator& accelerator = inventory.accelerators[i];
+        const auto vulkanView = std::ranges::find_if(accelerator.views, [&](std::size_t v) { return v < vulkanViews; });
+        if (accelerator.kind == AdapterKind::Software) {
+            continue;
+        }
+        if (vulkanView == accelerator.views.end()) {
+            out += std::format("  host <-> accelerator {}: unknown (no Vulkan driver shows this card)\n", i);
+            continue;
+        }
+        const CardLinkOptions transfers;
+        auto links = measureCardLinks(*vulkanView, transfers);
+        if (!links) {
+            out += std::format("  host <-> accelerator {}: unknown ({})\n", i, links.error().message);
+            continue;
+        }
+        links->toCard.to = links->fromCard.from = std::format("accelerator {}", i);
+        describeLink(out, links->toCard, transfers.sizes);
+        describeLink(out, links->fromCard, transfers.sizes);
     }
 
     if (!readFile.empty()) {

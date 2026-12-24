@@ -28,13 +28,27 @@ browser it needs a browser installed on the machine.
   that includes it. Whether it is a false positive has not been established here.
 - WebFront, stdnet and stdexec publish no anomaly list that was reviewed for this version. **Gap.**
 
-## 2. SOUP in test executables only
+## 2. Software opened at run time
+
+Not linked into the executable and not needed to start it. Opened by name when the probe asks.
+
+| Item | Version observed | Licence | Used for | Recorded with a result |
+|---|---|---|---|---|
+| Vulkan loader (`libvulkan.so.1`) | 1.4.341 on the development machine | Apache-2.0 | Reaching the graphics drivers | no |
+| Graphics drivers, as installed | RADV and llvmpipe of Mesa 26.2.4 on the development machine | each driver's own | Adapter properties; buffers and copies for the transfer probe | name and version are printed by `--probe` |
+
+What is asked of them: Vulkan 1.1, buffers, memory mapping and buffer copies. A driver that lacks
+an extension is simply not asked the corresponding question. Driver code runs inside the program
+with the user's rights. RADV prints on the standard error that it is not a conformant
+implementation for this card; that warning is the driver's.
+
+## 3. SOUP in test executables only
 
 | Item | Version | Licence | Pinned in | Used for |
 |---|---|---|---|---|
 | [SpecLab](https://github.com/Compliatory/SpecLab) | v0.5.0, commit `94db7dc3` | EUPL-1.2 | `tests/CMakeLists.txt` | Given/When/Then scenarios and their runner (ADR-008) |
 
-## 3. Tools
+## 4. Tools
 
 Not part of the delivered software. A tool that can alter the result is assessed in the risk file.
 
@@ -44,6 +58,7 @@ Not part of the delivered software. A tool that can alter the result is assessed
 | CMake | 4.2.3 locally, 4.3.6 in CI | BSD-3-Clause | build system | yes (range checked at configuration) |
 | Ninja | distribution's | Apache-2.0 | build executor | no |
 | [CPM.cmake](https://github.com/cpm-cmake/CPM.cmake) | 0.43.2, copied in `cmake/` | MIT | fetches pinned dependencies | yes (fetches by commit) |
+| Vulkan headers | 1.4.341 locally; the distribution's `libvulkan-dev` in CI | Apache-2.0 OR MIT | types and constants of Vulkan, at build time only | no |
 | [cppmcache](https://github.com/ambroise-leclerc/cppmcache) | 0.8.0 or later; in CI the 0.8.0 release archive, pinned by its SHA-256 digest | GPL-3.0-or-later | compiler cache | yes (hazard H-07; off for releases, ADR-003) |
 
 **Known anomalies of the tools that matter here.**
@@ -53,7 +68,7 @@ Not part of the delivered software. A tool that can alter the result is assessed
   `worldbolt.compute.inventory`. Worked around by declaring them as members. The same form
   compiles in `worldbolt.core`; what distinguishes the two cases was not established.
 
-## 4. Platform interfaces
+## 5. Platform interfaces
 
 Not SOUP and not tools: what the software asks of the system it runs on. They are inputs the
 software trusts.
@@ -64,8 +79,10 @@ software trusts.
 | `/proc/meminfo`, `/sys/devices/system/cpu`, `/sys/devices/system/node` | `worldbolt.compute.host` | Memory, cores, caches, memory nodes |
 | `stat`, `statfs`, `/sys/dev/block` | `worldbolt.compute.host` | The file system and the block device of a file |
 | `open` with `O_DIRECT`, `pread` | `worldbolt.compute.links` | Reads that bypass the page cache |
+| `/sys/bus/pci/devices` | `worldbolt.compute.host` | The display adapters the kernel shows |
+| `dlopen` | `worldbolt.compute.vulkan` | Opening the Vulkan loader |
 
-## 5. Adding or upgrading an item
+## 6. Adding or upgrading an item
 
 1. Check its licence against ADR-001.
 2. Pin it by commit in the build file and update the table above in the same commit.

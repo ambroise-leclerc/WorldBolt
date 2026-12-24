@@ -54,7 +54,7 @@
 | REQ-MOD-06 | *Planned.* Each operation of the compute engine has a reference implementation, and every other backend and precision agrees with it within the tolerance stated for that operation. | - (ADR-006) |
 | REQ-MOD-07 | *Planned.* A result computed by the engine states the backend and the precision it was computed with. | - (ADR-006) |
 | REQ-MOD-08 | *Planned.* A weights file is read as untrusted input: every size is bounded before it is used. | - (ADR-006) |
-| REQ-MOD-09 | The inventory counts a card once however many drivers show it, never adds up the memories its views announce, and never uses together two views it cannot tell apart. | CMP-CAT-002, CMP-CAT-003, CMP-CAT-004, CMP-CAT-005 |
+| REQ-MOD-09 | The inventory counts a card once however many drivers show it, never adds up the memories its views announce, and never uses together two views it cannot tell apart. | CMP-CAT-002, CMP-CAT-003, CMP-CAT-004, CMP-CAT-005, CMP-CAT-009 |
 | REQ-MOD-10 | *Planned.* A plan that exceeds a memory domain or relies on a link that was not measured is refused with the reason. | - (ADR-012) |
 | REQ-MOD-11 | *Planned.* Every read lane gives the bytes of the reference lane and exactly one completion per request. | - (ADR-012) |
 | REQ-MOD-12 | *Planned.* A result computed by the engine names the plan it was computed with. | - (ADR-012) |
@@ -81,7 +81,7 @@
 | REQ-APP-06 | The interface shows the origin of the data and that the workshop is not a medical device, on every screen. | - (no automated test: checked by hand, see the usability file) |
 | REQ-APP-07 | The interface listens on the loopback address only. | - (property of the pinned WebFront default; no test here) |
 | REQ-APP-08 | *Planned.* A simulated robot is an output of a session. | - (ADR-007) |
-| REQ-APP-09 | `worldbolt --probe` prints the inventory of the machine and the links measured on it, and with a file the storage of that file. A size that was not measured, and a link that cannot be measured, are reported as unknown with the reason. | cli.probe, cli.probe_read, APP-PROBE-001, APP-PROBE-002 |
+| REQ-APP-09 | `worldbolt --probe` prints the inventory of the machine, with each accelerator and the views that show it, and the links measured on it, and with a file the storage of that file. A size that was not measured, and a link that cannot be measured, are reported as unknown with the reason. | cli.probe, cli.probe_read, APP-PROBE-001, APP-PROBE-002, APP-PROBE-004 |
 | REQ-APP-10 | A file with no block device behind it is not measured as storage. | APP-PROBE-003 |
 
 ## 7. Compute engine: inventory, links and tensors
@@ -99,3 +99,7 @@ requirements on operations, backends, plans and read lanes are REQ-MOD-05 to REQ
 | REQ-CMP-06 | The read probe only reads. It measures whole blocks, within the file, read directly; a file system that refuses direct reads is reported, not read through the cache. | CMP-LINK-004, CMP-LINK-005 |
 | REQ-CMP-07 | What the host reports of its processor, its memory and the storage of a file is coherent, and a value the machine does not give is absent. | CMP-HOST-001, CMP-HOST-002 |
 | REQ-CMP-08 | A tensor knows its shape, its element type and the memory domain that holds it; it starts as zeros; a shape that cannot be honoured is refused, and so is a domain for which no allocator exists. | CMP-TENSOR-001, CMP-TENSOR-002, CMP-TENSOR-003, CMP-TENSOR-004 |
+| REQ-CMP-09 | The view made from a Vulkan driver's facts counts as the adapter's memory only the heaps the driver marks as the adapter's own, gives no memory to a software adapter, and gives an available memory only when the driver gives a budget for each of those heaps. | CMP-VK-001, CMP-VK-002 |
+| REQ-CMP-10 | Vulkan drivers are asked at run time. A build without Vulkan support, a machine without a loader and a loader without a driver each give a reason or an empty list, never a failure to start. | CMP-VK-003 |
+| REQ-CMP-11 | Transfers between host memory and an adapter are measured in both directions, and what comes back is compared with what was sent. | CMP-VK-003 |
+| REQ-CMP-12 | The kernel's views of display adapters each carry the bus address of the card and the driver that holds it. | CMP-HOST-003 |

@@ -36,6 +36,13 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends ninja-build git wget ca-certificates
 
+      # Only one leg gets Vulkan: its headers to build the support, and a software driver so that the
+      # enumeration and the transfers have an adapter to talk to. The other leg builds without the
+      # headers and checks that the program then says so.
+      - name: Install Vulkan headers and a software driver
+        if: ${{ matrix.preset == 'gcc' }}
+        run: apt-get install -y --no-install-recommends libvulkan-dev mesa-vulkan-drivers
+
       - name: Install the pinned CMake
         run: |
           CMAKE_VERSION="4.3.6"

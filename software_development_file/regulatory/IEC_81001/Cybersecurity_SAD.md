@@ -30,6 +30,7 @@ interface, opens one network port on the local machine.
 | Bridge functions | in | The page | Three functions; `restart` accepts two literal values and refuses others |
 | File named by `--probe-read` | in | The user | Opened read-only with the user's rights and read directly; never written; its content is not interpreted, only timed and compared with itself |
 | `/proc`, `/sys`, CPUID | in | The system | Trusted; values are parsed strictly and an unreadable one is left absent |
+| Vulkan loader and graphics drivers | in and out | The system's installed software | Opened by the fixed name `libvulkan.so.1` through the system's search path, only when the probe runs; their code then runs in the program with the user's rights |
 | Dependencies fetched at configuration | in | Their publishers | Pinned by commit (SOUP list) |
 
 ## 4. Threats considered
@@ -41,6 +42,7 @@ interface, opens one network port on the local machine.
 | Another local user or process connects to the port | None: no authentication | Accepted for a single-user workstation; stated in the README |
 | A dependency is replaced upstream | Pins are commit hashes | The first fetch trusts the hosting platform; there is no vendored copy or checksum of an archive |
 | A compiler cache serves a tampered object | No remote cache is configured (ADR-003) | A local cache directory writable by others would be a problem |
+| A library placed on the search path is loaded in place of the Vulkan loader | The name is fixed and no directory is added to the search path by the program | Whoever controls the user's library path controls what is loaded, as for any program |
 | Recordings of real data are left on disk | None in the software: `*.wbrec` is in `.gitignore` so that one is not committed by accident | The user is responsible for where recordings go |
 
 ## 5. Security of the development environment
@@ -58,9 +60,9 @@ the default branch.
 
 ## 7. Planned interfaces that will widen this analysis
 
-The compute engine (ADR-006, ADR-012) will read weights files as untrusted input, and open
-graphics drivers and optional vendor runtimes at run time. None of that exists yet; the probe of
-the host and direct reads of a file do (section 3). Each arrives with its row in sections 3 and 4, and none may ask for
+The compute engine (ADR-006, ADR-012) will read weights files as untrusted input and open
+optional vendor runtimes at run time. None of that exists yet; the probe of the host, direct reads
+of a file and the opening of the Vulkan loader do (section 3). Each arrives with its row in sections 3 and 4, and none may ask for
 elevated privileges.
 
 ## 8. Not done

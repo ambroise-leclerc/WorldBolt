@@ -23,8 +23,9 @@
 of its data, the model, the number of frames observed and scored, the mean and worst error, the
 PSNR. A command line it cannot honour is refused with the reason and the usage text.
 
-**Probe** (`worldbolt --probe`, `--probe-read FILE`). Prints what the machine is made of and the
-links measured on it. Each link says how it was measured (transfers at a time, at rest, bytes
+**Probe** (`worldbolt --probe`, `--probe-read FILE`). Prints what the machine is made of, with each
+accelerator, the drivers that show it and the memory domain it computes in, and the links measured
+on it, including both directions between host memory and each card. Each link says how it was measured (transfers at a time, at rest, bytes
 verified), gives the median and the 95th percentile side by side, and lists what was not measured
 as unknown with the reason.
 

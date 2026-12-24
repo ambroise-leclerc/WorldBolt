@@ -15,6 +15,7 @@
 | `worldbolt.compute.links` | `src/compute/Links.cppm` | `compute_spec` |
 | `worldbolt.compute.host` | `src/compute/Host.cppm` | `compute_spec` |
 | `worldbolt.compute.tensor` | `src/compute/Tensor.cppm` | `compute_spec` |
+| `worldbolt.compute.vulkan` | `src/compute/Vulkan.cppm`, `VulkanLoader.cpp` or `VulkanAbsent.cpp` | `compute_spec` |
 | `worldbolt.recording` | `src/recording/Recording.cppm` | `recording_spec` |
 | `worldbolt.sources` | `src/sources/Sources.cppm` | `sources_spec` |
 | `worldbolt.models` | `src/models/Models.cppm` | `models_spec` |
@@ -85,10 +86,27 @@ spread over the file into a block-aligned buffer, and compares its first read wi
 read through the cache. Sizes that do not fit the memory budget, are not whole blocks or exceed
 the file are left out of the result.
 
+**Vulkan views.** `VulkanLoader.cpp` opens `libvulkan.so.1` with `dlopen`, creates an instance for
+Vulkan 1.1 and asks each adapter for its properties, its identifier, its driver's name and version,
+its bus address and its memory heaps with their budgets, each only when the driver supports the
+corresponding extension. The answers leave the file as `VulkanAdapterFacts`; `viewOf` turns them
+into a view. The kernel gives a second view of each card from `/sys/bus/pci/devices`; the two are
+merged by their bus address. An adapter's index is that of one enumeration and is not kept.
+
+**Card links.** The probe opens the adapter, allocates one buffer on the card and two in host
+memory the driver can reach, and times a copy to the card from the first byte leaving host memory
+to the driver's signal, then a copy back to the last byte arriving in host memory. What comes back
+is compared with what was sent. *What the probe reads back comes through memory the processor
+caches.* The first version read back through the same write-combined memory it wrote to, and on a
+Radeon AI PRO R9700 with RADV measured the link from the card at about 190 MiB/s at 64 MiB; with
+cached memory the same transfer measured 2.4 to 2.9 GiB/s. The slow figure was the probe's own
+read of that memory, not the link.
+
 **What the probe does not do yet.** Measures are at rest only; they are printed and not stored, so
-nothing carries the identity of what was measured from one run to the next; no link to a card
-exists; an assembled device (RAID, mapper) is measured as one device. No execution plan exists:
-there is nothing to place.
+nothing carries the identity of what was measured from one run to the next; a card is measured
+through one staging path, with one queue, and not while it computes; no direct route between two
+cards is looked for; an assembled device (RAID, mapper) is measured as one device. No execution
+plan exists: there is nothing to place.
 
 **Tensor.** A `Tensor` owns its elements and records the memory domain that holds them. The only
 storage is 32-bit floats in host memory; creating a tensor in another domain is refused, because a
