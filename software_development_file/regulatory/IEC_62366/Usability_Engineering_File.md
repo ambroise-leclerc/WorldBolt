@@ -29,6 +29,11 @@ on it, including both directions between host memory and each card. Each link sa
 verified), gives the median and the 95th percentile side by side, and lists what was not measured
 as unknown with the reason.
 
+**The arm** (`--robot`). The summary gains four lines: what simulates the arm, with the words
+"simulated: nothing real is moved"; how the tissue drifts; what guides the arm; and how far the
+cavity was from the centre of the frames, on average and at worst. The page does not show the
+arm: **gap**.
+
 **Page** (`worldbolt --ui`). One screen:
 - a header with the stream's name, modality, geometry and frame rate;
 - a notice of the origin of the data, in a distinct colour for synthetic or simulated data and for

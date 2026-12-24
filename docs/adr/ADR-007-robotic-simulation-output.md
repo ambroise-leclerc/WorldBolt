@@ -1,54 +1,117 @@
-# ADR-007: Simulated robot as an output
+# ADR-007: A simulated arm holds the probe, simulated by MuJoCo
 
 ## Status
-Proposed (2026-12-23). Not decided: no robotic output exists yet.
+Accepted (2026-12-24). MuJoCo was chosen by the author of the workshop on that day. This text
+replaces the proposal of 2026-12-23: what was built differs from it on three points, which the
+decision states.
 
 ## Context
 The workshop's outputs are to include robotic simulation. The use case the bibliography supports
 is a probe holder: Cardiac Copilot gives probe-movement guidance for echocardiography, and
 DreamReg treats ultrasound acquisition as action-dependent. In both, what the model sees next
-depends on how the probe moves. That closes a loop the workshop does not have yet: a sink whose
-state feeds back into the source, and a model conditioned on an action.
+depends on how the probe moves. That closes a loop the workshop did not have: an output whose
+state feeds back into the source, and a model that may be told what was done.
+
+The simulated source of ADR-016 renders what a probe sees from where it is. What it knows of the
+probe is one number, its place along the surface: the image plane is the whole world of that
+model.
+
+What was measured when the loop was first closed, on the development machine: 240 frames at
+128 x 128, the tissue drifting 4 mm to each side in 4 s under the arm.
+
+| What guides the arm | Cavity off centre, mean | At worst |
+|---|---|---|
+| Nothing | 2.55 mm | 4.00 mm |
+| The frame just acquired, with no delay | 0.19 mm | 0.46 mm |
+| The frame persistence predicts | 0.21 mm | 0.62 mm |
+| The frame shifted persistence predicts | 0.32 mm | 0.67 mm |
+| The frame linear extrapolation predicts | 0.50 mm | 1.33 mm |
+| The frame the patch predictor predicts | 0.64 mm | 1.83 mm |
+
+Two things in it were not expected. Guiding by the predicted frame of the simplest model costs
+little against guiding with no delay: the arm takes about three frames to settle, and that, not
+the frame of delay, is what limits it. And the model that is told the arm's motion guides *worse*
+than the one that is not: it takes the scene to be still while the arm moves, and here the arm
+moves with the tissue, so the image hardly moves. Over tissue that stays in place and a probe
+that is swept, the same model predicts much better: a mean squared error of 0.0010 against 0.0027
+for persistence.
 
 ## Medical Device Considerations
-- **Scope.** A simulated robot moves nothing. Driving a physical robot is outside the workshop and
-  outside ADR-009; it would be a different product with a different risk class.
-- **ISO 14971.** Even in simulation, a result can be misread as evidence that a guidance policy is
-  safe on a patient. The simulation's limits must be shown with its results (hazard H-01).
-- **IEC 62304 (SOUP).** A physics engine is a large SOUP item.
+- **Scope.** A simulated arm moves nothing. Driving a physical robot is outside the workshop and
+  outside ADR-009; it would be a different product with a different risk class. Every summary of
+  a run with the arm says that nothing real is moved.
+- **ISO 14971.** A result in simulation can be misread as evidence that a guidance is safe on a
+  patient (hazard H-32). The simulation has no contact, no force on tissue, no patient who moves
+  otherwise than as a sine, and an image model with one degree of freedom.
+- **IEC 62304 (SOUP).** MuJoCo is a large SOUP item: a physics engine distributed as a binary. It
+  is pinned by its version and by the digest of its archive, and it is linked, so a build that
+  has the arm does not start without it.
+- **IEC 81001-5-1.** The build fetches a binary from its publisher's release page and checks its
+  SHA-256 digest before using it. The model of the arm is text compiled into the program, not a
+  file read at run time.
 
 ## Decision
-Proposed:
-1. The robot is a **sink** that receives, at each step, a commanded pose of the probe, and a
-   **source** that renders the frame seen from the resulting pose. The pair is created together
-   and shares the simulation state.
-2. `WorldModel` gains an optional action: `observe(frame, action)` and
-   `predict(horizon, actions)`. Models that ignore actions keep working unchanged.
-3. The first candidate for the physics is **MuJoCo**, driven through its C API and confined to one
-   module.
-4. The first scene is a rigid probe on a 6-degree-of-freedom holder over the synthetic phantom,
-   before any anatomical model.
+1. **The robot is simulated by MuJoCo**, driven through its C interface and confined to one
+   translation unit. The pinned release is fetched by the build like the other pinned
+   dependencies; a build without it has the same functions, which say why the arm is absent.
+2. **The arm is two links and a wrist that turn about the vertical**, each joint with a position
+   servo; its tip is commanded along the line the image plane cuts in the surface, by the closed
+   solution of its geometry. *This differs from the proposal's holder of six degrees of freedom:*
+   the image model has one, and an arm with more would be controlled on axes nothing can see.
+   What the tip does off its line, and how far the probe turns, are measured and reported.
+3. **The loop is a pair that shares the simulation.** The source asks where the probe is at each
+   frame, which lets simulated time pass until that frame; a sink receives each step, finds the
+   cavity in a frame, and commands the arm. The session and its order are unchanged: a model is
+   still scored on a frame before it observes it.
+4. **The tissue drifts under the arm**, back and forth as with breathing. The arm does not know
+   the drift: following it from the images is the task.
+5. **What guides the arm is a choice**: the frame just acquired, which no real system has in time;
+   the frame the model predicted for that instant, which is what a system one frame late has; or
+   nothing. The guidance is judged on the truth of the simulation, how far the cavity really was
+   from the centre of each frame, not on its own estimate. This gives the workshop its first
+   measure of a model by what it is used for.
+6. **A model may be told what was done.** `WorldModel::act` receives, before each prediction, the
+   action that led to the frame: how far the arm moved the probe, as its own joints tell it. A
+   model that does not use actions ignores it. *This differs from the proposal, which changed
+   `observe` and `predict`:* nothing that exists had to change. This amends ADR-005.
+7. **The first model that uses an action is shifted persistence**: the last frame, displaced as
+   the probe was. It is to action-conditioned models what persistence is to the others: the
+   reference a learned one has to beat.
+8. *Not built, against the proposal:* the page does not show the arm. The command line does.
 
 ## Alternatives Considered
 - **Gazebo with ROS 2.** The standard for robotics integration; a much larger dependency and a
   process architecture of its own.
 - **Bullet.** A physics library without the modelling format and tooling.
-- **Kinematics only, no physics engine.** Enough for a rigid probe in free space; no contact with
-  tissue. A reasonable first step if the engine proves heavy to integrate.
+- **Kinematics only, no physics engine.** It would have been enough for this arm and this task;
+  it has no dynamics, so no lag between a command and its effect, which is what the measures
+  above turn on. MuJoCo also leaves room for contact with tissue.
+- **Opening MuJoCo at run time**, as the Vulkan loader is. It would keep a build with the arm
+  startable without MuJoCo; its interface is a large header of structures, not a handful of
+  functions, and binding it by hand would be a liability.
+- **An arm of six degrees of freedom**, as proposed. See point 2.
 
 ## Consequences
 ### Positive
-- The workshop can demonstrate an action-conditioned world model, which is where the recent JEPA
-  work in the bibliography is going.
+- The workshop has a closed loop and a measure of a model by its use.
+- It can show what an action-conditioned model is, with a reference predictor of that kind.
 
 ### Negative
-- The `WorldModel` interface changes (a new ADR will supersede part of ADR-005).
-- A source that depends on a sink breaks the simple pull order of a session.
+- A binary dependency of 29 MB fetched by the build, for Linux on x86-64 only: elsewhere the
+  workshop has no arm.
+- A source that depends on what a sink did at the step before: the pull order of a session is no
+  longer the whole story of a run with the arm.
+- A build with the arm does not start without MuJoCo's library beside it.
 
 ### Risks
-- The gap between a simulated probe over a procedural phantom and a real examination is large;
-  results must not be presented as transferable.
+- **The gap to a real examination is large**: one degree of freedom, no contact, a cavity, a sine.
+  Results must not be presented as transferable (hazard H-32).
+- **MuJoCo ends the program on an error of its own.** The workshop checks what it can before and
+  after each advance, and cannot catch what MuJoCo decides is fatal.
+- A newer MuJoCo changes the arm's motion in its last digits, and every figure above with it. The
+  version is pinned and named in every summary.
 
 ## Verification
-The decision is accepted when a prototype shows a closed loop: a commanded pose changes the next
-frame, and the session's rule (a model is scored before it observes) still holds.
+`ROB-ACT-001`, `ROB-ACT-002`, `ROB-CAVITY-001`, `ROB-ARM-001`, `ROB-LOOP-001`, `MOD-SHIFT-001`,
+`SES-ACT-001`. The proposal's condition is met: a commanded pose changes the next frame, and the
+session's rule (a model is scored before it observes) still holds.

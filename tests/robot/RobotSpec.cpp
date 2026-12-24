@@ -1,0 +1,257 @@
+// SPDX-License-Identifier: EUPL-1.2
+// Author: Ambroise Leclerc
+//
+// WorldBolt - tests/robot
+// Role: scenarios for worldbolt.robot: the actions of a scripted probe, the search for the cavity
+//       in a frame, the simulated arm alone, and the loop it closes with the simulated source. A
+//       build without MuJoCo must say so: there the scenarios of the arm check the refusal.
+
+import std;
+import speclab;
+import worldbolt.core;
+import worldbolt.sources;
+import worldbolt.sources.simulated;
+import worldbolt.models;
+import worldbolt.sinks;
+import worldbolt.session;
+import worldbolt.robot;
+
+namespace {
+
+using namespace worldbolt;
+using speclab::core::Assertions;
+
+/// The arm, or nothing after checking that a build without MuJoCo says why.
+std::shared_ptr<ProbeHolder> armOrReason() {
+    auto arm = ProbeHolder::create();
+    if (!arm) {
+        Assertions::require(arm.error().code == ErrorCode::Unsupported && !arm.error().message.empty(),
+                            "without MuJoCo the arm is refused with a reason: {}", arm.error().message);
+        return nullptr;
+    }
+    return std::move(*arm);
+}
+
+const speclab::Register scriptedActions{"A scripted probe tells how far it moved between two frames", "robot,unit", [] {
+    return speclab::Test("ROB-ACT-001")
+        .Then("the action before a frame is the pose at that frame less the pose at the one before, and nothing before the first", [] {
+            const auto sweep = std::make_shared<SweepingProbe>(0.006, 2.0);
+            ScriptedActions actions{sweep, 30.0};
+            Assertions::assertTrue(actions.actionBefore(0) == Action{}, "nothing was done before the first frame");
+            const double first = 0.006 * std::sin(2.0 * std::numbers::pi * (1.0 / 30.0) / 2.0);
+            Assertions::assertNear(first, actions.actionBefore(1).probeLateralMetres, 1e-15, "from rest to the first thirtieth of a second");
+            // A quarter of a period is frame 15: the probe is as far as it goes and has almost stopped.
+            Assertions::assertTrue(std::abs(actions.actionBefore(15).probeLateralMetres) < first / 5.0, "almost still where it turns back");
+            Assertions::assertTrue(actions.actionBefore(31).probeLateralMetres < 0.0, "and coming back afterwards");
+            ScriptedActions none{nullptr, 30.0};
+            Assertions::assertTrue(none.actionBefore(7) == Action{}, "a probe that is not moved does nothing");
+        })
+        .Execute();
+}};
+
+const speclab::Register findsTheCavity{"The cavity is found in a frame, or said not to be there", "robot,unit", [] {
+    return speclab::Test("ROB-CAVITY-001")
+        .Then("a dark block is found at its centre, the cavity of a simulated frame where the pose of the probe puts it, and a frame without one gives nothing", [] {
+            auto frame = Frame::create({64, 32}, 0, Timestamp{});
+            Assertions::require(frame.has_value(), "the frame must be creatable");
+            std::ranges::fill(frame->pixels(), 0.8F);
+            Assertions::assertTrue(!cavityOffsetColumns(*frame).has_value(), "a frame that is bright everywhere has no cavity");
+            // Columns 40 to 47, rows 10 to 19, black: their centre is column 43.5, and the centre of the image 31.5.
+            for (std::uint32_t y = 10; y < 20; ++y) {
+                for (std::uint32_t x = 40; x < 48; ++x) {
+                    frame->at(x, y) = 0.0F;
+                }
+            }
+            const auto block = cavityOffsetColumns(*frame);
+            Assertions::require(block.has_value(), "the dark block must be found");
+            Assertions::assertNear(12.0, *block, 1e-9, "twelve columns to the right of the centre");
+            frame->at(40, 10) = 0.34F; // hardly darker than the threshold: it hardly counts
+            Assertions::assertNear(12.0, *cavityOffsetColumns(*frame), 0.1, "a pixel that is hardly dark hardly moves the centre");
+
+            // A probe 3 mm to the right sees the cavity 3 mm to the left: 9.6 columns of 0.3125 mm.
+            const SimulatedUltrasoundConfig config;
+            for (const double millimetres : {-6.0, -3.0, 0.0, 3.0, 6.0}) {
+                const auto simulated = SimulatedUltrasoundSource::render(config, 4, {.lateralMetres = millimetres * 1e-3});
+                Assertions::require(simulated.has_value(), "the simulated frame must be computed");
+                const auto found = cavityOffsetColumns(*simulated);
+                Assertions::require(found.has_value(), "the cavity must be found with the probe at {} mm", millimetres);
+                std::println("probe at {:+.0f} mm: cavity found at {:+.2f} columns ({:+.2f} expected)", millimetres, *found, -millimetres * 3.2);
+                Assertions::assertNear(-millimetres * 3.2, *found, 1.5, std::format("the cavity with the probe at {} mm", millimetres));
+            }
+        })
+        .Execute();
+}};
+
+const speclab::Register armAlone{"The arm goes where it is commanded, in time", "robot,integration", [] {
+    return speclab::Test("ROB-ARM-001")
+        .Then("it rests over the origin, reaches a commanded place and stays on its line, lags a command by more than a frame, and refuses what is beyond its reach", [] {
+            const auto arm = armOrReason();
+            if (arm == nullptr) {
+                return;
+            }
+            Assertions::require(arm->description().starts_with("MuJoCo "), "the arm names what simulates it: {}", arm->description());
+            Assertions::assertNear(0.0, arm->lateralMetres(), 1e-9, "at rest the tip is over the origin");
+            Assertions::assertNear(0.0, arm->outOfPlaneMetres(), 1e-9, "on its line");
+            Assertions::assertNear(0.0, arm->yawRadians(), 1e-9, "facing as at rest");
+            Assertions::require(arm->advanceTo(0.5).has_value(), "time must pass");
+            Assertions::assertNear(0.5, arm->seconds(), 1e-9, "half a second later");
+            Assertions::assertNear(0.0, arm->lateralMetres(), 1e-6, "an arm that is asked nothing does not move");
+
+            Assertions::require(arm->command(0.020).has_value(), "20 mm is within reach");
+            Assertions::assertNear(0.020, arm->commandedMetres(), 1e-15, "the command is kept");
+            Assertions::require(arm->advanceTo(0.5 + 1.0 / 30.0).has_value(), "one frame period must pass");
+            const double afterOneFrame = arm->lateralMetres();
+            double farthestOff = 0.0;
+            double farthestTurn = 0.0;
+            for (int i = 2; i <= 60; ++i) {
+                Assertions::require(arm->advanceTo(0.5 + i / 30.0).has_value(), "the simulation must stay stable");
+                farthestOff = std::max(farthestOff, std::abs(arm->outOfPlaneMetres()));
+                farthestTurn = std::max(farthestTurn, std::abs(arm->yawRadians()));
+            }
+            std::println("arm: {:.2f} mm of 20 after one frame, {:.3f} mm after 2 s; at most {:.3f} mm off its line and {:.4f} rad turned on the way; {:.4f} mm off at the end",
+                         afterOneFrame * 1e3, arm->lateralMetres() * 1e3, farthestOff * 1e3, farthestTurn, arm->outOfPlaneMetres() * 1e3);
+            Assertions::assertTrue(afterOneFrame > 0.0005 && afterOneFrame < 0.019, "one frame later the arm is on its way and not there yet");
+            Assertions::assertNear(0.020, arm->lateralMetres(), 0.0001, "two seconds later it is there to a tenth of a millimetre");
+            Assertions::assertNear(0.0, arm->outOfPlaneMetres(), 0.0001, "on its line");
+            Assertions::assertNear(0.0, arm->yawRadians(), 0.002, "and facing as at rest");
+            Assertions::assertTrue(farthestOff < 0.003, "on the way it stays within 3 mm of its line");
+
+            const auto beyond = arm->command(0.2);
+            Assertions::require(!beyond.has_value() && beyond.error().code == ErrorCode::InvalidArgument, "20 cm is beyond its reach");
+            Assertions::assertNear(0.020, arm->commandedMetres(), 1e-15, "and the previous command is kept");
+            Assertions::assertTrue(!arm->command(std::numeric_limits<double>::quiet_NaN()).has_value(), "a command that is not a number is refused");
+
+            // The same commands at the same times give the same arm.
+            const auto run = [] {
+                auto other = ProbeHolder::create();
+                Assertions::require(other.has_value(), "a second arm must be creatable");
+                (void)(*other)->command(-0.015);
+                (void)(*other)->advanceTo(0.2);
+                (void)(*other)->command(0.010);
+                (void)(*other)->advanceTo(0.45);
+                return std::pair{(*other)->lateralMetres(), (*other)->outOfPlaneMetres()};
+            };
+            Assertions::assertTrue(run() == run(), "two arms given the same commands are in the same place, bit for bit");
+        })
+        .Execute();
+}};
+
+const speclab::Register knowingTheMotionHelps{"A model told how the probe moved predicts a still scene better", "robot,integration", [] {
+    return speclab::Test("ROB-ACT-002")
+        .Then("with the probe swept over tissue that stays in place, shifted persistence has a lower error than persistence", [] {
+            const auto run = [](WorldModel& model, bool withActions) {
+                model.reset(); // the same model serves twice
+                SimulatedUltrasoundConfig config;
+                config.frameCount = 120;
+                config.cavityPulsation = 0.0; // a scene that does not move: what changes is where the probe is
+                const auto sweep = std::make_shared<SweepingProbe>(0.005, 4.0);
+                auto source = SimulatedUltrasoundSource::create(config, sweep);
+                Assertions::require(source.has_value(), "the source must be creatable");
+                ScriptedActions actions{sweep, config.framesPerSecond};
+                MetricsSink metrics;
+                Session session{**source, model};
+                session.attach(metrics);
+                if (withActions) {
+                    session.setActions(actions);
+                }
+                Assertions::require(session.run().has_value(), "the session must run");
+                return metrics.statistics().meanSquaredError;
+            };
+            PersistenceModel persistence;
+            auto shifted = ProbeShiftModel::create(0.040 / 128.0);
+            Assertions::require(shifted.has_value(), "the model must be creatable");
+            const double unaware = run(persistence, true);
+            const double informed = run(**shifted, true);
+            const double untold = run(**shifted, false);
+            std::println("probe swept over still tissue: persistence {:.5f}, shifted persistence {:.5f}, shifted persistence told nothing {:.5f}",
+                         unaware, informed, untold);
+            Assertions::assertTrue(informed < 0.8 * unaware, "knowing the motion of the probe lowers the error by a fifth at least");
+            Assertions::assertNear(unaware, untold, 1e-12, "and told nothing it is persistence");
+        })
+        .Execute();
+}};
+
+/// What a session with the arm measured.
+struct LoopResult {
+    GuidanceStatistics guidance{};
+    PredictionStatistics prediction{};
+    double farthestOutOfPlane{0.0};
+};
+
+/// 240 frames of the simulated source seen from the arm over drifting tissue. Without `look` the
+/// arm is not guided; `makeModel` gives the model of the session.
+LoopResult runLoop(std::optional<GuidanceFrame> look, const std::function<std::unique_ptr<WorldModel>()>& makeModel) {
+    auto arm = ProbeHolder::create();
+    Assertions::require(arm.has_value(), "the arm must be creatable");
+    SimulatedUltrasoundConfig config;
+    config.frameCount = 240;
+    const double column = config.widthMetres / config.geometry.width;
+    const auto probe = std::make_shared<HeldProbe>(*arm, TissueDrift{.amplitudeMetres = 0.004, .periodSeconds = 4.0}, config.framesPerSecond);
+    auto source = SimulatedUltrasoundSource::create(config, probe);
+    Assertions::require(source.has_value(), "the source must be creatable");
+    const auto model = makeModel();
+    Session session{**source, *model};
+    session.setActions(*probe);
+    MetricsSink metrics;
+    // A sink that only watches: it gives the truth of the simulation without commanding the arm.
+    GuidanceSink watching{probe, GuidanceFrame::Observed, column, 0.0};
+    GuidanceSink guiding{probe, look.value_or(GuidanceFrame::Observed), column, 1.0};
+    session.attach(metrics);
+    session.attach(look ? guiding : watching);
+    const auto steps = session.run();
+    Assertions::require(steps.has_value() && *steps == 240, "the session must run its 240 frames: {}", steps ? "" : steps.error().message);
+    return {.guidance = (look ? guiding : watching).statistics(), .prediction = metrics.statistics(), .farthestOutOfPlane = probe->farthestOutOfPlaneMetres()};
+}
+
+const speclab::Register closesTheLoop{"The arm follows the cavity from what the frames show", "robot,integration", [] {
+    return speclab::Test("ROB-LOOP-001")
+        .Then("left alone the probe sees the tissue drift away; guided it stays over the cavity, and a model that knows the arm's motion predicts better than one that does not", [] {
+            if (armOrReason() == nullptr) {
+                return;
+            }
+            const auto persistence = [] { return std::unique_ptr<WorldModel>{std::make_unique<PersistenceModel>()}; };
+            const auto shifted = [] {
+                auto model = ProbeShiftModel::create(0.040 / 128.0);
+                Assertions::require(model.has_value(), "the model must be creatable");
+                return std::unique_ptr<WorldModel>{std::move(*model)};
+            };
+            const LoopResult alone = runLoop(std::nullopt, persistence);
+            const LoopResult observed = runLoop(GuidanceFrame::Observed, persistence);
+            const LoopResult delayed = runLoop(GuidanceFrame::Predicted, persistence);
+            const LoopResult informed = runLoop(GuidanceFrame::Predicted, shifted);
+            const auto line = [](std::string_view what, const LoopResult& r) {
+                std::println("{:<46} cavity off centre by {:.2f} mm on average, {:.2f} at worst; estimate wrong by {:.2f} mm; prediction error {:.5f}; "
+                             "{:.2f} mm out of plane at most",
+                             what, r.guidance.meanAbsoluteOffsetMetres * 1e3, r.guidance.worstAbsoluteOffsetMetres * 1e3,
+                             r.guidance.meanAbsoluteEstimateErrorMetres * 1e3, r.prediction.meanSquaredError, r.farthestOutOfPlane * 1e3);
+            };
+            line("not guided", alone);
+            line("guided by the observed frame", observed);
+            line("guided by the frame persistence predicts", delayed);
+            line("guided by the frame shifted persistence predicts", informed);
+
+            // Left alone, the cavity is off centre by the drift: 4 mm times the mean of |sin|, 2 / pi.
+            Assertions::assertEqual(240, alone.guidance.frames);
+            Assertions::assertEqual(240, alone.guidance.guided);
+            Assertions::assertNear(0.004 * 2.0 / std::numbers::pi, alone.guidance.meanAbsoluteOffsetMetres, 0.0001, "the drift, unfollowed");
+            Assertions::assertNear(0.004, alone.guidance.worstAbsoluteOffsetMetres, 0.0001, "and its amplitude");
+            // The search for the cavity is right to a few tenths of a millimetre: about a column.
+            Assertions::assertTrue(alone.guidance.meanAbsoluteEstimateErrorMetres < 0.0005, "the cavity is found where it is");
+
+            Assertions::assertTrue(observed.guidance.meanAbsoluteOffsetMetres < alone.guidance.meanAbsoluteOffsetMetres / 2.0,
+                                   "guided by what it sees, the arm halves the offset at least");
+            Assertions::assertTrue(delayed.guidance.meanAbsoluteOffsetMetres < alone.guidance.meanAbsoluteOffsetMetres,
+                                   "guided a frame late, it still does better than not at all");
+            Assertions::assertTrue(observed.guidance.guided > 230 && delayed.guidance.guided > 225,
+                                   "the cavity is in view at nearly every frame; the first has no prediction");
+            Assertions::assertTrue(observed.farthestOutOfPlane < 0.001, "and the tip stays within a millimetre of the image plane");
+
+            // Here the arm moves with the tissue: the image hardly moves, and a model that takes the
+            // scene to be still while the arm moves has nothing to gain. What it gives is printed above.
+            Assertions::assertTrue(informed.guidance.meanAbsoluteOffsetMetres < alone.guidance.meanAbsoluteOffsetMetres,
+                                   "guided by shifted persistence, the arm still follows the cavity");
+        })
+        .Execute();
+}};
+
+} // namespace

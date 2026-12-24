@@ -29,6 +29,7 @@ import worldbolt.compute.safetensors;
 import worldbolt.compute.lanes;
 import worldbolt.compute.plan;
 import worldbolt.models;
+import worldbolt.robot;
 import worldbolt.app.options;
 
 export namespace worldbolt::app {
@@ -111,6 +112,56 @@ export namespace worldbolt::app {
     case SourceKind::Synthetic: break;
     }
     return SyntheticUltrasoundSource::create({.geometry = options.geometry, .seed = options.seed});
+}
+
+/// What a session runs on: a source, and with the simulated source what moves its probe and tells
+/// the session how.
+struct Scene {
+    std::unique_ptr<Source> source;
+    std::shared_ptr<HeldProbe> held;           ///< The probe as the simulated arm holds it. Absent without `--robot`.
+    std::unique_ptr<ScriptedActions> scripted; ///< The actions of a swept probe. Absent without a sweep.
+    double metresPerColumn{0.0};               ///< Of the simulated source. 0 for the others, which do not say.
+
+    /// Where the actions of the session come from, or nothing.
+    [[nodiscard]] ActionSource* actions() const noexcept {
+        return held != nullptr ? static_cast<ActionSource*>(held.get()) : scripted.get();
+    }
+};
+
+/// The scene the command line asks for. With `--robot`, the simulated arm holds the probe of the
+/// simulated source over tissue that drifts; a build without MuJoCo refuses it with the reason.
+[[nodiscard]] Result<Scene> makeScene(const Options& options) {
+    if (options.source != SourceKind::Simulated) {
+        auto source = makeSource(options);
+        if (!source) {
+            return std::unexpected(source.error());
+        }
+        return Scene{.source = std::move(*source), .held = {}, .scripted = {}, .metresPerColumn = 0.0};
+    }
+    const SimulatedUltrasoundConfig config{.geometry = options.geometry, .seed = options.seed};
+    Scene scene;
+    scene.metresPerColumn = config.widthMetres / config.geometry.width;
+    std::shared_ptr<const ProbeMotion> motion;
+    if (options.robot) {
+        auto arm = ProbeHolder::create();
+        if (!arm) {
+            return std::unexpected(arm.error());
+        }
+        scene.held = std::make_shared<HeldProbe>(std::move(*arm),
+                                                 TissueDrift{.amplitudeMetres = options.drift.first, .periodSeconds = options.drift.second},
+                                                 config.framesPerSecond);
+        motion = scene.held;
+    } else if (options.probeSweep) {
+        const auto sweep = std::make_shared<SweepingProbe>(options.probeSweep->first, options.probeSweep->second);
+        scene.scripted = std::make_unique<ScriptedActions>(sweep, config.framesPerSecond);
+        motion = sweep;
+    }
+    auto source = SimulatedUltrasoundSource::create(config, std::move(motion));
+    if (!source) {
+        return std::unexpected(source.error());
+    }
+    scene.source = std::move(*source);
+    return scene;
 }
 
 /// The program of the patch predictor of these weights on frames of this geometry: what it asks

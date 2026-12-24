@@ -112,6 +112,66 @@ const speclab::Register linearNeedsTwoFrames{"Linear extrapolation is not ready 
         .Execute();
 }};
 
+/// A frame of one row whose pixels are the given values.
+Frame rowFrame(std::initializer_list<float> values, std::uint64_t sequence) {
+    auto frame = Frame::create({static_cast<std::uint32_t>(values.size()), 1}, sequence, Timestamp{std::chrono::milliseconds{100} * sequence});
+    Assertions::require(frame.has_value(), "the frame must be creatable");
+    std::ranges::copy(values, frame->pixels().begin());
+    return *frame;
+}
+
+const speclab::Register shiftFollowsTheProbe{"Shifted persistence moves the last frame as the probe was moved", "models,unit", [] {
+    return speclab::Test("MOD-SHIFT-001")
+        .Then("a probe moved to the right sees the scene to the left, by whole columns or parts of one; without an action it is persistence", [] {
+            const auto created = ProbeShiftModel::create(0.001); // a column is a millimetre
+            Assertions::require(created.has_value(), "the model must be creatable");
+            ProbeShiftModel& model = **created;
+            Assertions::assertEqual("shifted persistence", model.name());
+            requireError(model.predict(1), ErrorCode::NotReady, "predicting before a frame");
+            observe(model, rowFrame({0.0F, 0.2F, 0.4F, 0.6F, 0.8F}, 3));
+            const auto same = model.predict(1);
+            Assertions::require(same.has_value(), "one frame is enough");
+            Assertions::assertTrue(std::ranges::equal(same->pixels(), std::array{0.0F, 0.2F, 0.4F, 0.6F, 0.8F}), "without an action, the last frame");
+            Assertions::assertEqual(4, same->sequence());
+
+            // Two millimetres to the right: what was at column x + 2 is now at column x; the edge is repeated.
+            model.act({.probeLateralMetres = 0.002});
+            const auto right = model.predict(1);
+            Assertions::require(right.has_value(), "the prediction must be computed");
+            Assertions::assertTrue(std::ranges::equal(right->pixels(), std::array{0.4F, 0.6F, 0.8F, 0.8F, 0.8F}), "the scene two columns to the left");
+            // Half a millimetre to the left: each column is half of itself and half of the one to its left.
+            model.act({.probeLateralMetres = -0.0005});
+            const auto left = model.predict(1);
+            Assertions::require(left.has_value(), "the prediction must be computed");
+            const std::array expected{0.0F, 0.1F, 0.3F, 0.5F, 0.7F};
+            for (std::size_t i = 0; i < expected.size(); ++i) {
+                Assertions::assertNear(static_cast<double>(expected[i]), static_cast<double>(left->pixels()[i]), 1e-6,
+                                       std::format("column {} half a column to the right", i));
+            }
+            // Two steps ahead the probe is taken to keep moving.
+            const auto further = model.predict(2);
+            Assertions::require(further.has_value(), "two steps ahead must be computed");
+            Assertions::assertTrue(std::ranges::equal(further->pixels(), std::array{0.0F, 0.0F, 0.2F, 0.4F, 0.6F}), "a whole column in two steps");
+            Assertions::assertEqual(5, further->sequence());
+
+            // An action is forgotten once the frame it led to is observed.
+            observe(model, rowFrame({1.0F, 0.0F, 1.0F, 0.0F, 1.0F}, 4));
+            Assertions::assertTrue(std::ranges::equal(model.predict(1)->pixels(), std::array{1.0F, 0.0F, 1.0F, 0.0F, 1.0F}), "persistence again");
+            model.act({.probeLateralMetres = 0.001});
+            model.reset();
+            requireError(model.predict(1), ErrorCode::NotReady, "predicting after a reset");
+            requireError(model.predict(0), ErrorCode::InvalidArgument, "a horizon of 0");
+            Assertions::assertTrue(!ProbeShiftModel::create(0.0).has_value() && !ProbeShiftModel::create(-1.0).has_value(),
+                                   "a column has a positive width");
+            // The other models take an action and ignore it.
+            PersistenceModel persistence;
+            observe(persistence, rowFrame({0.1F, 0.9F}, 0));
+            persistence.act({.probeLateralMetres = 0.001});
+            Assertions::assertTrue(std::ranges::equal(persistence.predict(1)->pixels(), std::array{0.1F, 0.9F}), "persistence is not moved by an action");
+        })
+        .Execute();
+}};
+
 const speclab::Register modelsRefuseAGeometryChange{"A model refuses a stream whose geometry changes", "models,unit", [] {
     return speclab::Test("MOD-SHAPE-001")
         .Then("observing a frame of another geometry gives ShapeMismatch and keeps the previous state", [] {

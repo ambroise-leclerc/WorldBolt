@@ -60,6 +60,7 @@
 | REQ-MOD-02 | A model that has not observed enough frames answers `NotReady`; a horizon of 0 is refused. | MOD-PERSIST-002, MOD-LINEAR-003 |
 | REQ-MOD-03 | Linear extrapolation continues the change between the last two frames, and its result stays in [0, 1]. | MOD-LINEAR-001, MOD-LINEAR-002 |
 | REQ-MOD-04 | A model refuses a frame whose geometry differs from the stream's and keeps its state. | MOD-SHAPE-001 |
+| REQ-MOD-16 | A model may be told, before it predicts, what was done to the scene since the last frame it observed: how far the probe was moved. A model that does not use actions is not changed by them. Shifted persistence predicts the last frame displaced as the probe was, by whole columns or parts of one, and is persistence when it is told nothing; an action is forgotten once the frame it led to is observed. | MOD-SHIFT-001 |
 | REQ-MOD-05 | A learned model runs behind the same interface as any other and is identified by the digest of its weights file. | MOD-LEARNED-002, cli.learned |
 | REQ-MOD-06 | Every backend other than the reference agrees with it within the tolerance stated for each operation it computes differently, and a model gives the same frames on both within the tolerance stated for it. Today: the AVX2 backend, whose linear layer is within 1e-6 of the sum of the magnitudes it adds up; and the Vulkan backend, whose linear layer and mean of rows are within 2e-6 of the magnitudes they add up and whose activation is within 2e-6 times the larger of 1 and the magnitude of its operand, on every adapter the machine that runs the tests shows. | CMP-AVX-002, MOD-LEARNED-005, CMP-VKB-001, MOD-LEARNED-006 |
 | REQ-MOD-07 | A result computed by the engine states the backend and the precision it was computed with, next to the digest of the weights; for a backend on an adapter, the adapter and the name and version of its driver too. | cli.learned, APP-BENCH-005, cli.learned_vulkan |
@@ -77,6 +78,7 @@
 | Id | Requirement | Verified by |
 |---|---|---|
 | REQ-SES-01 | Within a step the model predicts, the sinks receive the observed frame with that prediction, then the model observes the frame. Sinks are finished exactly once. | SES-ORDER-001 |
+| REQ-SES-07 | A session that has actions tells the model, before each prediction, the action that led to the frame; the rest of the step is unchanged. | SES-ACT-001 |
 | REQ-SES-02 | A run stops after the asked number of steps and leaves the session open; a finished session runs no more steps. | SES-RUN-001 |
 | REQ-SES-03 | A failure of the source stops the session with that error and is not taken for the end of the stream. | SES-ERROR-001 |
 | REQ-SES-04 | The measured error is the mean, over the scored steps, of the mean squared error of each step; the worst and the last step are kept. | SES-METRICS-001, SES-METRICS-002 |
@@ -94,7 +96,8 @@
 | REQ-APP-05 | A workbench on a source that cannot be opened is refused with the source's error. | APP-BENCH-004 |
 | REQ-APP-06 | The interface shows the origin of the data and that the workshop is not a medical device, on every screen. | - (no automated test: checked by hand, see the usability file) |
 | REQ-APP-07 | The interface listens on the loopback address only. | - (property of the pinned WebFront default; no test here) |
-| REQ-APP-08 | *Planned.* A simulated robot is an output of a session. | - (ADR-007) |
+| REQ-APP-08 | A simulated robot is an output of a session: with the simulated source, `--robot` has a simulated arm hold the probe over tissue that drifts, guided by the frame the model predicts, by the frame just acquired or by nothing. The summary names what simulates the arm, says that nothing real is moved, and gives how far the cavity was from the centre of the frames. A build without MuJoCo says why it has no arm. | APP-ENGINE-008, cli.robot |
+| REQ-APP-16 | With the simulated source, `--model shift` runs persistence told how far the probe moved, by a sweep or by the arm. | APP-ENGINE-008, cli.shift |
 | REQ-APP-09 | `worldbolt --probe` prints the inventory of the machine, with each accelerator and the views that show it, and the links measured on it, and with a file the storage of that file. A size that was not measured, and a link that cannot be measured, are reported as unknown with the reason. | cli.probe, cli.probe_read, APP-PROBE-001, APP-PROBE-002, APP-PROBE-004 |
 | REQ-APP-10 | A file with no block device behind it is not measured as storage. | APP-PROBE-003 |
 | REQ-APP-11 | The interface offers the learned model only when the workshop was given its weights, under a label that names them and the engine. | APP-BENCH-005 |
@@ -137,3 +140,15 @@ requirements on operations, backends, plans and read lanes are REQ-MOD-05 to REQ
 | REQ-CMP-25 | The time of a step is measured on the model itself: one step that is not counted, then several that are, within a time budget; a first step slower than a given bound ends the measure and is reported as such; a step that fails is not a measure. | APP-ENGINE-006 |
 | REQ-CMP-26 | A reader that brings a range of a file through a lane, by several requests pending at a time, gives the bytes in the order of the file whatever the order of the completions. When a read fails, arrives short of what the file holds or is refused, it asks for no other, waits for every request it made, and gives the first error: nothing is pending when it returns. | CMP-LANE-003 |
 | REQ-CMP-27 | A weights file gives the same tensors, metadata and digest whichever lane brings it. | CMP-LANE-004, APP-ENGINE-007 |
+
+## 8. Simulated robot
+
+The arm that holds the probe of the simulated source (ADR-007). Nothing real is moved.
+
+| Id | Requirement | Scenarios |
+|---|---|---|
+| REQ-ROB-01 | A scripted probe tells how far it moved between two frames: the pose at a frame less the pose at the one before, and nothing before the first. | ROB-ACT-001 |
+| REQ-ROB-02 | The cavity is found in a frame as the centre of what is dark, in columns from the centre of the image, and a frame that holds too little that is dark gives nothing. On simulated frames it is found where the pose of the probe puts it, to a column and a half. | ROB-CAVITY-001 |
+| REQ-ROB-03 | The simulated arm rests with its tip over the origin of the tissue, reaches a commanded place along its line to a tenth of a millimetre and stays on the line, takes more than a frame period to get there, refuses a command beyond its reach and keeps the one before. The same commands at the same times give the same arm. A build without MuJoCo refuses the arm with the reason. | ROB-ARM-001 |
+| REQ-ROB-04 | With the arm, what the source renders depends on where the arm holds the probe and on how far the tissue has drifted. Left alone, the cavity is off centre by the drift; guided by the frames, the arm keeps it within half of that at least. The guidance is judged on the truth of the simulation, not on its own estimate. | ROB-LOOP-001 |
+| REQ-ROB-05 | Over tissue that stays in place and a probe that is swept, a model told the motion of the probe predicts with a lower error than persistence, and told nothing it is persistence. | ROB-ACT-002 |

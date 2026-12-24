@@ -36,6 +36,7 @@ target_sources(worldbolt
             models/Models.cppm
             models/Learned.cppm
             sinks/Sinks.cppm
+            robot/Robot.cppm
             session/Session.cppm)
 
 target_compile_features(worldbolt PUBLIC cxx_std_23)
@@ -128,4 +129,79 @@ endif()
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$")
     target_sources(worldbolt PRIVATE compute/Avx2Kernels.cpp)
     set_source_files_properties(compute/Avx2Kernels.cpp PROPERTIES COMPILE_OPTIONS "-mavx2;-mfma")
+endif()
+
+# MuJoCo (ADR-007) simulates the arm that holds the probe. It is a released binary, pinned by its
+# version and by the SHA-256 digest of its archive, fetched once into the project's cache like the
+# other pinned dependencies. Without it the same functions exist and say that the build has no
+# MuJoCo.
+#
+#   WORLDBOLT_MUJOCO=AUTO  use the pinned release, fetched if it is not there yet (default)
+#   WORLDBOLT_MUJOCO=ON    require it
+#   WORLDBOLT_MUJOCO=OFF   build without the simulated robot
+#   WORLDBOLT_MUJOCO_DIR   an unpacked MuJoCo release to use instead of the pinned one
+set(WORLDBOLT_MUJOCO "AUTO" CACHE STRING "MuJoCo for the simulated robot: AUTO, ON or OFF")
+set_property(CACHE WORLDBOLT_MUJOCO PROPERTY STRINGS AUTO ON OFF)
+set(WORLDBOLT_MUJOCO_DIR "" CACHE PATH "An unpacked MuJoCo release: include/mujoco/mujoco.h and lib/libmujoco.so")
+if(NOT WORLDBOLT_MUJOCO MATCHES "^(AUTO|ON|OFF)$")
+    message(FATAL_ERROR "WORLDBOLT_MUJOCO must be AUTO, ON or OFF, not '${WORLDBOLT_MUJOCO}'.")
+endif()
+set(worldbolt_mujoco_version "4.2.0")
+set(worldbolt_mujoco_sha256 "dcee29be206ff8a6505e976c92276943eefc5b7dc74a5ff3cd2522ef03df3152")
+set(worldbolt_mujoco_root "")
+set(worldbolt_mujoco_absent "this build was made with MuJoCo switched off")
+if(NOT WORLDBOLT_MUJOCO STREQUAL "OFF")
+    if(WORLDBOLT_MUJOCO_DIR)
+        set(worldbolt_mujoco_root "${WORLDBOLT_MUJOCO_DIR}")
+    elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$")
+        set(worldbolt_mujoco_cache "${PROJECT_SOURCE_DIR}/.cache/mujoco")
+        set(worldbolt_mujoco_archive "${worldbolt_mujoco_cache}/mujoco-${worldbolt_mujoco_version}-linux-x86_64.tar.gz")
+        set(worldbolt_mujoco_root "${worldbolt_mujoco_cache}/mujoco-${worldbolt_mujoco_version}")
+        if(NOT EXISTS "${worldbolt_mujoco_root}/include/mujoco/mujoco.h")
+            message(STATUS "MuJoCo: fetching the pinned release ${worldbolt_mujoco_version}")
+            file(DOWNLOAD
+                "https://github.com/google-deepmind/mujoco/releases/download/${worldbolt_mujoco_version}/mujoco-${worldbolt_mujoco_version}-linux-x86_64.tar.gz"
+                "${worldbolt_mujoco_archive}"
+                EXPECTED_HASH SHA256=${worldbolt_mujoco_sha256}
+                STATUS worldbolt_mujoco_status)
+            list(GET worldbolt_mujoco_status 0 worldbolt_mujoco_code)
+            if(worldbolt_mujoco_code EQUAL 0)
+                file(ARCHIVE_EXTRACT INPUT "${worldbolt_mujoco_archive}" DESTINATION "${worldbolt_mujoco_cache}")
+            else()
+                list(GET worldbolt_mujoco_status 1 worldbolt_mujoco_reason)
+                file(REMOVE "${worldbolt_mujoco_archive}")
+                set(worldbolt_mujoco_root "")
+                set(worldbolt_mujoco_absent "this build was made without MuJoCo: its pinned release could not be fetched")
+                if(WORLDBOLT_MUJOCO STREQUAL "ON")
+                    message(FATAL_ERROR "WORLDBOLT_MUJOCO=ON, but MuJoCo ${worldbolt_mujoco_version} could not be fetched: ${worldbolt_mujoco_reason}")
+                endif()
+                message(STATUS "MuJoCo: the pinned release could not be fetched (${worldbolt_mujoco_reason})")
+            endif()
+        endif()
+    else()
+        set(worldbolt_mujoco_absent "this build was made without MuJoCo: no release is pinned for this platform")
+    endif()
+    if(worldbolt_mujoco_root)
+        find_library(WORLDBOLT_MUJOCO_LIBRARY mujoco PATHS "${worldbolt_mujoco_root}/lib" NO_DEFAULT_PATH)
+        if(NOT WORLDBOLT_MUJOCO_LIBRARY OR NOT EXISTS "${worldbolt_mujoco_root}/include/mujoco/mujoco.h")
+            set(worldbolt_mujoco_absent "this build was made without MuJoCo: '${worldbolt_mujoco_root}' does not hold a release")
+            set(worldbolt_mujoco_root "")
+        endif()
+    endif()
+    if(NOT worldbolt_mujoco_root AND WORLDBOLT_MUJOCO STREQUAL "ON")
+        message(FATAL_ERROR "WORLDBOLT_MUJOCO=ON, but ${worldbolt_mujoco_absent}.")
+    endif()
+endif()
+if(worldbolt_mujoco_root)
+    message(STATUS "MuJoCo: ${WORLDBOLT_MUJOCO_LIBRARY}")
+    add_library(worldbolt_mujoco SHARED IMPORTED GLOBAL)
+    set_target_properties(worldbolt_mujoco PROPERTIES IMPORTED_LOCATION "${WORLDBOLT_MUJOCO_LIBRARY}")
+    target_include_directories(worldbolt_mujoco SYSTEM INTERFACE "${worldbolt_mujoco_root}/include")
+    target_sources(worldbolt PRIVATE robot/RobotMujoco.cpp)
+    target_link_libraries(worldbolt PRIVATE worldbolt_mujoco)
+else()
+    message(STATUS "MuJoCo: absent (${worldbolt_mujoco_absent})")
+    target_sources(worldbolt PRIVATE robot/RobotAbsent.cpp)
+    set_source_files_properties(robot/RobotAbsent.cpp PROPERTIES
+        COMPILE_DEFINITIONS "WORLDBOLT_MUJOCO_ABSENT=\"${worldbolt_mujoco_absent}\"")
 endif()

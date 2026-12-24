@@ -12,7 +12,9 @@ import worldbolt.core;
 export namespace worldbolt::app {
 
 enum class SourceKind : std::uint8_t { Synthetic, Simulated, Replay, Nifti, Dicom };
-enum class ModelKind : std::uint8_t { Persistence, Linear, Learned };
+enum class ModelKind : std::uint8_t { Persistence, Linear, Learned, Shift };
+/// What the simulated arm is guided by.
+enum class GuideKind : std::uint8_t { Predicted, Observed, None };
 /// Which backend computes a learned model. Fastest: the one on which a step of the model was
 /// measured to be the fastest, among all those this machine can run.
 enum class BackendKind : std::uint8_t { Fastest, Reference, Avx2, Vulkan };
@@ -35,6 +37,10 @@ struct Options {
     /// Of the simulated source: how far the probe goes to each side, in metres, and how long one
     /// return trip takes, in seconds. Absent: the probe stays over the cavity.
     std::optional<std::pair<double, double>> probeSweep{};
+    bool robot{false}; ///< With the simulated source: a simulated arm holds the probe.
+    GuideKind guide{GuideKind::Predicted}; ///< With the arm: which frame guides it.
+    /// With the arm: how far the tissue drifts under it to each side, in metres, and in how many seconds.
+    std::pair<double, double> drift{0.004, 4.0};
     std::uint64_t frames{300};    ///< Steps to run; 0: until the source ends.
     std::uint64_t seed{1};
     bool ui{false};        ///< Serve the interface instead of printing a summary.
@@ -59,9 +65,18 @@ constexpr std::string_view usage =
     "                              what the data of a volume or of DICOM images is (default: real)\n"
     "  --window LOW:HIGH           values shown as black and as white (default: the range of a volume;\n"
     "                              for DICOM images the window they state, or else their range)\n"
-    "  --model persistence|linear|learned\n"
-    "                              the predictor (default: persistence)\n"
+    "  --model persistence|linear|learned|shift\n"
+    "                              the predictor (default: persistence). shift is persistence told how\n"
+    "                              far the probe moved, with the simulated source\n"
     "  --weights FILE              weights of the learned predictor (safetensors)\n"
+    "  --robot                     with --source simulated, a simulated arm holds the probe over tissue\n"
+    "                              that drifts, and is guided by the frames. Nothing real is moved\n"
+    "  --guide predicted|observed|none\n"
+    "                              with --robot, what guides the arm: the frame the model predicts, as a\n"
+    "                              system one frame late would have it (default); the frame just\n"
+    "                              acquired; or nothing\n"
+    "  --drift MM:SECONDS          with --robot, the tissue drifts MM millimetres to each side and back\n"
+    "                              in SECONDS (default: 4:4)\n"
     "  --backend fastest|reference|avx2|vulkan\n"
     "                              what computes the learned predictor (default: fastest, the one on\n"
     "                              which a step is measured to be the fastest when the workshop starts)\n"
@@ -97,6 +112,8 @@ template <typename Integer>
     bool modalityGiven = false;
     bool originGiven = false;
     bool laneGiven = false;
+    bool driftGiven = false;
+    bool guideGiven = false;
     for (std::size_t i = 0; i < arguments.size(); ++i) {
         const std::string_view argument = arguments[i];
         const auto value = [&]() -> Result<std::string_view> {
@@ -145,6 +162,8 @@ template <typename Integer>
                 options.model = ModelKind::Linear;
             } else if (*text == "learned") {
                 options.model = ModelKind::Learned;
+            } else if (*text == "shift") {
+                options.model = ModelKind::Shift;
             } else {
                 return fail(ErrorCode::InvalidArgument, std::format("unknown model '{}'", *text));
             }
@@ -194,7 +213,7 @@ template <typename Integer>
                 return fail(ErrorCode::InvalidArgument, std::format("'{}' is not a window such as -160:240", *text));
             }
             options.window = std::pair{low, high};
-        } else if (argument == "--probe-sweep") {
+        } else if (argument == "--probe-sweep" || argument == "--drift") {
             const auto text = value();
             if (!text) { return std::unexpected(text.error()); }
             const auto separator = text->find(':');
@@ -205,9 +224,30 @@ template <typename Integer>
                                 std::from_chars(text->data() + separator + 1, text->data() + text->size(), seconds).ptr ==
                                     text->data() + text->size();
             if (!parsed || !(millimetres >= 0.0) || !(millimetres <= 1000.0) || !(seconds > 0.0) || !std::isfinite(seconds)) {
-                return fail(ErrorCode::InvalidArgument, std::format("'{}' is not a sweep such as 5:4 (millimetres, then seconds)", *text));
+                return fail(ErrorCode::InvalidArgument,
+                            std::format("'{}' is not a motion such as 5:4 (millimetres to each side, then seconds)", *text));
             }
-            options.probeSweep = std::pair{millimetres / 1000.0, seconds};
+            if (argument == "--drift") {
+                options.drift = std::pair{millimetres / 1000.0, seconds};
+                driftGiven = true;
+            } else {
+                options.probeSweep = std::pair{millimetres / 1000.0, seconds};
+            }
+        } else if (argument == "--robot") {
+            options.robot = true;
+        } else if (argument == "--guide") {
+            const auto text = value();
+            if (!text) { return std::unexpected(text.error()); }
+            if (*text == "predicted") {
+                options.guide = GuideKind::Predicted;
+            } else if (*text == "observed") {
+                options.guide = GuideKind::Observed;
+            } else if (*text == "none") {
+                options.guide = GuideKind::None;
+            } else {
+                return fail(ErrorCode::InvalidArgument, std::format("unknown guide '{}'", *text));
+            }
+            guideGiven = true;
         } else if (argument == "--backend") {
             const auto text = value();
             if (!text) { return std::unexpected(text.error()); }
@@ -325,6 +365,15 @@ template <typename Integer>
     }
     if (options.ui && !options.record.empty()) {
         return fail(ErrorCode::InvalidArgument, "--record is not available with --ui");
+    }
+    if (options.robot && (options.source != SourceKind::Simulated || options.probeSweep || options.ui)) {
+        return fail(ErrorCode::InvalidArgument, "--robot is only used with --source simulated, without --probe-sweep and without --ui");
+    }
+    if ((driftGiven || guideGiven) && !options.robot) {
+        return fail(ErrorCode::InvalidArgument, "--guide and --drift are only used with --robot");
+    }
+    if (options.model == ModelKind::Shift && (options.source != SourceKind::Simulated || options.ui)) {
+        return fail(ErrorCode::InvalidArgument, "--model shift is only used with --source simulated, without --ui");
     }
     if (options.probeSweep && options.source != SourceKind::Simulated) {
         return fail(ErrorCode::InvalidArgument, "--probe-sweep is only used with --source simulated");
