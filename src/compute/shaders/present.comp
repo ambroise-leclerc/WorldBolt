@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: EUPL-1.2
+// Author: Ambroise Leclerc
+//
+// WorldBolt - a kernel of the Vulkan backend (ADR-017)
+// Role: turns a matrix of intensities in [0, 1] into the pixels of an image to show: grey, opaque,
+//       four bytes a pixel in the order blue, green, red, alpha. The image has `a` columns and
+//       count / a rows; the matrix has `b` columns and `c` rows. The matrix keeps its proportions,
+//       its elements drawn square: it is as large as the image lets it be, in the middle of it,
+//       and each pixel it covers takes the value of the element it falls in. What it does not
+//       cover is black. It computes nothing of an experiment: it draws.
+//
+// Every kernel has the same parameters and the same way of numbering its invocations, so that one
+// pipeline layout serves them all. An invocation computes one pixel of the result.
+
+#version 450
+
+layout(local_size_x = 64) in;
+
+layout(push_constant) uniform Parameters {
+    uint count;  // pixels to compute
+    uint stride; // invocations in one row of the dispatch
+    uint a;
+    uint b;
+    uint c;
+    float low;
+    float high;
+} p;
+
+layout(std430, set = 0, binding = 0) readonly buffer Input { float x[]; };
+layout(std430, set = 0, binding = 1) writeonly buffer Output { uint y[]; };
+
+void main() {
+    const uint i = gl_GlobalInvocationID.x + gl_GlobalInvocationID.y * p.stride;
+    if (i >= p.count) {
+        return;
+    }
+    const uint width = p.a;
+    const uint height = p.count / p.a;
+    // The rectangle the matrix covers: the whole width when the image is the narrower of the two.
+    uint drawnWidth = width;
+    uint drawnHeight = height;
+    if (width * p.c <= height * p.b) {
+        drawnHeight = max(width * p.c / p.b, 1u);
+    } else {
+        drawnWidth = max(height * p.b / p.c, 1u);
+    }
+    const uint left = (width - drawnWidth) / 2u;
+    const uint top = (height - drawnHeight) / 2u;
+    const uint column = i % width;
+    const uint row = i / width;
+    if (column < left || column >= left + drawnWidth || row < top || row >= top + drawnHeight) {
+        y[i] = 0xFF000000u;
+        return;
+    }
+    const uint element = ((row - top) * p.c / drawnHeight) * p.b + (column - left) * p.b / drawnWidth;
+    const uint grey = uint(clamp(x[element], 0.0, 1.0) * 255.0 + 0.5);
+    y[i] = 0xFF000000u | (grey << 16) | (grey << 8) | grey;
+}

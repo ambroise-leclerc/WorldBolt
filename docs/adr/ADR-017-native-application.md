@@ -2,8 +2,10 @@
 
 ## Status
 Accepted for its objective, which the author of the workshop stated on 2026-12-24. The route to it
-(points 2 to 9) is **proposed**: nothing of it is built, and its first step is a trial whose result
-decides whether the route holds.
+(points 2 to 9) is **proposed**: nothing of it is built. Its first step, the trial of point 10, ran
+on the same day on the development machine and found nothing against the route; what it measured,
+and what it did not try, is in [The trial](#the-trial-2026-12-24). Accepting the route is the
+author's decision.
 
 ## Context
 The workshop is, today, a command line and one page served to a browser (ADR-004): three images, a
@@ -36,7 +38,8 @@ What exists that this builds on:
 - What WebFront's documentation says was validated, read on 2026-12-24: the import of the engine's
   images and the overlay, on GTK 4.22 and WebKitGTK 6 under Wayland with an AMD card and RADV,
   which is the development machine's configuration; no NVIDIA or Intel driver; touch, stylus and
-  input methods not run. **None of it was tried in this project.**
+  input methods not run. None of it had been tried in this project when this record was written;
+  the trial below tried the import, the overlay and two windows.
 
 ## Medical Device Considerations
 - **Scope.** A richer display invites more trust. The workshop stays a research tool (ADR-009):
@@ -96,6 +99,66 @@ What exists that this builds on:
     the overlay qualifies, at what rate frames are shown, what a detached window costs. Its
     result is written into this record, which is then accepted for its route, or changed.
 
+## The trial (2026-12-24)
+**What was built.** A program of its own, `worldbolt-native-trial` (`app/NativeTrial.cpp`,
+`app/NativeTrialWindow.cpp`, `app/ui/native-trial.js`), and what it needed of the engine: the
+Vulkan backend draws a matrix it holds as an image, on the adapter, with a kernel
+(`src/compute/shaders/present.comp`), and hands that image over as a DMA-BUF
+(`VulkanBackend::exportImage`), or brings its pixels back for a window that cannot import
+(`drawToHost`). The scene is a loop of 75 frames of the simulated source (ADR-016), 256 by 256,
+computed by the processor, placed once on the card and drawn from there at the size of the window.
+The first window is 1280 by 800 with one translucent panel in its page; halfway through the run a
+second window, 900 by 600, is opened for the source, its page beside its scene. Each window is
+given images by a thread of its own, at 60 a second unless said otherwise.
+
+**The machine.** Ryzen 9 3900X; Radeon AI PRO R9700 with RADV of Mesa 26.2.4; GTK 4.22.4, its
+renderer `GskVulkanRenderer`; WebKitGTK 6 (2.52.6); GNOME Shell 50.1 under Wayland, on the session
+in use, not at rest. Eight runs of 8 to 12 seconds on that display: with the import, with the
+copy, at 240 images a second, with the page beside the scene, with frames of 512 by 512. The
+figures below are the ranges over those runs.
+
+| Question of point 10 | What was measured |
+|---|---|
+| Is the import validated? | **Yes.** GTK imported an image the engine's device drew (DRM modifier `0x200000000082305`) and its renderer read it back as drawn, in both windows. While the windows were given images by import, the adapter gave **0 bytes** back to host memory. With the software adapter (llvmpipe) holding the scene, a linear image was imported as well (in a GNOME Shell without a screen). GTK does not say whether it copies an image after importing it. |
+| Does the display qualify for the page over the scene? | **Yes**, by a proof that takes 1.4 to 1.9 s when the window opens: the scene shows through the page, a control of the page is drawn over the scene, the page receives the inputs. **Refused once**: the screen of the session was blanked by the power saving, and the proof read something else than its control over the scene. The trial then puts the page beside the scene and says why. |
+| At what rate are images given? | 60 a second asked, 59.8 to 60.2 given, over 4 to 8 s. Between two images: median 16.64 to 16.68 ms, 95 % under 16.8 to 17.8 ms, longest 17.4 to 21.4 ms. With one window, GTK painted 358 or 359 frames for 361 images, a frame every 16.8 to 16.9 ms (median). To draw a frame on the card and hand it over: median **0.43 to 0.46 ms**, 95 % under 0.5 to 1.4 ms. Asked 240 a second, 240.0 were given (4.17 ms apart, 0.24 ms each) and GTK went on painting about 60: the others are replaced before they are painted. |
+| What does the copy cost, where the import is refused? | Median **5.3 to 6.0 ms** an image for the first window instead of 0.46 ms (two runs), 2.2 GB brought back from the card in 8 s, and still 60 images a second. |
+| What does a detached window cost? | Open, validated and attached **54 to 87 ms** after it was asked (seven runs), its first image at most 3 ms later. The first window was given its images meanwhile, the longest interval between two being 16.9 to 20.6 ms. With both open each is given 60 images a second; the second, smaller, costs 0.26 to 0.31 ms an image. |
+
+**Seen and not explained.** With both windows open, GTK painted fewer frames than one of the two
+windows was given images, in four runs of six: 274 and 316 of 357, 189 and 141 of 236, 193 of
+237. The
+windows overlap on the screen; whether the compositor slows a window that is partly covered was
+not established.
+
+**Not measured, not tried.**
+- When the display shows a frame, and so the delay between a frame and the screen: under Wayland
+  GTK only estimates it.
+- The memory a window costs.
+- The panel moved by a person: the page receives the inputs according to the proof, and nobody
+  dragged the panel during a measured run.
+- The pointer going to the scene where no panel is (point 4): the trial gives every input to the
+  page.
+- A second window that stays above the first (a *satellite*): the trial's second window is an
+  ordinary one.
+- A frame computed on the card and drawn from it: the trial's frames are computed by the
+  processor, placed once, and drawn from the card. Showing a prediction without bringing it back
+  is epic A1.
+- Another vendor's driver, X11, a display with a scale other than 1, several screens.
+- A scenario of its own: the trial is run by hand. What it added to the engine has one
+  (CMP-VKB-004), which also reads an exported image back through its descriptor where the driver
+  allows it: llvmpipe does, RADV does not for an image in the card's own memory, where the
+  window's validation is the check.
+
+**What it means for the route.** Points 2, 3 and 4 hold on this machine: one window, the scene on
+the engine's device, the page over it, no copy by the processor. Point 5 is possible: a second
+window costs tens of milliseconds and nothing measurable afterwards. Two things the route must
+carry: the proof of the overlay costs more than a second at each start and fails on a blanked
+screen, so the layout beside the scene is not a rare fallback and has to be as good; and an image
+drawn at the size of a window must keep the proportions of what it shows, which the first version
+of the trial's kernel did not (a square image was stretched to the window; the kernel now keeps
+them, and CMP-VKB-004 checks it).
+
 ## Alternatives Considered
 - **An immediate-mode toolkit on a Vulkan swapchain** (Dear ImGui and its docking branch). A
   window the workshop owns entirely, panels that dock and detach, no web view. Text, layout,
@@ -128,18 +191,22 @@ What exists that this builds on:
   exist.
 
 ### Risks
-- **The trial fails on the development machine**: no import, no overlay, or a rate too low. The
-  fallbacks are the copy and the adjacent layout; if those do not suffice, the route changes, and
-  the alternatives above are where to look.
+- **The trial fails on the development machine**: no import, no overlay, or a rate too low. It
+  did not. The fallbacks, the copy and the adjacent layout, were both run and both hold 60 images
+  a second; on another machine, if they do not suffice, the alternatives above are where to look.
+- **The overlay is refused on a machine where it works**: seen once, on a blanked screen. The
+  application must be as usable with the page beside the scene.
 - **The application absorbs the project**, and what it shows stops being checked. Point 6 is the
   control, and every view arrives with what verifies the facts it draws.
 - **A beautiful display of a weak model.** The reference predictors stay in every view that shows
   a model (ADR-005).
-- **One configuration.** Everything known to work was validated by WebFront on one vendor's card.
+- **One configuration.** Everything known to work was validated by WebFront, and tried here, on
+  one vendor's card, with the software adapter as the only other driver.
 
 ## Verification
-This record is accepted for its route when the trial of point 10 has run on the development
-machine and its measures are written here. It is applied when: a frame computed on the card is
+The trial of point 10 has run on the development machine and its measures are written above;
+`worldbolt-native-trial` runs it again on any machine. The route is accepted when the author says
+so. This record is applied when: a frame computed on the card is
 shown without passing through host memory, and a scenario proves it; every figure in a view can
 be traced to a measure of the engine; a detached panel is a device of the experiment and the
 scene draws its link; and the usability file describes the application that exists.

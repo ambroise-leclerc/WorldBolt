@@ -72,6 +72,14 @@ are already foreseen and belong to its design: a visualisation made for the eye,
 a latent space above all, taken for a measure; and a diagram of the hardware with moving flows
 taken for more than what the engine reported.
 
+**What exists of it.** A trial (`worldbolt-native-trial`, ADR-017): two windows that show a loop
+of simulated frames, each with the statement of status and the origin of the data in its title
+and in its page, and a panel that lists what the trial measured of its own presentation. It is
+not an interface of the workshop: it runs no session and shows no figure of an experiment. Nobody
+was observed using it; its panel was not moved by a person during a measured run; its contrast was
+not measured. One error of display was found on a capture and corrected: a square frame stretched
+to the shape of the window (H-37).
+
 ## 4. Known usability problems
 
 - English only. The French README is the only translated document.

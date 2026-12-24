@@ -52,9 +52,16 @@ Vulkan backend asks.
 | Vulkan loader (`libvulkan.so.1`) | 1.4.341 on the development machine | Apache-2.0 | Reaching the graphics drivers | no |
 | Graphics drivers, as installed | RADV and llvmpipe of Mesa 26.2.4 on the development machine | each driver's own | Adapter properties; buffers and copies for the transfer probe; for the Vulkan backend, compiling the kernels for the adapter and running them | name and version are printed by `--probe`, and with every result computed on an adapter |
 
+| GTK 4 and WebKitGTK 6 (`libwebkitgtk-6.0.so.4`, which brings GTK) | GTK 4.22.4 and WebKitGTK 2.52.6 on the development machine | LGPL-2.1-or-later (GTK); LGPL-2.1-or-later and BSD-2-Clause (WebKitGTK) | Opened by WebFront, only in `worldbolt-native-trial`: its windows, their renderer, the web view of the page | the version of GTK and its renderer are printed by every run of the trial |
+
 What is asked of them: Vulkan 1.1, buffers, memory mapping and buffer copies; for the backend,
 compute pipelines from SPIR-V 1.3 modules, storage buffers, push constants and barriers: an
 adapter older than Vulkan 1.1 is refused. A driver that lacks an extension is simply not asked the corresponding question.
+To hand an image over, the backend asks a driver for `VK_KHR_external_memory_fd`,
+`VK_EXT_external_memory_dma_buf`, `VK_KHR_image_format_list` and `VK_EXT_image_drm_format_modifier`,
+and for `VK_EXT_queue_family_foreign` when it is there; without the first four it computes as
+before and says why it cannot export. The licences of GTK and WebKitGTK are as their projects
+state them; neither is distributed with the workshop.
 Driver code runs inside the program with the user's rights. **A driver computes the results of the
 Vulkan backend**: it compiles each kernel for its adapter and is free, within what Vulkan allows,
 in the precision of `exp`, in whether a product and a sum are fused, and in what it does with

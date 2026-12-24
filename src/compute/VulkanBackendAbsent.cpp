@@ -40,6 +40,14 @@ Result<Tensor> VulkanBackend::meanOfRows(const Tensor&) const { return std::unex
 Result<Tensor> VulkanBackend::repeatRow(const Tensor&, std::size_t) const { return std::unexpected(absent()); }
 Result<Tensor> VulkanBackend::clamp(const Tensor&, float, float) const { return std::unexpected(absent()); }
 VulkanBackend::Activity VulkanBackend::activity() const { return {}; }
+Result<std::vector<VulkanBackend::ImageFormat>> VulkanBackend::exportFormats() const { return std::unexpected(absent()); }
+Result<VulkanBackend::ExportedImage> VulkanBackend::exportImage(const Tensor&, std::uint32_t, std::uint32_t, ImageFormat) const {
+    return std::unexpected(absent());
+}
+void VulkanBackend::releaseImage(std::uint64_t) const {}
+Result<std::vector<std::uint8_t>> VulkanBackend::drawToHost(const Tensor&, std::uint32_t, std::uint32_t) const {
+    return std::unexpected(absent());
+}
 std::uint64_t VulkanBackend::largestTensorBytes() const noexcept { return 0; }
 
 } // namespace worldbolt::compute

@@ -28,6 +28,15 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   that shows the hardware, inference and the simulated outputs (ADR-017), and the epics that lead
   to it, among them the training on the simulated source. A survey of data sets that could
   improve the training (`docs/datasets.md`).
+- The trial of the native window (ADR-017): `worldbolt-native-trial` shows frames of the simulated
+  source, held on a card and drawn there, in a window of WebFront's GTK adapter, under a
+  translucent panel of a page, and opens a second window for the source. It prints whether the
+  window imports the card's images, whether the page can lie over the scene, the rate at which
+  images are given and what each costs. Run on the development machine; its measures are in the
+  record.
+- The Vulkan backend draws a matrix it holds as an image, keeping its proportions, and hands it
+  over as a DMA-BUF or brings its pixels back (`exportImage`, `drawToHost`), with a kernel of its
+  own and a scenario.
 - The software development file: development plan, requirements, architecture, detailed design,
   SOUP, risk management, usability, security, and a note on what learned models will add.
 - An index of the bibliography the project starts from.

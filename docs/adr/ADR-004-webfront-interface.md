@@ -38,7 +38,9 @@ command line for both reference predictors.
    CPM: **v1.6.0** when this was decided, **v1.7.0** since 2026-12-24. The pin in force is the one
    in `app/CMakeLists.txt` and in the SOUP list.
 2. **Only `app/InterfaceServer.cpp` includes WebFront.** It is a target of its own, compiled
-   without C++ modules (`CXX_SCAN_FOR_MODULES OFF`), and it imports nothing.
+   without C++ modules (`CXX_SCAN_FOR_MODULES OFF`), and it imports nothing. Since 2026-12-24 a
+   second file does, under the same rule and for the same reason: `app/NativeTrialWindow.cpp`, the
+   window of the trial of ADR-017, which reaches the engine through `app/NativeTrial.hpp`.
 3. The rest of the application reaches it through **`app/InterfaceBridge.hpp`**, a plain header
    whose types are standard library types: an abstract `Backend` and the three replies it gives.
 4. The page (`app/ui/workshop.js`) is embedded in the executable at build time. It **displays what

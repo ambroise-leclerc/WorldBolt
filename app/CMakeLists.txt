@@ -62,4 +62,38 @@ if(WORLDBOLT_BUILD_UI)
     target_sources(worldbolt_app PRIVATE Interface.cpp)
     target_compile_definitions(worldbolt_app PRIVATE WORLDBOLT_HAS_UI=1)
     target_link_libraries(worldbolt_app PRIVATE worldbolt_interface_server)
+
+    # The trial of the native window (ADR-017, point 10), a program of its own. On Linux only:
+    # WebFront's window there is GTK 4 with a WebKitGTK view, both opened when the program runs,
+    # so that building it needs neither. The file that includes WebFront is apart from the
+    # modules for the reason given above, and reaches the scene through NativeTrial.hpp.
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        set(worldbolt_trial_page_header "${CMAKE_CURRENT_BINARY_DIR}/generated/NativeTrialPage.hpp")
+        add_custom_command(
+            OUTPUT ${worldbolt_trial_page_header}
+            COMMAND ${CMAKE_COMMAND}
+                -DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/ui/native-trial.js
+                -DOUTPUT=${worldbolt_trial_page_header}
+                -DNAMESPACE=worldbolt::app::trial
+                -DNAME=trialPage
+                -P ${PROJECT_SOURCE_DIR}/cmake/EmbedText.cmake
+            DEPENDS ui/native-trial.js ${PROJECT_SOURCE_DIR}/cmake/EmbedText.cmake
+            COMMENT "Embedding the page of the trial of the native window"
+            VERBATIM)
+
+        add_library(worldbolt_native_trial_window STATIC NativeTrialWindow.cpp ${worldbolt_trial_page_header})
+        set_target_properties(worldbolt_native_trial_window PROPERTIES
+            CXX_SCAN_FOR_MODULES OFF
+            CXX_MODULE_STD OFF)
+        target_include_directories(worldbolt_native_trial_window PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
+        # What WebFront's own build sets for a program that hosts a surface in its GTK window.
+        target_compile_definitions(worldbolt_native_trial_window PRIVATE WEBFRONT_EMBED_WEBKITGTK WEBFRONT_NATIVE_RENDERING)
+        target_link_libraries(worldbolt_native_trial_window PRIVATE WebFront::WebFront ${CMAKE_DL_LIBS})
+        target_compile_options(worldbolt_native_trial_window PRIVATE -Wall -Wextra -Wno-stringop-overflow)
+
+        add_executable(worldbolt_native_trial NativeTrial.cpp)
+        set_target_properties(worldbolt_native_trial PROPERTIES OUTPUT_NAME worldbolt-native-trial)
+        target_link_libraries(worldbolt_native_trial PRIVATE WorldBolt::WorldBolt worldbolt_app_support worldbolt_native_trial_window)
+        worldbolt_set_warnings(worldbolt_native_trial)
+    endif()
 endif()
