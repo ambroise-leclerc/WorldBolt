@@ -308,7 +308,10 @@ const speclab::Register refusesWhatDoesNotFit{"The image encoder refuses what it
             Assertions::assertTrue(!(*encoder)->encode(std::vector<float>(3 * 5 * 6, 0.0F), 5, 6).has_value(), "a side that is not a multiple of the patch");
             Assertions::assertTrue(!(*encoder)->encode(std::vector<float>(4 * 6, 0.0F), 4, 6).has_value(), "one channel where three are asked");
 
-            for (const std::string_view missing : {"embeddings.cls_token", "encoder.layer.1.mlp.fc2.bias", "layernorm.weight", "encoder.layer.0.attention.attention.key.weight"}) {
+            // A tensor missing anywhere, in the last block too, and the one a block could be counted by: the file is
+            // refused, never read as a shorter encoder.
+            for (const std::string_view missing : {"embeddings.cls_token", "encoder.layer.1.mlp.fc2.bias", "layernorm.weight", "encoder.layer.0.attention.attention.key.weight",
+                                                   "encoder.layer.1.norm1.weight", "encoder.layer.0.norm1.weight"}) {
                 Tensors without = tensors;
                 without.erase(std::string{missing});
                 const auto refused = VisionEncoder::create(asFile(without), config, reference);
@@ -318,6 +321,19 @@ const speclab::Register refusesWhatDoesNotFit{"The image encoder refuses what it
             std::erase_if(noBlock, [](const auto& named) { return named.first.starts_with("encoder.layer."); });
             const auto empty = VisionEncoder::create(asFile(noBlock), config, reference);
             Assertions::require(!empty.has_value() && empty.error().message.contains("no block"), "weights with no block are refused");
+            // A whole block missing in the middle, and a tensor that is of no block.
+            Tensors gap = tensors;
+            for (const auto& [name, tensor] : tensors) {
+                if (name.starts_with("encoder.layer.1.")) {
+                    gap.emplace("encoder.layer.2." + name.substr(16), tensor);
+                    gap.erase(name);
+                }
+            }
+            const auto withGap = VisionEncoder::create(asFile(gap), config, reference);
+            Assertions::require(!withGap.has_value() && withGap.error().code == ErrorCode::Format, "blocks 0 and 2 without block 1 are refused");
+            Tensors stray = tensors;
+            put(stray, "encoder.layer.last.norm1.weight", {8}, 5, 1.0);
+            Assertions::assertTrue(!VisionEncoder::create(asFile(stray), config, reference).has_value(), "a tensor of no block is refused");
             Tensors misshapen = tensors;
             misshapen.erase("encoder.layer.0.layer_scale1.lambda1");
             put(misshapen, "encoder.layer.0.layer_scale1.lambda1", {3}, 7, 1.0);

@@ -128,13 +128,25 @@ public:
         if (!placedAdded) {
             return std::unexpected(placedAdded.error());
         }
-        // The blocks, as many as the weights hold.
-        std::vector<Block> blocks;
-        for (std::size_t index = 0;; ++index) {
-            const std::string prefix = std::format("encoder.layer.{}", index);
-            if (weights.find(std::format("{}.norm1.weight", prefix)) == nullptr) {
-                break;
+        // The blocks: as many as the highest number a tensor of a block bears, and each of them whole. A file with a
+        // tensor missing is refused, not read as a shorter encoder.
+        constexpr std::string_view ofBlocks = "encoder.layer.";
+        std::size_t count = 0;
+        for (const auto& [name, tensor] : weights.tensors) {
+            if (!name.starts_with(ofBlocks)) {
+                continue;
             }
+            const std::string_view rest = std::string_view{name}.substr(ofBlocks.size());
+            std::size_t number = 0;
+            const auto [end, error] = std::from_chars(rest.data(), rest.data() + rest.size(), number);
+            if (error != std::errc{} || end == rest.data() + rest.size() || *end != '.' || number >= 4096) {
+                return fail(ErrorCode::Format, std::format("the tensor '{}' is of no block of an encoder", name));
+            }
+            count = std::max(count, number + 1);
+        }
+        std::vector<Block> blocks;
+        for (std::size_t index = 0; index < count; ++index) {
+            const std::string prefix = std::format("encoder.layer.{}", index);
             auto block = Block::load(weights, prefix, width);
             if (!block) {
                 return std::unexpected(block.error());
@@ -146,7 +158,7 @@ public:
             blocks.push_back(std::move(*placed));
         }
         if (blocks.empty()) {
-            return fail(ErrorCode::Format, "the weights hold no block of an encoder: no tensor is named 'encoder.layer.0.norm1.weight'");
+            return fail(ErrorCode::Format, "the weights hold no block of an encoder: no tensor is named 'encoder.layer.0.' and what follows");
         }
         auto last = Normalisation::load(weights, "layernorm", width);
         if (!last) {
