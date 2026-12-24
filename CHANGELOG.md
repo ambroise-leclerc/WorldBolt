@@ -39,10 +39,16 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   `--adapter N`. Its seven kernels are compared with the reference within stated tolerances on
   every adapter of the machine that runs the tests. Tensors can now be held by the executor that
   computes on them; weights are placed there once and a step reaches the card as one batch.
+- Execution plans of one executor (ADR-012): the program of a model traced without computing it,
+  a plan that says what each memory keeps and what moves over which measured link, refused when it
+  does not hold. Every result of a learned model names its plan; `--plan` prints it whole.
 - A source that reads a NIfTI-1 volume as the stream of its slices, the first way real images
   enter the workshop: `--source nifti --input FILE`, with `--modality`, `--origin` and `--window`.
 
 ### Changed
+- Without `--backend`, a learned model is now computed by the backend on which a step was measured
+  to be the fastest when the workshop starts, a graphics card included. It was AVX2 when the
+  processor had it. Name the backend to fix it.
 - ADR-006 now decides that learned models run on a compute engine of WorldBolt's own (dynamic,
   precision as a parameter, a scalar reference backend, then AVX2 and Vulkan), in place of the
   ONNX Runtime proposal. Nothing of it is implemented yet.

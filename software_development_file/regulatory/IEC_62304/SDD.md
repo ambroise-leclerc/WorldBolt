@@ -21,6 +21,7 @@
 | `worldbolt.compute.safetensors` | `src/compute/Safetensors.cppm` | `compute_spec` |
 | `worldbolt.compute.backend` | `src/compute/Backend.cppm` | `compute_spec` |
 | `worldbolt.compute.bricks` | `src/compute/Bricks.cppm` | `compute_spec` |
+| `worldbolt.compute.plan` | `src/compute/Plan.cppm` | `compute_spec`, `app_spec`, `cli.plan` |
 | `worldbolt.compute.avx2` | `src/compute/Avx2.cppm`, `Avx2Kernels.cpp`, `Avx2Kernels.hpp` | `compute_spec`, `models_spec` |
 | `worldbolt.compute.vulkan.backend` | `src/compute/VulkanBackend.cppm`, `VulkanBackendDriver.cpp` or `VulkanBackendAbsent.cpp`, `VulkanSession.hpp`, `shaders/*.comp` | `compute_spec`, `models_spec`, `cli.learned_vulkan` |
 | `worldbolt.recording` | `src/recording/Recording.cppm` | `recording_spec` |
@@ -125,8 +126,7 @@ read of that memory, not the link.
 **What the probe does not do yet.** Measures are at rest only; they are printed and not stored, so
 nothing carries the identity of what was measured from one run to the next; a card is measured
 through one staging path, with one queue, and not while it computes; no direct route between two
-cards is looked for; an assembled device (RAID, mapper) is measured as one device. No execution
-plan exists: there is nothing to place.
+cards is looked for; an assembled device (RAID, mapper) is measured as one device.
 
 **Tensor.** A `Tensor` records the memory domain that holds its elements, which are 32-bit floats.
 They are either in host memory, owned by the tensor and readable, or *held* by the executor that
@@ -221,8 +221,62 @@ Vulkan allows a driver.
 **Choice of the adapter.** `--backend vulkan` surveys the machine and takes the accelerator named
 by `--adapter`, numbered as `--probe` prints them, or the first one a Vulkan driver shows that is
 not computed by the processor. The memory domain of the backend's tensors is the one the inventory
-gives that accelerator. Without `--backend`, a card is never chosen, although it is the fastest
-here: choosing an executor by measurement is what the execution plan is for, and it does not exist.
+gives that accelerator.
+
+**Program.** What a model asks of a backend is found by assembling it on a `TracingBackend` and
+running one step: that backend computes nothing, gives tensors that hold no element, checks shapes
+as the reference does, and records each operation with its shapes, what is placed when the model
+is assembled (its weights), and what is placed, produced and fetched during the step. Tracing the
+patch predictor costs the allocation of one frame. For a frame of 128 x 128 its program has 19
+operations, 370 KiB of weights, 128 KiB placed and 64 KiB fetched per step, and 1.9 MiB of results.
+A program depends on the geometry of the frames, and has a digest.
+
+**Plan.** `planOn` is a pure function of a program, an executor, an inventory and the links
+measured. It lists what each memory domain keeps, each allocation once: on the processor, the
+weights, what a step is given and its results; on an executor that holds its tensors, those in its
+domain, and in host memory what is on its way there, on its way back and fetched. The results of a
+step are counted all together, which is what the Vulkan backend really keeps until a step is
+fetched and an upper bound elsewhere. Each domain's total is compared with what the inventory says
+is available: the host's available memory, a card's budget as its drivers give it. An executor
+that holds its tensors moves two things per step, each over a link that must have a measure: its
+own two links for a card, copies in host memory for an adapter that draws from it. The measure
+relied on is the one whose transfer size is nearest on a logarithmic scale, and the plan names it;
+the application measures the links at the very sizes the program moves, so the nearest is the
+exact one up to 64 MiB. A plan has a text (`describe`) and an identity, the first 12 digits of the
+digest of that text without what was available, so that the same model on the same executor of
+the same machine keeps its identity from one run to the next.
+
+**Choice by measurement.** With a backend named on the command line, the plan is that backend's,
+or the reason it does not hold. Otherwise every backend the machine can run is a candidate: Vulkan
+on each accelerator a driver shows, AVX2, the reference. For each one whose plan holds, the model
+is assembled and `measureStep` times its prediction on two frames of the stream's geometry: one
+step not counted, then up to nine, stopping after three once half a second is spent. The lowest
+median wins (`chooseByMeasure`). The time the links predict for the transfers is printed with
+`--plan` and decides nothing. A candidate whose first step alone takes twenty times the best
+median so far is not tried further and is reported as such: without that bound the reference
+backend would add seconds to every start on large frames. The workbench of the page makes the
+choice once and keeps its backend across restarts.
+
+Measured on the development machine (2026-12-24), the choice and what the session then measured:
+
+| Frame | Vulkan, R9700 | Vulkan, llvmpipe | AVX2 | Reference | Mean in the session that followed |
+|---|---|---|---|---|---|
+| 128 x 128 | 1.3 ms | 9.2 ms | 6.3 ms | 22 ms | 1.1 ms |
+| 512 x 512 | 6.5 ms | 85 ms | 108 ms | over 364 ms, first step | 4.9 ms |
+| 1024 x 1024 | 12 ms | over 441 ms, first step | over 466 ms, first step | over 1477 ms, first step | 19 ms |
+
+At 512 x 512 another run measured 3.1 ms for the card and the session 5.0 ms: steps run back to
+back on a fixed pattern are not the steps of a session, and the two figures differ in both
+directions. The choice was the same every time because the candidates are far apart; between
+close candidates it could change from one start to the next (hazard H-25). The whole runs, of 60,
+60 and 20 frames, took 0.7 s, 3.3 s and 4.9 s, most of it the choice.
+
+**What the plan does not do.** One segment on one executor: no model is split, and nothing is
+placed on two cards. The executors do not announce which operations they accept, since each
+computes all seven. Links are measured at rest, at each start, and not stored; the memory
+available is what it was when the plan was made, and is not looked at again. What placing the
+weights keeps in host memory for a moment when a model is assembled is not counted. A plan is
+printed, not read back: a past plan is replayed by naming its backend and its adapter.
 
 **Time to predict.** The session times each call to the model's `predict` with the steady clock and
 hands the duration to the sinks with the step. The metrics sink keeps the mean and the worst over

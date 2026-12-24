@@ -11,6 +11,7 @@ import worldbolt.models;
 import worldbolt.models.learned;
 import worldbolt.compute.backend;
 import worldbolt.compute.tensor;
+import worldbolt.compute.plan;
 import worldbolt.sinks;
 import worldbolt.session;
 import worldbolt.app.options;
@@ -31,21 +32,33 @@ int report(const Error& error) {
     return 1;
 }
 
-/// The model, and for a learned one the line that says what it was computed with.
+/// The model, and for a learned one the lines that say what it was computed with.
 struct ChosenModel {
     std::unique_ptr<WorldModel> model;
     std::string engine;
 };
 
-Result<ChosenModel> makeModel(const app::Options& options) {
+Result<ChosenModel> makeModel(const app::Options& options, FrameGeometry geometry) {
     if (options.model == app::ModelKind::Learned) {
-        auto learned = app::loadLearnedModel(options);
-        if (!learned) {
-            return std::unexpected(learned.error());
+        auto prepared = app::prepareLearnedModel(options, geometry);
+        if (!prepared) {
+            return std::unexpected(prepared.error());
         }
-        std::string engine = std::format("weights sha256 {}\nengine      {}", (*learned)->weightsDigest(),
-                                         app::describeEngine((*learned)->backend()));
-        return ChosenModel{std::move(*learned), std::move(engine)};
+        std::string engine = std::format("weights sha256 {}\nengine      {}\nplan        {}\nchosen      {}",
+                                         prepared->model->weightsDigest(), app::describeEngine(*prepared->backend),
+                                         compute::summarise(prepared->plan), prepared->choice);
+        if (options.plan) {
+            // The whole plan, and what its links say of the time of its transfers.
+            std::string text = compute::describe(prepared->plan);
+            if (!prepared->plan.transfersPerStep.empty()) {
+                text += std::format("transfers of a step estimated at {} from the measures of the links\n",
+                                    app::milliseconds(prepared->plan.estimatedTransferSeconds()));
+            }
+            for (const auto line : std::views::split(std::string_view{text}.substr(0, text.size() - 1), '\n')) {
+                engine += std::format("\n            {}", std::string_view{line});
+            }
+        }
+        return ChosenModel{std::move(prepared->model), std::move(engine)};
     }
     if (options.model == app::ModelKind::Linear) {
         return ChosenModel{std::make_unique<LinearExtrapolationModel>(), {}};
@@ -58,12 +71,12 @@ int runHeadless(const app::Options& options) {
     if (!source) {
         return report(source.error());
     }
-    auto chosen = makeModel(options);
+    const StreamDescription& stream = (*source)->description();
+    auto chosen = makeModel(options, stream.geometry);
     if (!chosen) {
         return report(chosen.error());
     }
     const std::unique_ptr<WorldModel> model = std::move(chosen->model);
-    const StreamDescription& stream = (*source)->description();
 
     Session session{**source, *model};
     MetricsSink metrics;

@@ -42,6 +42,7 @@ worldbolt_add_spec(compute_spec
     compute/TensorSpec.cpp
     compute/VulkanSpec.cpp
     compute/VulkanBackendSpec.cpp
+    compute/PlanSpec.cpp
     compute/EngineSpec.cpp)
 worldbolt_add_spec(recording_spec recording/RecordingSpec.cpp)
 worldbolt_add_spec(sources_spec sources/SourcesSpec.cpp sources/NiftiSpec.cpp)
@@ -80,19 +81,25 @@ if(WORLDBOLT_BUILD_APP)
         COMMAND worldbolt_app --model learned --weights ${PROJECT_SOURCE_DIR}/models/patch-predictor-v1.safetensors
                 --frames 12 --seed 100)
     set_tests_properties(cli.learned PROPERTIES
-        PASS_REGULAR_EXPRESSION "model       patch predictor.*weights sha256 [0-9a-f]+.*engine      (reference|AVX2) backend, float32, host memory.*frames      12 observed, 10 scored.*predict     mean [0-9.]+ ms")
+        PASS_REGULAR_EXPRESSION "model       patch predictor.*weights sha256 [0-9a-f]+.*engine      (reference|AVX2|Vulkan) backend[^\n]*, float32, (host|card) memory.*plan        [0-9a-f]+: one segment of 19 operations on .*chosen      by measuring a step: [^\n]* ms.*frames      12 observed, 10 scored.*predict     mean [0-9.]+ ms")
     add_test(NAME cli.learned_reference
         COMMAND worldbolt_app --model learned --weights ${PROJECT_SOURCE_DIR}/models/patch-predictor-v1.safetensors
                 --backend reference --frames 6 --seed 100)
     set_tests_properties(cli.learned_reference PROPERTIES
-        PASS_REGULAR_EXPRESSION "engine      reference backend, float32, host memory")
+        PASS_REGULAR_EXPRESSION "engine      reference backend, float32, host memory.*plan        [0-9a-f]+: one segment of 19 operations on the processor, no transfer.*chosen      by the command line")
+    # The whole plan: what each memory keeps, and that nothing moves on the processor.
+    add_test(NAME cli.plan
+        COMMAND worldbolt_app --model learned --weights ${PROJECT_SOURCE_DIR}/models/patch-predictor-v1.safetensors
+                --backend reference --plan --frames 6 --seed 100)
+    set_tests_properties(cli.plan PROPERTIES
+        PASS_REGULAR_EXPRESSION "one segment of 19 operations on the reference backend, float32, on the processor.*program [0-9a-f]+.*host: [0-9.]+ MiB.*KiB of weights.*no transfer: the executor computes on what the program reads")
     # On an adapter: the summary names the adapter and its driver. A machine or a build that cannot
     # compute with Vulkan must say so; both answers are accepted, and nothing else.
     add_test(NAME cli.learned_vulkan
         COMMAND worldbolt_app --model learned --weights ${PROJECT_SOURCE_DIR}/models/patch-predictor-v1.safetensors
                 --backend vulkan --frames 12 --seed 100)
     set_tests_properties(cli.learned_vulkan PROPERTIES
-        PASS_REGULAR_EXPRESSION "engine      Vulkan backend on [^\n]+, float32, (card|host) memory.*frames      12 observed, 10 scored.*mean MSE    0\\.00[0-9]+;worldbolt: unsupported: ")
+        PASS_REGULAR_EXPRESSION "engine      Vulkan backend on [^\n]+, float32, (card|host) memory.*plan        [0-9a-f]+: one segment of 19 operations on accelerator [0-9]+, 128 KiB to it per step, 64 KiB back per step.*frames      12 observed, 10 scored.*mean MSE    0\\.00[0-9]+;worldbolt: unsupported: ")
     add_test(NAME cli.unknown_option COMMAND worldbolt_app --bogus)
     set_tests_properties(cli.unknown_option PROPERTIES WILL_FAIL TRUE)
 endif()

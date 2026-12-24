@@ -2,9 +2,10 @@
 // Author: Ambroise Leclerc
 //
 // WorldBolt - worldbolt.app.engine
-// Role: chooses the backend a learned model is computed with, from the command line and from what
-//       the machine has, and loads the model. There is no execution plan yet (ADR-012): one
-//       backend computes the whole model, in host memory or on one adapter.
+// Role: prepares a learned model for the machine it runs on (ADR-012): traces its program, makes
+//       the plan of each backend the command line allows, measures a step on each when the choice
+//       is left to the workshop, and gives the model with the plan it is computed with. A plan
+//       has one executor: one backend computes the whole model, in host memory or on one adapter.
 
 export module worldbolt.app.engine;
 
@@ -19,7 +20,12 @@ import worldbolt.compute.host;
 import worldbolt.compute.backend;
 import worldbolt.compute.avx2;
 import worldbolt.compute.machine;
+import worldbolt.compute.vulkan;
 import worldbolt.compute.vulkan.backend;
+import worldbolt.compute.links;
+import worldbolt.compute.safetensors;
+import worldbolt.compute.plan;
+import worldbolt.models;
 import worldbolt.app.options;
 
 export namespace worldbolt::app {
@@ -49,11 +55,10 @@ export namespace worldbolt::app {
     return std::shared_ptr<const compute::Backend>{std::move(*backend)};
 }
 
-/// The backend asked for. `Fastest` chooses among the backends that compute in host memory: AVX2
-/// when the machine has it, the reference otherwise. It does not take a card, even where one is
-/// faster: which executor is fastest on a machine is a measurement, and the engine does not make
-/// it yet (ADR-012). Asking for a backend the machine cannot run fails with the reason.
-/// `accelerator` is used by the Vulkan backend only.
+/// The backend asked for, without a plan and without a measurement. Here `Fastest` is what can be
+/// said without measuring: AVX2 when the machine has it, the reference otherwise. The choice by
+/// measurement, which may take a card, is `prepareLearnedModel`'s. Asking for a backend the
+/// machine cannot run fails with the reason. `accelerator` is used by the Vulkan backend only.
 [[nodiscard]] Result<std::shared_ptr<const compute::Backend>> makeBackend(BackendKind kind,
                                                                          std::optional<std::size_t> accelerator = {}) {
     if (kind == BackendKind::Reference) {
@@ -97,13 +102,278 @@ export namespace worldbolt::app {
     return SyntheticUltrasoundSource::create({.geometry = options.geometry, .seed = options.seed});
 }
 
-/// The learned model of the given weights on the backend asked for.
-[[nodiscard]] Result<std::unique_ptr<PatchPredictor>> loadLearnedModel(const Options& options) {
-    auto backend = makeBackend(options.backend, options.adapter);
-    if (!backend) {
-        return std::unexpected(backend.error());
+/// The program of the patch predictor of these weights on frames of this geometry: what it asks
+/// of a backend when it is assembled and at each step. Nothing is computed to find it.
+[[nodiscard]] Result<compute::Program> traceProgram(const compute::WeightsFile& weights, FrameGeometry geometry) {
+    const auto tracing = std::make_shared<const compute::TracingBackend>();
+    const auto model = PatchPredictor::create(weights, tracing);
+    if (!model) {
+        return std::unexpected(model.error());
     }
-    return PatchPredictor::load(options.weights, std::move(*backend));
+    const auto frame = Frame::create(geometry, 0, Timestamp{});
+    if (!frame) {
+        return std::unexpected(frame.error());
+    }
+    tracing->beginStep();
+    if (const auto step = (*model)->step(*frame, *frame); !step) {
+        return std::unexpected(step.error());
+    }
+    return tracing->program();
+}
+
+struct StepMeasureOptions {
+    std::uint32_t passes{9};    ///< Steps timed, after one that is not.
+    double budgetSeconds{0.5};  ///< Once this much time is spent and three steps are timed, no more are.
+    /// When the first step alone takes longer than this, the measure stops there: that one time is
+    /// all that is known, and it is enough to say the model is not faster than this.
+    std::optional<double> giveUpAboveSeconds{};
+};
+
+/// The time of a step, and whether it is the time of a first step only.
+struct StepMeasure {
+    compute::LinkMeasure time{};
+    bool firstStepOnly{false};
+};
+
+/// The time `model` takes to predict a frame of this geometry, as the median and the 95th
+/// percentile of several steps. One step is run first and not counted: it pays for what a backend
+/// prepares at its first use. The model is reset before and after.
+[[nodiscard]] Result<StepMeasure> measureStep(WorldModel& model, FrameGeometry geometry, const StepMeasureOptions& options = {}) {
+    if (options.passes == 0) {
+        return fail(ErrorCode::InvalidArgument, "a measure needs at least one step");
+    }
+    model.reset();
+    for (std::uint64_t sequence = 0; sequence < 2; ++sequence) {
+        auto frame = Frame::create(geometry, sequence, Timestamp{std::chrono::milliseconds{33} * sequence});
+        if (!frame) {
+            return std::unexpected(frame.error());
+        }
+        // Values in [0, 1] that differ from pixel to pixel and from one frame to the next.
+        std::size_t i = sequence * 7919;
+        for (float& pixel : frame->pixels()) {
+            pixel = static_cast<float>((i++ * 2654435761ULL) % 1000) / 999.0F;
+        }
+        if (auto observed = model.observe(*frame); !observed) {
+            return std::unexpected(observed.error());
+        }
+    }
+    std::vector<double> seconds;
+    const auto started = std::chrono::steady_clock::now();
+    for (std::uint32_t pass = 0; pass <= options.passes; ++pass) {
+        const auto before = std::chrono::steady_clock::now();
+        if (const auto predicted = model.predict(1); !predicted) {
+            model.reset();
+            return std::unexpected(predicted.error());
+        }
+        const auto after = std::chrono::steady_clock::now();
+        const double taken = std::chrono::duration<double>(after - before).count();
+        if (pass == 0 && options.giveUpAboveSeconds && taken > *options.giveUpAboveSeconds) {
+            model.reset();
+            const std::array<double, 1> first{taken};
+            const auto only = compute::summarise(0, first);
+            if (!only) {
+                return std::unexpected(only.error());
+            }
+            return StepMeasure{.time = *only, .firstStepOnly = true};
+        }
+        if (pass != 0) {
+            seconds.push_back(taken);
+        }
+        if (seconds.size() >= 3 && std::chrono::duration<double>(after - started).count() > options.budgetSeconds) {
+            break;
+        }
+    }
+    model.reset();
+    const auto time = compute::summarise(0, seconds);
+    if (!time) {
+        return std::unexpected(time.error());
+    }
+    return StepMeasure{.time = *time, .firstStepOnly = false};
+}
+
+/// The links a plan of `program` on `executor` would rely on, measured now at the sizes the
+/// program moves. An executor that computes on what the program reads relies on none. A link that
+/// cannot be measured is left out: the plan will say that it is unknown.
+[[nodiscard]] compute::MeasuredLinks measureLinksFor(const compute::Program& program, const compute::Executor& executor,
+                                                     const compute::Machine& machine) {
+    compute::MeasuredLinks links;
+    if (!executor.holdsItsTensors || !executor.accelerator) {
+        return links;
+    }
+    // The probes allocate what they move: a very large transfer is measured at this size instead.
+    constexpr std::uint64_t largestProbe = 64ULL << 20;
+    std::vector<std::uint64_t> sizes;
+    for (const std::uint64_t bytes : {program.placedBytesPerStep, program.fetchedBytesPerStep}) {
+        const std::uint64_t size = std::min(bytes, largestProbe);
+        if (size != 0 && !std::ranges::contains(sizes, size)) {
+            sizes.push_back(size);
+        }
+    }
+    if (sizes.empty()) {
+        return links;
+    }
+    if (executor.domain == compute::hostDomain) {
+        if (auto copies = compute::measureHostCopy({.sizes = sizes, .passes = 5, .threads = 1, .memoryBudget = 4 * largestProbe})) {
+            links.hostToHost = std::move(*copies);
+        }
+        return links;
+    }
+    const auto adapter = machine.vulkanAdapterOf(*executor.accelerator);
+    if (!adapter) {
+        return links;
+    }
+    if (auto card = compute::measureCardLinks(*adapter, {.sizes = sizes, .passes = 5, .largestTransfer = largestProbe})) {
+        links.toAccelerator.emplace(*executor.accelerator, std::move(card->toCard));
+        links.fromAccelerator.emplace(*executor.accelerator, std::move(card->fromCard));
+    }
+    return links;
+}
+
+/// A learned model ready to run, with the plan it is computed with and how the plan was chosen.
+struct PreparedModel {
+    std::unique_ptr<PatchPredictor> model;
+    std::shared_ptr<const compute::Backend> backend; ///< What computes it: a new model of the same weights can reuse it.
+    compute::ExecutionPlan plan{};
+    std::string choice{}; ///< "by the command line", or "by measuring a step: ..." with every candidate's time.
+};
+
+/// "1.93 ms"
+[[nodiscard]] std::string milliseconds(double seconds) { return std::format("{:.2f} ms", seconds * 1e3); }
+
+/// The learned model of the weights the command line names, for frames of `geometry`, with its
+/// plan (ADR-012).
+///
+/// With a backend named on the command line, the plan is the one on that backend, and it is
+/// refused with the reason when it cannot hold. With `fastest`, every backend the machine can run
+/// is a candidate: the reference, AVX2, and Vulkan on each accelerator a Vulkan driver shows. A
+/// step of the model is measured on each candidate whose plan holds, and the fastest is taken.
+/// What was measured of the others is kept in the text of the choice.
+[[nodiscard]] Result<PreparedModel> prepareLearnedModel(const Options& options, FrameGeometry geometry) {
+    using namespace worldbolt::compute;
+    const auto weights = readSafetensors(options.weights);
+    if (!weights) {
+        return std::unexpected(weights.error());
+    }
+    const auto program = traceProgram(*weights, geometry);
+    if (!program) {
+        return std::unexpected(program.error());
+    }
+    const auto machine = surveyMachine();
+    if (!machine) {
+        return std::unexpected(machine.error());
+    }
+
+    struct Offer {
+        Candidate candidate;
+        std::shared_ptr<const Backend> backend;
+        std::unique_ptr<PatchPredictor> model;
+        std::optional<Error> error; ///< Why there is no plan, with its own error code.
+        bool firstStepOnly{false};  ///< Its measure is the time of one first step: it was not tried further.
+    };
+    std::vector<Offer> offers;
+    const bool measured = options.backend == BackendKind::Fastest;
+    const auto offer = [&](std::string label, Result<std::shared_ptr<const Backend>> backend, std::optional<std::size_t> accelerator) {
+        Offer made{.candidate = {.label = std::move(label), .plan = {}, .step = {}, .reason = {}}, .backend = {}, .model = {}, .error = {}, .firstStepOnly = false};
+        const auto refuse = [&](const Error& error) {
+            made.candidate.plan.reset();
+            made.candidate.reason = error.message;
+            made.error = error;
+            offers.push_back(std::move(made));
+        };
+        if (!backend) {
+            refuse(backend.error());
+            return;
+        }
+        made.backend = std::move(*backend);
+        const auto vulkan = std::dynamic_pointer_cast<const VulkanBackend>(made.backend);
+        const Executor executor =
+            executorOf(*made.backend, accelerator, vulkan ? std::optional{vulkan->largestTensorBytes()} : std::nullopt);
+        auto plan = planOn(*program, executor, machine->inventory, measureLinksFor(*program, executor, *machine));
+        if (!plan) {
+            refuse(plan.error());
+            return;
+        }
+        made.candidate.plan = std::move(*plan);
+        auto model = PatchPredictor::create(*weights, made.backend);
+        if (!model) {
+            refuse(model.error());
+            return;
+        }
+        made.model = std::move(*model);
+        if (measured) {
+            // A candidate whose first step alone is twenty times slower than the best so far is
+            // not tried further: it cannot be chosen, and its other steps would only cost time.
+            StepMeasureOptions measure;
+            for (const Offer& other : offers) {
+                if (other.candidate.step && !other.firstStepOnly) {
+                    const double bound = 20.0 * other.candidate.step->medianSeconds;
+                    measure.giveUpAboveSeconds = std::min(measure.giveUpAboveSeconds.value_or(bound), bound);
+                }
+            }
+            if (auto step = measureStep(*made.model, geometry, measure)) {
+                made.candidate.step = step->time;
+                made.firstStepOnly = step->firstStepOnly;
+            } else {
+                made.candidate.reason = step.error().message;
+            }
+        }
+        offers.push_back(std::move(made));
+    };
+
+    if (options.backend == BackendKind::Vulkan) {
+        const auto accelerator = options.adapter ? options.adapter : machine->firstVulkanAccelerator();
+        offer("Vulkan", makeVulkanBackend(*machine, options.adapter), accelerator);
+    } else if (options.backend != BackendKind::Fastest) {
+        offer(options.backend == BackendKind::Avx2 ? "AVX2" : "reference", makeBackend(options.backend), std::nullopt);
+    } else {
+        // The order decides nothing but the time the choice takes: see the bound above.
+        for (std::size_t accelerator = 0; accelerator < machine->inventory.accelerators.size(); ++accelerator) {
+            if (machine->vulkanAdapterOf(accelerator)) {
+                offer(std::format("Vulkan on accelerator {}", accelerator), makeVulkanBackend(*machine, accelerator), accelerator);
+            }
+        }
+        if (auto avx2 = makeBackend(BackendKind::Avx2)) {
+            offer("AVX2", std::move(avx2), std::nullopt);
+        }
+        offer("reference", makeBackend(BackendKind::Reference), std::nullopt);
+    }
+
+    std::size_t chosen = 0;
+    std::string choice = "by the command line";
+    if (measured) {
+        std::vector<Candidate> candidates;
+        for (const Offer& made : offers) {
+            candidates.push_back(made.candidate);
+        }
+        const auto best = chooseByMeasure(candidates);
+        if (!best) {
+            return std::unexpected(best.error());
+        }
+        chosen = *best;
+        choice = "by measuring a step: ";
+        // The chosen one first, then the others as they were tried.
+        std::vector<std::size_t> order{chosen};
+        for (std::size_t i = 0; i < offers.size(); ++i) {
+            if (i != chosen) {
+                order.push_back(i);
+            }
+        }
+        for (const std::size_t i : order) {
+            const Candidate& candidate = offers[i].candidate;
+            choice += std::format("{}{} {}", i == chosen ? "" : ", ", candidate.label,
+                                  !candidate.step ? std::format("not tried ({})", candidate.reason)
+                                  : offers[i].firstStepOnly
+                                      ? std::format("over {} (its first step, not tried further)", milliseconds(candidate.step->medianSeconds))
+                                      : milliseconds(candidate.step->medianSeconds));
+        }
+    } else if (!offers.front().candidate.plan) {
+        return std::unexpected(*offers.front().error);
+    }
+    Offer& taken = offers[chosen];
+    return PreparedModel{.model = std::move(taken.model),
+                         .backend = std::move(taken.backend),
+                         .plan = std::move(*taken.candidate.plan),
+                         .choice = std::move(choice)};
 }
 
 } // namespace worldbolt::app

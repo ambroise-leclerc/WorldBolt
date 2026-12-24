@@ -20,7 +20,7 @@ flowchart TB
         sources["worldbolt.sources"]
         recording["worldbolt.recording"]
         learned["worldbolt.models.learned"]
-        compute["worldbolt.compute.* (inventory, links, host, vulkan, machine; tensor, backend, avx2, vulkan.backend, bricks, safetensors, sha256)"]
+        compute["worldbolt.compute.* (inventory, links, host, vulkan, machine; tensor, backend, avx2, vulkan.backend, bricks, plan, safetensors, sha256)"]
         core["worldbolt.core"]
     end
     probe["worldbolt.app.probe"]
@@ -59,6 +59,7 @@ flowchart TB
 | `worldbolt.compute.safetensors` | Reading a weights file as untrusted input | core, tensor, sha256 |
 | `worldbolt.compute.backend` | The operations of the engine; the reference backend that defines them | core, inventory, tensor |
 | `worldbolt.compute.bricks` | Linear layer and two-layer perceptron, assembled into models | core, tensor, backend, safetensors |
+| `worldbolt.compute.plan` | The program a model asks of a backend, the plan that puts it on an executor of a machine, and the choice among plans by measurement (ADR-012) | core, inventory, links, tensor, sha256, backend |
 | `worldbolt.compute.avx2` | A backend whose linear layer uses 256-bit vector instructions | core, inventory, tensor, backend; `Avx2Kernels.cpp` through a plain header |
 | `worldbolt.compute.vulkan.backend` | A backend that computes on an adapter a Vulkan driver shows | core, inventory, tensor, backend; the Vulkan loader, opened at run time |
 | `src/compute/shaders/*.comp` | The seven kernels of the Vulkan backend, compiled to SPIR-V when the project is built | - |
@@ -71,7 +72,7 @@ flowchart TB
 | `worldbolt.sinks` | `Sink`; recording sink; metrics sink | core, recording |
 | `worldbolt.session` | Runs a source, a model and sinks step by step | core, sources, models, sinks |
 | `worldbolt.app.options` | Command line parsed into a value | core |
-| `worldbolt.app.engine` | Chooses the backend of a learned model, and the adapter of a Vulkan backend, and loads the model | core, compute, models.learned, options |
+| `worldbolt.app.engine` | Prepares a learned model for the machine: its program, the plan of each backend allowed, a measured step on each when the choice is the workshop's | core, compute, models, models.learned, options |
 | `worldbolt.app.probe` | The text of `worldbolt --probe` | core, compute |
 | `worldbolt.app.workbench` | A session driven step by step, each step as 8-bit images | library, options |
 | `Interface.cpp` | Adapts a workbench to the interface boundary | workbench, `InterfaceBridge.hpp` |
@@ -81,11 +82,13 @@ flowchart TB
 Of the compute engine (ADR-006, ADR-012), what exists: the inventory with the adapters the kernel
 and Vulkan drivers show, the links of the host and of each card, the tensor, the operations one
 model needs on the reference backend, on an AVX2 backend and on a Vulkan backend that computes on
-a card, two bricks, and the reading of weights. What does not: executors that announce what they
-accept, the execution plan and read lanes. The inventory is used to find the adapter of a Vulkan
-backend and its memory domain; the links are not used to place anything yet: the one learned model
-runs on one backend, in host memory or on one adapter, chosen from the command line. Without a
-choice it is the fastest backend the processor allows, never a card.
+a card, two bricks, the reading of weights, and the execution plan of one executor: a model's
+program, what its plan keeps in each memory and moves over each measured link, the refusal of a
+plan that does not hold, and the choice among plans by the measured time of a step. What does not:
+plans across several executors or several cards, executors that announce which operations they
+accept, measures under load, stored measures, and read lanes. The one learned model runs on one
+backend, in host memory or on one adapter, named on the command line or chosen by measurement when
+the workshop starts.
 Not yet present, and where they will fit: a simulated robot is a `Sink` paired with a
 `Source` (ADR-007, proposed); a DICOM source is a `Source` (REQ-SRC-12).
 
@@ -100,6 +103,7 @@ Not yet present, and where they will fit: a simulated robot is a `Sink` paired w
 | `.wbrec` file | A stream description and its frames | ADR-011; treated as untrusted on reading |
 | NIfTI-1 volume (`.nii`) | Voxels and their geometry; nothing of the file's text | ADR-014; treated as untrusted on reading; real data unless stated otherwise |
 | Weights file (safetensors) | Named tensors of 32-bit floats and text metadata | ADR-013; treated as untrusted on reading; identified by its SHA-256 |
+| Execution plan | A text, and an identity of 12 hexadecimal digits | The same for the same program on the same executor; printed with every result of a learned model (ADR-012) |
 | `Backend` | Tensors in, a tensor out, for each operation; `place` and `fetch` between host memory and where the backend computes | Operands placed on the backend or produced by it, and of its element type; shapes checked; no operand is modified |
 | `bridge::Backend` | Description, step reply, outcome, as standard types | One call at a time; the server serialises calls |
 | Bridge to the page | Three functions: `workshop.describe`, `workshop.step`, `workshop.restart` | Field order documented in `InterfaceServer.cpp` and `workshop.js` |

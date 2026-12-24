@@ -10,6 +10,7 @@ import worldbolt.core;
 import worldbolt.sources;
 import worldbolt.app.options;
 import worldbolt.app.workbench;
+import worldbolt.compute.plan;
 
 namespace {
 
@@ -124,9 +125,12 @@ const speclab::Register learnedModel{"A workbench offers the learned model only 
             withWeights.weights = std::filesystem::path{WORLDBOLT_MODELS_DIR} / "patch-predictor-v1.safetensors";
             withWeights.backend = BackendKind::Reference;
             const auto workbench = makeWorkbench(withWeights);
+            Assertions::require(workbench->plan().has_value(), "the plan of the learned model is made at once");
+            Assertions::assertEqual("by the command line", workbench->planChoice());
             Assertions::require(workbench->learnedLabel().starts_with("Patch predictor (weights ") &&
-                                    workbench->learnedLabel().ends_with(", reference backend, float32)"),
-                                "the label names the weights and the engine: {}", workbench->learnedLabel());
+                                    workbench->learnedLabel().ends_with(
+                                        std::format(", reference backend, float32, plan {})", compute::identityOf(*workbench->plan()))),
+                                "the label names the weights, the engine and the plan: {}", workbench->learnedLabel());
             Assertions::assertEqual("persistence", workbench->modelName());
             Assertions::require(workbench->restart(ModelKind::Learned).has_value(), "the learned model can be chosen");
             Assertions::assertEqual("patch predictor", workbench->modelName());
@@ -135,6 +139,13 @@ const speclab::Register learnedModel{"A workbench offers the learned model only 
             const StepView third = advance(*workbench);
             Assertions::assertTrue(third.hasPrediction && third.stepError > 0.0, "then it is scored");
             Assertions::require(third.meanPredictionSeconds > 0.0, "and the time it took to predict is reported");
+            // Starting again keeps the plan: nothing is measured or chosen a second time.
+            const std::string label = workbench->learnedLabel();
+            Assertions::require(workbench->restart(ModelKind::Learned).has_value(), "the learned model can be started again");
+            Assertions::assertEqual(label, workbench->learnedLabel());
+            (void)advance(*workbench);
+            (void)advance(*workbench);
+            Assertions::assertTrue(advance(*workbench).hasPrediction, "and it predicts again from its third frame");
 
             Options broken = plain;
             broken.weights = "/nonexistent/worldbolt/weights.safetensors";

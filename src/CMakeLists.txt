@@ -24,6 +24,7 @@ target_sources(worldbolt
             compute/Safetensors.cppm
             compute/Backend.cppm
             compute/Bricks.cppm
+            compute/Plan.cppm
             compute/Avx2.cppm
             compute/VulkanBackend.cppm
             recording/Recording.cppm

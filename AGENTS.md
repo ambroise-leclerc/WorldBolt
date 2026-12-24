@@ -65,6 +65,10 @@ Warnings are errors.
 - **An operand is placed on a backend before it computes on it, and fetched to be read**
   (`Backend::place`, `Backend::fetch`). Do not make a backend move an operand silently: a transfer
   is something a plan has to count ([ADR-012](docs/adr/ADR-012-placement-by-measurement.md)).
+- **A plan is preferred on the measured time of a whole step**, never on an estimate from the links
+  ([ADR-012](docs/adr/ADR-012-placement-by-measurement.md)). A plan that does not hold is refused
+  with its reason, not adjusted. The text of a plan holds nothing that changes from one run to the
+  next, or its identity would.
 - Dependencies are pinned by commit and listed in the SOUP list.
 - In a module interface, write a defaulted comparison as a member, not as a friend: GCC 16.1 has
   failed with an internal error on the friend form (SOUP list, tools).

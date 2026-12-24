@@ -14,6 +14,7 @@ import worldbolt.sources;
 import worldbolt.models;
 import worldbolt.models.learned;
 import worldbolt.compute.backend;
+import worldbolt.compute.plan;
 import worldbolt.sinks;
 import worldbolt.session;
 import worldbolt.app.options;
@@ -51,11 +52,11 @@ class Workbench {
 public:
     [[nodiscard]] static Result<std::unique_ptr<Workbench>> create(const Options& options) {
         std::unique_ptr<Workbench> workbench{new Workbench{options}};
-        if (auto checked = workbench->checkLearned(); !checked) {
-            return std::unexpected(checked.error());
-        }
         if (auto started = workbench->restart(options.model); !started) {
             return std::unexpected(started.error());
+        }
+        if (auto checked = workbench->checkLearned(); !checked) {
+            return std::unexpected(checked.error());
         }
         return workbench;
     }
@@ -71,12 +72,19 @@ public:
             if (options_.weights.empty()) {
                 return fail(ErrorCode::InvalidArgument, "no weights were given for a learned model (start with --weights FILE)");
             }
-            auto learned = loadLearnedModel(options_);
-            if (!learned) {
-                return std::unexpected(learned.error());
+            // The plan is made once, for the geometry of the stream; a restart reuses its backend.
+            if (auto prepared = prepare((*source)->description().geometry); !prepared) {
+                return std::unexpected(prepared.error());
             }
-            learnedLabel_ = labelOf(**learned);
-            model = std::move(*learned);
+            if (spare_ != nullptr) {
+                model = std::move(spare_);
+            } else {
+                auto learned = PatchPredictor::load(options_.weights, backend_);
+                if (!learned) {
+                    return std::unexpected(learned.error());
+                }
+                model = std::move(*learned);
+            }
         } else if (kind == ModelKind::Linear) {
             model = std::make_unique<LinearExtrapolationModel>();
         } else {
@@ -122,19 +130,19 @@ public:
     /// when no weights were given, or before they were first loaded: see `checkLearned`.
     [[nodiscard]] const std::string& learnedLabel() const noexcept { return learnedLabel_; }
 
-    /// Loads the weights given on the command line once, to know whether a learned model can be
-    /// offered and under which label. Does nothing when no weights were given.
+    /// Prepares the learned model of the weights given on the command line once, to know whether
+    /// it can be offered and under which label. Does nothing when no weights were given.
     [[nodiscard]] Result<void> checkLearned() {
-        if (options_.weights.empty() || !learnedLabel_.empty()) {
+        if (options_.weights.empty()) {
             return {};
         }
-        auto learned = loadLearnedModel(options_);
-        if (!learned) {
-            return std::unexpected(learned.error());
-        }
-        learnedLabel_ = labelOf(**learned);
-        return {};
+        return prepare(source_->description().geometry);
     }
+
+    /// The plan the learned model is computed with. Absent until it was prepared.
+    [[nodiscard]] const std::optional<compute::ExecutionPlan>& plan() const noexcept { return plan_; }
+    /// How that plan was chosen.
+    [[nodiscard]] const std::string& planChoice() const noexcept { return choice_; }
 
 private:
     /// Keeps the last step as 8-bit images.
@@ -167,13 +175,32 @@ private:
 
     explicit Workbench(const Options& options) : options_{options} {}
 
-    [[nodiscard]] static std::string labelOf(const PatchPredictor& model) {
-        return std::format("Patch predictor (weights {}, {} backend, float32)", model.weightsDigest().substr(0, 12),
-                           model.backend().name());
+    /// Makes the plan of the learned model once. The model made on the way is kept for the first
+    /// restart that asks for it.
+    [[nodiscard]] Result<void> prepare(FrameGeometry geometry) {
+        if (backend_ != nullptr) {
+            return {};
+        }
+        auto prepared = prepareLearnedModel(options_, geometry);
+        if (!prepared) {
+            return std::unexpected(prepared.error());
+        }
+        learnedLabel_ = std::format("Patch predictor (weights {}, {} backend, float32, plan {})",
+                                    prepared->model->weightsDigest().substr(0, 12), prepared->backend->name(),
+                                    compute::identityOf(prepared->plan));
+        backend_ = std::move(prepared->backend);
+        spare_ = std::move(prepared->model);
+        plan_ = std::move(prepared->plan);
+        choice_ = std::move(prepared->choice);
+        return {};
     }
 
     Options options_;
     std::string learnedLabel_;
+    std::shared_ptr<const compute::Backend> backend_; ///< Of the learned model, once prepared.
+    std::unique_ptr<PatchPredictor> spare_;           ///< The model the preparation made, until a restart takes it.
+    std::optional<compute::ExecutionPlan> plan_;
+    std::string choice_;
     ModelKind kind_{ModelKind::Persistence};
     std::unique_ptr<Source> source_;
     std::unique_ptr<WorldModel> model_;
