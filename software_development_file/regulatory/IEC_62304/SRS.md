@@ -159,3 +159,20 @@ The arm that holds the probe of the simulated source (ADR-007). Nothing real is 
 | REQ-ROB-03 | The simulated arm rests with its tip over the origin of the tissue, reaches a commanded place along its line to a tenth of a millimetre and stays on the line, takes more than a frame period to get there, refuses a command beyond its reach and keeps the one before. The same commands at the same times give the same arm. A build without MuJoCo refuses the arm with the reason. | ROB-ARM-001 |
 | REQ-ROB-04 | With the arm, what the source renders depends on where the arm holds the probe and on how far the tissue has drifted. Left alone, the cavity is off centre by the drift; guided by the frames, the arm keeps it within half of that at least. The guidance is judged on the truth of the simulation, not on its own estimate. | ROB-LOOP-001 |
 | REQ-ROB-05 | Over tissue that stays in place and a probe that is swept, a model told the motion of the probe predicts with a lower error than persistence, and told nothing it is persistence. | ROB-ACT-002 |
+
+## 9. Native application (planned)
+
+The main objective of the workshop (ADR-017). **Nothing of this section exists**: these are the
+requirements the application will be built against, written before it so that they can be argued
+with. Each gains its scenarios when the part it describes is built ([roadmap](../../../docs/roadmap.md), track A).
+
+| Id | Requirement | Scenarios |
+|---|---|---|
+| REQ-UI-01 | *Planned.* A frame computed on a card is shown in the window without passing through host memory, where the display allows it; where it does not, the application says so and copies. | - (ADR-017) |
+| REQ-UI-02 | *Planned.* Every figure a view draws is a measure of the engine, with what it was measured on and when; what was not measured is drawn as unknown; what is drawn for the eye says what was done to make it. | - (ADR-017) |
+| REQ-UI-03 | *Planned.* Panels are translucent, and are moved, resized and hidden over the scene; where no panel is, the pointer goes to the scene. A display that cannot lay the page over the scene lays it beside, and says why. | - (ADR-017) |
+| REQ-UI-04 | *Planned.* A panel can be detached into a window of its own when, and only when, it stands for a device of the experiment, a source or a sink; the scene keeps the link drawn between the machine and the detached device. | - (ADR-017) |
+| REQ-UI-05 | *Planned.* The machine is shown as its parts, a processor, host memory, storage, each card, and the links between them with their measured throughputs and their limits, with where a model is computed and what moves while it is. | - (ADR-017) |
+| REQ-UI-06 | *Planned.* The latents of a model are shown, a frame's and a run's, with the correspondence between a place in the image and a point of the latent space in both directions. | - (ADR-017) |
+| REQ-UI-07 | *Planned.* An experiment is a graph of sources, models, sinks and hardware that the user builds; it is data, and run again from its file it gives the same plan and the same figures. | - (ADR-017) |
+| REQ-UI-08 | *Planned.* The statement of status and the origin of the data are on every window, detached ones included. | - (ADR-017) |

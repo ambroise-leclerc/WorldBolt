@@ -105,6 +105,11 @@ the workshop starts.
 The simulated robot is a sink paired with what the simulated source asks for the pose of its
 probe (ADR-007): they share one simulation of the arm. The page does not show the arm.
 
+Not yet present: the native application that is the workshop's main objective (ADR-017). It will
+add a scene renderer on the engine's device, a stream of events from the engine to the views, and
+a page laid over the scene; the page of today stays until it is replaced. Its planned
+requirements are in section 9 of the SRS.
+
 ## 2. Interfaces (§5.3.2)
 
 | Interface | What crosses it | Contract |

@@ -8,6 +8,16 @@ WorldBolt is a research workshop for world models, first on medical imaging. **I
 device.** Never describe a change, or the project, as validated, certified, compliant or
 clinical-grade ([ADR-009](docs/adr/ADR-009-regulatory-status.md)).
 
+## Where it is going
+
+The main objective is a native window application, rendered with Vulkan, in which the bricks of
+the use, the training and the applications of world models are assembled, and which shows what
+happens: the hardware and what moves between its parts, inference and its latent space, the
+simulated outputs ([ADR-017](docs/adr/ADR-017-native-application.md), [roadmap](docs/roadmap.md)).
+Judge a piece of work by whether it brings that application closer or gives it something true to
+show. In that application a figure that is drawn is a measure of the engine, or says that it is
+not; and a panel is detachable when it stands for a device of the experiment, a source or a sink.
+
 ## Authorship: no attribution to a tool
 
 Every commit, pull request, issue, comment and file is attributed to the natural person who

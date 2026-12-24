@@ -1,0 +1,174 @@
+# Roadmap
+
+Written on 2026-12-24. It says where the workshop is going, what stands between here and there,
+and in what order. **It gives no dates**: nothing in the project measures how long its work
+takes, and a date here would be invented.
+
+## Where it is going
+
+> A native window application, rendered with Vulkan, in which all the bricks of the use, the
+> training and the applications of world models are assembled and laid out. A modern, reactive
+> interface turned towards the graphical display of what inference and the simulated outputs
+> produce. A didactic tool: it shows the hardware that takes part, a processor, a disk, a
+> graphics card, the links between them with their throughputs and their limits, and where
+> inference takes place; it makes notions such as the latent space visible. Translucent panels
+> are moved above the visualisations, or detached into secondary windows; a panel that can be
+> detached is one that stands for something physical, such as a simulated input or output.
+
+This is the main objective ([ADR-017](adr/ADR-017-native-application.md)). Everything below is
+judged by whether it brings that application closer, or gives it something true to show.
+
+## Where it is
+
+| | Exists today | Shown to the user as |
+|---|---|---|
+| Sources | Synthetic pattern, simulated ultrasound with a probe that moves, recordings, NIfTI, DICOM | Three images in a browser page |
+| Models | Persistence, linear extrapolation, shifted persistence, a patch predictor in three versions | A choice in a list, an error figure |
+| Engine | Its own: reference, AVX2 and Vulkan backends; the inventory of the machine, measured links, a plan of one executor, read lanes | Text on the command line |
+| Outputs | Measures, recordings, a simulated arm guided by the frames | Text on the command line |
+| Training | A Python tool, outside the workshop | Nothing |
+| Weights from elsewhere | Found, fetched and described; none can be run | Text |
+
+The distance to the objective is mostly in the right-hand column.
+
+## How the tracks depend on each other
+
+```mermaid
+flowchart LR
+    subgraph A ["A. The native application"]
+        A0["A0 Trial: one window"] --> A1["A1 Scene renderer"]
+        A1 --> A2["A2 Panels"]
+        A2 --> A3["A3 Device panels, detachable"]
+        A2 --> A4["A4 Machine view"]
+        A2 --> A5["A5 Inference view, latent space"]
+        A3 --> A7["A7 Simulated outputs"]
+        A4 --> A6["A6 Assembly"]
+        A5 --> A6
+        A6 --> A8["A8 Training view"]
+    end
+    subgraph E ["E. Engine"]
+        E1["E1 Events of the engine"] --> E2["E2 Stored measures, under load"]
+        E2 --> E3["E3 Plans on several executors"]
+    end
+    subgraph T ["T. Training on the simulated source"]
+        T1["T1 Versions 2 and 3 (done)"] --> T2["T2 Many scenes"]
+        T1 --> T3["T3 Actions in training"]
+        T3 --> T4["T4 Judged in the loop"]
+        T2 --> T5["T5 Latents that mean something"]
+        T4 --> T7["T7 Training from the workshop"]
+    end
+    subgraph D ["D. Data"]
+        D1["D1 Import path"] --> D2["D2 A first real set"]
+        D2 --> D3["D3 Real probe motion"]
+    end
+    subgraph W ["W. Weights from elsewhere"]
+        W1["W1 Find, fetch, describe (done)"] --> W2["W2 Operations of a transformer"]
+        W2 --> W3["W3 A published model reproduced"]
+    end
+    E1 --> A4
+    T5 --> A5
+    W2 --> A5
+    T3 --> A7
+    T7 --> A8
+    D3 --> T3
+    E3 --> W3
+```
+
+## Track T. Training on the simulated source
+
+What was learned so far ([models](../models/README.md)): a model trained on the simulated source
+beats persistence on it by a third; trained on one source alone it fails on the other; **as a
+guide for the arm the best of them only equals persistence**; and a model can have a lower image
+error than persistence and be a worse guide. The track follows from those four facts.
+
+| Epic | Goal | Done when |
+|---|---|---|
+| **T1. Versions 2 and 3** | Train on the simulated source, alone and with the synthetic one | **Done.** Version 3 beats persistence on both sources |
+| **T2. Many scenes** | The simulated source has one scene, and seeds change only its texture. Vary what a scene is: the place, size and number of cavities, their motion, the probe's frequency and beam, the attenuation | A model trained on some scenes beats persistence on scenes it never saw. The held-out set is scenes, not seeds |
+| **T3. Actions in training** | No learned model is told how the probe moves. Recordings carry the action of each frame (a second version of the recording format, ADR-011); the predictor takes it as an input | On tissue that stays in place under a swept probe, the learned model beats shifted persistence, which is the reference of its kind (0.0010 today, against 0.0027 for persistence) |
+| **T4. Judged in the loop** | A trial of 6,000 steps looked better than persistence on images and guided worse. The training tool runs each candidate in the simulated loop and reports the task measure beside the image error; weights are chosen on both | A learned model guides the arm better than persistence: under 0.19 mm off centre in the conditions of ADR-007, which none does today |
+| **T5. Latents that mean something** | The predictor's latent is trained to serve a decoder. Train the prediction in the latent space over several steps, and expose the latents of a run: per patch, per frame | The latents of a run can be read by a view, and a measure says what they hold: the phase of the cavity's cycle can be told from them, or it cannot |
+| **T6. From simulation to acquired images** | With track D: train on simulation, measure on real sequences, then train on both | The figures of a simulated-only model and of a mixed one on a real held-out set, whatever they are |
+| **T7. Training from the workshop** | Training is a script run by hand. First the workshop launches it and shows it: the data, the loss, the candidates. Then a decision, with its own record: does the engine learn (differentiation, optimisers), or does training stay outside (ADR-006, point 8) | A training is started, followed and compared from the application; the record on training in the engine is written |
+
+## Track D. Data
+
+A survey of what can be downloaded is in [datasets](datasets.md): 34 sets, their access and their
+licences as stated on the day. None was downloaded.
+
+| Epic | Goal | Done when |
+|---|---|---|
+| **D1. Import path** | A tool like the one for weights: fetch a set at a pinned version, check it, record its licence, convert it to recordings. Formats to read: MHA, HDF5, video. A recording says what it was made from, the codec included | A set is fetched and converted by one command, and every recording made from it names its set, its licence and what was lost on the way |
+| **D2. A first real set** | The gastric cine loops (1.3 GB, CC BY 4.0, healthy volunteers): small, permissive, low risk. The path is built on it | The three reference predictors and the patch predictor are measured on acquired images for the first time |
+| **D3. Real probe motion** | The tracked freehand forearm set (8.5 GB, CC BY 4.0): real frames with the pose of the probe for each. Feeds T3 | An action-conditioned model is measured on real probe motion |
+| **D4. Ultrasound with a robot** | The ultrasound part of Open-H-Embodiment (CC BY 4.0): video with a robot's state and actions. Its action conventions are mapped to the workshop's arm | A model trained in simulation is measured on a real robot's sequences |
+| **D5. Physics against measurement** | The raw carotid data of Open-H-RF: a pulsating vessel under a linear probe. Compare the simulated source's speckle and motion with it before learning anything from it | ADR-016 gains the comparison it lacks (hazard H-31) |
+| **D6. A decision on restricted licences** | Several of the largest sets are non-commercial and share-alike. What that means for weights trained on them is for the author to decide, not for a tool | A rule, written in ADR-013, on which sets may feed weights that are committed |
+
+## Track W. Weights from elsewhere
+
+The tool, the catalogue and what the engine reads are in [`tools/weights`](../tools/weights/README.md).
+Eighteen of the bibliography's 48 documents have public weights. **None can be run**: the engine
+has the seven operations of the patch predictor.
+
+| Epic | Goal | Done when |
+|---|---|---|
+| **W1. Find, fetch, describe** | A tool for the Hugging Face Hub and a catalogue of the bibliography's weights | **Done** |
+| **W2. The operations of a transformer** | Normalisation of a layer, attention with several heads, a product of matrices, a softmax, the embedding of patches and of positions. Each enters the engine as ADR-006 asks: with the model that needs it, on the reference backend first, then on the others within a stated tolerance | Each operation has its scenario against values computed independently, on the reference, AVX2 and Vulkan backends |
+| **W3. A published model reproduced** | DINOv2 small: 22 million weights, 84 MiB, Apache-2.0, in safetensors, already fetched once. An image encoder, not a world model: it is the smallest honest test that the engine computes what someone else trained | On an example computed by the framework that published it, the engine gives the same output within a stated tolerance, as it does for the workshop's own weights |
+| **W4. A video world model** | A V-JEPA 2 encoder (1.3 GB at the smallest): frames in time, another embedding of positions, and weights that no longer fit a small card whole. This is where plans across memories and weights read straight to a card become necessary (track E) | Its latents are computed by the engine and shown; a plan says where its weights are |
+| **W5. A model for ultrasound** | None is both permissively licensed and in a format the engine reads. What it would take, model by model: a conversion made outside the workshop, and a licence the author accepts | A written decision per candidate, in the catalogue |
+
+## Track E. Engine
+
+What the application draws, the engine must first know and say.
+
+| Epic | Goal | Done when |
+|---|---|---|
+| **E1. Events of the engine** | The engine publishes what it does as it does it: bytes moved over which link, kernels run on which executor, the time of each part of a step, what each memory holds. A view reads that stream; the engine does not know it is watched (ADR-017, point 7) | A run can be replayed from its events, and their totals agree with the counters the scenarios already check |
+| **E2. Stored measures, and measures under load** | Links are measured at rest at every start and forgotten. Keep them with the identity of what was measured; measure them while the machine computes (ADR-012) | A measure is reused when the machine has not changed and made again when it has; a link has a figure under load |
+| **E3. Plans on several executors** | One model across the processor and a card, or two cards; weights that go from the disk to a card without resting in host memory | A model that does not fit one memory runs, and its plan says what each transfer costs |
+| **E4. Lower precisions** | Compute in 16-bit floats where an experiment tolerates it (ADR-006, point 3) | A model runs at two precisions and the difference is measured, on images and on the task |
+
+## Track A. The native application
+
+| Epic | Goal | Done when |
+|---|---|---|
+| **A0. Trial: one window** | Decide the route of ADR-017 on a measurement: a window of WebFront's Linux adapter, a test scene rendered on the engine's device, a translucent panel over it, a second window detached | Run on the development machine: whether the engine's images are imported without a copy, whether the page can lie over the scene, at what rate frames are shown. ADR-017 is accepted for its route, or changed |
+| **A1. Scene renderer** | Draw on the engine's device: images as textures, lines, shapes, text labels left to the page. A frame computed on the card is shown without coming back to host memory | The observed, predicted and error frames of a session are in the window, and a scenario shows that no frame crossed to host memory to be drawn |
+| **A2. Panels** | The interface as a page over the scene: translucent panels that are moved, resized and hidden, whose places are kept between sessions; the pointer goes to the scene where no panel is | Everything the browser page does today is done in the window; the statement of status and the origin of the data are on it |
+| **A3. Device panels, detachable** | A source or a sink is a device with a panel of its own: the probe and its image, a recording, the arm, a recorder. Such a panel detaches into a window; the scene keeps the link drawn between the machine and it. Panels that analyse do not detach (ADR-017, point 5) | A probe's image and the arm's view are detached, moved to another screen and brought back, the session running |
+| **A4. Machine view** | The processor with its vector units, host memory, the disk, each card with its memory, and the links between them: each link as wide as its measured throughput, with the size it was measured at; what each memory holds against what it has; where the model is computed. Flows move when the engine moves bytes | Every number in the view is a measure of the engine with its day, and what was not measured is drawn as unknown |
+| **A5. Inference view and latent space** | The model as its bricks, with what passes between them; the latents of the patches of a frame, and their path over time, projected to be seen; a patch can be picked in the image and followed in the latent space, and back | A user can see that two frames of the same phase of the cycle are near each other in the latent space, or see that they are not. The projection says what it loses |
+| **A6. Assembly** | Sources, models, sinks and the trainer as a graph the user builds and places on the hardware; the graph is data, saved and replayed, and the command line reads the same data | An experiment built in the window is run again from its file, with the same plan and the same figures |
+| **A7. Simulated outputs** | The arm drawn from the state of its simulation, the tissue, the image plane, the cavity and where the guidance thinks it is | A session with the arm is watched in the window; what the guidance estimated and the truth are both visible |
+| **A8. Training view** | With T7: the data that goes in, the loss, each candidate measured on images and in the loop | A training is followed and its candidates compared without leaving the application |
+| **A9. A tool for understanding** | Each element says what it is and where its number comes from; guided paths through one experiment: where the weights travel, what a latent is, why a model that predicts well can guide badly | Someone who has never seen the workshop follows one experiment from disk to arm with no other help |
+| **A10. Verified like the rest** | Scenarios for what is drawn, not only for what is computed; the usability file rewritten for the application; the risks of a display that is taken for a measure | The regulatory file describes the application that exists |
+
+## Order
+
+1. **A0 first.** It is small and it decides the route.
+2. **E1 and A1 together**, then A2: a window that shows what the page shows today.
+3. **A4**, fed by E1: the machine view is the part of the objective the engine is closest to.
+4. **T3 and T4**, with A3 and A7: the loop of the arm, learned and seen.
+5. **W2, T5 and A5**: the latent space needs models with latents worth looking at.
+6. **D1 to D3**, as soon as someone wants figures on acquired images; they block nothing above.
+7. **A6, T7, A8**: the assembly and the training come last because they rest on everything else.
+
+## Decisions that are the author's
+
+- **The route of the native application**, after the trial of A0.
+- **The physical model** of the simulated source: ADR-016 is still proposed.
+- **Restricted licences** (D6): may weights trained on non-commercial, share-alike data be
+  committed, and how are they kept apart?
+- **Training in the engine** (T7): differentiation and optimisers in the workshop's own engine,
+  or training left to a framework.
+- **Other systems.** The application is Linux first. macOS and Windows need their own records
+  (ADR-002).
+
+## What this roadmap does not promise
+
+Nothing here is a clinical tool, and no step leads to one (ADR-009). The scenes are simulated,
+the arm is simulated, and a real data set, when one is read, is someone else's examination used
+for research under its own licence.

@@ -45,6 +45,17 @@ first version also lost to persistence; the comparison is what showed it
 ([ADR-013](docs/adr/ADR-013-weights-as-configuration-items.md)). These figures are about one
 procedural test pattern and say nothing about medical images.
 
+## Where it is going
+
+The main objective is a **native window application, rendered with Vulkan**, in which the bricks of
+the use, the training and the applications of world models are assembled, and which shows what
+happens: the processor, the disk and the graphics card with what moves between them, inference
+and its latent space, the simulated outputs. Translucent panels are moved over the scene; a panel
+that stands for a device, a probe or an arm, can be detached into a window of its own
+([ADR-017](docs/adr/ADR-017-native-application.md)). **None of it is built yet.** The
+[roadmap](docs/roadmap.md) gives the epics that lead to it, and [datasets](docs/datasets.md) lists
+data that could improve the training.
+
 ## Build
 
 You need Linux, **GCC 16**, **CMake 4.0 to 4.3**, Ninja and Git. With the Vulkan headers installed, the

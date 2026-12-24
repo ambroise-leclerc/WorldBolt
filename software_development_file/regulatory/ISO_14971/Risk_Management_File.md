@@ -73,7 +73,9 @@
 
 Hazards that planned items will add, to be analysed when they arrive: figures compared across
 different precisions, a low precision that degrades a model unnoticed (ADR-006), a plan across
-several executors whose transfers cost more than they save, and a prediction that arrives late in an action loop (ADR-012).
+several executors whose transfers cost more than they save, and a prediction that arrives late in an action loop (ADR-012);
+a visualisation read as a measure, and a frame drawn wrongly by a renderer that computes nothing of the experiment (ADR-017);
+weights trained on acquired images that keep traces of them, and a licence of a data set carried over to weights (roadmap, tracks D and T).
 
 ## 4. Overall residual risk
 

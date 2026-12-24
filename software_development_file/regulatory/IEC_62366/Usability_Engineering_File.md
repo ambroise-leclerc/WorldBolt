@@ -65,6 +65,13 @@ arm: **gap**.
 | Reading a probe's figure as a constant of the machine | A placement decided on a figure that does not hold | Each link states its conditions; the 95th percentile is beside the median; unknown is written, not left blank | H-10 |
 | Reading a figure measured in memory as the disk's | A wrong idea of how fast weights can be streamed | The device behind the file is named; without one, no figure is given | H-11 |
 
+**What is planned.** The interface described above is to be replaced by a native application
+(ADR-017): a scene rendered on the card, translucent panels over it, device panels that detach.
+This file will be rewritten with it, starting from its use specification. Two errors of reading
+are already foreseen and belong to its design: a visualisation made for the eye, a projection of
+a latent space above all, taken for a measure; and a diagram of the hardware with moving flows
+taken for more than what the engine reported.
+
 ## 4. Known usability problems
 
 - English only. The French README is the only translated document.

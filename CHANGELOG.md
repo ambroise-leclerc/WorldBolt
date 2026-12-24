@@ -23,7 +23,11 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
 - The cards of the machine in the inventory: the views Vulkan drivers give, with the loader opened
   at run time, and the kernel's, merged by bus address. Transfers between host memory and each
   card measured in both directions.
-- Architecture decision records ADR-001 to ADR-016.
+- Architecture decision records ADR-001 to ADR-017.
+- A roadmap (`docs/roadmap.md`): the main objective, a native application rendered with Vulkan
+  that shows the hardware, inference and the simulated outputs (ADR-017), and the epics that lead
+  to it, among them the training on the simulated source. A survey of data sets that could
+  improve the training (`docs/datasets.md`).
 - The software development file: development plan, requirements, architecture, detailed design,
   SOUP, risk management, usability, security, and a note on what learned models will add.
 - An index of the bibliography the project starts from.

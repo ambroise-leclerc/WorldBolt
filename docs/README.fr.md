@@ -47,6 +47,18 @@ première version du modèle appris perdait elle aussi contre la persistance ; c
 qui l'a montré ([ADR-013](adr/ADR-013-weights-as-configuration-items.md)). Ces chiffres portent sur
 une mire procédurale et ne disent rien des images médicales.
 
+## Où va le projet
+
+L'objectif principal est une **application en fenêtre native, rendue avec Vulkan**, où l'on
+assemble les briques de l'utilisation, de l'entraînement et des applications des world models, et
+qui montre ce qui se passe : le processeur, le disque et la carte graphique avec ce qui circule
+entre eux, l'inférence et son espace latent, les sorties simulées. Des panneaux translucides se
+déplacent au-dessus de la scène ; un panneau qui représente un appareil, une sonde ou un bras, se
+détache dans sa propre fenêtre ([ADR-017](adr/ADR-017-native-application.md)). **Rien de cela n'est
+encore construit.** La [feuille de route](roadmap.md) donne les épiques qui y mènent, et la page
+[jeux de données](datasets.md) recense des données qui pourraient améliorer l'entraînement. Ces
+deux documents sont en anglais.
+
 ## Compiler
 
 Il vous faut Linux, **GCC 16**, **CMake 4.0 à 4.3**, Ninja et Git. Si les en-têtes Vulkan sont installés, la
