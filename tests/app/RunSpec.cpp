@@ -115,13 +115,13 @@ const speclab::Register writesItsEvents{"A run writes the events of the engine t
             options.eventsFile = file.path();
             auto run = prepareRun(options, nullptr);
             Assertions::require(run.has_value(), "the run must be preparable: {}", run ? "" : run.error().message);
-            Assertions::require((*run)->events != nullptr && (*run)->eventsWritten != nullptr, "a file of events gives the run a stream, asked for otherwise or not");
+            Assertions::require((*run)->events != nullptr && (*run)->eventsFile != nullptr, "a file of events gives the run a stream, asked for otherwise or not");
             Session& session = *(*run)->session;
             Assertions::require(session.run(options.frames).has_value() && session.finish().has_value(), "the session must run and finish");
 
             const auto read = readEvents(file.path());
             Assertions::require(read.has_value(), "the file must be read: {}", read ? "" : read.error().message);
-            const EventsWriter& writer = (*run)->eventsWritten->writer();
+            const EventsWriter& writer = (*run)->eventsFile->writer();
             Assertions::assertTrue(read->lost == 0 && writer.lost() == 0 && read->events.size() == writer.written() && !read->events.empty(), "nothing was lost");
             // The file holds the stream up to the end of the session: the first events of the stream, in their order.
             std::vector<Event> published = (*run)->events->from(0);
@@ -145,8 +145,21 @@ const speclab::Register writesItsEvents{"A run writes the events of the engine t
             }
             Assertions::assertTrue(kernels >= 10 * 15, std::format("the kernels of ten predictions are there: {}", kernels));
             const std::string text = summary(**run, options);
-            Assertions::assertTrue(text.contains(std::format("events      {} written to {}\n", writer.written(), file.path().string())), "the summary says how many events were written, and where");
+            Assertions::assertTrue(text.contains(std::format("events      {} written to {} by the end of the session\n", writer.written(), file.path().string())),
+                                   "the summary says how many events were written, and where");
             Assertions::assertTrue(!text.contains("published"), "and does not print the report of the events, which was not asked for");
+
+            // When the run is taken down, what the engine gives back is written too: the file is then the whole stream.
+            const std::size_t bySessionEnd = read->events.size();
+            const std::shared_ptr<EventStream> stream = (*run)->events;
+            run->reset();
+            const auto whole = readEvents(file.path());
+            Assertions::require(whole.has_value(), "the file must be read once the run is gone: {}", whole ? "" : whole.error().message);
+            std::println("events of a run of twelve steps: {} by the end of the session, {} once the run is taken down", bySessionEnd, whole->events.size());
+            Assertions::assertTrue(whole->events.size() >= bySessionEnd && whole->events.size() == stream->published(), "nothing the stream published is missing");
+            Assertions::assertTrue(whole->events == stream->from(0) && whole->lost == 0, "the file is the whole stream, in its order");
+            const Totals atTheEnd = replay(whole->events);
+            Assertions::assertTrue(atTheEnd == stream->totals(), "and replays to its totals");
         })
         .Execute();
 }};

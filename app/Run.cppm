@@ -27,38 +27,60 @@ import worldbolt.app.engine;
 
 export namespace worldbolt::app {
 
-/// Writes the events of a run to a file as the run goes: after each step, what the stream
-/// published since the step before. It reads the stream, as a view does: the engine and the
-/// session do not know they are written down.
-class EventsFileSink final : public Sink {
+/// The file the events of a run are written to, and the stream they are read from. It is the
+/// first thing a run holds and so the last it lets go of: what the engine gives back when the run
+/// is taken down, after its session finished, is written when this is destroyed.
+class EventsFile {
 public:
-    [[nodiscard]] static Result<std::unique_ptr<EventsFileSink>> create(const std::filesystem::path& path, std::shared_ptr<const EventStream> events) {
+    [[nodiscard]] static Result<std::shared_ptr<EventsFile>> create(const std::filesystem::path& path, std::shared_ptr<const EventStream> events) {
         auto writer = EventsWriter::create(path);
         if (!writer) {
             return std::unexpected(writer.error());
         }
-        return std::unique_ptr<EventsFileSink>{new EventsFileSink{std::move(*writer), std::move(events)}};
+        return std::shared_ptr<EventsFile>{new EventsFile{std::move(*writer), std::move(events)}};
     }
 
-    [[nodiscard]] Result<void> consume(const Step& step) override {
-        static_cast<void>(step);
-        return writer_.drain(*events_);
+    EventsFile(const EventsFile&) = delete;
+    EventsFile& operator=(const EventsFile&) = delete;
+    ~EventsFile() {
+        // Nobody is left to tell of a failure here: the file then misses its last events, as one that was not closed does.
+        static_cast<void>(writer_.drain(*events_));
+        static_cast<void>(writer_.close());
     }
 
-    [[nodiscard]] Result<void> finish() override {
+    /// Adds to the file what the stream published since the last time, and lets it be read.
+    [[nodiscard]] Result<void> drain() {
         if (const auto drained = writer_.drain(*events_); !drained) {
             return drained;
         }
-        return writer_.close();
+        return writer_.flush();
     }
 
     [[nodiscard]] const EventsWriter& writer() const noexcept { return writer_; }
 
 private:
-    EventsFileSink(EventsWriter writer, std::shared_ptr<const EventStream> events) : writer_{std::move(writer)}, events_{std::move(events)} {}
+    EventsFile(EventsWriter writer, std::shared_ptr<const EventStream> events) : writer_{std::move(writer)}, events_{std::move(events)} {}
 
     EventsWriter writer_;
     std::shared_ptr<const EventStream> events_;
+};
+
+/// Writes the events of a run to their file as the run goes: after each step, what the stream
+/// published since the step before. It reads the stream, as a view does: the engine and the
+/// session do not know they are written down.
+class EventsFileSink final : public Sink {
+public:
+    explicit EventsFileSink(std::shared_ptr<EventsFile> file) : file_{std::move(file)} {}
+
+    [[nodiscard]] Result<void> consume(const Step& step) override {
+        static_cast<void>(step);
+        return file_->drain();
+    }
+
+    [[nodiscard]] Result<void> finish() override { return file_->drain(); }
+
+private:
+    std::shared_ptr<EventsFile> file_;
 };
 
 
@@ -140,6 +162,9 @@ struct Run {
     Run(const Run&) = delete;
     Run& operator=(const Run&) = delete;
 
+    /// The file of the events of the run, when one was asked for. Declared first: destroyed last,
+    /// after the model and its backend gave back what they held, which is then written too.
+    std::shared_ptr<EventsFile> eventsFile;
     Scene scene;
     ChosenModel chosen;
     std::optional<Session> session;
@@ -199,11 +224,12 @@ struct Run {
     }
     if (!options.eventsFile.empty()) {
         // The last of the sinks: what the others did at a step is published when it reads.
-        auto created = EventsFileSink::create(options.eventsFile, run->events);
+        auto created = EventsFile::create(options.eventsFile, run->events);
         if (!created) {
             return std::unexpected(created.error());
         }
-        run->eventsWritten = std::move(*created);
+        run->eventsFile = std::move(*created);
+        run->eventsWritten = std::make_unique<EventsFileSink>(run->eventsFile);
         session.attach(*run->eventsWritten);
     }
     run->beforeRun = run->events ? run->events->totals() : Totals{};
@@ -261,9 +287,10 @@ struct Run {
         text += std::format("recording   {} frames in {}{}\n", run.recording->frameCount(), options.record.string(),
                             run.scene.actions() != nullptr ? ", each with the action that led to it" : ", without actions: nothing told how the probe moved");
     }
-    if (run.eventsWritten) {
-        const EventsWriter& writer = run.eventsWritten->writer();
-        text += std::format("events      {} written to {}{}\n", writer.written(), options.eventsFile.string(),
+    if (run.eventsFile) {
+        // What the engine gives back when the run is taken down is written after this is printed.
+        const EventsWriter& writer = run.eventsFile->writer();
+        text += std::format("events      {} written to {} by the end of the session{}\n", writer.written(), options.eventsFile.string(),
                             writer.lost() != 0 ? std::format("; {} lost: the stream no longer kept them when they were to be written", writer.lost()) : std::string{});
     }
     if (run.events && options.events) {

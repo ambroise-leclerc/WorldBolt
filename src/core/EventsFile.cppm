@@ -115,6 +115,15 @@ public:
         return {};
     }
 
+    /// Gives what was written so far to the system, so that the file can be read while it is still written.
+    [[nodiscard]] Result<void> flush() {
+        file_.flush();
+        if (!file_) {
+            return fail(ErrorCode::Io, std::format("cannot write to '{}'", path_.string()));
+        }
+        return {};
+    }
+
     /// Flushes the file. A file that was not closed may miss its last events.
     [[nodiscard]] Result<void> close() {
         if (file_.is_open()) {
@@ -179,7 +188,13 @@ struct EventsRead {
         if (file.fail() && !file.eof()) {
             return bad("a line longer than an events file has");
         }
-        const std::string_view line{buffer.data()};
+        // The line is the bytes that were read, less the end of line when there was one: a byte of zero in it is no
+        // end, and what follows it is not left unread.
+        const auto taken = static_cast<std::size_t>(file.gcount());
+        const std::string_view line{buffer.data(), file.eof() ? taken : taken - 1};
+        if (line.contains('\0')) {
+            return bad("a byte of zero, which an events file does not have");
+        }
         if (number == 1) {
             if (line != eventsSignature) {
                 return fail(ErrorCode::Format, std::format("'{}' is not an events file of WorldBolt", path.string()));

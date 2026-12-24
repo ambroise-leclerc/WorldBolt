@@ -235,6 +235,10 @@ const speclab::Register refusesBadEvents{"A file that is not a sound events file
             Assertions::require(gapped.has_value() && gapped->lost == 3 && gapped->events.size() == 3 && gapped->events.back().sequence == 5,
                                 "a gap that accounts for exactly what is missing is read");
             refused(sound + std::string(100000, 'x'), "a last line too long, with no end");
+            // A byte of zero does not end a line: what follows it is read, and refused.
+            using namespace std::string_literals;
+            refused(sound + "e\t2\t30\tkernel\t1\t0\t0\t0\t8\t5\0\tmore\n"s, "an event followed by a byte of zero and more");
+            refused(sound + "n\t2\ta\0name\n"s, "a name with a byte of zero in it");
             refused(sound + "n\t2\t" + std::string(5000, 'x') + "\n", "a line longer than an events file has");
             Assertions::assertTrue(readEvents("/nonexistent/events").error().code == ErrorCode::Io, "a file that cannot be opened is an Io error");
         })
