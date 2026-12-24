@@ -21,6 +21,8 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
+#include <sstream>
 #include <condition_variable>
 #include <cstdio>
 #include <deque>
@@ -71,8 +73,8 @@ using App = webfront::WebFrontWithFrontend<ServerOnly>;
 
 /// origin of the data, "over" or "beside", heading of the panel, a note, the rows that do not change
 using WireDescription = std::tuple<std::string, std::string, std::string, std::string, std::string>;
-/// the rows that change, the captions of the scene, the controls, the charts
-using WireFigures = std::tuple<std::string, std::string, std::string, std::string>;
+/// the rows that change, the captions of the scene, the controls, the charts, the views that float over the scene
+using WireFigures = std::tuple<std::string, std::string, std::string, std::string, std::string>;
 /// done, and the reason when it was not
 using WireOutcome = std::tuple<bool, std::string>;
 
@@ -93,6 +95,26 @@ std::string lines(const std::vector<Row>& rows) {
 
 /// A control is a line: its name, its words, the answer in force, 1 when it can be used, and its
 /// choices, each a value and its words joined by '=', with '|' between them.
+std::string lines(const std::vector<Caption>& captions);
+
+/// A view that floats is several lines, each starting with what it is and with the name of the
+/// view: "I", its title and its note; then "C" and a caption, and "R" and a row, for each of its own.
+std::string lines(const std::vector<Inset>& insets) {
+    std::string text;
+    for (const Inset& inset : insets) {
+        const std::string id = plain(inset.id);
+        text += "I\t" + id + '\t' + plain(inset.title) + '\t' + plain(inset.note) + '\n';
+        std::istringstream captions{lines(inset.captions)};
+        for (std::string caption; std::getline(captions, caption);) {
+            text += "C\t" + id + '\t' + caption + '\n';
+        }
+        for (const Row& row : inset.rows) {
+            text += "R\t" + id + '\t' + plain(row.label) + '\t' + plain(row.value) + '\n';
+        }
+    }
+    return text;
+}
+
 std::string lines(const std::vector<Control>& controls) {
     const auto word = [](std::string text) {
         text = plain(std::move(text));
@@ -571,7 +593,17 @@ int run(const Scene& scene, const Options& options) {
         const View view = source ? View::Source : View::Whole;
         // The controls and the charts are the session's: they are in the first window.
         return {lines(rows), width != 0 && height != 0 ? lines(scene.captions(view, width, height)) : std::string{},
-                source ? std::string{} : lines(scene.controls()), source ? std::string{} : lines(scene.charts())};
+                source ? std::string{} : lines(scene.controls()), source ? std::string{} : lines(scene.charts()),
+                source ? std::string{} : lines(scene.insets())};
+    });
+    // Where the panel of a view that floats is: the scene draws the view there.
+    app.cppFunction("window.placeInset", [&](App::UI ui, std::string id, bool open, double x, double y, double width, double height) -> bool {
+        if (!ui.isEmbeddedView()) {
+            return false;
+        }
+        const auto within = [](double value) { return std::isfinite(value) ? std::clamp(value, 0.0, 1.0) : 0.0; };
+        scene.placeInset(id, open, within(x), within(y), within(width), within(height));
+        return true;
     });
     // Only the view this program mounted acts: not a browser that reaches the server.
     app.cppFunction("window.act", [&](App::UI ui, std::string id, std::string value) -> WireOutcome {

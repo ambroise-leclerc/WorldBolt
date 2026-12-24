@@ -52,6 +52,8 @@ public:
         return std::unexpected("the trial has no control");
     }
     [[nodiscard]] std::vector<window::Chart> charts() const override { return {}; }
+    [[nodiscard]] std::vector<window::Inset> insets() const override { return {}; }
+    void placeInset(const std::string&, bool, double, double, double, double) const override {}
     [[nodiscard]] std::string places(const std::string&) const override { return {}; }
     [[nodiscard]] bool keepPlaces(const std::string&, const std::string&) const override { return false; }
     [[nodiscard]] std::uint64_t bytesBroughtBack() const override { return broughtBack_.load(); }

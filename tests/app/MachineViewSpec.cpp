@@ -2,11 +2,12 @@
 // Author: Ambroise Leclerc
 //
 // WorldBolt - tests/app
-// Role: scenarios for the view of the machine. What is drawn is compared with a survey whose
-//       every figure is known and with events that were published on purpose: the width of a
-//       link against its measure, the words against what was measured and when, the box where
-//       kernels ran, the dots against what moved. The survey of the machine the tests run on is
-//       checked for what it must always say, whatever the machine.
+// Role: scenarios for the view of the machine that floats over a session. What is drawn is
+//       compared with a survey whose every figure is known and with events that were published on
+//       purpose: the width of a link against its measure, the words against what was measured and
+//       when, the ring around where the model is computed and around the longest part of a step,
+//       the dots against what moved, the bar against the time of a step. The survey of the
+//       machine the tests run on is checked for what it must always say, whatever the machine.
 
 import std;
 import speclab;
@@ -73,146 +74,216 @@ MachineSurvey chosen() {
     return survey;
 }
 
-std::vector<Shape> linesOf(const MachineDrawing& drawing) {
-    std::vector<Shape> lines;
-    std::ranges::copy_if(drawing.shapes, std::back_inserter(lines), [](const Shape& shape) { return shape.kind == Shape::Kind::Line; });
-    return lines;
+constexpr Area area{0.0F, 0.0F, 620.0F, 330.0F};
+
+std::vector<Shape> coloured(const MachineInset& inset, std::uint32_t colour) {
+    std::vector<Shape> found;
+    std::ranges::copy_if(inset.shapes, std::back_inserter(found), [&](const Shape& shape) { return shape.colour == colour; });
+    return found;
 }
 
+/// The rings of a colour: the outlines that are as round as they are wide.
+std::vector<Shape> ringsOf(const MachineInset& inset, std::uint32_t colour) {
+    std::vector<Shape> found;
+    std::ranges::copy_if(inset.shapes, std::back_inserter(found), [&](const Shape& shape) {
+        return shape.colour == colour && shape.kind == Shape::Kind::Box && shape.outline > 0.0F && std::abs(shape.radius * 2.0F - (shape.x1 - shape.x0)) < 1e-2F;
+    });
+    return found;
+}
+
+float middleOf(const Shape& shape) { return 0.5F * (shape.x0 + shape.x1); }
+
 /// The words of the caption that starts with `title`, or nothing.
-std::string wordsOf(const MachineDrawing& drawing, std::string_view title) {
-    const auto found = std::ranges::find_if(drawing.captions, [&](const Caption& caption) { return caption.text.starts_with(title); });
-    return found != drawing.captions.end() ? found->text : std::string{};
+std::string wordsOf(const MachineInset& inset, std::string_view title) {
+    const auto found = std::ranges::find_if(inset.captions, [&](const Caption& caption) { return caption.text.starts_with(title); });
+    return found != inset.captions.end() ? found->text : std::string{};
+}
+
+/// Where the words that start with `title` are, across the view: the middle of their rectangle, in pixels.
+float placeOf(const MachineInset& inset, std::string_view title) {
+    const auto found = std::ranges::find_if(inset.captions, [&](const Caption& caption) { return caption.text.starts_with(title); });
+    Assertions::require(found != inset.captions.end(), "the view has words that start with '{}'", title);
+    return static_cast<float>((found->x + found->width / 2.0) * static_cast<double>(area.width));
+}
+
+std::string rowOf(const MachineInset& inset, std::string_view label) {
+    const auto found = std::ranges::find(inset.rows, label, &std::pair<std::string, std::string>::first);
+    return found != inset.rows.end() ? found->second : std::string{};
+}
+
+void publishStep(EventStream& events, std::chrono::milliseconds source, std::chrono::milliseconds predict, std::chrono::milliseconds sinks) {
+    events.publish({.kind = EventKind::Part, .what = events.name("source"), .took = source});
+    events.publish({.kind = EventKind::Part, .what = events.name("predict"), .took = predict});
+    events.publish({.kind = EventKind::Part, .what = events.name("sinks"), .took = sinks});
+    events.publish({.kind = EventKind::Part, .what = events.name("observe"), .took = std::chrono::milliseconds{0}});
 }
 
 const speclab::Register drawsWhatWasMeasured{"The machine is drawn from what was measured and from what the engine published", "app,unit", [] {
+    using namespace std::chrono_literals;
     return speclab::Test("APP-MACHINE-001")
-        .Then("a link is as wide as its measure against the fastest, with its size, its conditions and its day, and a link without a measure is thin and says why", [] {
+        .Then("a link is as wide as its measure against the fastest, the rows give its size, its conditions and its day, and a link without a measure is thin and says why", [] {
             const MachineView view{chosen(), nullptr};
-            const MachineDrawing drawing = view.drawWith(1280, 800, 0.0, {}, {}, 0.0);
-            const auto lines = linesOf(drawing);
-            // Copies in host memory, the reads of the weights, to the card, from the card: in the order they are drawn.
-            Assertions::require(lines.size() == 4, "four links are drawn, not {}", lines.size());
-            Assertions::assertTrue(lines[0].radius * 2.0F == MachineView::widestLink && lines[0].colour == MachineView::measuredLink,
-                                   "the fastest link, 8 GiB/s, is the widest");
-            Assertions::assertTrue(lines[1].radius * 2.0F == MachineView::unknownWidth && lines[1].colour == MachineView::unknownLink,
-                                   "a link that was not measured is thin and grey");
-            Assertions::assertTrue(lines[2].radius * 2.0F == MachineView::widestLink / 2.0F && lines[3].radius * 2.0F == MachineView::widestLink / 4.0F,
+            const MachineInset inset = view.drawWith(area, 0.0, {}, 0.0, 30.0);
+            // Copies in host memory at 8 GiB/s, to the card at 4, back at 2: in the order they are drawn.
+            const auto links = coloured(inset, MachineView::measuredLink);
+            Assertions::require(links.size() == 3, "three links have a measure, not {}", links.size());
+            const float widest = links[0].radius * 2.0F;
+            Assertions::assertTrue(widest > 4.0F && links[1].radius * 2.0F == widest / 2.0F && links[2].radius * 2.0F == widest / 4.0F,
                                    "4 GiB/s is half as wide as 8 GiB/s, and 2 GiB/s a quarter");
-            Assertions::assertTrue(lines[2].x0 < lines[2].x1 && lines[3].x0 > lines[3].x1, "to the card goes one way, from it the other");
+            Assertions::assertTrue(links[1].x0 < links[1].x1 && links[2].x0 > links[2].x1, "to the card goes one way, back the other");
+            const auto plain = coloured(inset, MachineView::plainLink);
+            Assertions::assertTrue(std::ranges::all_of(plain, [&](const Shape& way) { return way.radius * 2.0F < widest / 4.0F; }),
+                                   "what has no measure is thinner than any link that has one");
+            Assertions::assertEqual(3U, plain.size()); // the frames that enter, the reads of the weights, the images to the window
 
-            const std::string toCard = wordsOf(drawing, "host memory to the card");
-            Assertions::require(toCard.contains("4.0 GiB/s at 16.0 MiB a transfer (median of 5)") && toCard.contains("measured at rest, 2026-12-24 12:40 UTC"),
-                                "a measure has its size, its passes, its conditions and its day: {}", toCard);
-            Assertions::assertTrue(!toCard.contains("now:"), "without a stream nothing is said of what moves");
-            const std::string reads = wordsOf(drawing, "reads of the weights file");
-            Assertions::require(reads.contains("not measured: no block device is behind this file"), "a link without a measure says why: {}", reads);
-            Assertions::assertTrue(wordsOf(drawing, "copies in host memory").contains("8.0 GiB/s"), "the copies have their measure");
+            Assertions::assertTrue(wordsOf(inset, "8.0 GiB/s") == "8.0 GiB/s", "the copies in host memory have their measure over their link");
+            Assertions::assertTrue(wordsOf(inset, "to ") == "to 4.0 GiB/s\nback 2.0 GiB/s", "the two links with the card have theirs");
+            Assertions::assertTrue(wordsOf(inset, "storage of the weights") == "storage of the weights\nnot measured", "a link without a measure says so");
+            Assertions::assertTrue(wordsOf(inset, "processor") == "processor\n8 threads, AVX2" && wordsOf(inset, "host memory") == "host memory\n64.0 GiB" &&
+                                       wordsOf(inset, "card") == "card\n16.0 GiB" && wordsOf(inset, "window") == "window" && wordsOf(inset, "source") == "source",
+                                   "each picture has its name and what the inventory says of it");
+            Assertions::require(rowOf(inset, "Host memory to the card") == "4.0 GiB/s at 16.0 MiB a transfer (median of 5), measured at rest, 2026-12-24 12:40 UTC",
+                                "a measure has its size, its passes, its conditions and its day: {}", rowOf(inset, "Host memory to the card"));
+            Assertions::assertTrue(rowOf(inset, "Reads of the weights file") == "not measured: no block device is behind this file, so a read would not measure storage",
+                                   "a link without a measure says why");
+            Assertions::assertTrue(rowOf(inset, "Host memory") == "64.0 GiB, 48.0 GiB available, when the window opened" &&
+                                       rowOf(inset, "Card").starts_with("Test Card, memory 16.0 GiB, 15.0 GiB available to this program"),
+                                   "a figure of the inventory says that it is of when the window opened");
+            Assertions::assertTrue(rowOf(inset, "The dots").contains("their speed says nothing") && !rowOf(inset, "The rings").empty(),
+                                   "what is drawn for the eye says so");
 
-            const std::string processor = wordsOf(drawing, "Processor");
-            Assertions::require(processor.contains("Test Processor") && processor.contains("8 logical processors, 4 cores") &&
-                                    processor.contains("vector units: AVX2 256 bits"),
-                                "the processor is what the inventory says: {}", processor);
-            const std::string memory = wordsOf(drawing, "Host memory");
-            Assertions::require(memory.contains("64.0 GiB, 48.0 GiB available, when the window opened") &&
-                                    memory.contains("what the engine holds here is not told"),
-                                "host memory is what the inventory says, and nothing is told of what is held: {}", memory);
-            const std::string card = wordsOf(drawing, "Card");
-            Assertions::require(card.contains("Test Card") && card.contains("memory 16.0 GiB, 15.0 GiB available to this program"),
-                                "the card is what the inventory says: {}", card);
-            Assertions::assertEqual(1, std::ranges::count_if(drawing.captions, [](const Caption& caption) { return caption.text.starts_with("Card"); }));
-            Assertions::assertTrue(std::ranges::none_of(drawing.shapes, [](const Shape& shape) {
-                                       return shape.colour == MachineView::computing || shape.colour == MachineView::moving ||
-                                              shape.colour == MachineView::barFill;
-                                   }),
-                                   "nothing computes, moves or is held when nothing was published");
-            Assertions::assertTrue(view.drawWith(200, 150, 0.0, {}, {}, 0.0).shapes.empty(), "a scene too small for a diagram is left empty");
-            for (const Caption& caption : drawing.captions) {
-                Assertions::assertTrue(caption.x >= 0.0 && caption.y >= 0.0 && caption.x + caption.width <= 1.0 && caption.width > 0.0 && caption.height > 0.0,
-                                       std::format("the words '{}' are in the scene", caption.text.substr(0, 20)));
+            // Without a stream nothing is said to compute, to move or to take time.
+            Assertions::assertTrue(ringsOf(inset, MachineView::computing).empty() && ringsOf(inset, MachineView::slowest).empty() &&
+                                       coloured(inset, MachineView::moving).empty(),
+                                   "nothing computes, moves or is slow when nothing was published");
+            Assertions::assertTrue(wordsOf(inset, "no step ran") == "no step ran in the last second: nothing to time", "and no step is timed");
+            for (const Caption& caption : inset.captions) {
+                Assertions::assertTrue(caption.x >= 0.0 && caption.y >= 0.0 && caption.x + caption.width <= 1.0 && caption.y + caption.height <= 1.0 &&
+                                           caption.width > 0.0 && caption.height > 0.0,
+                                       std::format("the words '{}' are in the view", caption.text.substr(0, 20)));
+            }
+            Assertions::assertTrue(view.drawWith({0.0F, 0.0F, 200.0F, 120.0F}, 0.0, {}, 0.0, 30.0).shapes.empty(), "a view too small for its pictures is left empty");
+            // Elsewhere in the scene the pictures move with the view, and the words stay where they are in it.
+            const MachineInset moved = view.drawWith({100.0F, 50.0F, area.width, area.height}, 0.0, {}, 0.0, 30.0);
+            Assertions::require(moved.shapes.size() == inset.shapes.size() && moved.captions.size() == inset.captions.size(), "the same view is drawn elsewhere");
+            for (std::size_t i = 0; i < inset.shapes.size(); ++i) {
+                Assertions::assertTrue(std::abs(moved.shapes[i].x0 - inset.shapes[i].x0 - 100.0F) < 1e-3F && std::abs(moved.shapes[i].y1 - inset.shapes[i].y1 - 50.0F) < 1e-3F,
+                                       "a shape moves with the view");
+            }
+            for (std::size_t i = 0; i < inset.captions.size(); ++i) {
+                Assertions::assertTrue(std::abs(moved.captions[i].x - inset.captions[i].x) < 1e-6 && std::abs(moved.captions[i].y - inset.captions[i].y) < 1e-6,
+                                       "words are placed in the view, not in the scene");
             }
         })
-        .Then("the box where kernels ran is marked, what a memory holds is drawn against what it has, and dots are on a link while bytes move over it", [] {
+        .Then("a ring is around where the model is computed and another around the longest part of a step, dots are on a way while something moves over it, and the bar is the time of a step", [] {
             const auto events = std::make_shared<EventStream>();
             const MachineView view{chosen(), events};
             const std::uint32_t cardExecutor = events->name("Test Card (a driver 1.0)");
-            const std::uint32_t processorExecutor = events->name("processor (AVX2 backend)");
-            const std::uint32_t softwareExecutor = events->name("softpipe (a driver 2.0)");
-            events->publish({.kind = EventKind::Reserved, .executor = cardExecutor, .domain = 1, .bytes = 4 * gibibyte});
             const Totals before = events->totals();
-            for (int kernel = 0; kernel < 44; ++kernel) {
+            for (int step = 0; step < 3; ++step) {
+                publishStep(*events, 10ms, 2ms, 1ms);
+                events->publish({.kind = EventKind::Batch, .executor = cardExecutor, .count = 22, .took = 1ms});
+            }
+            for (int kernel = 0; kernel < 66; ++kernel) {
                 events->publish({.kind = EventKind::Kernel, .executor = cardExecutor});
             }
             events->publish({.kind = EventKind::Placed, .executor = cardExecutor, .domain = 1, .bytes = 2 * mebibyte});
-            const Totals now = events->totals();
-            {
-                // A card that only draws the windows computes nothing of the model: it is not marked.
-                const Totals earlier = events->totals();
-                events->publish({.kind = EventKind::Drawn, .executor = cardExecutor, .count = 100});
+            for (int image = 0; image < 6; ++image) {
+                events->publish({.kind = EventKind::Drawn, .executor = cardExecutor});
                 events->publish({.kind = EventKind::HandedOver, .executor = cardExecutor, .domain = 1, .count = 1});
-                const Totals after = events->totals();
-                const MachineDrawing onlyDraws = view.drawWith(1280, 800, 0.0, after, since(after, earlier), 1.0);
-                Assertions::assertTrue(std::ranges::none_of(onlyDraws.shapes, [](const Shape& shape) { return shape.colour == MachineView::computing; }),
-                                       "drawing is not computing a model");
-                Assertions::assertTrue(wordsOf(onlyDraws, "Card").contains("it draws the windows: 1 images handed over in the last 1.0 s") &&
-                                           !wordsOf(onlyDraws, "Card").contains("the model is computed here"),
-                                       "and the card says that it draws");
             }
-            const MachineDrawing drawing = view.drawWith(1280, 800, 0.3, now, since(now, before), 2.0);
+            const Totals recent = since(events->totals(), before);
+            const MachineInset inset = view.drawWith(area, 0.2, recent, 1.0, 30.0);
 
-            const auto marked = std::ranges::count_if(drawing.shapes, [](const Shape& shape) { return shape.colour == MachineView::computing; });
-            Assertions::assertEqual(1, marked);
-            const auto edge = std::ranges::find_if(drawing.shapes, [](const Shape& shape) { return shape.colour == MachineView::computing; });
-            const auto lines = linesOf(drawing);
-            Assertions::assertTrue(edge->x0 == lines[2].x1, "the box that is marked is the card: the link to the card ends on its side");
-            const std::string card = wordsOf(drawing, "Card");
-            Assertions::require(card.contains("the model is computed here: 44 kernels in the last 2.0 s") &&
-                                    card.contains("held by the engine: 4.0 GiB, 4.0 GiB at most"),
-                                "the card says what runs on it and what it holds: {}", card);
-            // A quarter of the card's memory is held: a quarter of its bar is filled.
-            const auto fill = std::ranges::find_if(drawing.shapes, [](const Shape& shape) { return shape.colour == MachineView::barFill; });
-            const auto bar = std::ranges::find_if(drawing.shapes, [&](const Shape& shape) {
-                return shape.colour == MachineView::barEdge && shape.x0 == fill->x0 && shape.y0 == fill->y0;
+            // The model on the card, the source the longest part of a step.
+            const auto computing = ringsOf(inset, MachineView::computing);
+            const auto slowest = ringsOf(inset, MachineView::slowest);
+            Assertions::require(computing.size() == 1 && slowest.size() == 1, "one ring of each kind, not {} and {}", computing.size(), slowest.size());
+            Assertions::assertTrue(std::abs(middleOf(computing[0]) - placeOf(inset, "card")) < 1.0F, "the ring of the model is around the card");
+            Assertions::assertTrue(std::abs(middleOf(slowest[0]) - placeOf(inset, "source")) < 1.0F, "the ring of the longest part is around the source");
+            Assertions::assertTrue(wordsOf(inset, "card") == "card\n16.0 GiB\nthe model runs here" && wordsOf(inset, "source") == "source\n10.0 ms a frame" &&
+                                       wordsOf(inset, "window") == "window\n6 images a second" && wordsOf(inset, "frames enter") == "frames enter\n3 a second",
+                                   "the pictures say what happens at each");
+            Assertions::require(wordsOf(inset, "a step takes") ==
+                                    "a step takes 13.0 ms of the 33.3 ms between two frames: nothing limits the session; its longest part is the source (10.0 ms)",
+                                "the time of a step is said against what the source allows: {}", wordsOf(inset, "a step takes"));
+            Assertions::require(rowOf(inset, "A step") == "source 10.00 ms, model 2.00 ms of which 1.00 ms waiting for a card, sinks 1.00 ms, observation 0.00 ms: "
+                                                          "the mean over 3 steps, in 1.0 s",
+                                "the row says each part of a step: {}", rowOf(inset, "A step"));
+            Assertions::assertTrue(rowOf(inset, "Host memory to the card").ends_with("; now 2.0 MiB/s, 0.05 % of that measure") &&
+                                       rowOf(inset, "The card to host memory").ends_with("; now nothing moves"),
+                                   "what moves is set against what the link was measured at");
+
+            // Dots where something moves: the frames that enter, the bytes to the card, the images to the window; none back from the card.
+            const auto links = coloured(inset, MachineView::measuredLink);
+            const auto dots = coloured(inset, MachineView::moving);
+            Assertions::assertEqual(9U, dots.size());
+            const auto onRow = [&](float y) { return std::ranges::count_if(dots, [&](const Shape& dot) { return std::abs(0.5F * (dot.y0 + dot.y1) - y) < 1e-3F; }); };
+            Assertions::assertEqual(3, onRow(links[1].y0));
+            Assertions::assertEqual(0, onRow(links[2].y0));
+            const MachineInset later = view.drawWith(area, 0.5, recent, 1.0, 30.0);
+            Assertions::assertTrue(coloured(later, MachineView::moving).front().x0 > dots.front().x0, "later, a dot is further along its way");
+
+            // The bar: the source is 10 ms of the 33.3 ms between two frames, the model 2 ms.
+            const Shape bar = coloured(inset, MachineView::barEdge).front();
+            const Shape sourcePart = coloured(inset, MachineView::partColours[0]).front();
+            Assertions::assertTrue(std::abs((sourcePart.x1 - sourcePart.x0) / (bar.x1 - bar.x0) - 0.3F) < 1e-3F && sourcePart.x0 == bar.x0,
+                                   "the source is three tenths of the bar, from its start");
+            const auto modelPart = std::ranges::find_if(inset.shapes, [&](const Shape& shape) {
+                return shape.colour == MachineView::partColours[1] && shape.outline == 0.0F && shape.y0 == bar.y0;
             });
-            Assertions::require(fill != drawing.shapes.end() && bar != drawing.shapes.end(), "what the card holds is drawn in a bar");
-            Assertions::assertTrue(std::abs((fill->x1 - fill->x0) / (bar->x1 - bar->x0) - 0.25F) < 1e-4F, "a quarter of the bar is filled");
+            Assertions::require(modelPart != inset.shapes.end(), "the model has its part of the bar");
+            Assertions::assertTrue(std::abs((modelPart->x1 - modelPart->x0) / (bar.x1 - bar.x0) - 0.06F) < 1e-3F && modelPart->x0 == sourcePart.x1,
+                                   "the model is six hundredths of it, after the source");
 
-            // Bytes went to the card and none came back: the dots are on the link to the card.
-            std::vector<Shape> dots;
-            std::ranges::copy_if(drawing.shapes, std::back_inserter(dots), [](const Shape& shape) { return shape.colour == MachineView::moving; });
-            Assertions::assertEqual(5U, dots.size());
-            for (const Shape& dot : dots) {
-                const float y = 0.5F * (dot.y0 + dot.y1);
-                Assertions::assertTrue(std::abs(y - lines[2].y0) < 1e-3F && dot.x0 >= lines[2].x0 - 4.0F && dot.x1 <= lines[2].x1 + 4.0F,
-                                       "a dot is on the link bytes move over");
+            // A source asked faster than a step runs: the session is behind, and what limits it is named.
+            const MachineInset behind = view.drawWith(area, 0.2, recent, 1.0, 100.0);
+            Assertions::require(wordsOf(behind, "a step takes") ==
+                                    "a step takes 13.0 ms, more than the 10.0 ms between two frames: the session runs behind, limited by the source (10.0 ms)",
+                                "a session that runs behind says what limits it: {}", wordsOf(behind, "a step takes"));
+            Assertions::assertTrue(std::ranges::any_of(behind.shapes, [](const Shape& shape) { return shape.kind == Shape::Kind::Line && shape.colour == MachineView::slowest; }),
+                                   "and the bar marks where the time the source allows ends");
+        })
+        .Then("a model computed by the processor is marked there, a software adapter is the processor, and a card that only draws is not marked", [] {
+            const auto events = std::make_shared<EventStream>();
+            const MachineView view{chosen(), events};
+            const std::uint32_t cardExecutor = events->name("Test Card (a driver 1.0)");
+            for (const std::string_view computes : {"processor (AVX2 backend)", "softpipe (a driver 2.0)"}) {
+                const Totals before = events->totals();
+                publishStep(*events, 4ms, 20ms, 1ms);
+                events->publish({.kind = EventKind::Kernel, .executor = events->name(computes)});
+                events->publish({.kind = EventKind::Drawn, .executor = cardExecutor});
+                events->publish({.kind = EventKind::HandedOver, .executor = cardExecutor, .domain = 1, .count = 1});
+                const MachineInset inset = view.drawWith(area, 0.0, since(events->totals(), before), 1.0, 30.0);
+                const auto computing = ringsOf(inset, MachineView::computing);
+                const auto slowest = ringsOf(inset, MachineView::slowest);
+                Assertions::require(computing.size() == 1 && slowest.size() == 1, "one ring of each kind for '{}'", computes);
+                Assertions::assertTrue(std::abs(middleOf(computing[0]) - placeOf(inset, "processor")) < 1.0F &&
+                                           std::abs(middleOf(slowest[0]) - placeOf(inset, "processor")) < 1.0F,
+                                       "the model, the longest part of this step, is computed by the processor");
+                Assertions::assertTrue(wordsOf(inset, "processor") == "processor\n8 threads, AVX2\nthe model runs here" &&
+                                           wordsOf(inset, "card") == "card\n16.0 GiB\nit draws, no model",
+                                       "the processor computes the model, and the card only draws");
+                Assertions::assertTrue(wordsOf(inset, "a step takes").contains("its longest part is the model (20.0 ms)"), "the model is the longest part");
             }
-            Assertions::assertTrue(wordsOf(drawing, "host memory to the card").contains("now: 1.0 MiB/s over the last 2.0 s"),
-                                   "what moves is what was published, over the time it covers");
-            Assertions::assertTrue(wordsOf(drawing, "the card to host memory").contains("now: nothing moves"), "and nothing comes back");
-            // The dots go along the link with the time.
-            const MachineDrawing later = view.drawWith(1280, 800, 0.5, now, since(now, before), 2.0);
-            const auto firstDot = [](const MachineDrawing& drawn) {
-                return *std::ranges::find_if(drawn.shapes, [](const Shape& shape) { return shape.colour == MachineView::moving; });
-            };
-            Assertions::assertTrue(firstDot(later).x0 > firstDot(drawing).x0, "later, a dot is further along its link");
-
-            // Kernels of the processor, and of a software adapter, which is the processor computing: the processor is marked.
-            for (const std::uint32_t executor : {processorExecutor, softwareExecutor}) {
-                const Totals earlier = events->totals();
-                events->publish({.kind = EventKind::Kernel, .executor = executor});
-                const Totals after = events->totals();
-                const MachineDrawing onProcessor = view.drawWith(1280, 800, 0.0, after, since(after, earlier), 1.0);
-                Assertions::assertEqual(1, std::ranges::count_if(onProcessor.shapes, [](const Shape& shape) { return shape.colour == MachineView::computing; }));
-                Assertions::assertTrue(wordsOf(onProcessor, "Processor").contains("the model is computed here: 1 kernels"), "the processor computes");
-                Assertions::assertTrue(!wordsOf(onProcessor, "Card").contains("the model is computed here"), "and the card does not");
-            }
+        })
+        .Then("the time of a step is said for what it is", [] {
+            StepTiming timing{.steps = 4, .seconds = {0.002, 0.030, 0.001, 0.0005}, .period = 1.0 / 30.0};
+            Assertions::assertTrue(timing.longest() == StepPart::Predict && timing.behind(), "33.5 ms is more than 33.3 ms");
+            Assertions::assertTrue(describe(timing) ==
+                                       "a step takes 33.5 ms, more than the 33.3 ms between two frames: the session runs behind, limited by the model (30.0 ms)",
+                                   "behind its source, a session is limited by its longest part");
+            timing.period = 0.0;
+            Assertions::assertTrue(describe(timing) == "a step takes 33.5 ms; its longest part is the model (30.0 ms)" && !timing.behind(),
+                                   "a source that gives no rate allows any time");
+            Assertions::assertTrue(describe(StepTiming{}) == "no step ran in the last second: nothing to time", "no step, nothing to time");
         })
         .Execute();
 }};
 
 const speclab::Register surveysThisMachine{"The machine the workshop runs on is surveyed for its view", "app,integration", [] {
     return speclab::Test("APP-MACHINE-002")
-        .Then("every link has a measure or the reason it has none, the measures have their day, and the drawing of the survey can be drawn", [] {
+        .Then("every link has a measure or the reason it has none, the measures have their day, and the view of the survey can be drawn", [] {
             const std::filesystem::path weights = std::filesystem::path{WORLDBOLT_MODELS_DIR} / "patch-predictor-v3.safetensors";
             const auto survey = surveyMachineForView(weights);
             Assertions::require(survey.has_value(), "the machine must be surveyed: {}", survey ? "" : survey.error().message);
@@ -241,23 +312,22 @@ const speclab::Register surveysThisMachine{"The machine the workshop runs on is 
             const auto none = surveyMachineForView({});
             Assertions::assertTrue(none.has_value() && !none->storage.has_value() && none->storageNote.empty(), "without weights there is no storage to show");
 
-            // The drawing of this machine is one a card can draw.
+            // The view of this machine is one a card can draw, over a scene, where it is put.
             const MachineView view{*survey, nullptr};
-            const MachineDrawing drawing = view.draw(1280, 800);
-            Assertions::assertTrue(!drawing.shapes.empty() && drawing.captions.size() >= 3, "this machine has a processor, a memory and a link to draw");
+            const MachineInset inset = view.draw({300.0F, 200.0F, 620.0F, 330.0F}, 30.0);
+            Assertions::assertTrue(!inset.shapes.empty() && inset.captions.size() >= 4, "this machine has a processor, a memory and a source to draw");
             const auto made = makeVulkanBackend(survey->machine, std::nullopt);
             if (!made) {
                 return; // no card to draw on
             }
             const auto card = std::dynamic_pointer_cast<const VulkanBackend>(*made);
-            const auto pixels = card->drawDrawingToHost({.tiles = {}, .shapes = drawing.shapes, .background = ShownSession::ground}, 1280, 800);
-            Assertions::require(pixels.has_value(), "the drawing must be drawn: {}", pixels ? "" : pixels.error().message);
-            // The middle of the box of the processor is the colour of a box: red 0x19, green 0x22, blue 0x2B.
-            const Caption processor = *std::ranges::find_if(drawing.captions, [](const Caption& caption) { return caption.text.starts_with("Processor"); });
-            const auto x = static_cast<std::size_t>((processor.x + processor.width / 2.0) * 1280.0);
-            const auto y = static_cast<std::size_t>((processor.y + processor.height / 2.0) * 800.0);
-            const std::size_t at = (y * 1280 + x) * 4;
-            Assertions::assertTrue((*pixels)[at] == 0x2B && (*pixels)[at + 1] == 0x22 && (*pixels)[at + 2] == 0x19, "the processor is a box where its words are");
+            const auto pixels = card->drawDrawingToHost({.tiles = {}, .shapes = inset.shapes, .background = ShownSession::ground}, 1280, 800);
+            Assertions::require(pixels.has_value(), "the view must be drawn: {}", pixels ? "" : pixels.error().message);
+            const auto pixel = [&](std::size_t x, std::size_t y) { return std::span<const std::uint8_t>{*pixels}.subspan((y * 1280 + x) * 4, 4); };
+            // Outside the view the scene is its ground; in it, away from the pictures, the ground of the view, a little of the scene showing.
+            Assertions::assertTrue(pixel(100, 100)[0] == 0x16 && pixel(100, 100)[1] == 0x11 && pixel(100, 100)[2] == 0x0E, "the scene is untouched around the view");
+            Assertions::assertTrue(std::abs(static_cast<int>(pixel(320, 520)[0]) - 0x1A) <= 1 && std::abs(static_cast<int>(pixel(320, 520)[2]) - 0x10) <= 1,
+                                   "the view has its ground where it is put");
         })
         .Execute();
 }};

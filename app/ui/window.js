@@ -84,6 +84,20 @@
         .caption.middle { background: rgba(14, 17, 22, 0.78); border-radius: 6px; padding: 4px 8px; white-space: pre-line; text-overflow: clip;
                           text-align: center; font-size: 12px; transform: translate(-50%, -50%); color: var(--muted); }
         .caption.middle::first-line { color: var(--text); }
+        /* A view that floats: the scene draws it under the stage of its panel, which is clear; the page writes its words there. */
+        .panel.floating { background: none; min-width: 360px; }
+        .panel.floating > header { background: rgba(var(--panel), 0.74); border-radius: 11px 11px 0 0; }
+        .panel.floating.folded > header { border-radius: 11px; }
+        .panel.floating.folded { width: 320px !important; }
+        .panel.floating:not(.folded) > .body { display: flex; flex-direction: column; overflow: hidden; }
+        .stage { position: relative; flex: 1; min-height: 190px; }
+        .stage > div { position: absolute; font-size: 11.5px; line-height: 1.3; color: var(--muted); pointer-events: none; white-space: pre-line; }
+        .stage > div::first-line { color: var(--text); }
+        .stage > .inside { text-align: center; }
+        .stage > .middle { text-align: center; transform: translate(-50%, -50%); }
+        .more { background: rgba(var(--panel), 0.92); border-top: 1px solid var(--line); max-height: 45%; overflow-y: auto; flex: none; }
+        .more > summary { padding: 4px 12px; color: var(--muted); cursor: pointer; }
+        .more .rows { grid-template-columns: 1fr; }
     ` }));
 
     // ----- Panels. Each has a name, under which its place is kept.
@@ -110,6 +124,8 @@
     // A panel named `name`, titled, at the place it was left or at `place`: left, top, width in pixels, a height when
     // it has one of its own, folded or not.
     const makePanel = (name, title, small, place, ...body) => {
+        // `place.changed`, when given, is told each time the panel is moved, resized, folded or unfolded.
+        const changed = () => { if (place.changed) place.changed(); };
         const fold = element("button", { type: "button", title: "Fold or unfold this panel" });
         const head = element("header", {}, title, element("small", { textContent: small }), fold);
         const panel = element("section", { className: "panel" }, head, element("div", { className: "body" }, ...body));
@@ -150,14 +166,15 @@
                 if (!grip) return;
                 panel.style.left = `${Math.min(Math.max(0, event.clientX - grip.x), innerWidth - 80)}px`;
                 panel.style.top = `${Math.min(Math.max(0, event.clientY - grip.y), innerHeight - head.offsetHeight)}px`;
+                changed();
             });
             const drop = () => { if (grip) { grip = null; head.style.cursor = "grab"; keep(); } };
             head.addEventListener("pointerup", drop);
             head.addEventListener("pointercancel", drop);
-            new ResizeObserver(() => { if (panels.has(name)) keep(); }).observe(panel);
+            new ResizeObserver(() => { if (panels.has(name)) { keep(); changed(); } }).observe(panel);
         }
         setFolded(folded);
-        fold.addEventListener("click", () => { setFolded(!panel.classList.contains("folded")); keep(); });
+        fold.addEventListener("click", () => { setFolded(!panel.classList.contains("folded")); keep(); requestAnimationFrame(changed); });
         document.body.append(panel);
         panels.set(name, panel);
         return panel;
@@ -188,6 +205,63 @@
     makePanel("about", "What is shown", "with what, and what it cost",
         { left: 16, top: Math.max(16, innerHeight - 70), width: Math.min(560, wide), folded: over },
         fixed, explained, element("div", { className: "note", textContent: note }));
+
+    // ----- Views that float over the scene: the scene draws each under the stage of its panel, where the page says the
+    // stage is, and the page writes the words of the view on the stage, at the places the scene gives in fractions of it.
+    // A view is opened by unfolding its panel. Beside the scene a panel cannot be over it: the scene then draws the view
+    // where it chooses, and the words are listed.
+    const floating = new Map();
+    const showInsets = (text) => {
+        const given = fields(text);
+        for (const [, id, title, small] of given.filter(([kind]) => kind === "I")) {
+            if (floating.has(id)) continue;
+            const stage = element("div", { className: "stage" });
+            const listed = element("dl", { className: "rows" });
+            const more = element("details", { className: "more", open: !over }, element("summary", { textContent: "What it says, and from what" }), listed);
+            let telling = false;
+            const tell = () => {
+                if (telling) return;
+                telling = true;
+                requestAnimationFrame(() => {
+                    telling = false;
+                    const open = !panel.classList.contains("folded");
+                    const box = stage.getBoundingClientRect();
+                    const [x, y, wide, high] = over ? [box.left / innerWidth, box.top / innerHeight, box.width / innerWidth, box.height / innerHeight]
+                                                    : [0, 0, 0, 0];
+                    call("window.placeInset", id, open, x, y, wide, high).catch(() => {});
+                });
+            };
+            const panel = makePanel(`floating-${id}`, title, small,
+                { left: 16, top: Math.min(200, Math.max(16, innerHeight - 440)), width: 640, height: 400, folded: true, changed: tell }, stage, more);
+            panel.classList.add("floating");
+            if (!over) stage.style.display = "none";
+            more.addEventListener("toggle", tell);
+            addEventListener("resize", tell);
+            floating.set(id, { stage, listed, tell });
+            tell();
+        }
+        for (const [id, view] of floating) {
+            const words = given.filter(([kind, of]) => kind === "C" && of === id);
+            while (view.stage.children.length > words.length) view.stage.lastChild.remove();
+            words.forEach(([, , said, x, y, width, height, place], index) => {
+                const label = view.stage.children[index] ?? view.stage.appendChild(element("div"));
+                label.textContent = said.split("\u001f").join("\n");
+                const [left, top, wide, high] = [x, y, width, height].map(Number);
+                label.className = place === "1" ? "inside" : place === "2" ? "middle" : "foot";
+                if (place === "2") {
+                    Object.assign(label.style, { left: `${(left + wide / 2) * 100}%`, top: `${(top + high / 2) * 100}%`, bottom: "", width: "",
+                                                 maxWidth: `${Math.max(wide, 0.2) * 100}%` });
+                } else if (place === "1") {
+                    Object.assign(label.style, { left: `${left * 100}%`, top: `${top * 100}%`, bottom: "", width: `${wide * 100}%`, maxWidth: "" });
+                } else {
+                    Object.assign(label.style, { left: `${left * 100}%`, top: "", bottom: `${(1 - top - high) * 100}%`, width: `${wide * 100}%`, maxWidth: "" });
+                }
+            });
+            // The rows say more than the picture; beside the scene, the words of the picture are listed with them.
+            const said = over ? [] : words.map(([, , text]) => { const [first, ...rest] = text.split("\u001f"); return [first, rest.join("; ")]; });
+            rows(view.listed, [...said, ...given.filter(([kind, of]) => kind === "R" && of === id).map(([, , label, value]) => [label, value])]);
+        }
+    };
 
     // ----- Controls: buttons and choices as the scene describes them. Using one tells the scene, and nothing else.
     let controlsShown = "";
@@ -274,13 +348,14 @@
     async function read(now) {
         if (now) clearTimeout(again);
         try {
-            const [figures, captions, controlLines, chartLines] = await call("window.figures", which);
+            const [figures, captions, controlLines, chartLines, insetLines] = await call("window.figures", which);
             const given = fields(figures);
             rows(changing, given.filter(([, , detail]) => detail !== "1"));
             rows(explained, given.filter(([, , detail]) => detail === "1"));
             caption(captions);
             showControls(controlLines);
             showCharts(chartLines);
+            showInsets(insetLines);
             clearTimeout(again);
             again = setTimeout(read, 500);
         } catch {

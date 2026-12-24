@@ -174,12 +174,19 @@ them, and CMP-VKB-004 checks it).
   started again and given another model from the window, and its error is drawn over time. The
   source has a window when the command line asks. Nothing is detached from the interface, the
   scene draws no link, and the pointer does not go to the scene.
-- **The machine** (points 2 and 6, in part): the window shows the processor, host memory, the
-  storage of the weights and each card, the links between them as wide as the throughput
-  measured on them when the window opened, what the engine holds in each memory, the box where
-  the model is computed, and dots on a link while bytes move over it. Each throughput has its
-  size of transfer, its conditions and its day; a link without a measure says why. On the
-  development machine it is drawn at 60 images a second, 0.56 ms each.
+- **The machine** (points 2, 4 and 6, in part): a small view that floats over the session, opened
+  from the interface by unfolding its panel, moved and resized like any panel. The scene draws it
+  where the page says the panel is; the page writes its words. It has a picture for the source,
+  the processor, host memory, the card, the window and the storage of the weights, in the order
+  the data of a step goes; links as wide as the throughput measured on them when the window
+  opened; dots while something moves; a ring around where the model is computed and around the
+  longest part of a step; and the time of a step against the time the source allows, with a
+  sentence that names what limits the session when something does. Its first form, a diagram
+  that took the whole scene and was asked on the command line, was replaced by this one at the
+  author's request: smaller, with pictures, and open at any time over what is shown. On the
+  development machine, one run of twelve seconds with the view open: 60 images a second, 0.76 ms
+  to draw the session and the view over it and hand them over, against 0.53 ms for the session
+  alone.
 - Nothing of point 8.
 
 ## Alternatives Considered
