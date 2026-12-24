@@ -24,7 +24,7 @@ second, as shown by `worldbolt --ui`.</sub>
 | | Available | Planned |
 |---|---|---|
 | **Sources** | A synthetic ultrasound phantom with known dynamics; ultrasound simulated from a physical model, seen from a probe that can move ([ADR-016](docs/adr/ADR-016-simulated-ultrasound.md)); the replay of a recording; a NIfTI-1 volume read slice by slice ([ADR-014](docs/adr/ADR-014-real-images-through-nifti.md)); uncompressed monochrome DICOM images, a multi-frame image or a folder of one series ([ADR-015](docs/adr/ADR-015-dicom-images.md)) | Compressed and colour DICOM; a richer physical model; anatomy |
-| **Models** | Two reference predictors that learn nothing: persistence and linear extrapolation. One learned predictor, the [patch predictor](models/README.md), assembled from bricks of WorldBolt's own compute engine ([ADR-006](docs/adr/ADR-006-compute-engine.md)) | Other learned models; faster backends |
+| **Models** | Two reference predictors that learn nothing: persistence and linear extrapolation. One learned predictor, the [patch predictor](models/README.md), assembled from bricks of WorldBolt's own compute engine ([ADR-006](docs/adr/ADR-006-compute-engine.md)), in four versions, the last told how the probe moves; a trainer of the workshop's own, with no framework ([ADR-018](docs/adr/ADR-018-training-in-the-workshops-own-code.md)) | Other learned models; faster backends; a learned model that guides the arm better than persistence |
 | **Outputs** | Measures (mean squared error, PSNR); recordings; a browser page; a simulated arm that holds the probe of the simulated source and is guided by the frames, with MuJoCo ([ADR-007](docs/adr/ADR-007-robotic-simulation-output.md)) | The arm in the page; more than one degree of freedom; contact with tissue |
 | **Compute engine** | The inventory of the machine, with the cards the kernel and Vulkan drivers show, and the links measured on it: memory, storage, and host to card and back (`worldbolt --probe`); a tensor that knows its memory domain; the operations one model needs, on a scalar reference backend, and on an AVX2 backend and a Vulkan backend for graphics cards, each compared with it; an execution plan for each learned model, refused when it does not fit a memory or relies on a link that was not measured, and chosen by measuring a step; weights read through a lane, the mapping of the file or parallel direct reads | Plans across several executors, weights read straight into a card's memory ([ADR-012](docs/adr/ADR-012-placement-by-measurement.md)) |
 
@@ -113,6 +113,14 @@ build-gcc/app/worldbolt --frames 120 --model linear
 build-gcc/app/worldbolt --frames 120 --model learned --weights models/patch-predictor-v3.safetensors
 build-gcc/app/worldbolt --frames 120 --model learned --weights models/patch-predictor-v3.safetensors --backend reference
 
+# A learned predictor told how the probe moves, under a swept probe, beside the reference of its kind
+build-gcc/app/worldbolt --source simulated --probe-sweep 8:3 --frames 200 --model learned --weights models/patch-predictor-v4.safetensors
+build-gcc/app/worldbolt --source simulated --probe-sweep 8:3 --frames 200 --model shift
+
+# Train a patch predictor on recordings, with the workshop's own trainer (models/README.md has the
+# recordings and the command of version 4)
+build-gcc/app/worldbolt-train --help
+
 # The same on a graphics card: the summary also names the card and its driver
 build-gcc/app/worldbolt --frames 120 --model learned --weights models/patch-predictor-v1.safetensors --backend vulkan
 
@@ -193,7 +201,7 @@ src/        the library: C++23 modules (core, recording, sources, models, sinks,
             and the first parts of the compute engine (inventory, links, host, tensor)
 app/        the application: command line, workbench, and the page served with WebFront
 models/     the weights of learned models, with their provenance
-tools/      the tool that trains them
+tools/      the script that trained the first three, and the tool for weights published by others
 tests/      the specifications, written with SpecLab; one CTest test per scenario
 docs/adr/   architecture decision records
 docs/bibliography.md   the reading the project starts from

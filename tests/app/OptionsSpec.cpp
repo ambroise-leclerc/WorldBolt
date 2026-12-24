@@ -104,6 +104,11 @@ const speclab::Register everyOption{"Every option is read", "app,unit", [] {
             Assertions::assertNear(0.005, simulated->probeSweep->first, 1e-12, "five millimetres, kept in metres");
             Assertions::assertNear(4.0, simulated->probeSweep->second, 1e-12, "in four seconds");
             Assertions::assertTrue(!parse({"--source", "simulated"})->probeSweep, "without a sweep the probe stays where it is");
+            Assertions::assertEqual(0.2, parse({"--source", "simulated"})->pulsation);
+            const auto inPlace = parse({"--source", "simulated", "--pulsation", "0", "--probe-sweep", "5:4"});
+            Assertions::require(inPlace.has_value() && inPlace->pulsation == 0.0, "tissue that stays in place under a swept probe is valid");
+            const auto shiftOnReplay = parse({"--source", "replay", "--input", "in.wbrec", "--model", "shift"});
+            Assertions::require(shiftOnReplay.has_value() && shiftOnReplay->model == ModelKind::Shift, "shifted persistence is accepted on a recording");
 
             const auto robot = parse({"--source", "simulated", "--robot", "--guide", "observed", "--drift", "2.5:3", "--model", "shift"});
             Assertions::require(robot.has_value(), "the simulated arm with its options is valid");
@@ -169,6 +174,10 @@ const speclab::Register refusals{"A command line that cannot be honoured is refu
                 {"--model", "shift"},
                 {"--source", "simulated", "--model", "shift", "--ui"},
                 {"--source", "nifti", "--input", "volume.nii", "--model", "shift"},
+                {"--pulsation", "0"},
+                {"--source", "simulated", "--pulsation", "0.6"},
+                {"--source", "simulated", "--pulsation", "-0.1"},
+                {"--source", "simulated", "--pulsation", "still"},
                 {"--source", "simulated", "--probe-sweep", "5"},
                 {"--source", "simulated", "--probe-sweep", "5:0"},
                 {"--source", "simulated", "--probe-sweep", "-5:4"},

@@ -528,4 +528,69 @@ struct WeightsDescription {
     return weights;
 }
 
+/// The bytes of a safetensors file that holds these tensors, as 32-bit floats in the order of
+/// their names, and this metadata: what the workshop writes when it trains a model. The same
+/// tensors and metadata give the same bytes. Fails with InvalidArgument when a tensor is not of
+/// 32-bit floats the program can read, or is named as the metadata are.
+[[nodiscard]] Result<std::vector<std::uint8_t>> encodeSafetensors(const std::map<std::string, Tensor, std::less<>>& tensors,
+                                                                 const std::map<std::string, std::string, std::less<>>& metadata) {
+    const auto quoted = [](std::string_view text) {
+        std::string result{"\""};
+        for (const char character : text) {
+            const auto code = static_cast<unsigned char>(character);
+            if (character == '"' || character == '\\') {
+                result += '\\';
+                result += character;
+            } else if (code < 0x20) {
+                result += std::format("\\u{:04x}", code);
+            } else {
+                result += character;
+            }
+        }
+        result += '"';
+        return result;
+    };
+    std::string header{"{\"__metadata__\":{"};
+    bool first = true;
+    for (const auto& [key, value] : metadata) {
+        header += std::format("{}{}:{}", first ? "" : ",", quoted(key), quoted(value));
+        first = false;
+    }
+    header += '}';
+    std::uint64_t offset = 0;
+    for (const auto& [name, tensor] : tensors) {
+        if (name == "__metadata__") {
+            return fail(ErrorCode::InvalidArgument, "a tensor cannot be named as the metadata of the file are");
+        }
+        const auto values = tensor.floats();
+        if (!values) {
+            return fail(ErrorCode::InvalidArgument, std::format("the tensor '{}' is not of 32-bit floats the program can read", name));
+        }
+        std::string shape;
+        for (const std::size_t side : tensor.shape()) {
+            shape += std::format("{}{}", shape.empty() ? "" : ",", side);
+        }
+        const std::uint64_t bytes = static_cast<std::uint64_t>(values->size()) * 4;
+        header += std::format(",{}:{{\"dtype\":\"F32\",\"shape\":[{}],\"data_offsets\":[{},{}]}}", quoted(name), shape, offset, offset + bytes);
+        offset += bytes;
+    }
+    header += '}';
+    header.append((8 - header.size() % 8) % 8, ' ');
+    std::vector<std::uint8_t> file;
+    file.reserve(8 + header.size() + offset);
+    for (int shift = 0; shift < 64; shift += 8) {
+        file.push_back(static_cast<std::uint8_t>((static_cast<std::uint64_t>(header.size()) >> shift) & 0xFFU));
+    }
+    file.insert(file.end(), header.begin(), header.end());
+    for (const auto& [name, tensor] : tensors) {
+        for (const float value : *tensor.floats()) {
+            const auto bits = std::bit_cast<std::uint32_t>(value);
+            for (int shift = 0; shift < 32; shift += 8) {
+                file.push_back(static_cast<std::uint8_t>((bits >> shift) & 0xFFU));
+            }
+        }
+    }
+    return file;
+}
+
 } // namespace worldbolt::compute

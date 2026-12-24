@@ -26,7 +26,7 @@ judged by whether it brings that application closer, or gives it something true 
 | Models | Persistence, linear extrapolation, shifted persistence, a patch predictor in three versions | A choice in a list, an error figure |
 | Engine | Its own: reference, AVX2 and Vulkan backends; the inventory of the machine, measured links, a plan of one executor, read lanes | Text on the command line |
 | Outputs | Measures, recordings, a simulated arm guided by the frames | Text on the command line |
-| Training | A Python tool, outside the workshop | Nothing |
+| Training | The workshop's own trainer, `worldbolt-train`, on the processor; a Python script for the first three versions | Text on the command line |
 | Weights from elsewhere | Found, fetched and described; none can be run | Text |
 
 The distance to the objective is mostly in the right-hand column.
@@ -85,7 +85,7 @@ error than persistence and be a worse guide. The track follows from those four f
 |---|---|---|
 | **T1. Versions 2 and 3** | Train on the simulated source, alone and with the synthetic one | **Done.** Version 3 beats persistence on both sources |
 | **T2. Many scenes** | The simulated source has one scene, and seeds change only its texture. Vary what a scene is: the place, size and number of cavities, their motion, the probe's frequency and beam, the attenuation | A model trained on some scenes beats persistence on scenes it never saw. The held-out set is scenes, not seeds |
-| **T3. Actions in training** | No learned model is told how the probe moves. Recordings carry the action of each frame (a second version of the recording format, ADR-011); the predictor takes it as an input | On tissue that stays in place under a swept probe, the learned model beats shifted persistence, which is the reference of its kind (0.0010 today, against 0.0027 for persistence) |
+| **T3. Actions in training** (done) | No learned model is told how the probe moves. Recordings carry the action of each frame (a second version of the recording format, ADR-011); the predictor takes it as an input | On tissue that stays in place under a swept probe, the learned model beats shifted persistence, which is the reference of its kind (0.0010 today, against 0.0027 for persistence). **Done:** recordings of version 2 keep the action of each frame (ADR-011); version 4 of the patch predictor is told the motion of the probe and is at 0.00095 there, and a third below shifted persistence under a probe swept over a pulsating cavity (MOD-LEARNED-011). It was trained by the workshop's own trainer, with no framework (ADR-018). **Not done:** as a guide for the arm it does not beat persistence, which is T4 |
 | **T4. Judged in the loop** | A trial of 6,000 steps looked better than persistence on images and guided worse. The training tool runs each candidate in the simulated loop and reports the task measure beside the image error; weights are chosen on both | A learned model guides the arm better than persistence: under 0.19 mm off centre in the conditions of ADR-007, which none does today |
 | **T5. Latents that mean something** | The predictor's latent is trained to serve a decoder. Train the prediction in the latent space over several steps, and expose the latents of a run: per patch, per frame | The latents of a run can be read by a view, and a measure says what they hold: the phase of the cavity's cycle can be told from them, or it cannot |
 | **T6. From simulation to acquired images** | With track D: train on simulation, measure on real sequences, then train on both | The figures of a simulated-only model and of a mixed one on a real held-out set, whatever they are |
@@ -162,7 +162,9 @@ What the application draws, the engine must first know and say.
 - **Restricted licences** (D6): may weights trained on non-commercial, share-alike data be
   committed, and how are they kept apart?
 - **Training in the engine** (T7): differentiation and optimisers in the workshop's own engine,
-  or training left to a framework.
+  or training left outside it. Decided so far (ADR-018): no framework, a trainer of the workshop's
+  own for the patch predictor, on the processor, which is not the engine. Whether the engine
+  learns is still open.
 - **Other systems.** The application is Linux first. macOS and Windows need their own records
   (ADR-002).
 

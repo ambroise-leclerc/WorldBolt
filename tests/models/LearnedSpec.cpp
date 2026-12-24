@@ -23,6 +23,8 @@ import worldbolt.compute.host;
 import worldbolt.compute.inventory;
 import worldbolt.compute.vulkan;
 import worldbolt.compute.vulkan.backend;
+import worldbolt.training;
+import worldbolt.robot;
 
 namespace {
 
@@ -131,6 +133,91 @@ const speclab::Register behavesAsAModel{"The patch predictor follows the contrac
             const auto notMultiple = model->observe(synthetic(7, 0, {100, 100}));
             Assertions::require(!notMultiple.has_value() && notMultiple.error().code == ErrorCode::ShapeMismatch,
                                 "sides that are not multiples of the patch are refused");
+        })
+        .Execute();
+}};
+
+/// A patch predictor told the motion of the probe whose decoder gives no change: what it predicts
+/// is its last frame, displaced as it was told. Its other weights are drawn, and do not matter.
+compute::WeightsFile displacingWeights(bool withActions = true) {
+    training::Random random{21};
+    training::Weights<float> weights = training::started<float>({.actions = withActions}, random);
+    std::ranges::fill(weights.decoder.second.weight, 0.0F);
+    std::ranges::fill(weights.decoder.second.bias, 0.0F);
+    auto tensors = training::tensorsOf(weights);
+    Assertions::require(tensors.has_value(), "the weights must be given as tensors");
+    const auto file = compute::encodeSafetensors(
+        *tensors, {{"format", std::string{withActions ? PatchPredictor::formatWithActions : PatchPredictor::format}}, {"patch", "8"}});
+    Assertions::require(file.has_value(), "the file must be written");
+    auto read = compute::parseSafetensors(*file);
+    Assertions::require(read.has_value(), "the file must be read");
+    return std::move(*read);
+}
+
+const speclab::Register followsWhatItIsTold{"A patch predictor told the motion of the probe displaces its frames as it is told", "models,unit", [] {
+    return speclab::Test("MOD-LEARNED-010")
+        .Then("with a decoder that changes nothing it predicts as shifted persistence does, step after step; told nothing, or not what a column covers, it displaces nothing", [] {
+            const compute::WeightsFile weights = displacingWeights();
+            constexpr double column = 0.040 / 128.0;
+            auto made = PatchPredictor::create(weights, std::make_shared<compute::ReferenceBackend>(), column);
+            Assertions::require(made.has_value(), "the weights must give a model: {}", made ? "" : made.error().message);
+            PatchPredictor& model = **made;
+            Assertions::assertEqual("patch predictor told the probe's motion", model.name());
+            Assertions::assertTrue(model.usesActions() && model.metresPerColumn() == column, "it says that it uses actions, and what a column covers");
+
+            const Frame first = synthetic(7, 0);
+            const Frame second = synthetic(7, 1);
+            const Frame third = synthetic(7, 2);
+            model.act({.probeLateralMetres = 9.0 * column}); // what led to the first frame: it leads to no prediction
+            Assertions::require(model.observe(first).has_value() && model.observe(second).has_value(), "two frames are accepted");
+
+            // Told nothing since the last frame, it displaces nothing: the action that led to the first frame is not kept.
+            const auto untold = model.predict(1);
+            Assertions::require(untold.has_value(), "two frames are enough");
+            Assertions::assertTrue(std::ranges::equal(untold->pixels(), second.pixels()), "told nothing, the last frame is predicted as it is");
+
+            // Told that the probe moved 2.5 columns to the right, it predicts the last frame as seen from there.
+            model.act({.probeLateralMetres = 2.5 * column});
+            const auto told = model.predict(1);
+            Assertions::require(told.has_value(), "the prediction must compute");
+            Assertions::assertTrue(std::ranges::equal(told->pixels(), shiftedAcross(second, 2.5).pixels()), "the last frame, displaced by what was told");
+            Assertions::assertTrue(told->sequence() == 2 && told->at(0, 0) == 0.5F * (second.at(2, 0) + second.at(3, 0)),
+                                   "its first column is half way between the third and the fourth of the last frame");
+            // Two steps ahead, the probe is taken to keep moving.
+            const auto two = model.predict(2);
+            Assertions::require(two.has_value(), "the rollout must compute");
+            Assertions::assertTrue(std::ranges::equal(two->pixels(), shiftedAcross(shiftedAcross(second, 2.5), 2.5).pixels()), "displaced twice");
+
+            // The action is forgotten once the next frame is observed: it led to that frame.
+            Assertions::require(model.observe(third).has_value(), "the third frame is accepted");
+            const auto after = model.predict(1);
+            Assertions::assertTrue(after.has_value() && std::ranges::equal(after->pixels(), third.pixels()), "told nothing new, it displaces nothing");
+            // A reset forgets what was told with the frames.
+            model.act({.probeLateralMetres = column});
+            model.reset();
+            Assertions::require(model.observe(first).has_value() && model.observe(second).has_value(), "two frames are accepted again");
+            const auto fresh = model.predict(1);
+            Assertions::assertTrue(fresh.has_value() && std::ranges::equal(fresh->pixels(), second.pixels()), "after a reset nothing is told");
+
+            // Not knowing what a column covers, a motion in metres moves nothing.
+            model.seesColumnsOf(0.0);
+            model.act({.probeLateralMetres = 2.5 * column});
+            const auto blind = model.predict(1);
+            Assertions::assertTrue(blind.has_value() && std::ranges::equal(blind->pixels(), second.pixels()), "without the width of a column, nothing is displaced");
+            Assertions::assertTrue(!PatchPredictor::create(weights, std::make_shared<compute::ReferenceBackend>(), -1.0).has_value(), "a negative width of a column is refused");
+
+            // Weights of one format do not pass for the other: the predictor of a model told the motion is wider.
+            compute::WeightsFile mislabelled = displacingWeights(false);
+            mislabelled.metadata["format"] = std::string{PatchPredictor::formatWithActions};
+            const auto refused = PatchPredictor::create(mislabelled, std::make_shared<compute::ReferenceBackend>());
+            Assertions::require(!refused.has_value() && refused.error().code == ErrorCode::Format, "weights told nothing are refused under the format told the motion");
+            // A model of the first format is told actions in vain.
+            auto plain = PatchPredictor::create(displacingWeights(false), std::make_shared<compute::ReferenceBackend>(), column);
+            Assertions::require(plain.has_value() && !(*plain)->usesActions(), "the first format is told nothing");
+            Assertions::require((*plain)->observe(first).has_value() && (*plain)->observe(second).has_value(), "two frames are accepted");
+            (*plain)->act({.probeLateralMetres = 2.5 * column});
+            const auto ignored = (*plain)->predict(1);
+            Assertions::assertTrue(ignored.has_value() && std::ranges::equal(ignored->pixels(), second.pixels()), "and ignores what it is told");
         })
         .Execute();
 }};
@@ -259,11 +346,11 @@ double errorOn(WorldModel& model, bool simulated) {
     return metrics.statistics().meanSquaredError;
 }
 
-const speclab::Register laterVersionsReproduceTraining{"Every committed version gives the output of the framework that trained it", "models,integration", [] {
+const speclab::Register laterVersionsReproduceTraining{"Every committed version gives the output of what trained it", "models,integration", [] {
     return speclab::Test("MOD-LEARNED-007")
-        .Then("on the example each file carries, no pixel differs by more than the stated tolerance, and each model names its own file", [] {
+        .Then("on the example each file carries, with the motion it carries when the model is told one, no pixel differs by more than the stated tolerance, and each model names its own file", [] {
             std::set<std::string> digests;
-            for (const std::string_view version : {"v1", "v2", "v3"}) {
+            for (const std::string_view version : {"v1", "v2", "v3", "v4"}) {
                 const auto path = std::filesystem::path{WORLDBOLT_MODELS_DIR} / std::format("patch-predictor-{}.safetensors", version);
                 const auto weights = compute::readSafetensors(path);
                 Assertions::require(weights.has_value(), "the weights of {} must be readable", version);
@@ -274,17 +361,133 @@ const speclab::Register laterVersionsReproduceTraining{"Every committed version 
                 const auto model = loadVersion(version);
                 Assertions::assertEqual(weights->sha256, model->weightsDigest());
                 digests.insert(model->weightsDigest());
-                const auto output = model->step(frameOf(*previous, 0), frameOf(*last, 1));
+                // A model told the motion of the probe carries the motion of its example; the others carry none.
+                const compute::Tensor* moved = weights->find("golden.motion");
+                Assertions::require((moved != nullptr) == model->usesActions(), "{} carries a motion when, and only when, it is told one", version);
+                PatchPredictor::Motion motion;
+                if (moved != nullptr) {
+                    Assertions::require(moved->floats()->size() == 2, "the motion of an example is two numbers");
+                    motion = {.toLast = (*moved->floats())[0], .toNext = (*moved->floats())[1]};
+                    Assertions::assertTrue(motion.toNext != 0.0, "the example of a model told the motion is one in which the probe moved");
+                }
+                const auto output = model->step(frameOf(*previous, 0), frameOf(*last, 1), motion);
                 Assertions::require(output.has_value(), "{} must compute its example", version);
                 float largest = 0.0F;
                 for (std::size_t i = 0; i < output->pixels().size(); ++i) {
                     largest = std::max(largest, std::abs(output->pixels()[i] - (*expected->floats())[i]));
                 }
-                std::println("{}: largest difference from the framework {:.3g}", version, largest);
+                std::println("{}: largest difference from what trained it {:.3g}", version, largest);
                 Assertions::require(largest <= goldenTolerance, "{}: the largest difference is {}, above the tolerance of {}", version, largest,
                                     goldenTolerance);
             }
-            Assertions::assertEqual(3, digests.size());
+            Assertions::assertEqual(4, digests.size());
+            const auto fourth = loadVersion("v4");
+            const auto third = loadVersion("v3");
+            Assertions::assertTrue(fourth->usesActions() && !third->usesActions(), "version 4 is the first that is told the motion of the probe");
+        })
+        .Execute();
+}};
+
+/// What a model scores over 120 frames of the simulated source under a swept probe, seed 100, which
+/// no training used. `told` is whether the session tells the model how the probe moved.
+double errorUnderSweep(WorldModel& model, double pulsation, double millimetres, double seconds, bool told = true) {
+    model.reset();
+    SimulatedUltrasoundConfig config;
+    config.frameCount = 120;
+    config.seed = 100;
+    config.cavityPulsation = pulsation;
+    const auto sweep = std::make_shared<SweepingProbe>(millimetres * 1e-3, seconds);
+    auto source = SimulatedUltrasoundSource::create(config, sweep);
+    Assertions::require(source.has_value(), "the source must be creatable");
+    ScriptedActions actions{sweep, config.framesPerSecond};
+    MetricsSink metrics;
+    Session session{**source, model};
+    session.attach(metrics);
+    if (told) {
+        session.setActions(actions);
+    }
+    Assertions::require(session.run().has_value(), "the session must run");
+    return metrics.statistics().meanSquaredError;
+}
+
+const speclab::Register toldTheMotion{"Told how the probe moves, the patch predictor does better than shifted persistence", "models,integration", [] {
+    return speclab::Test("MOD-LEARNED-011")
+        .Then("on tissue that stays in place under a swept probe, version 4 is below shifted persistence, the reference of its kind; on a fast sweep it is far below, where a model told nothing is above; and told nothing it loses what it gained", [] {
+            constexpr double column = 0.040 / 128.0;
+            PersistenceModel persistence;
+            auto shifted = ProbeShiftModel::create(column);
+            Assertions::require(shifted.has_value(), "the model must be creatable");
+            const auto fourth = loadVersion("v4");
+            fourth->seesColumnsOf(column);
+            const auto second = loadVersion("v2");
+
+            // Tissue that stays in place: what changes is where the probe is.
+            const double still = errorUnderSweep(persistence, 0.0, 5.0, 4.0);
+            const double stillShifted = errorUnderSweep(**shifted, 0.0, 5.0, 4.0);
+            const double stillFourth = errorUnderSweep(*fourth, 0.0, 5.0, 4.0);
+            const double stillSecond = errorUnderSweep(*second, 0.0, 5.0, 4.0);
+            std::println("tissue in place, probe swept 5 mm in 4 s: persistence {:.6f}, shifted persistence {:.6f}, v2 {:.6f}, v4 {:.6f}", still, stillShifted,
+                         stillSecond, stillFourth);
+            Assertions::assertTrue(stillShifted < 0.5 * still, "knowing the motion more than halves the error of persistence");
+            Assertions::assertTrue(stillFourth < stillShifted, "version 4 is below shifted persistence");
+            Assertions::assertTrue(stillSecond > 1.5 * stillShifted, "a learned model told nothing is far above it");
+
+            // A cavity that pulsates under a probe swept fast, 8 mm in 3 s: nearly two columns a frame at most.
+            const double fast = errorUnderSweep(persistence, 0.2, 8.0, 3.0);
+            const double fastShifted = errorUnderSweep(**shifted, 0.2, 8.0, 3.0);
+            const double fastFourth = errorUnderSweep(*fourth, 0.2, 8.0, 3.0);
+            const double fastSecond = errorUnderSweep(*second, 0.2, 8.0, 3.0);
+            std::println("pulsating cavity, probe swept 8 mm in 3 s: persistence {:.6f}, shifted persistence {:.6f}, v2 {:.6f}, v4 {:.6f}", fast, fastShifted,
+                         fastSecond, fastFourth);
+            Assertions::assertTrue(fastFourth < 0.8 * fastShifted, "version 4 is below 0.8 times shifted persistence: it also predicts what the cavity does");
+            Assertions::assertTrue(fastSecond > fastShifted, "version 2, told nothing, is above shifted persistence");
+
+            // The same model on the same frames, told nothing: what it gained came from what it was told.
+            const double untold = errorUnderSweep(*fourth, 0.2, 8.0, 3.0, false);
+            std::println("the same, version 4 told nothing: {:.6f}", untold);
+            Assertions::assertTrue(untold > 1.5 * fastFourth, "told nothing, version 4 loses what it gained");
+            // And not knowing what a column covers is being told nothing.
+            fourth->seesColumnsOf(0.0);
+            Assertions::assertNear(untold, errorUnderSweep(*fourth, 0.2, 8.0, 3.0), 1e-12, "without the width of a column, a motion in metres tells nothing");
+        })
+        .Execute();
+}};
+
+const speclab::Register toldTheMotionOnEveryBackend{"The patch predictor told the motion gives the same frames on every backend, within a tolerance", "models,integration", [] {
+    return speclab::Test("MOD-LEARNED-012")
+        .Then("over five steps with a probe that moves, on the AVX2 backend and on every adapter, no pixel differs from the reference by more than the tolerance stated for the golden example", [] {
+            const auto path = std::filesystem::path{WORLDBOLT_MODELS_DIR} / "patch-predictor-v4.safetensors";
+            const auto reference = loadVersion("v4");
+            std::vector<std::shared_ptr<const compute::Backend>> backends;
+            if (const auto avx2 = compute::Avx2Backend::create(compute::probeProcessor().vectorUnits); avx2) {
+                backends.push_back(*avx2);
+            }
+            if (const auto adapters = compute::enumerateVulkanAdapters(); adapters) {
+                for (std::size_t adapter = 0; adapter < adapters->size(); ++adapter) {
+                    if (const auto backend = compute::VulkanBackend::create(adapter, compute::hostDomain); backend) {
+                        backends.push_back(*backend);
+                    }
+                }
+            }
+            for (const auto& backend : backends) {
+                auto model = PatchPredictor::load(path, backend);
+                Assertions::require(model.has_value(), "version 4 must load on {}", backend->name());
+                float largest = 0.0F;
+                for (std::uint64_t index = 0; index < 5; ++index) {
+                    const Frame previous = synthetic(100, index);
+                    const Frame last = synthetic(100, index + 1);
+                    const PatchPredictor::Motion motion{.toLast = 0.4 * static_cast<double>(index) - 0.7, .toNext = 1.3 - 0.6 * static_cast<double>(index)};
+                    const auto expected = reference->step(previous, last, motion);
+                    const auto computed = (*model)->step(previous, last, motion);
+                    Assertions::require(expected.has_value() && computed.has_value(), "both backends must compute step {}", index);
+                    for (std::size_t i = 0; i < expected->pixels().size(); ++i) {
+                        largest = std::max(largest, std::abs(expected->pixels()[i] - computed->pixels()[i]));
+                    }
+                }
+                std::println("version 4 on {}: largest pixel difference from the reference {:.3g}", backend->name(), largest);
+                Assertions::require(largest <= goldenTolerance, "{}: the largest difference is {}, above the tolerance of {}", backend->name(), largest,
+                                    goldenTolerance);
+            }
         })
         .Execute();
 }};

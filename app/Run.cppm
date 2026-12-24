@@ -64,6 +64,7 @@ struct ChosenModel {
             return std::unexpected(again.error());
         }
         PatchPredictor* const learned = again->get();
+        learned->seesColumnsOf(metresPerColumn);
         return ChosenModel{std::move(*again), kept->engine, learned, *kept};
     }
     if (options.model == ModelKind::Learned) {
@@ -87,6 +88,7 @@ struct ChosenModel {
             }
         }
         PatchPredictor* const learned = prepared->model.get();
+        learned->seesColumnsOf(metresPerColumn);
         LearnedKept keep{.backend = prepared->backend, .weights = prepared->weights, .geometry = geometry, .engine = engine};
         return ChosenModel{std::move(prepared->model), std::move(engine), learned, std::move(keep)};
     }
@@ -199,6 +201,14 @@ struct Run {
                             run.scene.held != nullptr       ? "by the simulated arm, from its joints"
                             : run.scene.scripted != nullptr ? "by the script of the swept probe"
                                                             : "by the recording");
+    }
+    if (run.chosen.learned != nullptr && run.chosen.learned->usesActions()) {
+        // A model made to be told the motion of the probe says when it is not, or when what it is told can move nothing.
+        if (run.scene.actions() == nullptr) {
+            text += "actions     none: this model is made to be told the motion of the probe, and nothing tells it here\n";
+        } else if (!(run.scene.metresPerColumn > 0.0)) {
+            text += "            this stream does not say what a column covers: the motion told moves nothing\n";
+        }
     }
     if (run.recording) {
         text += std::format("recording   {} frames in {}{}\n", run.recording->frameCount(), options.record.string(),

@@ -73,7 +73,8 @@ tolerates.
    implementation and its test. The engine is not built ahead of its use.
 8. **Inference only, for now.** Weights are trained elsewhere and imported from safetensors files.
    Training in the engine (automatic differentiation, optimisers) is not excluded and is not
-   decided here: it needs its own record.
+   decided here: it needs its own record. Since [ADR-018](ADR-018-training-in-the-workshops-own-code.md)
+   weights are trained by code of the workshop that is not the engine: this point stands.
 9. A learned model implements `WorldModel` and is scored in image space like any other (ADR-005).
    A model that predicts in a latent space may also expose its latents as tensors, for inspection
    and for measures of its own; they are never the basis of a comparison between two models.

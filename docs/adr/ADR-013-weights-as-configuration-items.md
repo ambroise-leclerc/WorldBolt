@@ -41,8 +41,10 @@ What was observed while making this first model:
 3. **A weights file carries a golden example**: inputs and the output the training framework
    computed for them. A scenario makes the engine reproduce it within a tolerance stated in the
    test.
-4. **The tool that trained a committed model is committed too**, under `tools/train/`, in the state
-   that produced the weights.
+4. **The tool that trained a committed model is committed too**, in the state that produced the
+   weights: under `tools/train/` for the script that trained versions 1 to 3, and in the sources
+   of the workshop for `worldbolt-train`, which trains every version since
+   ([ADR-018](ADR-018-training-in-the-workshops-own-code.md)).
 5. **A model is evaluated on data kept out of its training**, and a scenario compares it there
    with the reference predictors (ADR-005). The comparison is part of what is committed, whichever
    way it turns out.

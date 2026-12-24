@@ -37,6 +37,9 @@ struct Options {
     /// Of the simulated source: how far the probe goes to each side, in metres, and how long one
     /// return trip takes, in seconds. Absent: the probe stays over the cavity.
     std::optional<std::pair<double, double>> probeSweep{};
+    /// With the simulated source: how much the radius of the cavity changes, as a fraction of its
+    /// value at rest. 0: tissue that stays in place.
+    double pulsation{0.2};
     bool robot{false}; ///< With the simulated source: a simulated arm holds the probe.
     GuideKind guide{GuideKind::Predicted}; ///< With the arm: which frame guides it.
     /// With the arm: how far the tissue drifts under it to each side, in metres, and in how many seconds.
@@ -104,6 +107,8 @@ constexpr std::string_view usage =
     "  --seed N                    seed of the synthetic or simulated source (default: 1)\n"
     "  --probe-sweep MM:SECONDS    with --source simulated, the probe goes MM millimetres to each side\n"
     "                              and back in SECONDS (default: it stays over the cavity)\n"
+    "  --pulsation FRACTION        with --source simulated, how much the radius of the cavity changes,\n"
+    "                              from 0, tissue that stays in place, to 0.5 (default: 0.2)\n"
     "  --record FILE               write the observed frames to a recording\n"
     "  --ui                        open the interface instead of printing a summary\n"
     "  --no-browser                with --ui, serve the interface without opening a browser\n"
@@ -130,6 +135,7 @@ template <typename Integer>
     bool laneGiven = false;
     bool driftGiven = false;
     bool guideGiven = false;
+    bool pulsationGiven = false;
     for (std::size_t i = 0; i < arguments.size(); ++i) {
         const std::string_view argument = arguments[i];
         const auto value = [&]() -> Result<std::string_view> {
@@ -334,6 +340,16 @@ template <typename Integer>
                 return fail(ErrorCode::InvalidArgument, std::format("'{}' is not a number of seconds between 1 and 86400", *text));
             }
             options.closeAfter = *seconds;
+        } else if (argument == "--pulsation") {
+            const auto text = value();
+            if (!text) { return std::unexpected(text.error()); }
+            double fraction = 0.0;
+            const auto [end, error] = std::from_chars(text->data(), text->data() + text->size(), fraction);
+            if (error != std::errc{} || end != text->data() + text->size() || !(fraction >= 0.0) || fraction > 0.5) {
+                return fail(ErrorCode::InvalidArgument, std::format("'{}' is not a pulsation between 0 and 0.5", *text));
+            }
+            options.pulsation = fraction;
+            pulsationGiven = true;
         } else if (argument == "--seed") {
             const auto text = value();
             if (!text) { return std::unexpected(text.error()); }
@@ -423,6 +439,9 @@ template <typename Integer>
     }
     if (options.model == ModelKind::Shift && ((options.source != SourceKind::Simulated && options.source != SourceKind::Replay) || options.ui)) {
         return fail(ErrorCode::InvalidArgument, "--model shift is only used with --source simulated or --source replay, without --ui");
+    }
+    if (pulsationGiven && options.source != SourceKind::Simulated) {
+        return fail(ErrorCode::InvalidArgument, "--pulsation is only used with --source simulated");
     }
     if (options.probeSweep && options.source != SourceKind::Simulated) {
         return fail(ErrorCode::InvalidArgument, "--probe-sweep is only used with --source simulated");

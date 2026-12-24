@@ -34,7 +34,9 @@
 | `worldbolt.sources.simulated` | `src/sources/Simulated.cppm` | `sources_spec`, `cli.simulated` |
 | `worldbolt.models` | `src/models/Models.cppm` | `models_spec` |
 | `worldbolt.models.learned` | `src/models/Learned.cppm` | `models_spec`, `cli.learned` |
-| Training tool | `tools/train/train_patch_predictor.py` | by its golden example, reproduced by `MOD-LEARNED-001` |
+| `worldbolt.training` | `src/training/Training.cppm` | `training_spec` |
+| `worldbolt.app.train`, `worldbolt-train` | `app/Train.cppm`, `app/TrainMain.cpp` | `app_spec` (APP-TRAIN-001) |
+| Training tool of versions 1 to 3 | `tools/train/train_patch_predictor.py` | by its golden examples, reproduced by `MOD-LEARNED-001` and `MOD-LEARNED-007`; kept as a record, not extended (ADR-018) |
 | Weights tool | `tools/weights/worldbolt_weights.py`, `tools/weights/catalogue.json` | `cli.weights_tool_inspect`, `cli.weights_tool_catalogue`, `cli.weights_tool_refusal`; its searches and downloads by hand |
 | `worldbolt.sinks` | `src/sinks/Sinks.cppm` | `session_spec` |
 | `worldbolt.robot` | `src/robot/Robot.cppm`, `RobotMujoco.cpp` or `RobotAbsent.cpp` | `robot_spec`, `app_spec`, `cli.robot` |

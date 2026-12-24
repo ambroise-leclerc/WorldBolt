@@ -1,0 +1,230 @@
+// SPDX-License-Identifier: EUPL-1.2
+// Author: Ambroise Leclerc
+//
+// WorldBolt - tests/app
+// Role: scenarios for the workshop's trainer as its command line runs it: what it reads, the file
+//       it writes and what that file says, and what it refuses.
+
+import std;
+import speclab;
+import worldbolt.core;
+import worldbolt.recording;
+import worldbolt.sources;
+import worldbolt.models;
+import worldbolt.models.learned;
+import worldbolt.compute.tensor;
+import worldbolt.compute.backend;
+import worldbolt.compute.safetensors;
+import worldbolt.training;
+import worldbolt.app.train;
+
+#include "../TempFile.hpp"
+
+namespace {
+
+using namespace worldbolt;
+using namespace worldbolt::app;
+using speclab::core::Assertions;
+using worldbolt::test::TempFile;
+
+/// A recording of 16 frames of the synthetic source at 32 x 32. With `told`, it says that a column
+/// covers a millimetre and that the probe moved a quarter of a column more at each frame.
+void record(const std::filesystem::path& path, std::uint64_t seed, bool told, double metresPerColumn = 0.001, FrameGeometry geometry = {32, 32}) {
+    auto source = SyntheticUltrasoundSource::create({.geometry = geometry, .frameCount = 16, .seed = seed});
+    Assertions::require(source.has_value(), "the synthetic source must be creatable");
+    StreamDescription description = (*source)->description();
+    description.metresPerColumn = metresPerColumn;
+    auto writer = RecordingWriter::create(path, description, told);
+    Assertions::require(writer.has_value(), "the recording must be creatable");
+    for (std::uint64_t index = 0;; ++index) {
+        const auto frame = (*source)->next();
+        if (!frame) {
+            break;
+        }
+        const Action action{.probeLateralMetres = 0.00025 * static_cast<double>(index)};
+        Assertions::require(writer->write(*frame, told ? &action : nullptr).has_value(), "a frame must be written");
+    }
+    Assertions::require(writer->close().has_value(), "the recording must close");
+}
+
+std::vector<std::uint8_t> bytesOf(const std::filesystem::path& path) {
+    std::ifstream file{path, std::ios::binary};
+    const std::vector<char> bytes{std::istreambuf_iterator<char>{file}, std::istreambuf_iterator<char>{}};
+    return {bytes.begin(), bytes.end()};
+}
+
+Frame frameOf(const compute::Tensor& tensor) {
+    auto frame = Frame::create({static_cast<std::uint32_t>(tensor.shape()[1]), static_cast<std::uint32_t>(tensor.shape()[0])}, 0, Timestamp{});
+    Assertions::require(frame.has_value(), "the frame must be creatable");
+    std::ranges::copy(*tensor.floats(), frame->pixels().begin());
+    return *frame;
+}
+
+const speclab::Register trainsFromTheCommandLine{"The trainer writes a weights file that says where it comes from, and that the engine reproduces", "app,integration", [] {
+    return speclab::Test("APP-TRAIN-001")
+        .Then("the same recordings, options and seed give the same file; its example is reproduced by the engine; and a file that exists is not written over", [] {
+            const TempFile told{"told.wbrec"};
+            const TempFile untold{"untold.wbrec"};
+            const TempFile apart{"apart.wbrec"};
+            record(told.path(), 1, true);
+            record(untold.path(), 2, false);
+            record(apart.path(), 3, true);
+            const TempFile first{"first.safetensors"};
+            const TempFile second{"second.safetensors"};
+            const auto parsed = parseTrainOptions(std::vector<std::string_view>{
+                told.path().native(), untold.path().native(), "--validation", apart.path().native(), "--output", first.path().native(), "--actions",
+                "--steps", "30", "--batch", "4", "--seed", "5", "--threads", "3", "--report", "10"});
+            Assertions::require(parsed.has_value(), "the command line must be understood: {}", parsed ? "" : parsed.error().message);
+            Assertions::assertTrue(parsed->recordings.size() == 2 && parsed->actions && parsed->steps == 30 && parsed->batch == 4 && parsed->seed == 5 &&
+                                       parsed->threads == 3 && parsed->report == 10,
+                                   "every option is read");
+            std::ostringstream said;
+            const auto trained = runTraining(*parsed, said);
+            Assertions::require(trained.has_value(), "the training must run: {}", trained ? "" : trained.error().message);
+            const std::string text = said.str();
+            Assertions::assertTrue(text.contains("a patch predictor told the motion of the probe; 30 steps of 4 samples, seed 5, 3 threads") &&
+                                       text.contains("synthetic pulsating cavity (synthetic, tells the motion of the probe)") &&
+                                       text.contains("step     30") && text.contains("shifted persistence") && text.contains("sha256 "),
+                                   std::format("what it did is said: {}", text));
+
+            // On one thread, into another file: the same bytes.
+            TrainOptions again = *parsed;
+            again.output = second.path();
+            again.threads = 1;
+            std::ostringstream quiet;
+            Assertions::require(runTraining(again, quiet).has_value(), "the second training must run");
+            const std::vector<std::uint8_t> bytes = bytesOf(first.path());
+            Assertions::assertTrue(!bytes.empty() && bytes == bytesOf(second.path()), "the same recordings, options and seed give the same file, on any number of threads");
+
+            // What the file says of itself.
+            const auto weights = compute::parseSafetensors(bytes);
+            Assertions::require(weights.has_value(), "the file must be read: {}", weights ? "" : weights.error().message);
+            const auto says = [&](std::string_view key) {
+                const auto found = weights->metadata.find(key);
+                return found != weights->metadata.end() ? found->second : std::string{};
+            };
+            Assertions::assertEqual(std::string{PatchPredictor::formatWithActions}, says("format"));
+            Assertions::assertTrue(says("patch") == "8" && says("latent") == "64" && says("steps") == "30" && says("batch") == "4" && says("seed") == "5",
+                                   "the shape of the model and how it was trained");
+            Assertions::assertTrue(says("trained_with").contains("worldbolt-train"), "what trained it");
+            Assertions::assertEqual("synthetic pulsating cavity (synthetic); synthetic pulsating cavity (synthetic, tells the motion of the probe)",
+                                    says("training_streams"));
+            Assertions::assertTrue(says("validation_stream").contains("tells the motion of the probe"), "the stream it was measured on");
+            Assertions::assertTrue(says("training_recordings_sha256").size() == 64 + 1 + 64 && says("validation_recording_sha256").size() == 64,
+                                   "the digests of the recordings");
+            for (const std::string_view figure : {"validation_mse", "validation_mse_persistence", "validation_mse_shifted_persistence"}) {
+                double value = -1.0;
+                const std::string written = says(figure);
+                Assertions::assertTrue(std::from_chars(written.data(), written.data() + written.size(), value).ec == std::errc{} && value > 0.0,
+                                       std::format("{} is a figure", figure));
+            }
+
+            // Its example, reproduced by the engine.
+            const compute::Tensor* previous = weights->find("golden.previous");
+            const compute::Tensor* last = weights->find("golden.last");
+            const compute::Tensor* output = weights->find("golden.output");
+            const compute::Tensor* motion = weights->find("golden.motion");
+            Assertions::require(previous != nullptr && last != nullptr && output != nullptr && motion != nullptr, "the file carries an example, with its motion");
+            const auto moved = *motion->floats();
+            Assertions::assertTrue(moved.size() == 2 && moved[0] == 2.75F && moved[1] == 3.0F,
+                                   "the motion of the example is that of the validation recording around its frame 11: a quarter of a column a frame");
+            auto model = PatchPredictor::create(*weights, std::make_shared<const compute::ReferenceBackend>());
+            Assertions::require(model.has_value(), "the engine must take the weights");
+            const auto computed = (*model)->step(frameOf(*previous), frameOf(*last), {.toLast = moved[0], .toNext = moved[1]});
+            Assertions::require(computed.has_value(), "the engine must compute the example");
+            float largest = 0.0F;
+            for (std::size_t i = 0; i < computed->pixels().size(); ++i) {
+                largest = std::max(largest, std::abs(computed->pixels()[i] - (*output->floats())[i]));
+            }
+            Assertions::require(largest <= 1e-5F, "the largest difference is {}, above the tolerance of 1e-5", largest);
+
+            // A file that exists is never written over.
+            const auto over = runTraining(*parsed, quiet);
+            Assertions::require(!over.has_value() && over.error().code == ErrorCode::InvalidArgument && over.error().message.contains("never written over"),
+                                "a weights file that exists is not written over");
+            Assertions::assertTrue(bytes == bytesOf(first.path()), "and is left as it was");
+
+            // Told nothing, the model is of the first format and its example has no motion.
+            const TempFile plain{"plain.safetensors"};
+            TrainOptions untoldOptions = *parsed;
+            untoldOptions.actions = false;
+            untoldOptions.output = plain.path();
+            Assertions::require(runTraining(untoldOptions, quiet).has_value(), "the training told nothing must run");
+            const auto plainWeights = compute::parseSafetensors(bytesOf(plain.path()));
+            Assertions::require(plainWeights.has_value(), "its file must be read");
+            Assertions::assertTrue(plainWeights->metadata.at("format") == PatchPredictor::format && plainWeights->find("golden.motion") == nullptr,
+                                   "a model told nothing is of the first format");
+        })
+        .Then("what cannot be trained from is refused with the reason", [] {
+            const auto parse = [](std::initializer_list<std::string_view> arguments) { return parseTrainOptions(std::vector<std::string_view>{arguments}); };
+            Assertions::assertTrue(parse({"--help"}).has_value() && parse({"--help"})->help, "help needs nothing else");
+            for (const auto& arguments : std::initializer_list<std::initializer_list<std::string_view>>{
+                     {},
+                     {"a.wbrec", "--validation", "v.wbrec"},
+                     {"a.wbrec", "--output", "w.safetensors"},
+                     {"--validation", "v.wbrec", "--output", "w.safetensors"},
+                     {"a.wbrec", "--validation", "v.wbrec", "--output", "w.safetensors", "--steps", "0"},
+                     {"a.wbrec", "--validation", "v.wbrec", "--output", "w.safetensors", "--batch", "many"},
+                     {"a.wbrec", "--validation", "v.wbrec", "--output", "w.safetensors", "--steps"},
+                     {"a.wbrec", "--validation", "v.wbrec", "--output", "w.safetensors", "--faster"}}) {
+                const auto refused = parse(arguments);
+                Assertions::require(!refused.has_value() && refused.error().code == ErrorCode::InvalidArgument, "a command line that cannot be run is refused");
+            }
+            // A recording that tells a motion in metres and not what a column covers could move no image.
+            const TempFile scaleless{"scaleless.wbrec"};
+            record(scaleless.path(), 4, true, 0.0);
+            const auto loaded = loadStream(scaleless.path());
+            Assertions::require(!loaded.has_value() && loaded.error().code == ErrorCode::Format && loaded.error().message.contains("what a column covers"),
+                                "a motion without the width of a column is refused");
+            // A recording that is told nothing is read with no motion, and one that is with its motion in columns.
+            const TempFile told{"told.wbrec"};
+            const TempFile untold{"untold.wbrec"};
+            record(told.path(), 1, true);
+            record(untold.path(), 1, false);
+            const auto withMotion = loadStream(told.path());
+            const auto without = loadStream(untold.path());
+            Assertions::require(withMotion.has_value() && without.has_value(), "both recordings are read");
+            Assertions::assertTrue(without->stream.columns.empty() && without->stream.frames.size() == 16, "nothing told, nothing read");
+            Assertions::assertTrue(withMotion->stream.columns.size() == 16 && withMotion->stream.columns[4] == 1.0, "a millimetre is a column of this recording");
+            Assertions::assertTrue(withMotion->sha256.size() == 64 && withMotion->sha256 != without->sha256, "each has the digest of its file");
+            // A recording kept apart that the model cannot take is refused before anything is trained or written.
+            const TempFile odd{"odd.wbrec"};
+            const TempFile never{"never.safetensors"};
+            record(odd.path(), 5, true, 0.001, {36, 36});
+            TrainOptions misfit;
+            misfit.recordings = {told.path()};
+            misfit.validation = odd.path();
+            misfit.output = never.path();
+            misfit.steps = 2;
+            std::ostringstream unsaid;
+            const auto unfit = runTraining(misfit, unsaid);
+            Assertions::require(!unfit.has_value() && unfit.error().code == ErrorCode::InvalidArgument && unfit.error().message.contains("multiples of 8"),
+                                "a validation recording whose sides are not multiples of the patch is refused");
+            Assertions::assertTrue(!unsaid.str().contains("step") && !std::filesystem::exists(never.path()), "nothing was trained and nothing written");
+            // Recordings of two sizes are refused too.
+            const TempFile small{"small.wbrec"};
+            record(small.path(), 6, true, 0.001, {16, 16});
+            misfit.recordings = {told.path(), small.path()};
+            misfit.validation = untold.path();
+            const auto mixed = runTraining(misfit, unsaid);
+            Assertions::require(!mixed.has_value() && mixed.error().message.contains("one geometry"), "recordings of two geometries are refused");
+            // The recording kept apart is not among those learned from, under its own name or another.
+            const TempFile copy{"copy.wbrec"};
+            std::filesystem::copy_file(told.path(), copy.path());
+            misfit.recordings = {untold.path(), copy.path()};
+            misfit.validation = told.path();
+            const auto overlap = runTraining(misfit, unsaid);
+            Assertions::require(!overlap.has_value() && overlap.error().code == ErrorCode::InvalidArgument && overlap.error().message.contains("kept out of its training"),
+                                "a validation recording that is also learned from is refused");
+            Assertions::assertTrue(!std::filesystem::exists(never.path()), "and nothing is written");
+            TrainOptions missing;
+            missing.recordings = {told.path()};
+            missing.validation = "/nonexistent/validation.wbrec";
+            missing.output = "/nonexistent/weights.safetensors";
+            std::ostringstream quiet;
+            Assertions::assertTrue(!runTraining(missing, quiet).has_value(), "a validation recording that cannot be read stops the training");
+        })
+        .Execute();
+}};
+
+} // namespace

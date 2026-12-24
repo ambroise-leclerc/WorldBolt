@@ -184,7 +184,8 @@ export namespace worldbolt::app {
         if (options.probeSweep) {
             motion = std::make_shared<SweepingProbe>(options.probeSweep->first, options.probeSweep->second);
         }
-        return SimulatedUltrasoundSource::create({.geometry = options.geometry, .seed = options.seed}, std::move(motion));
+        return SimulatedUltrasoundSource::create({.geometry = options.geometry, .seed = options.seed, .cavityPulsation = options.pulsation},
+                                                 std::move(motion));
     }
     case SourceKind::Synthetic: break;
     }
@@ -249,7 +250,7 @@ struct Scene {
         scene.source = std::move(*source);
         return scene;
     }
-    const SimulatedUltrasoundConfig config{.geometry = options.geometry, .seed = options.seed};
+    const SimulatedUltrasoundConfig config{.geometry = options.geometry, .seed = options.seed, .cavityPulsation = options.pulsation};
     Scene scene;
     scene.metresPerColumn = config.widthMetres / config.geometry.width;
     std::shared_ptr<const ProbeMotion> motion;

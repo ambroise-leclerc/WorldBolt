@@ -87,7 +87,8 @@ flowchart TB
 | `worldbolt.sources.dicom` | A DICOM multi-frame image, or a folder of one series, as a stream (ADR-015) | core, sources |
 | `worldbolt.sources.simulated` | Ultrasound frames from a physical model: point scatterers, a pulse, a receiver; the pose of the probe as an input (ADR-016) | core, sources |
 | `worldbolt.models` | `WorldModel`; persistence; linear extrapolation; what a model may be told of an action, and shifted persistence, which uses one | core |
-| `worldbolt.models.learned` | The patch predictor: a learned model assembled from bricks | core, models, compute |
+| `worldbolt.models.learned` | The patch predictor: a learned model assembled from bricks, in two formats of weights: told nothing, or told the motion of the probe, by which it first displaces its frames | core, models, compute |
+| `worldbolt.training` | The workshop's own trainer of the patch predictor (ADR-018): the model as plain arrays, the derivative of its loss written by hand, the optimiser, and a training that is the same for a seed on any number of threads. Not a part of the engine: no backend, no card | core, models, models.learned, compute (tensors, to give its weights) |
 | `models/patch-predictor-v1.safetensors` | The weights of the patch predictor: a configuration item (ADR-013) | - |
 | `tools/weights/worldbolt_weights.py`, `tools/weights/catalogue.json` | A tool, outside the executable: finds, fetches and inspects weights published by others, with the catalogue of where the weights of the bibliography's models are (ADR-013) | Python's standard library; the Hugging Face Hub over HTTPS |
 | `worldbolt.sinks` | `Sink`; recording sink; metrics sink | core, recording |

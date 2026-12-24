@@ -11,8 +11,16 @@
 //                    the mean latents of the frame at t-1 and t -> the latent of the patch at t+1
 //         decoder    a latent                                   -> the change of the patch from t to t+1
 //
-//       The predicted frame is the last frame plus the decoded change, clamped to [0, 1]. Its
-//       weights are trained by tools/train/train_patch_predictor.py.
+//       The predicted frame is the last frame plus the decoded change, clamped to [0, 1].
+//
+//       A second format of weights is told how the probe moves (ADR-007). Before anything is
+//       computed, the two frames are displaced across as the probe moved, so that each is seen as
+//       from where the next frame will be taken; the predictor is also given how far each was
+//       displaced. What the model learns is then what is left once the known motion is taken out.
+//       Told nothing, it displaces nothing.
+//
+//       Weights are trained by the workshop's own trainer (worldbolt.training); those of the
+//       first three versions were trained by tools/train/train_patch_predictor.py.
 
 export module worldbolt.models.learned;
 
@@ -26,21 +34,53 @@ import worldbolt.compute.safetensors;
 
 export namespace worldbolt {
 
+/// How the probe moved between the frames of a step of a model, in columns of the image, to the
+/// right when positive.
+struct ImageMotion {
+    double toLast{0.0}; ///< Between the frame before and the last one.
+    double toNext{0.0}; ///< Between the last frame and the one to predict.
+};
+
 class PatchPredictor final : public WorldModel {
 public:
-    /// What the metadata of a weights file must say its format is.
+    /// What the metadata of a weights file must say its format is: this one, of a model that is
+    /// told nothing, or `formatWithActions`.
     static constexpr std::string_view format = "worldbolt.patch-predictor.v1";
+    /// The format of a model that is told how the probe moves.
+    static constexpr std::string_view formatWithActions = "worldbolt.patch-predictor.v2";
+    /// What a model told the motion gives its predictor beside the latents: how far the last
+    /// frame and the one before were displaced, in columns, and for each the part of a column
+    /// left over, which is how much its columns were mixed.
+    static constexpr std::size_t motionFeatures = 4;
+
+    using Motion = ImageMotion;
+
+    /// The row a model told the motion gives its predictor for a step, the same for every patch.
+    [[nodiscard]] static std::array<float, motionFeatures> featuresOf(Motion motion) noexcept {
+        const double last = std::isfinite(motion.toNext) ? motion.toNext : 0.0;
+        const double before = std::isfinite(motion.toLast) ? last + motion.toLast : last;
+        return {static_cast<float>(last), static_cast<float>(before), static_cast<float>(last - std::floor(last)),
+                static_cast<float>(before - std::floor(before))};
+    }
 
     /// Assembles the model from the content of a weights file. Fails with Format when the file is
-    /// not of this model or when its layers do not fit each other.
+    /// not of this model or when its layers do not fit each other. `metresPerColumn` is what one
+    /// column of the frames covers across: what turns the motion of the probe a model is told into
+    /// a displacement of its frames. With 0, a model told a motion displaces nothing.
     [[nodiscard]] static Result<std::unique_ptr<PatchPredictor>> create(const compute::WeightsFile& weights,
-                                                                        std::shared_ptr<const compute::Backend> backend) {
+                                                                        std::shared_ptr<const compute::Backend> backend,
+                                                                        double metresPerColumn = 0.0) {
         if (backend == nullptr) {
             return fail(ErrorCode::InvalidArgument, "a learned model needs a backend to compute with");
         }
         const auto declared = weights.metadata.find("format");
-        if (declared == weights.metadata.end() || declared->second != format) {
-            return fail(ErrorCode::Format, std::format("the weights are not those of a patch predictor ('{}' is expected as their format)", format));
+        if (declared == weights.metadata.end() || (declared->second != format && declared->second != formatWithActions)) {
+            return fail(ErrorCode::Format, std::format("the weights are not those of a patch predictor ('{}' or '{}' is expected as their format)",
+                                                       format, formatWithActions));
+        }
+        const bool withActions = declared->second == formatWithActions;
+        if (!std::isfinite(metresPerColumn) || metresPerColumn < 0.0) {
+            return fail(ErrorCode::InvalidArgument, "what a column covers is a finite number of metres, or 0 when it is not known");
         }
         const auto patchText = weights.metadata.find("patch");
         std::size_t patch = 0;
@@ -62,8 +102,8 @@ public:
         }
         const std::size_t pixels = patch * patch;
         const std::size_t latent = encoder->outputs();
-        if (encoder->inputs() != pixels || predictor->inputs() != 4 * latent || predictor->outputs() != decoder->inputs() ||
-            decoder->outputs() != pixels) {
+        if (encoder->inputs() != pixels || predictor->inputs() != 4 * latent + (withActions ? motionFeatures : 0) ||
+            predictor->outputs() != decoder->inputs() || decoder->outputs() != pixels) {
             return fail(ErrorCode::Format, "the layers of the weights do not fit a patch predictor");
         }
         // The weights go where the backend computes, once.
@@ -76,20 +116,31 @@ public:
         }
         return std::unique_ptr<PatchPredictor>{new PatchPredictor{std::move(*placedEncoder), std::move(*placedPredictor),
                                                                   std::move(*placedDecoder), patch, weights.sha256,
-                                                                  std::move(backend)}};
+                                                                  std::move(backend), withActions, metresPerColumn}};
     }
 
     /// Reads a weights file and assembles the model.
     [[nodiscard]] static Result<std::unique_ptr<PatchPredictor>> load(const std::filesystem::path& file,
-                                                                      std::shared_ptr<const compute::Backend> backend) {
+                                                                      std::shared_ptr<const compute::Backend> backend,
+                                                                      double metresPerColumn = 0.0) {
         const auto weights = compute::readSafetensors(file);
         if (!weights) {
             return std::unexpected(weights.error());
         }
-        return create(*weights, std::move(backend));
+        return create(*weights, std::move(backend), metresPerColumn);
     }
 
-    [[nodiscard]] std::string_view name() const noexcept override { return "patch predictor"; }
+    [[nodiscard]] std::string_view name() const noexcept override {
+        return withActions_ ? "patch predictor told the probe's motion" : "patch predictor";
+    }
+
+    /// Whether these weights are of the model that is told how the probe moves.
+    [[nodiscard]] bool usesActions() const noexcept { return withActions_; }
+    /// What one column covers across, as the model was last told. 0: not known.
+    [[nodiscard]] double metresPerColumn() const noexcept { return metresPerColumn_; }
+    /// Tells the model what one column of the stream it is given covers across. A number that is
+    /// not a positive one means that it is not known: a motion in metres then moves nothing.
+    void seesColumnsOf(double metres) noexcept { metresPerColumn_ = std::isfinite(metres) && metres > 0.0 ? metres : 0.0; }
 
     /// The SHA-256 digest of the weights file: what identifies this model.
     [[nodiscard]] const std::string& weightsDigest() const noexcept { return digest_; }
@@ -107,10 +158,18 @@ public:
         }
         previous_ = std::move(last_);
         last_ = frame;
+        // The action told before this frame was predicted is the one that led to it.
+        ledToLast_ = told_;
+        told_ = {};
         return {};
     }
 
-    /// A horizon beyond 1 is reached by feeding the model its own predictions.
+    /// What was done since the last frame observed. A model that is not of the format with
+    /// actions keeps it and does nothing with it.
+    void act(const Action& action) override { told_ = action; }
+
+    /// A horizon beyond 1 is reached by feeding the model its own predictions; the probe is then
+    /// taken to keep moving as it was last told.
     [[nodiscard]] Result<Frame> predict(std::uint32_t horizon) const override {
         if (horizon == 0) {
             return fail(ErrorCode::InvalidArgument, "the horizon of a prediction is at least 1");
@@ -120,8 +179,9 @@ public:
         }
         Frame before = *previous_;
         Frame current = *last_;
+        const double toNext = columnsOf(told_);
         for (std::uint32_t h = 0; h < horizon; ++h) {
-            auto next = step(before, current);
+            auto next = step(before, current, {.toLast = h == 0 ? columnsOf(ledToLast_) : toNext, .toNext = toNext});
             if (!next) {
                 return next;
             }
@@ -137,6 +197,8 @@ public:
         last_.reset();
         previous_.reset();
         held_.reset();
+        told_ = {};
+        ledToLast_ = {};
     }
 
     /// A frame the model computed, where it was computed: one row for each patch of `patch` by
@@ -157,12 +219,19 @@ public:
     [[nodiscard]] const std::shared_ptr<const compute::Backend>& sharedBackend() const noexcept { return backend_; }
 
     /// The frame that follows `previous` and `last`, with the sequence number and time of `last`.
-    [[nodiscard]] Result<Frame> step(const Frame& previous, const Frame& last) const {
+    /// A model told the motion of the probe first displaces both frames by `motion`, as seen from
+    /// where the next frame is taken; a model that is not ignores `motion`.
+    [[nodiscard]] Result<Frame> step(const Frame& previous, const Frame& last, Motion motion = {}) const {
         if (previous.geometry() != last.geometry()) {
             return fail(ErrorCode::ShapeMismatch, "the two frames do not have the same geometry");
         }
-        auto patchesBefore = patches(previous);
-        auto patchesCurrent = patches(last);
+        std::optional<Frame> alignedLast;
+        if (withActions_) {
+            alignedLast = shiftedAcross(last, motion.toNext);
+        }
+        const Frame& from = alignedLast ? *alignedLast : last; // what the change is added to
+        auto patchesBefore = withActions_ ? patches(shiftedAcross(previous, motion.toLast + motion.toNext)) : patches(previous);
+        auto patchesCurrent = patches(from);
         if (!patchesBefore || !patchesCurrent) {
             return std::unexpected(!patchesBefore ? patchesBefore.error() : patchesCurrent.error());
         }
@@ -189,8 +258,26 @@ public:
         if (!contextBefore || !contextCurrent) {
             return std::unexpected(!contextBefore ? contextBefore.error() : contextCurrent.error());
         }
-        const std::array<const compute::Tensor*, 4> parts{&*latentBefore, &*latentCurrent, &*contextBefore, &*contextCurrent};
-        const auto joined = compute.concatenateColumns(parts);
+        std::array<const compute::Tensor*, 5> parts{&*latentBefore, &*latentCurrent, &*contextBefore, &*contextCurrent, nullptr};
+        Result<compute::Tensor> told = fail(ErrorCode::NotReady, "no motion is told to this model");
+        if (withActions_) {
+            // How far the frames were displaced, one row, repeated for every patch.
+            auto row = compute::Tensor::create({1, motionFeatures});
+            if (!row) {
+                return std::unexpected(row.error());
+            }
+            std::ranges::copy(featuresOf(motion), row->floats()->begin());
+            const auto placed = compute.place(std::move(*row));
+            if (!placed) {
+                return std::unexpected(placed.error());
+            }
+            told = compute.repeatRow(*placed, count);
+            if (!told) {
+                return std::unexpected(told.error());
+            }
+            parts[4] = &*told;
+        }
+        const auto joined = compute.concatenateColumns(std::span{parts}.first(withActions_ ? 5 : 4));
         if (!joined) {
             return std::unexpected(joined.error());
         }
@@ -213,7 +300,7 @@ public:
         // Where an executor holds the frame, it is kept there for whoever shows it: bringing it
         // back for the session is then the only time it crosses to host memory.
         if (bounded->heldElements() != nullptr) {
-            held_ = HeldPrediction{.rowsOfPatches = *bounded, .patch = patch_, .geometry = last.geometry()};
+            held_ = HeldPrediction{.rowsOfPatches = *bounded, .patch = patch_, .geometry = from.geometry()};
         } else {
             held_.reset();
         }
@@ -226,9 +313,15 @@ public:
 
 private:
     PatchPredictor(compute::Mlp encoder, compute::Mlp predictor, compute::Mlp decoder, std::size_t patch, std::string digest,
-                   std::shared_ptr<const compute::Backend> backend)
+                   std::shared_ptr<const compute::Backend> backend, bool withActions, double metresPerColumn)
         : encoder_{std::move(encoder)}, predictor_{std::move(predictor)}, decoder_{std::move(decoder)}, patch_{patch},
-          digest_{std::move(digest)}, backend_{std::move(backend)} {}
+          digest_{std::move(digest)}, backend_{std::move(backend)}, withActions_{withActions}, metresPerColumn_{metresPerColumn} {}
+
+    /// An action as a displacement of the image, in columns. 0 when the model does not know what a
+    /// column covers: a motion in metres then moves nothing.
+    [[nodiscard]] double columnsOf(const Action& action) const noexcept {
+        return metresPerColumn_ > 0.0 ? action.probeLateralMetres / metresPerColumn_ : 0.0;
+    }
 
     /// The frame as one row per patch: patches in row-major order, and the pixels of a patch too.
     [[nodiscard]] Result<compute::Tensor> patches(const Frame& frame) const {
@@ -287,6 +380,10 @@ private:
     std::size_t patch_;
     std::string digest_;
     std::shared_ptr<const compute::Backend> backend_;
+    bool withActions_;
+    double metresPerColumn_;
+    Action told_{};      ///< What was done since the last frame observed: told before the next is predicted.
+    Action ledToLast_{}; ///< What was done between the frame before and the last one.
     std::optional<Frame> last_;
     std::optional<Frame> previous_;
     mutable std::optional<HeldPrediction> held_; ///< Of the last step computed; `step` is const, as `predict` is.
