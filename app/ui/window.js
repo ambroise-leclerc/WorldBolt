@@ -78,7 +78,7 @@
         .chart { display: flex; flex-direction: column; height: 100%; min-height: 90px; padding: 6px 12px 8px; gap: 2px; color: var(--muted); }
         .chart svg { flex: 1; min-height: 40px; width: 100%; border-left: 1px solid var(--line); border-bottom: 1px solid var(--line); }
         .chart polyline { fill: none; stroke: var(--accent); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
-        .caption { position: fixed; z-index: 0; padding: 3px 9px; border-radius: 0 6px 0 0; background: rgba(var(--panel), 0.72);
+        .caption { position: fixed; z-index: 0; pointer-events: none; padding: 3px 9px; border-radius: 0 6px 0 0; background: rgba(var(--panel), 0.72);
                    color: var(--text); pointer-events: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         /* The words of a box of a diagram are inside it, its first line as its title; those of a link are around its middle. */
         .caption.inside { background: none; border-radius: 0; padding: 12px 14px 0; white-space: pre-line; text-overflow: clip; color: var(--muted); }
@@ -265,6 +265,17 @@
         }
     };
 
+    // ----- The pointer. Pressed where the page is clear, on the scene itself or on the stage of a view that floats, it
+    // goes to the scene, with where it is in fractions of the scene: the scene decides what is there. Beside the scene
+    // the page is not over it, and the pointer does not reach it.
+    if (over) {
+        document.addEventListener("pointerdown", (event) => {
+            const on = event.target;
+            if (event.button !== 0 || !(on === document.body || on === document.documentElement || on.classList?.contains("stage"))) return;
+            call("window.point", which, event.clientX / innerWidth, event.clientY / innerHeight).catch(() => {});
+        });
+    }
+
     // ----- Controls: buttons and choices as the scene describes them. Using one tells the scene, and nothing else.
     let controlsShown = "";
     const act = async (id, value) => {
@@ -361,7 +372,10 @@
             clearTimeout(again);
             again = setTimeout(read, 500);
         } catch {
+            // It is asked again: an answer that was only late, or lost once, does not leave the window blind for good.
             rows(changing, [["State", "the program no longer answers"]]);
+            clearTimeout(again);
+            again = setTimeout(read, 1000);
         }
     }
     read();

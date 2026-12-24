@@ -140,6 +140,10 @@ public:
     /// Says that the window of a view is gone without the scene asking: its user closed it, or it
     /// could not be opened. The scene stops wanting it.
     virtual void closed(const View& view) const = 0;
+    /// The pointer was pressed on the scene of a view, where no panel of the page is, or on the
+    /// clear part of a panel that floats: at `x`, `y`, fractions of the width and of the height of
+    /// the scene. The scene decides what is there.
+    virtual void point(const View& view, double x, double y) const = 0;
     /// What the user can do now. Read again and again: a control changes with what is shown.
     [[nodiscard]] virtual std::vector<Control> controls() const = 0;
     /// Does what a control stands for: `value` is the answer taken, for a choice. The reason when

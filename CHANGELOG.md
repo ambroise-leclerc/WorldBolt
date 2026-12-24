@@ -39,6 +39,9 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- The pointer reaches the scene: pressed on an image, or on a square of the view of the latents,
+  it picks a patch, which is framed on both and whose own latent is followed; pressed again, it
+  lets it go. A page whose answer did not come asks again.
 - The window shows the latents of a learned model, in a panel that floats: the path of the mean
   latent of a frame over the last steps, along the two directions it varies most along, and each
   patch of the last frame coloured along the first. They are asked of the model only while the
