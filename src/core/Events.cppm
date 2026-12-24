@@ -23,6 +23,7 @@ enum class EventKind : std::uint8_t {
     Placed,     ///< Bytes went from host memory to the memory an executor computes in.
     Fetched,    ///< Bytes came back from it to host memory.
     Kernel,     ///< One operation: computed, in host memory; recorded for its batch, on an adapter.
+    Drawn,      ///< One image or shape drawn for a window, recorded for its batch: it computes nothing of a model.
     Batch,      ///< Kernels and copies handed to an adapter together, and waited for.
     Reserved,   ///< Memory taken in a domain.
     Released,   ///< Memory given back.
@@ -35,6 +36,7 @@ enum class EventKind : std::uint8_t {
     case EventKind::Placed: return "placed";
     case EventKind::Fetched: return "fetched";
     case EventKind::Kernel: return "kernel";
+    case EventKind::Drawn: return "drawn";
     case EventKind::Batch: return "batch";
     case EventKind::Reserved: return "reserved";
     case EventKind::Released: return "released";
@@ -54,7 +56,7 @@ struct Event {
     std::uint32_t what{0};           ///< The number of the name of the kernel, or of the part of a step.
     std::uint32_t domain{0};         ///< The memory domain the bytes are in, went to or came from (its DomainId).
     std::uint64_t bytes{0};          ///< Moved, taken or given back.
-    std::uint64_t count{0};          ///< Elements a kernel computes; kernels of a batch.
+    std::uint64_t count{0};          ///< Elements a kernel computes, pixels a drawing may touch; kernels and drawings of a batch.
     std::chrono::nanoseconds took{0}; ///< A kernel computed in host memory, a batch waited for, a part of a step.
 
     bool operator==(const Event&) const = default;
@@ -65,6 +67,7 @@ struct ExecutorTotals {
     std::uint64_t bytesPlaced{0};
     std::uint64_t bytesFetched{0};
     std::uint64_t kernels{0};
+    std::uint64_t drawn{0}; ///< Images and shapes drawn for a window: not operations of a model.
     std::uint64_t batches{0};
     std::uint64_t imagesHandedOver{0};
     /// The time of the kernels it computed in host memory and of the batches it waited for.
@@ -107,6 +110,7 @@ struct Totals {
             did.longest = std::max(did.longest, event.took);
             break;
         }
+        case EventKind::Drawn: ++executors[event.executor].drawn; break;
         case EventKind::Batch: {
             ExecutorTotals& did = executors[event.executor];
             ++did.batches;
@@ -156,6 +160,7 @@ struct Totals {
         now.bytesPlaced -= before.bytesPlaced;
         now.bytesFetched -= before.bytesFetched;
         now.kernels -= before.kernels;
+        now.drawn -= before.drawn;
         now.batches -= before.batches;
         now.imagesHandedOver -= before.imagesHandedOver;
         now.computing -= before.computing;

@@ -54,6 +54,12 @@ Result<VulkanBackend::ExportedImage> VulkanBackend::exportScene(std::span<const 
 Result<std::vector<std::uint8_t>> VulkanBackend::drawSceneToHost(std::span<const Tile>, std::uint32_t, std::uint32_t, std::uint32_t) const {
     return std::unexpected(absent());
 }
+Result<VulkanBackend::ExportedImage> VulkanBackend::exportDrawing(const Drawing&, std::uint32_t, std::uint32_t, ImageFormat) const {
+    return std::unexpected(absent());
+}
+Result<std::vector<std::uint8_t>> VulkanBackend::drawDrawingToHost(const Drawing&, std::uint32_t, std::uint32_t) const {
+    return std::unexpected(absent());
+}
 void VulkanBackend::releaseImage(std::uint64_t) const {}
 Result<std::vector<std::uint8_t>> VulkanBackend::drawToHost(const Tensor&, std::uint32_t, std::uint32_t) const {
     return std::unexpected(absent());

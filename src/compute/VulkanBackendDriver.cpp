@@ -64,6 +64,7 @@ enum Kernel : std::size_t {
     ClampKernel,
     TileKernel,
     FillKernel,
+    ShapeKernel,
     kernelCount
 };
 
@@ -95,10 +96,13 @@ const std::uint32_t tileWords[] = {
 const std::uint32_t fillWords[] = {
 #include "fill.spv.inc"
 };
+const std::uint32_t shapeWords[] = {
+#include "shape.spv.inc"
+};
 
 /// The names the kernels have in what the backend publishes, in the order of `Kernel`.
 constexpr std::array<std::string_view, kernelCount> kernelNames{"linear",     "gelu",  "add",  "copy_columns", "mean_of_rows",
-                                                                "repeat_row", "clamp", "tile", "fill"};
+                                                                "repeat_row", "clamp", "tile", "fill",         "shape"};
 
 [[nodiscard]] std::span<const std::uint32_t> wordsOf(std::size_t kernel) {
     switch (kernel) {
@@ -110,6 +114,7 @@ constexpr std::array<std::string_view, kernelCount> kernelNames{"linear",     "g
     case RepeatRowKernel: return repeatRowWords;
     case TileKernel: return tileWords;
     case FillKernel: return fillWords;
+    case ShapeKernel: return shapeWords;
     default: return clampWords;
     }
 }
@@ -123,10 +128,16 @@ struct Parameters {
     std::uint32_t c{0};
     float low{0.0F};
     float high{0.0F};
-    std::uint32_t d{0}; ///< This one and the next three are read by the kernels that draw only.
+    std::uint32_t d{0}; ///< This one and those below are read by the kernels that draw only.
     std::uint32_t e{0};
     std::uint32_t f{0};
     std::uint32_t g{0};
+    float p0{0.0F};
+    float p1{0.0F};
+    float p2{0.0F};
+    float p3{0.0F};
+    float p4{0.0F};
+    float p5{0.0F};
 };
 
 constexpr std::uint32_t bindingsPerKernel = 4;       ///< The most buffers a kernel is given.
@@ -216,9 +227,10 @@ public:
     [[nodiscard]] Result<Tensor> produce(Kernel kernel, std::initializer_list<std::shared_ptr<const Buffer>> operands,
                                          std::vector<std::size_t> shape, Parameters parameters);
     [[nodiscard]] std::vector<std::uint64_t> exportableModifiers() const;
-    [[nodiscard]] Result<void> checkScene(std::span<const Tile> tiles, std::uint32_t width, std::uint32_t height) const;
-    [[nodiscard]] Result<std::shared_ptr<Buffer>> draw(std::span<const Tile> tiles, std::uint32_t width, std::uint32_t height,
-                                                       std::uint32_t background);
+    [[nodiscard]] Result<void> checkScene(std::span<const Tile> tiles, std::span<const Shape> shapes, std::uint32_t width,
+                                          std::uint32_t height) const;
+    [[nodiscard]] Result<std::shared_ptr<Buffer>> draw(std::span<const Tile> tiles, std::span<const Shape> shapes, std::uint32_t width,
+                                                       std::uint32_t height, std::uint32_t background);
     [[nodiscard]] Result<Target*> targetFor(std::uint32_t width, std::uint32_t height, std::uint64_t modifier);
 
     std::unique_ptr<Session> session; ///< The loader and the instance: closed after the device.
@@ -495,7 +507,9 @@ Result<void> VulkanBackend::Device::run(Kernel kernel, std::initializer_list<con
     separate();
     ++kernelsRecorded;
     ++activity.dispatches;
-    publish({.kind = EventKind::Kernel, .what = kernelName[kernel], .count = parameters.count});
+    // What draws is told apart from what computes: a card that only shows a session computes nothing of it.
+    const bool draws = kernel == TileKernel || kernel == FillKernel || kernel == ShapeKernel;
+    publish({.kind = draws ? EventKind::Drawn : EventKind::Kernel, .what = kernelName[kernel], .count = parameters.count});
     return {};
 }
 
@@ -1062,7 +1076,18 @@ std::vector<std::uint64_t> VulkanBackend::Device::exportableModifiers() const {
 
 /// Whether a scene can be drawn: its size, and for each tile its rectangle, its tensors and how
 /// they hold their images.
-Result<void> VulkanBackend::Device::checkScene(std::span<const Tile> tiles, std::uint32_t width, std::uint32_t height) const {
+Result<void> VulkanBackend::Device::checkScene(std::span<const Tile> tiles, std::span<const Shape> shapes, std::uint32_t width,
+                                               std::uint32_t height) const {
+    for (const Shape& shape : shapes) {
+        const bool finite = std::isfinite(shape.x0) && std::isfinite(shape.y0) && std::isfinite(shape.x1) && std::isfinite(shape.y1) &&
+                            std::isfinite(shape.radius) && std::isfinite(shape.outline);
+        if (!finite || shape.radius < 0.0F || shape.outline < 0.0F) {
+            return fail(ErrorCode::InvalidArgument, "a shape of a scene has a position or a size that is not a number, or is negative");
+        }
+        if (shape.kind == Shape::Kind::Box && (shape.x1 < shape.x0 || shape.y1 < shape.y0)) {
+            return fail(ErrorCode::InvalidArgument, "a box of a scene has its right before its left, or its bottom above its top");
+        }
+    }
     if (width == 0 || height == 0 || width > 16384 || height > 16384 ||
         static_cast<std::uint64_t>(width) * height * 4 > largestBuffer) {
         return fail(ErrorCode::InvalidArgument, std::format("an image of {}x{} cannot be drawn", width, height));
@@ -1112,8 +1137,8 @@ Result<void> VulkanBackend::Device::checkScene(std::span<const Tile> tiles, std:
 /// Records the kernels that draw a scene of `width` x `height` pixels, its ground first and then
 /// its tiles in their order, and gives the buffer the pixels will be in once the batch is done.
 /// The scene was checked.
-Result<std::shared_ptr<Buffer>> VulkanBackend::Device::draw(std::span<const Tile> tiles, std::uint32_t width, std::uint32_t height,
-                                                            std::uint32_t background) {
+Result<std::shared_ptr<Buffer>> VulkanBackend::Device::draw(std::span<const Tile> tiles, std::span<const Shape> shapes, std::uint32_t width,
+                                                            std::uint32_t height, std::uint32_t background) {
     auto pixels = allocate(static_cast<std::uint64_t>(width) * height * 4, Memory::OnAdapter);
     if (!pixels) {
         return pixels;
@@ -1144,6 +1169,39 @@ Result<std::shared_ptr<Buffer>> VulkanBackend::Device::draw(std::span<const Tile
         }
         inBatch.push_back(*shown);
         inBatch.push_back(*minus);
+    }
+    for (const Shape& shape : shapes) {
+        // The pixels a shape may touch: what it covers and one pixel around, for its soft edge,
+        // and no further than the scene. A shape that is all outside draws nothing.
+        const bool box = shape.kind == Shape::Kind::Box;
+        const float reach = (box ? 0.0F : shape.radius) + 1.0F;
+        const auto inside = [](float value, std::uint32_t most) {
+            return static_cast<std::uint32_t>(std::clamp(value, 0.0F, static_cast<float>(most)));
+        };
+        const std::uint32_t left = inside(std::floor(std::min(shape.x0, shape.x1) - reach), width);
+        const std::uint32_t top = inside(std::floor(std::min(shape.y0, shape.y1) - reach), height);
+        const std::uint32_t right = inside(std::ceil(std::max(shape.x0, shape.x1) + reach), width);
+        const std::uint32_t bottom = inside(std::ceil(std::max(shape.y0, shape.y1) + reach), height);
+        if (right <= left || bottom <= top || (shape.colour >> 24) == 0) {
+            continue;
+        }
+        const auto recorded = run(ShapeKernel, {pixels->get()},
+                                  {.count = (right - left) * (bottom - top),
+                                   .a = width,
+                                   .b = left,
+                                   .c = top,
+                                   .d = right - left,
+                                   .e = box ? 0U : 1U,
+                                   .f = shape.colour,
+                                   .p0 = shape.x0,
+                                   .p1 = shape.y0,
+                                   .p2 = shape.x1,
+                                   .p3 = shape.y1,
+                                   .p4 = shape.radius,
+                                   .p5 = box ? shape.outline : 0.0F});
+        if (!recorded) {
+            return std::unexpected(recorded.error());
+        }
     }
     return pixels;
 }
@@ -1293,6 +1351,18 @@ Result<std::vector<std::uint8_t>> VulkanBackend::drawToHost(const Tensor& matrix
 
 Result<VulkanBackend::ExportedImage> VulkanBackend::exportScene(std::span<const Tile> tiles, std::uint32_t width, std::uint32_t height,
                                                                 ImageFormat format, std::uint32_t background) const {
+    return exportDrawing({.tiles = tiles, .shapes = {}, .background = background}, width, height, format);
+}
+
+Result<std::vector<std::uint8_t>> VulkanBackend::drawSceneToHost(std::span<const Tile> tiles, std::uint32_t width, std::uint32_t height,
+                                                                 std::uint32_t background) const {
+    return drawDrawingToHost({.tiles = tiles, .shapes = {}, .background = background}, width, height);
+}
+
+Result<VulkanBackend::ExportedImage> VulkanBackend::exportDrawing(const Drawing& drawing, std::uint32_t width, std::uint32_t height,
+                                                                  ImageFormat format) const {
+    const std::span<const Tile> tiles = drawing.tiles;
+    const std::uint32_t background = drawing.background;
     Device& d = *device_;
     const std::lock_guard lock{d.mutex};
     if (!d.exportRefusal.empty()) {
@@ -1302,7 +1372,7 @@ Result<VulkanBackend::ExportedImage> VulkanBackend::exportScene(std::span<const 
         !std::ranges::contains(d.exportableModifiers(), format.modifier)) {
         return fail(ErrorCode::Unsupported, std::format("{} does not export images of modifier {:#x}", d.description, format.modifier));
     }
-    if (auto checked = d.checkScene(tiles, width, height); !checked) {
+    if (auto checked = d.checkScene(tiles, drawing.shapes, width, height); !checked) {
         return std::unexpected(checked.error());
     }
     // The image first: when none is free nothing was asked of the adapter.
@@ -1311,7 +1381,7 @@ Result<VulkanBackend::ExportedImage> VulkanBackend::exportScene(std::span<const 
         return std::unexpected(target.error());
     }
     Target& image = **target;
-    const auto pixels = d.draw(tiles, width, height, background);
+    const auto pixels = d.draw(tiles, drawing.shapes, width, height, background);
     if (!pixels) {
         return std::unexpected(pixels.error());
     }
@@ -1368,14 +1438,13 @@ void VulkanBackend::releaseImage(std::uint64_t ticket) const {
     }
 }
 
-Result<std::vector<std::uint8_t>> VulkanBackend::drawSceneToHost(std::span<const Tile> tiles, std::uint32_t width, std::uint32_t height,
-                                                                 std::uint32_t background) const {
+Result<std::vector<std::uint8_t>> VulkanBackend::drawDrawingToHost(const Drawing& drawing, std::uint32_t width, std::uint32_t height) const {
     Device& d = *device_;
     const std::lock_guard lock{d.mutex};
-    if (auto checked = d.checkScene(tiles, width, height); !checked) {
+    if (auto checked = d.checkScene(drawing.tiles, drawing.shapes, width, height); !checked) {
         return std::unexpected(checked.error());
     }
-    const auto pixels = d.draw(tiles, width, height, background);
+    const auto pixels = d.draw(drawing.tiles, drawing.shapes, width, height, drawing.background);
     if (!pixels) {
         return std::unexpected(pixels.error());
     }

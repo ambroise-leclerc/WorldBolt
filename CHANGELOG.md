@@ -39,6 +39,12 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- The window shows the machine (`--show-machine`, or the choice in the panel): the processor, host
+  memory, the storage of the weights and each card, the links between them as wide as the
+  throughput measured on them when the window opens, with its size and its day, what the engine
+  holds in each memory, the box where the model is computed, and dots on a link while bytes move.
+- The Vulkan backend draws boxes and lines over a scene; the events tell a kernel that draws apart
+  from one that computes.
 - The window has controls and panels: the session is paused, run one step at a time, started again
   and given another model from it, and the error of the last steps is drawn over time; three
   panels are moved, resized and folded, and where they were left is kept from one run to the

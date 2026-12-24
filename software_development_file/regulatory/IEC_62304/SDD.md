@@ -49,6 +49,7 @@
 | `worldbolt.app.shown` | `app/Shown.cppm` | `app_spec` |
 | `worldbolt.app.conductor` | `app/Conductor.cppm` | `app_spec` |
 | `worldbolt.app.places` | `app/Places.cppm` | `app_spec` |
+| `worldbolt.app.machineview` | `app/MachineView.cppm` | `app_spec` |
 | Native window | `app/NativeWindow.cpp`, `app/NativeWindow.hpp`, `app/SessionWindow.cpp`, `app/ui/window.js` | by hand, in a GNOME Shell without a screen and on a display (ADR-017) |
 | Trial of the native window | `app/NativeTrial.cpp` | by hand: a run prints what it measured (ADR-017) |
 

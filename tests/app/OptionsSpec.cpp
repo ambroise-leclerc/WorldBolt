@@ -70,9 +70,9 @@ const speclab::Register everyOption{"Every option is read", "app,unit", [] {
             const auto direct = parse({"--model", "learned", "--weights", "w.safetensors", "--lane", "direct"});
             Assertions::require(direct.has_value() && direct->lane == LaneKind::Direct && learned->lane == LaneKind::Mapping,
                                 "--lane names the read lane, the mapping unless told otherwise");
-            const auto viewed = parse({"--view", "--beside", "--detach-source", "--close-after", "12", "--events"});
-            Assertions::require(viewed.has_value() && viewed->view && viewed->beside && viewed->detachSource && viewed->closeAfter == 12 &&
-                                    viewed->events,
+            const auto viewed = parse({"--view", "--beside", "--detach-source", "--show-machine", "--close-after", "12", "--events"});
+            Assertions::require(viewed.has_value() && viewed->view && viewed->beside && viewed->detachSource && viewed->showMachine &&
+                                    viewed->closeAfter == 12 && viewed->events,
                                 "--view shows the session in a window, with its layout, its second window and its end");
             Assertions::assertTrue(!learned->view && !learned->events && learned->closeAfter == 0, "without them there is no window and no report");
             const auto planned = parse({"--model", "learned", "--weights", "w.safetensors", "--plan"});
@@ -195,6 +195,7 @@ const speclab::Register refusals{"A command line that cannot be honoured is refu
                 {"--view", "--ui"},
                 {"--beside"},
                 {"--detach-source"},
+                {"--show-machine"},
                 {"--close-after", "5"},
                 {"--view", "--close-after", "0"},
                 {"--view", "--close-after", "soon"},

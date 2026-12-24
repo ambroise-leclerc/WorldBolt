@@ -20,6 +20,7 @@ import worldbolt.app.engine;
 import worldbolt.app.shown;
 import worldbolt.app.conductor;
 import worldbolt.app.places;
+import worldbolt.app.machineview;
 
 namespace worldbolt::app {
 
@@ -42,7 +43,10 @@ std::string_view labelOf(ModelKind kind) {
 /// A conducted session, as the window asks for it.
 class SessionScene final : public window::Scene {
 public:
-    SessionScene(Conductor& conductor, Places& places) : conductor_{conductor}, places_{places} {}
+    /// `machine` is the view of the machine, or nothing when the machine could not be surveyed:
+    /// the window then shows the session only.
+    SessionScene(Conductor& conductor, Places& places, const MachineView* machine, bool openOnMachine)
+        : conductor_{conductor}, places_{places}, machine_{machine}, machineShown_{openOnMachine && machine != nullptr} {}
 
     [[nodiscard]] std::string device() const override { return conductor_.card()->device(); }
 
@@ -100,7 +104,7 @@ public:
         if (const auto& events = conductor_.events(); events) {
             const Totals during = conductor_.publishedSinceStart();
             for (const auto& [executor, did] : during.executors) {
-                if (did.kernels == 0 && did.bytesPlaced == 0 && did.imagesHandedOver == 0) {
+                if (did.kernels == 0 && did.drawn == 0 && did.bytesPlaced == 0 && did.imagesHandedOver == 0) {
                     continue;
                 }
                 rows.push_back({"Engine", events->nameOf(executor), true});
@@ -118,7 +122,9 @@ public:
                                     true});
                 }
                 if (did.imagesHandedOver != 0) {
-                    rows.push_back({"  shown", std::format("{} images handed over, no byte moved", did.imagesHandedOver), true});
+                    rows.push_back({"  shown", std::format("{} images handed over, no byte moved, made of {} images and shapes drawn",
+                                                          did.imagesHandedOver, did.drawn),
+                                    true});
                 }
             }
             for (const auto& [domain, held] : events->totals().held) {
@@ -130,8 +136,15 @@ public:
 
     [[nodiscard]] std::vector<window::Caption> captions(window::View view, std::uint32_t width, std::uint32_t height) const override {
         std::vector<window::Caption> result;
-        for (Caption& caption : conductor_.captions(viewOf(view), width, height)) {
-            result.push_back({.text = std::move(caption.text), .x = caption.x, .y = caption.y, .width = caption.width, .height = caption.height});
+        for (Caption& caption : showsMachine(view) ? machine_->draw(width, height).captions : conductor_.captions(viewOf(view), width, height)) {
+            result.push_back({.text = std::move(caption.text),
+                              .x = caption.x,
+                              .y = caption.y,
+                              .width = caption.width,
+                              .height = caption.height,
+                              .place = caption.place == CaptionPlace::Inside   ? window::CaptionPlace::Inside
+                                       : caption.place == CaptionPlace::Middle ? window::CaptionPlace::Middle
+                                                                               : window::CaptionPlace::Foot});
         }
         return result;
     }
@@ -148,6 +161,13 @@ public:
             model.choices.push_back({.value = std::string{toString(kind)}, .label = std::string{labelOf(kind)}});
         }
         result.push_back(std::move(model));
+        if (machine_ != nullptr) {
+            result.push_back({.id = "scene",
+                              .label = "Show",
+                              .choices = {{"session", "The session: observed, predicted, difference"},
+                                          {"machine", "The machine: where it is computed, and what moves"}},
+                              .value = machineShown_.load() ? "machine" : "session"});
+        }
         return result;
     }
 
@@ -168,6 +188,10 @@ public:
         }
         if (id == "restart") {
             return told(conductor_.restart());
+        }
+        if (id == "scene" && machine_ != nullptr && (value == "session" || value == "machine")) {
+            machineShown_ = value == "machine";
+            return {};
         }
         if (id == "model") {
             for (const ModelKind kind : conductor_.offered()) {
@@ -221,6 +245,17 @@ public:
 
     [[nodiscard]] std::expected<window::Image, std::string> draw(window::View view, std::uint32_t width, std::uint32_t height,
                                                                  window::Format format) const override {
+        if (showsMachine(view)) {
+            // The machine is drawn by the card that draws the session, from shapes: it holds no tensor.
+            const auto card = conductor_.card();
+            const MachineDrawing drawing = machine_->draw(width, height);
+            auto image = card->exportDrawing({.tiles = {}, .shapes = drawing.shapes, .background = ShownSession::ground}, width, height,
+                                             {.fourcc = format.fourcc, .modifier = format.modifier});
+            if (!image) {
+                return std::unexpected(image.error().message);
+            }
+            return out(Handed{.image = *image, .by = card});
+        }
         return out(conductor_.handOver(viewOf(view), width, height, {.fourcc = format.fourcc, .modifier = format.modifier}));
     }
 
@@ -240,6 +275,15 @@ public:
 
     [[nodiscard]] std::expected<std::vector<std::uint8_t>, std::string> drawToHost(window::View view, std::uint32_t width,
                                                                                  std::uint32_t height) const override {
+        if (showsMachine(view)) {
+            const MachineDrawing drawing = machine_->draw(width, height);
+            auto drawn = conductor_.card()->drawDrawingToHost({.tiles = {}, .shapes = drawing.shapes, .background = ShownSession::ground}, width, height);
+            if (!drawn) {
+                return std::unexpected(drawn.error().message);
+            }
+            machineBroughtBack_ += drawn->size();
+            return std::move(*drawn);
+        }
         auto pixels = conductor_.pixels(viewOf(view), width, height);
         if (!pixels) {
             return std::unexpected(pixels.error().message);
@@ -247,10 +291,16 @@ public:
         return std::move(*pixels);
     }
 
-    [[nodiscard]] std::uint64_t bytesBroughtBack() const override { return conductor_.bytesBroughtBackToDraw(); }
+    [[nodiscard]] std::uint64_t bytesBroughtBack() const override { return conductor_.bytesBroughtBackToDraw() + machineBroughtBack_.load(); }
 
 private:
     static View viewOf(window::View view) { return view == window::View::Source ? View::Source : View::Session; }
+
+    /// Whether a view shows the machine: the first window does when the user chose it; the window
+    /// of the source always shows the source.
+    [[nodiscard]] bool showsMachine(window::View view) const {
+        return machine_ != nullptr && view == window::View::Whole && machineShown_.load();
+    }
 
     /// An image that goes out to a window. The backend that drew it is kept with it: a session
     /// started again may draw on another, and each image is given back to its own.
@@ -273,6 +323,9 @@ private:
 
     Conductor& conductor_;
     Places& places_;
+    const MachineView* machine_;
+    mutable std::atomic<bool> machineShown_{false};
+    mutable std::atomic<std::uint64_t> machineBroughtBack_{0};
     mutable std::mutex mutex_;
     mutable std::map<std::uint64_t, Handed> out_;
     mutable std::uint64_t tickets_{0};
@@ -293,10 +346,19 @@ int runWindow(const Options& options) {
         return std::string{value != nullptr ? value : ""};
     };
     Places places{Places::defaultFile(environment("XDG_CONFIG_HOME"), environment("HOME"))};
-    SessionScene scene{conductor, places};
+    std::println("WorldBolt, a session in a native window (ADR-017). A research workshop: not a medical device.");
+
+    // The machine is surveyed and its links measured now, before the session runs: at rest.
+    std::optional<MachineView> machine;
+    if (auto survey = surveyMachineForView(options.weights); survey) {
+        std::println("machine     surveyed and its links measured at rest in {:.1f} s, {}", survey->seconds, survey->when);
+        machine.emplace(std::move(*survey), conductor.events());
+    } else {
+        std::println("machine     not shown: {}", survey.error().message);
+    }
+    SessionScene scene{conductor, places, machine ? &*machine : nullptr, options.showMachine};
 
     const StreamDescription stream = conductor.with().stream;
-    std::println("WorldBolt, a session in a native window (ADR-017). A research workshop: not a medical device.");
     std::println("source      {} ({}x{}, {}), data {}", stream.name, stream.geometry.width, stream.geometry.height, toString(stream.modality),
                  scene.origin());
 

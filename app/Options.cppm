@@ -49,6 +49,7 @@ struct Options {
     bool view{false};         ///< Show the session in a native window, drawn on a card (ADR-017).
     bool beside{false};       ///< With --view: the page beside the scene, without trying to draw it over.
     bool detachSource{false}; ///< With --view: a second window for the source.
+    bool showMachine{false};  ///< With --view: the window opens on the machine and not on the session.
     std::uint64_t closeAfter{0}; ///< With --view: seconds after which the windows close by themselves. 0: when the user closes them.
     bool events{false};    ///< Print what the engine published of the run: what moved, what was computed, what each part of a step took.
     bool probe{false};     ///< Print the inventory of the machine and its measured links, then stop.
@@ -95,6 +96,7 @@ constexpr std::string_view usage =
     "                              and their difference, drawn on a card, under a panel (Linux, GTK 4)\n"
     "  --beside                    with --view, the panel beside the scene and not over it\n"
     "  --detach-source             with --view, a second window for the source alone\n"
+    "  --show-machine              with --view, open on the machine: its parts, its measured links, what moves\n"
     "  --close-after S             with --view, close the windows after S seconds (default: when you close them)\n"
     "  --events                    print what the engine published of the run: bytes moved, kernels and\n"
     "                              batches, memory held, and the time of each part of a step\n"
@@ -153,6 +155,8 @@ template <typename Integer>
             options.beside = true;
         } else if (argument == "--detach-source") {
             options.detachSource = true;
+        } else if (argument == "--show-machine") {
+            options.showMachine = true;
         } else if (argument == "--probe") {
             options.probe = true;
         } else if (argument == "--weights-info") {
@@ -389,8 +393,8 @@ template <typename Integer>
     if (options.view && options.ui) {
         return fail(ErrorCode::InvalidArgument, "--view and --ui are two interfaces: choose one");
     }
-    if ((options.beside || options.detachSource || options.closeAfter != 0) && !options.view) {
-        return fail(ErrorCode::InvalidArgument, "--beside, --detach-source and --close-after are only used with --view");
+    if ((options.beside || options.detachSource || options.showMachine || options.closeAfter != 0) && !options.view) {
+        return fail(ErrorCode::InvalidArgument, "--beside, --detach-source, --show-machine and --close-after are only used with --view");
     }
     if (options.events && options.ui) {
         return fail(ErrorCode::InvalidArgument, "--events is not used with --ui");
