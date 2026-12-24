@@ -12,8 +12,11 @@ flowchart TB
         workbench["worldbolt.app.workbench"]
         iface["Interface.cpp"]
         server["InterfaceServer.cpp - includes WebFront"]
+        run["worldbolt.app.run"]
+        shown["worldbolt.app.shown"]
+        sessionwindow["SessionWindow.cpp"]
         trial["worldbolt-native-trial (NativeTrial.cpp)"]
-        trialwindow["NativeTrialWindow.cpp - includes WebFront"]
+        nativewindow["NativeWindow.cpp - includes WebFront"]
     end
     subgraph lib ["Library (src/)"]
         session["worldbolt.session"]
@@ -93,9 +96,12 @@ flowchart TB
 | `Interface.cpp` | Adapts a workbench to the interface boundary | workbench, `InterfaceBridge.hpp` |
 | `InterfaceServer.cpp` | Serves the page and its three functions | WebFront, `InterfaceBridge.hpp` |
 | `app/ui/workshop.js` | The page, embedded in the executable | - |
-| `NativeTrial.cpp` | The trial of the native window (ADR-017), a program of its own, on Linux: its command line and its scene, frames of the simulated source held on an adapter and drawn there | core, sources, compute, engine, `NativeTrial.hpp` |
-| `NativeTrialWindow.cpp` | The windows of the trial, of WebFront's GTK adapter: validates the import of the adapter's images, qualifies the page over the scene, gives each window images from a thread of its own, opens the second window, prints what was measured | WebFront, `NativeTrial.hpp` |
-| `app/ui/native-trial.js` | The page of the trial: one panel, over the scene or beside it, embedded in the program | - |
+| `worldbolt.app.run` | What a run of the command line is made of, a source, a model, a session and its sinks, and its summary: driven to its end at once, or step by step under a window | library, options, engine |
+| `worldbolt.app.shown` | What a window shows of a session: a sink that keeps the observed frame and the prediction on the adapter that draws, and the scene of three images drawn from them | core, compute, models.learned, sinks |
+| `SessionWindow.cpp` | `worldbolt --view`: runs the session on a thread at the rate of its source and gives the window its scene, its rows and its captions | run, shown, `NativeWindow.hpp` |
+| `NativeWindow.cpp` | The native window, of WebFront's GTK adapter, for any scene: validates the import of the adapter's images, qualifies the page over the scene, gives each window images from a thread of its own, opens the window of the source, serves the page its rows; asked to, prints what that cost | WebFront, `NativeWindow.hpp` |
+| `app/ui/window.js` | The page of the window: a panel over the scene or beside it, and the captions of the scene; embedded in the programs | - |
+| `NativeTrial.cpp` | The trial of the native window (ADR-017), a program of its own: its command line and its scene, a loop of frames of the simulated source held on an adapter | core, sources, compute, engine, `NativeWindow.hpp` |
 
 Of the compute engine (ADR-006, ADR-012), what exists: the inventory with the adapters the kernel
 and Vulkan drivers show, the links of the host and of each card, the tensor, the operations one
@@ -121,15 +127,18 @@ not written to a file.
 The simulated robot is a sink paired with what the simulated source asks for the pose of its
 probe (ADR-007): they share one simulation of the arm. The page does not show the arm.
 
-Not yet present: the native application that is the workshop's main objective (ADR-017). It will
-add a scene renderer on the engine's device, a stream of events from the engine to the views, and
-a page laid over the scene; the page of today stays until it is replaced. Its planned
-requirements are in section 9 of the SRS. What exists of it is a trial, `worldbolt-native-trial`,
-which is not the application and shares nothing with `worldbolt` but the library: it shows a loop
-of simulated frames in a window and measures how. The one part of it that entered the engine is
-that the Vulkan backend draws a matrix it holds and hands the image over (REQ-CMP-30). The two
-files that include WebFront are each a target compiled without modules, and neither knows the
-other.
+The native application that is the workshop's main objective (ADR-017) is begun. What exists:
+`worldbolt --view` shows a session in a window of WebFront's GTK adapter, its observed frame, its
+prediction and their difference drawn on a card by the Vulkan backend (REQ-CMP-33) from tensors
+kept there by a sink (`worldbolt.app.shown`), under a panel of a page that shows the figures of the
+session and what the engine published of it. The same window serves `worldbolt-native-trial`,
+which measures what showing costs. The window file includes WebFront and is compiled without
+modules, as the server of the browser page is; neither knows the other, and each is reached
+through a plain header. What does not exist: every control (the session runs from the command
+line and cannot be paused, restarted or given another model from the window), the chart of the
+error over time, the views of the hardware and of the latents, the graph of an experiment. The
+browser page of `--ui` stays until the window does what it does. The requirements are in section 9
+of the SRS.
 
 ## 2. Interfaces (§5.3.2)
 

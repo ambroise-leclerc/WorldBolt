@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: EUPL-1.2
+// Author: Ambroise Leclerc
+//
+// WorldBolt - a kernel of the Vulkan backend (ADR-017)
+// Role: draws an image held as a tensor into a rectangle of a scene: grey, opaque, four bytes a
+//       pixel in the order blue, green, red, alpha. An intensity of 0 or less is black, 1 or more
+//       is white. The image keeps its proportions, its pixels drawn square: it is as large as the
+//       rectangle lets it be, in the middle of it, and each pixel of the scene it covers takes
+//       the value of the pixel of the image it falls in. What it does not cover is left as it is.
+//
+//       With a second tensor, what is drawn is the distance between the two images, pixel by
+//       pixel, times a gain: a difference made visible. It is a drawing: no figure of an
+//       experiment is taken from it.
+//
+//       A tensor holds an image row by row, or patch by patch: one row of the tensor for each
+//       square of `patch` by `patch` pixels, the squares in the order of the rows of the image.
+//
+// Parameters: `a` the width of the scene; `b`, `c` the left and top of the rectangle, `d` its
+// width (its height is count / d); `e`, `f` the columns and rows of the image; `g` the patch of
+// the first tensor in its low 16 bits and of the second in its high 16 bits (0 or 1: row by row);
+// `low` the gain; `high` above one half when the second tensor is used.
+//
+// Every kernel has the same parameters and the same way of numbering its invocations, so that one
+// pipeline layout serves them all. An invocation computes one pixel of the rectangle.
+
+#version 450
+
+layout(local_size_x = 64) in;
+
+layout(push_constant) uniform Parameters {
+    uint count;  // pixels of the rectangle
+    uint stride; // invocations in one row of the dispatch
+    uint a;
+    uint b;
+    uint c;
+    float low;
+    float high;
+    uint d;
+    uint e;
+    uint f;
+    uint g;
+} p;
+
+layout(std430, set = 0, binding = 0) readonly buffer Shown { float x[]; };
+layout(std430, set = 0, binding = 1) readonly buffer Other { float o[]; };
+layout(std430, set = 0, binding = 2) writeonly buffer Scene { uint y[]; };
+
+// Where the pixel of an image is in its tensor.
+// (`patch` is a word of the language: the side of a patch is `side` here.)
+uint elementOf(uint column, uint row, uint side) {
+    if (side <= 1u) {
+        return row * p.e + column;
+    }
+    return ((row / side) * (p.e / side) + column / side) * side * side + (row % side) * side + column % side;
+}
+
+void main() {
+    const uint i = gl_GlobalInvocationID.x + gl_GlobalInvocationID.y * p.stride;
+    if (i >= p.count) {
+        return;
+    }
+    const uint width = p.d;
+    const uint height = p.count / p.d;
+    // The part of the rectangle the image covers: its whole width when the rectangle is the narrower of the two.
+    uint drawnWidth = width;
+    uint drawnHeight = height;
+    if (width * p.f <= height * p.e) {
+        drawnHeight = max(width * p.f / p.e, 1u);
+    } else {
+        drawnWidth = max(height * p.e / p.f, 1u);
+    }
+    const uint left = (width - drawnWidth) / 2u;
+    const uint top = (height - drawnHeight) / 2u;
+    const uint column = i % width;
+    const uint row = i / width;
+    if (column < left || column >= left + drawnWidth || row < top || row >= top + drawnHeight) {
+        return;
+    }
+    const uint imageColumn = (column - left) * p.e / drawnWidth;
+    const uint imageRow = (row - top) * p.f / drawnHeight;
+    float value = x[elementOf(imageColumn, imageRow, p.g & 0xFFFFu)];
+    if (p.high > 0.5) {
+        value = abs(value - o[elementOf(imageColumn, imageRow, p.g >> 16)]);
+    }
+    const uint grey = uint(clamp(value * p.low, 0.0, 1.0) * 255.0 + 0.5);
+    y[(p.c + row) * p.a + p.b + column] = 0xFF000000u | (grey << 16) | (grey << 8) | grey;
+}

@@ -1,0 +1,227 @@
+// SPDX-License-Identifier: EUPL-1.2
+// Author: Ambroise Leclerc
+//
+// WorldBolt - tests/app
+// Role: scenarios for what a window shows of a session. The scene is drawn on an adapter and
+//       compared, pixel by pixel, with what the frames of the session say it must be; and the
+//       counters of the adapter say what crossed to host memory, and for whom. A machine or a
+//       build without Vulkan has no adapter to draw on: there the scenarios check nothing.
+
+import std;
+import speclab;
+import worldbolt.core;
+import worldbolt.events;
+import worldbolt.sources;
+import worldbolt.models;
+import worldbolt.models.learned;
+import worldbolt.sinks;
+import worldbolt.session;
+import worldbolt.compute.backend;
+import worldbolt.compute.machine;
+import worldbolt.compute.vulkan.backend;
+import worldbolt.app.options;
+import worldbolt.app.engine;
+import worldbolt.app.run;
+import worldbolt.app.shown;
+
+namespace {
+
+using namespace worldbolt;
+using namespace worldbolt::app;
+using compute::VulkanBackend;
+using speclab::core::Assertions;
+
+const std::filesystem::path weights = std::filesystem::path{WORLDBOLT_MODELS_DIR} / "patch-predictor-v3.safetensors";
+
+/// Keeps the frames of the last step as the session gave them.
+class LastStep final : public Sink {
+public:
+    [[nodiscard]] Result<void> consume(const Step& step) override {
+        observed = std::make_unique<Frame>(step.observed);
+        predicted = step.predicted != nullptr ? std::make_unique<Frame>(*step.predicted) : nullptr;
+        return {};
+    }
+    std::unique_ptr<Frame> observed;
+    std::unique_ptr<Frame> predicted;
+};
+
+std::uint8_t grey(float value) { return static_cast<std::uint8_t>(std::clamp(value, 0.0F, 1.0F) * 255.0F + 0.5F); }
+
+/// The scene of a session whose frames are `side` by `side`: three images of that size, a gap
+/// around and between them, so that a pixel of the scene is a pixel of a frame.
+struct Expected {
+    std::uint32_t side;
+    [[nodiscard]] std::uint32_t width() const { return 3 * side + 4 * ShownSession::gap; }
+    [[nodiscard]] std::uint32_t height() const { return side + 2 * ShownSession::gap; }
+
+    /// The largest distance, in grey levels, between what was drawn and what the frames say.
+    [[nodiscard]] int farthest(std::span<const std::uint8_t> pixels, const Frame& observed, const Frame* predicted, float gain) const {
+        int worst = 0;
+        for (std::uint32_t y = 0; y < height(); ++y) {
+            for (std::uint32_t x = 0; x < width(); ++x) {
+                const std::size_t at = (static_cast<std::size_t>(y) * width() + x) * 4;
+                const std::uint32_t tile = x / (side + ShownSession::gap);
+                const std::uint32_t column = x % (side + ShownSession::gap);
+                std::array<int, 3> expected{0x16, 0x11, 0x0E}; // the ground: blue, green, red
+                if (y >= ShownSession::gap && y < ShownSession::gap + side && column >= ShownSession::gap && tile < 3 &&
+                    (tile == 0 || predicted != nullptr)) {
+                    const float seen = observed.at(column - ShownSession::gap, y - ShownSession::gap);
+                    const float said = predicted != nullptr ? predicted->at(column - ShownSession::gap, y - ShownSession::gap) : 0.0F;
+                    const int value = tile == 0 ? grey(seen) : tile == 1 ? grey(said) : grey(std::abs(seen - said) * gain);
+                    expected = {value, value, value};
+                }
+                for (std::size_t channel = 0; channel < 3; ++channel) {
+                    worst = std::max(worst, std::abs(static_cast<int>(pixels[at + channel]) - expected[channel]));
+                }
+                worst = std::max(worst, 255 - static_cast<int>(pixels[at + 3]));
+            }
+        }
+        return worst;
+    }
+};
+
+/// The first card a Vulkan driver shows, or nothing on a machine or in a build without one.
+std::shared_ptr<const VulkanBackend> firstCard(const std::shared_ptr<EventStream>& events = nullptr) {
+    const auto machine = compute::surveyMachine();
+    if (!machine) {
+        return nullptr;
+    }
+    const auto made = makeVulkanBackend(*machine, std::nullopt, events);
+    return made ? std::dynamic_pointer_cast<const VulkanBackend>(*made) : nullptr;
+}
+
+const speclab::Register drawnFromTheCard{"A session computed on a card is shown from the card", "app,integration", [] {
+    return speclab::Test("APP-SHOWN-001")
+        .Then("the scene is the observed frame, the prediction and their difference, and drawing it brings no frame back to host memory", [] {
+            Options options;
+            options.model = ModelKind::Learned;
+            options.weights = weights;
+            options.backend = BackendKind::Vulkan;
+            auto run = prepareRun(options, nullptr);
+            if (!run) {
+                Assertions::require(run.error().code == ErrorCode::Unsupported, "only a machine without Vulkan refuses: {}", run.error().message);
+                return;
+            }
+            const PatchPredictor* const learned = (*run)->chosen.learned;
+            Assertions::require(learned != nullptr, "the model is the learned one");
+            const auto card = std::dynamic_pointer_cast<const VulkanBackend>(learned->sharedBackend());
+            Assertions::require(card != nullptr, "the model is computed on a card");
+            LastStep last;
+            ShownSession shown{card, learned, "the model under test"};
+            Session& session = *(*run)->session;
+            session.attach(last);
+            session.attach(shown);
+
+            const FrameGeometry geometry = (*run)->scene.source->description().geometry;
+            const Expected expected{geometry.width};
+            const std::uint64_t frameBytes = static_cast<std::uint64_t>(geometry.width) * geometry.height * 4;
+            const auto formats = card->exportFormats();
+            const VulkanBackend::Activity atStart = card->activity();
+            std::uint64_t predictions = 0;
+            std::uint64_t drawnToHost = 0;
+            int worst = 0;
+            for (int step = 0; step < 6; ++step) {
+                const auto more = session.step();
+                Assertions::require(more.has_value() && *more, "step {} must run", step);
+                predictions += last.predicted ? 1U : 0U;
+                Assertions::assertEqual(last.predicted != nullptr, shown.predictionWasOnTheAdapter());
+
+                // Handed over: nothing comes back, whatever the number of images.
+                if (formats) {
+                    const VulkanBackend::Activity before = card->activity();
+                    for (int image = 0; image < 3; ++image) {
+                        const auto handed = shown.handOver(View::Session, expected.width(), expected.height(), formats->front());
+                        Assertions::require(handed.has_value(), "the scene must be handed over: {}", handed ? "" : handed.error().message);
+                        card->releaseImage(handed->ticket);
+                    }
+                    Assertions::assertEqual(before.bytesFetched, card->activity().bytesFetched);
+                    Assertions::assertEqual(before.imagesExported + 3, card->activity().imagesExported);
+                }
+                // Brought back on purpose, to look at it: it is the frames of the step.
+                const auto pixels = shown.pixels(View::Session, expected.width(), expected.height());
+                Assertions::require(pixels.has_value(), "the scene must be drawn: {}", pixels ? "" : pixels.error().message);
+                drawnToHost += pixels->size();
+                worst = std::max(worst, expected.farthest(*pixels, *last.observed, last.predicted.get(), 4.0F));
+            }
+            // One grey level: the adapter and the processor do not round a difference the same way.
+            Assertions::assertTrue(worst <= 1, std::format("the scene is the frames of the session within one grey level, not {}", worst));
+            Assertions::assertEqual(4U, predictions);
+            Assertions::assertEqual(6U, shown.steps());
+            Assertions::assertEqual(drawnToHost, shown.bytesBroughtBackToDraw());
+
+            // What crossed, and for whom. To host memory: each prediction once, for the session to score it, and what this
+            // scenario asked to look at. To the card: two frames for each prediction, and each observed frame once to be shown.
+            const VulkanBackend::Activity atEnd = card->activity();
+            Assertions::assertEqual(predictions * frameBytes + drawnToHost, atEnd.bytesFetched - atStart.bytesFetched);
+            Assertions::assertEqual(predictions * 2 * frameBytes + 6 * frameBytes, atEnd.bytesPlaced - atStart.bytesPlaced);
+
+            // The source alone, for the window it has when it is detached.
+            const auto alone = shown.pixels(View::Source, geometry.width + 2 * ShownSession::gap, geometry.height + 2 * ShownSession::gap);
+            Assertions::require(alone.has_value(), "the source must be drawn alone");
+            const std::size_t middle = (static_cast<std::size_t>(ShownSession::gap + 40) * (geometry.width + 2 * ShownSession::gap) + ShownSession::gap + 50) * 4;
+            Assertions::assertTrue(std::abs(static_cast<int>((*alone)[middle]) - grey(last.observed->at(50, 40))) <= 1, "a pixel of the source is where it is");
+            const auto captions = shown.captions(View::Session, expected.width(), expected.height());
+            Assertions::require(captions.size() == 3, "three images, three captions");
+            Assertions::assertTrue(captions[0].text == "observed" && captions[1].text.contains("the model under test") &&
+                                       captions[2].text == "difference, 4 times brighter",
+                                   "each image says what it is");
+            Assertions::assertTrue(std::abs(captions[1].x * expected.width() - (geometry.width + 2.0 * ShownSession::gap)) < 1e-9 &&
+                                       std::abs(captions[1].width * expected.width() - geometry.width) < 1e-9,
+                                   "a caption is where its image is");
+            Assertions::assertEqual(1U, shown.captions(View::Source, 200, 200).size());
+        })
+        .Execute();
+}};
+
+const speclab::Register placedToBeShown{"A session computed elsewhere is placed on the card to be shown", "app,integration", [] {
+    return speclab::Test("APP-SHOWN-002")
+        .Then("the scene is the same frames, the observed frame and the prediction each cross once to the card, and nothing comes back", [] {
+            const auto card = firstCard();
+            if (!card) {
+                return; // no adapter to draw on
+            }
+            for (const ModelKind kind : {ModelKind::Persistence, ModelKind::Learned}) {
+                Options options;
+                options.model = kind;
+                options.weights = weights;
+                options.backend = BackendKind::Reference;
+                auto run = prepareRun(options, nullptr);
+                Assertions::require(run.has_value(), "the run must be prepared: {}", run ? "" : run.error().message);
+                LastStep last;
+                ShownSession shown{card, (*run)->chosen.learned, std::string{(*run)->chosen.model->name()}};
+                Session& session = *(*run)->session;
+                session.attach(last);
+                session.attach(shown);
+                const FrameGeometry geometry = (*run)->scene.source->description().geometry;
+                const Expected expected{geometry.width};
+                const std::uint64_t frameBytes = static_cast<std::uint64_t>(geometry.width) * geometry.height * 4;
+
+                // Before the first step there is nothing to show but the ground.
+                const auto empty = shown.pixels(View::Session, 64, 32);
+                Assertions::require(empty.has_value(), "a scene without a step must be drawn");
+                Assertions::assertTrue((*empty)[0] == 0x16 && (*empty)[1] == 0x11 && (*empty)[2] == 0x0E && (*empty)[3] == 0xFF,
+                                       "before the first step the scene is its ground");
+
+                const VulkanBackend::Activity atStart = card->activity();
+                std::uint64_t predictions = 0;
+                int worst = 0;
+                for (int step = 0; step < 5; ++step) {
+                    const auto more = session.step();
+                    Assertions::require(more.has_value() && *more, "step {} must run", step);
+                    predictions += last.predicted ? 1U : 0U;
+                    Assertions::assertTrue(!shown.predictionWasOnTheAdapter(), "a prediction computed by the processor was not on the card");
+                    const auto pixels = shown.pixels(View::Session, expected.width(), expected.height());
+                    Assertions::require(pixels.has_value(), "the scene must be drawn: {}", pixels ? "" : pixels.error().message);
+                    worst = std::max(worst, expected.farthest(*pixels, *last.observed, last.predicted.get(), 4.0F));
+                }
+                Assertions::assertTrue(worst <= 1, std::format("the scene is the frames of the session within one grey level, not {}", worst));
+                Assertions::assertTrue(predictions >= 3, "the model predicted");
+                const VulkanBackend::Activity atEnd = card->activity();
+                Assertions::assertEqual((5 + predictions) * frameBytes, atEnd.bytesPlaced - atStart.bytesPlaced);
+                Assertions::assertEqual(shown.bytesBroughtBackToDraw() - 64 * 32 * 4, atEnd.bytesFetched - atStart.bytesFetched);
+            }
+        })
+        .Execute();
+}};
+
+} // namespace

@@ -1,0 +1,173 @@
+// SPDX-License-Identifier: EUPL-1.2
+// Author: Ambroise Leclerc
+//
+// WorldBolt - the workshop application
+// Role: what a run of the command line is made of, a source, a model, a session and its sinks,
+//       and the summary printed when it is over. The same run is driven to its end at once, or
+//       step by step while a window shows it.
+
+export module worldbolt.app.run;
+
+import std;
+import worldbolt.core;
+import worldbolt.events;
+import worldbolt.sources;
+import worldbolt.models;
+import worldbolt.models.learned;
+import worldbolt.compute.backend;
+import worldbolt.compute.tensor;
+import worldbolt.compute.plan;
+import worldbolt.sinks;
+import worldbolt.session;
+import worldbolt.robot;
+import worldbolt.app.options;
+import worldbolt.app.engine;
+
+export namespace worldbolt::app {
+
+/// The model, and for a learned one the lines that say what it was computed with.
+struct ChosenModel {
+    std::unique_ptr<WorldModel> model;
+    std::string engine;
+    PatchPredictor* learned{nullptr}; ///< `model`, when it is the learned one.
+};
+
+[[nodiscard]] Result<ChosenModel> makeModel(const Options& options, FrameGeometry geometry, double metresPerColumn,
+                              const std::shared_ptr<EventStream>& events) {
+    if (options.model == ModelKind::Shift) {
+        auto shifted = ProbeShiftModel::create(metresPerColumn);
+        if (!shifted) {
+            return std::unexpected(shifted.error());
+        }
+        return ChosenModel{std::move(*shifted), {}, nullptr};
+    }
+    if (options.model == ModelKind::Learned) {
+        auto prepared = prepareLearnedModel(options, geometry, events);
+        if (!prepared) {
+            return std::unexpected(prepared.error());
+        }
+        std::string engine = std::format("weights sha256 {}\nread        {}\nengine      {}\nplan        {}\nchosen      {}",
+                                         prepared->model->weightsDigest(), prepared->weightsRead,
+                                         describeEngine(*prepared->backend), compute::summarise(prepared->plan),
+                                         prepared->choice);
+        if (options.plan) {
+            // The whole plan, and what its links say of the time of its transfers.
+            std::string text = compute::describe(prepared->plan);
+            if (!prepared->plan.transfersPerStep.empty()) {
+                text += std::format("transfers of a step estimated at {} from the measures of the links\n",
+                                    milliseconds(prepared->plan.estimatedTransferSeconds()));
+            }
+            for (const auto line : std::views::split(std::string_view{text}.substr(0, text.size() - 1), '\n')) {
+                engine += std::format("\n            {}", std::string_view{line});
+            }
+        }
+        PatchPredictor* const learned = prepared->model.get();
+        return ChosenModel{std::move(prepared->model), std::move(engine), learned};
+    }
+    if (options.model == ModelKind::Linear) {
+        return ChosenModel{std::make_unique<LinearExtrapolationModel>(), {}, nullptr};
+    }
+    return ChosenModel{std::make_unique<PersistenceModel>(), {}, nullptr};
+}
+
+/// A run: built once, and not moved, since the session keeps the addresses of its parts.
+struct Run {
+    Run() = default;
+    Run(const Run&) = delete;
+    Run& operator=(const Run&) = delete;
+
+    Scene scene;
+    ChosenModel chosen;
+    std::optional<Session> session;
+    MetricsSink metrics;
+    std::unique_ptr<GuidanceSink> guidance;
+    std::unique_ptr<RecordingSink> recording;
+    std::shared_ptr<EventStream> events; ///< Where the engine tells what it does. Null: nowhere.
+    Totals beforeRun;                    ///< What the stream counted when the run was ready to start.
+};
+
+/// The run the command line asks for, ready for its first step. With `events`, the engine and the
+/// session tell there what they do.
+[[nodiscard]] Result<std::unique_ptr<Run>> prepareRun(const Options& options, std::shared_ptr<EventStream> events) {
+    auto run = std::make_unique<Run>();
+    auto scene = makeScene(options);
+    if (!scene) {
+        return std::unexpected(scene.error());
+    }
+    run->scene = std::move(*scene);
+    run->events = std::move(events);
+    const StreamDescription& stream = run->scene.source->description();
+    auto chosen = makeModel(options, stream.geometry, run->scene.metresPerColumn, run->events);
+    if (!chosen) {
+        return std::unexpected(chosen.error());
+    }
+    run->chosen = std::move(*chosen);
+
+    Session& session = run->session.emplace(*run->scene.source, *run->chosen.model);
+    session.publishTo(run->events);
+    if (ActionSource* actions = run->scene.actions(); actions != nullptr) {
+        session.setActions(*actions);
+    }
+    session.attach(run->metrics);
+    // The arm is guided by a sink: with no guide, the same sink watches and commands nothing.
+    if (run->scene.held != nullptr) {
+        run->guidance = std::make_unique<GuidanceSink>(run->scene.held,
+                                                       options.guide == GuideKind::Observed ? GuidanceFrame::Observed : GuidanceFrame::Predicted,
+                                                       run->scene.metresPerColumn, options.guide == GuideKind::None ? 0.0 : 1.0);
+        session.attach(*run->guidance);
+    }
+    if (!options.record.empty()) {
+        auto created = RecordingSink::create(options.record, stream);
+        if (!created) {
+            return std::unexpected(created.error());
+        }
+        run->recording = std::move(*created);
+        session.attach(*run->recording);
+    }
+    run->beforeRun = run->events ? run->events->totals() : Totals{};
+    return run;
+}
+
+/// What a run measured, as the lines printed when it is over.
+[[nodiscard]] std::string summary(const Run& run, const Options& options) {
+    const PredictionStatistics& statistics = run.metrics.statistics();
+    const StreamDescription& stream = run.scene.source->description();
+    std::string text;
+    text += std::format("source      {} ({}x{}, {})\n", stream.name, stream.geometry.width, stream.geometry.height,
+                 toString(stream.modality));
+    text += std::format("data        {}\n", stream.provenance == stream.origin
+                                       ? std::string{toString(stream.origin)}
+                                       : std::format("{}, {}", toString(stream.origin), toString(stream.provenance)));
+    text += std::format("model       {}\n", run.chosen.model->name());
+    if (!run.chosen.engine.empty()) {
+        text += std::format("{}\n", run.chosen.engine);
+    }
+    text += std::format("frames      {} observed, {} scored\n", statistics.frames, statistics.scoredFrames);
+    if (statistics.scoredFrames > 0) {
+        text += std::format("mean MSE    {:.6f}\n", statistics.meanSquaredError);
+        text += std::format("worst MSE   {:.6f}\n", statistics.worstSquaredError);
+        text += std::format("PSNR        {:.2f} dB\n", statistics.peakSignalToNoiseRatio());
+        text += std::format("predict     mean {:.3f} ms, worst {:.3f} ms per step\n", statistics.meanPredictionSeconds * 1e3,
+                     statistics.worstPredictionSeconds * 1e3);
+    }
+    if (run.guidance) {
+        const GuidanceStatistics& tracked = run.guidance->statistics();
+        text += std::format("robot       {} (simulated: nothing real is moved)\n", run.scene.held->holder().description());
+        text += std::format("tissue      drifts {:.1f} mm to each side in {:.1f} s\n", options.drift.first * 1e3, options.drift.second);
+        text += std::format("guidance    {}\n", options.guide == GuideKind::None       ? "none: the arm is left where it is"
+                                       : options.guide == GuideKind::Observed ? "by the frame just acquired, with no delay"
+                                                                                   : "by the frame the model predicts, as a system one frame late has it");
+        text += std::format("tracking    cavity off centre by {:.2f} mm on average, {:.2f} mm at worst; found in {} of {} frames; tip {:.2f} mm out of the image plane at most\n",
+                     tracked.meanAbsoluteOffsetMetres * 1e3, tracked.worstAbsoluteOffsetMetres * 1e3, tracked.guided, tracked.frames,
+                     run.scene.held->farthestOutOfPlaneMetres() * 1e3);
+    }
+    if (run.recording) {
+        text += std::format("recording   {} frames in {}\n", run.recording->frameCount(), options.record.string());
+    }
+    if (run.events) {
+        text += eventsReport(*run.events, run.beforeRun, run.events->totals());
+    }
+    return text;
+}
+
+} // namespace worldbolt::app

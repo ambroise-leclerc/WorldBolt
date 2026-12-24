@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: EUPL-1.2
+// Author: Ambroise Leclerc
+//
+// WorldBolt - a kernel of the Vulkan backend (ADR-017)
+// Role: gives every pixel of a scene one colour, before what is drawn in it: `a` is the pixel,
+//       blue, green, red, alpha in the four bytes of a little-endian word.
+//
+// Every kernel has the same parameters and the same way of numbering its invocations, so that one
+// pipeline layout serves them all. An invocation writes one pixel.
+
+#version 450
+
+layout(local_size_x = 64) in;
+
+layout(push_constant) uniform Parameters {
+    uint count;  // pixels to write
+    uint stride; // invocations in one row of the dispatch
+    uint a;
+    uint b;
+    uint c;
+    float low;
+    float high;
+} p;
+
+layout(std430, set = 0, binding = 0) writeonly buffer Scene { uint y[]; };
+
+void main() {
+    const uint i = gl_GlobalInvocationID.x + gl_GlobalInvocationID.y * p.stride;
+    if (i < p.count) {
+        y[i] = p.a;
+    }
+}

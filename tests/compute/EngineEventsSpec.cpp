@@ -106,7 +106,7 @@ const speclab::Register adapterTellsWhatItDoes{"What an adapter publishes agrees
                         }
                     }
                     Assertions::assertEqual(told.kernels, kernelsInBatches);
-                    Assertions::assertTrue(kernels.size() >= 3 && kernels[0] == "linear" && kernels[1] == "gelu" && kernels.back() == "present",
+                    Assertions::assertTrue(kernels.size() >= 3 && kernels[0] == "linear" && kernels[1] == "gelu" && kernels.back() == "tile",
                                            "the kernels are published by name, in the order they were asked");
                 }
                 // The backend and every tensor are gone: what was taken was given back, in both memories.

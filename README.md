@@ -52,10 +52,11 @@ the use, the training and the applications of world models are assembled, and wh
 happens: the processor, the disk and the graphics card with what moves between them, inference
 and its latent space, the simulated outputs. Translucent panels are moved over the scene; a panel
 that stands for a device, a probe or an arm, can be detached into a window of its own
-([ADR-017](docs/adr/ADR-017-native-application.md)). **None of it is built yet.** What exists is
-a trial, `worldbolt-native-trial`: a window that shows simulated frames drawn on the card under a
-translucent panel, and a second window for the source, to measure on a machine whether that route
-holds. It did on the development machine, and the route is accepted. The
+([ADR-017](docs/adr/ADR-017-native-application.md)). **It is begun.** `worldbolt --view` shows a
+session in a native window: the observed frame, the prediction and their difference, drawn on the
+card from where they are, under a translucent panel, with a second window for the source when
+asked. It has no control yet: the session is the command line's. `worldbolt-native-trial` is the
+trial that measured, on the development machine, that this route holds. The
 [roadmap](docs/roadmap.md) gives the epics that lead to it, and [datasets](docs/datasets.md) lists
 data that could improve the training.
 
@@ -147,8 +148,15 @@ build-gcc/app/worldbolt --probe-read path/to/weights.safetensors
 ```
 
 ```bash
-# The trial of the native window (Linux, with GTK 4 and WebKitGTK 6 installed, and a display):
-# two windows for twelve seconds, then what was measured; --seconds 0 keeps them until closed
+# A session in a native window (Linux, with GTK 4 and WebKitGTK 6 installed, a display and a card
+# with a Vulkan driver): the observed frame, the prediction and their difference, until you close it
+build-gcc/app/worldbolt --view --source simulated --model learned --weights models/patch-predictor-v3.safetensors --frames 0
+
+# The same with a second window for the source, the panel beside the scene, for twelve seconds,
+# and what the engine published and what showing cost
+build-gcc/app/worldbolt --view --source simulated --frames 0 --detach-source --beside --close-after 12 --events
+
+# The trial that measured the window: two windows for twelve seconds, then its measures
 build-gcc/app/worldbolt-native-trial
 ```
 
