@@ -29,7 +29,9 @@ as their record. Versions 4 to 7 by `worldbolt-train`, the workshop's own traine
 framework ([ADR-018](../docs/adr/ADR-018-training-in-the-workshops-own-code.md)): new weights are
 trained that way.
 
-**Weights published by others** are not here and are never committed: `tools/weights/` finds and
+**Weights published by others** are not here and are never committed; what the code of their
+publisher gave of one of them, once, is kept as an example the engine is compared with
+([published](published/README.md)): `tools/weights/` finds and
 fetches them into a folder Git ignores, with a record of where each came from
 ([its guide](../tools/weights/README.md)).
 

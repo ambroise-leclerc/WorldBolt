@@ -708,6 +708,25 @@ const speclab::Register computesATransformer{"The Vulkan backend normalises rows
                                                                    placed(vulkan, patternedTensor({2, 1}, 44)), 1));
                 Assertions::assertNear(static_cast<double>(sharp[0]), static_cast<double>(sharp[2]), 1e-7, "queries of nothing weigh every value the same");
 
+                // A large attention is handed to the adapter at once; a small one waits for what follows it.
+                {
+                    const std::uint64_t before = vulkan.activity().submissions;
+                    const Tensor small = placed(vulkan, patternedTensor({8, 16}, 61));
+                    Assertions::require(vulkan.attention(small, small, small, 2).has_value(), "a small attention must be computable");
+                    Assertions::assertEqual(before, vulkan.activity().submissions);
+                    // 2 heads, 600 queries and 600 keys of 96 columns a head: 69,120,000 multiplications, more than 2 to the power of 26.
+                    const Tensor many = placed(vulkan, patternedTensor({600, 192}, 62));
+                    const auto large = vulkan.attention(many, many, many, 2);
+                    Assertions::require(large.has_value(), "a large attention must be computable: {}", large ? "" : large.error().message);
+                    Assertions::assertEqual(before + 1, vulkan.activity().submissions);
+                    const auto wantedLarge = elements(reference.attention(patternedTensor({600, 192}, 62), patternedTensor({600, 192}, 62), patternedTensor({600, 192}, 62), 2));
+                    const auto computedLarge = fetched(vulkan, large);
+                    double apartLarge = 0.0;
+                    for (std::size_t at = 0; at < wantedLarge.size(); ++at) {
+                        apartLarge = std::max(apartLarge, std::abs(static_cast<double>(wantedLarge[at]) - static_cast<double>(computedLarge[at])));
+                    }
+                    Assertions::assertTrue(apartLarge <= VulkanBackend::attentionTolerance, std::format("and is the reference's all the same: {}", apartLarge));
+                }
                 // Products too large for a 32-bit float: 1e40 and 2e40 are both more than the adapter can hold. They share the
                 // weight, where the reference gives it to the larger; the third value, whose product is 0, has none. Nothing
                 // is not a number.

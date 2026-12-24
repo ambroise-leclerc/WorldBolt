@@ -167,6 +167,8 @@ constexpr std::uint32_t invocationsPerGroup = 64;    ///< local_size_x of every 
 constexpr std::uint32_t widestRowOfGroups = 16384;
 constexpr std::uint64_t stagedBeforeHandover = 64ULL << 20; ///< Host memory a batch may keep for what it places.
 constexpr std::uint64_t patience = 30'000'000'000ULL;       ///< Nanoseconds a batch is waited for.
+/// The products of rows of a head, multiplied by its columns, from which an attention is handed to the adapter at once.
+constexpr std::uint64_t largeAttention = VulkanBackend::largeAttention;
 
 enum class Memory : std::uint8_t { OnAdapter, Staging, Readback };
 
@@ -1083,12 +1085,24 @@ Result<Tensor> VulkanBackend::attention(const Tensor& queries, const Tensor& key
     if (!weighted) {
         return std::unexpected(weighted.error());
     }
-    return d.produce(AttentionSumKernel, {*weighted, *v}, {asking, columns},
-                     {.count = static_cast<std::uint32_t>(asking * columns),
-                      .a = static_cast<std::uint32_t>(columns),
-                      .b = static_cast<std::uint32_t>(asked),
-                      .c = static_cast<std::uint32_t>(heads),
-                      .d = static_cast<std::uint32_t>(asking)});
+    auto attended = d.produce(AttentionSumKernel, {*weighted, *v}, {asking, columns},
+                              {.count = static_cast<std::uint32_t>(asking * columns),
+                               .a = static_cast<std::uint32_t>(columns),
+                               .b = static_cast<std::uint32_t>(asked),
+                               .c = static_cast<std::uint32_t>(heads),
+                               .d = static_cast<std::uint32_t>(asking)});
+    if (!attended) {
+        return attended;
+    }
+    // A large attention is handed to the adapter at once, with what was asked before it: a batch is waited for a
+    // limited time, and the blocks of a model, each with such an attention, would else be one batch; and what the
+    // three kernels left between them is given back as soon as it is done.
+    if (static_cast<std::uint64_t>(rows) * asked * (columns / heads) >= largeAttention) {
+        if (const auto handed = d.handOver(); !handed) {
+            return std::unexpected(handed.error());
+        }
+    }
+    return attended;
 }
 
 Result<Tensor> VulkanBackend::repeatRow(const Tensor& row, std::size_t rows) const {

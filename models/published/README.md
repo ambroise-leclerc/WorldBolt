@@ -1,0 +1,65 @@
+# Examples of published models
+
+Weights published by others are fetched, never committed
+([ADR-013](../../docs/adr/ADR-013-weights-as-configuration-items.md), addendum). What is kept here
+is not weights: it is, for a published model, **what the code of its publisher gave of it once**,
+on an image whose every number is a formula, so that the engine can be compared with it.
+
+| File | Model | Weights it was computed from | Licence its repository states |
+|---|---|---|---|
+| `dinov2-small.example.safetensors` | DINOv2 ViT-S/14, an image encoder: 12 blocks, tokens of 384 numbers, 6 heads, patches of 14 pixels | `facebook/dinov2-small` at revision `ed25f3a31f01632728cabb09d1542f84ab7b0056`, `model.safetensors`, SHA-256 `ae1e99fcefd534ed978cdeb8326f08030c96e28b7a81ffcbc98a857c84d14be1` | `apache-2.0`, as its repository said on 2026-12-24: quoted, not interpreted |
+
+An image encoder is not a world model: it predicts nothing. It is here as the smallest honest
+test that the engine computes what someone else trained (roadmap, W3).
+
+## What the example holds
+
+The last hidden state the publisher's code gives for one image: the token of the image, the
+tokens of five patches (the four corners but one, the middle, and one more), and the mean of the
+tokens of all 1,369 patches, 2,688 numbers in all; and in its metadata what it is of, what
+computed it, on what day, the formula of its image and the SHA-256 of that image.
+
+The image is three channels of 518 x 518 numbers between -2 and 2. The number of channel c, row y
+and column x is `(((7x + 13y + 101c + 3((xy) mod 97)) mod 256) / 255) * 4 - 2`: whole numbers, so
+that the publisher's code and the workshop are given the same bytes, which the scenario checks.
+It is a pattern, not a picture of anything.
+
+It was computed on 2026-12-24 by `tools/weights/dinov2_example.py`, with `transformers` 5.16.1
+(`Dinov2Model`) and PyTorch 2.13 on the processor, in 32-bit floats. That script is the record of
+how; the workshop neither builds nor runs it, and no scenario needs it.
+
+## What the engine gives
+
+`VisionEncoder` (`worldbolt.models.vision`) assembled from the fetched weights, given the same
+image, on the development machine on 2026-12-24 (MOD-VISION-004). The largest difference of any
+number kept by the example, among numbers up to 12.9:
+
+| Backend | Largest difference from the example | Time to encode the image, once |
+|---|---|---|
+| Reference | 1.60e-05 | 38.9 s |
+| AVX2 | 1.72e-05 | 4.85 s |
+| Vulkan, the card of the machine | 7.05e-05 | 0.16 s |
+| Vulkan, the software rasteriser its drivers also show | 6.41e-05 | 12.6 s |
+
+The stated tolerance is 5e-4. The times are one run each, with the weights already where the
+backend computes: they say an order of size, not a rate. The scenario runs the reference backend
+only where nothing faster exists.
+
+```bash
+python3 tools/weights/worldbolt_weights.py fetch facebook/dinov2-small model.safetensors
+ctest --preset gcc -R "publisher"   # compares where the weights were fetched, and says so where they were not
+```
+
+## What this says and does not say
+
+- **The engine computes this published model as its publisher's code does**, to five parts in a
+  million of its largest number, on every backend: the operations of a transformer, their order,
+  and the way the weights are read are the publisher's.
+- **One image, and a pattern.** Nothing was compared on a photograph, nor on a medical image.
+- **Only where the weights were fetched.** Continuous integration does not fetch 84 MiB: there the
+  scenario checks the example file and the image, says that the weights are absent, and compares
+  nothing.
+- **Images of 518 x 518 only.** The publisher's code stretches the positions it holds to another
+  size of image; the engine does not, and refuses another size.
+- What such an encoder is good for in the workshop, on an ultrasound image or as a part of a world
+  model, is not measured here.
