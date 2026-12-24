@@ -31,6 +31,14 @@ namespace {
 using namespace worldbolt;
 using speclab::core::Assertions;
 
+/// The larger of a largest difference so far and one more, which has to be a number: a maximum
+/// alone would let a result that is not a number through, since nothing compares with it.
+template <std::floating_point Real>
+Real widened(Real largest, Real difference) {
+    Assertions::require(std::isfinite(difference), "a difference between what was computed and what was expected is not a number");
+    return std::max(largest, difference);
+}
+
 const std::filesystem::path weightsPath = std::filesystem::path{WORLDBOLT_MODELS_DIR} / "patch-predictor-v1.safetensors";
 
 /// The largest difference accepted between the engine and the framework that trained the model,
@@ -85,7 +93,7 @@ const speclab::Register reproducesTraining{"The engine gives the output of the f
             Assertions::require(computed.size() == reference.size(), "the output has the size of the example");
             float largest = 0.0F;
             for (std::size_t i = 0; i < computed.size(); ++i) {
-                largest = std::max(largest, std::abs(computed[i] - reference[i]));
+                largest = widened(largest, std::abs(computed[i] - reference[i]));
             }
             Assertions::require(largest <= goldenTolerance, "the largest difference is {}, above the tolerance of {}", largest,
                                 goldenTolerance);
@@ -258,7 +266,7 @@ const speclab::Register givesItsLatents{"The patch predictor gives the latents o
                 const auto floats = *tensor.floats();
                 Assertions::require(floats.size() == values.size(), "the latents have the size the trainer gives them");
                 for (std::size_t i = 0; i < values.size(); ++i) {
-                    largest = std::max(largest, std::abs(static_cast<double>(floats[i]) - values[i]));
+                    largest = widened(largest, std::abs(static_cast<double>(floats[i]) - values[i]));
                 }
                 return largest;
             };
@@ -353,7 +361,7 @@ const speclab::Register backendsAgree{"The patch predictor gives the same frames
                 const auto computed = (*fast)->step(previous, last);
                 Assertions::require(expected.has_value() && computed.has_value(), "both backends must compute step {}", index);
                 for (std::size_t i = 0; i < expected->pixels().size(); ++i) {
-                    largest = std::max(largest, std::abs(expected->pixels()[i] - computed->pixels()[i]));
+                    largest = widened(largest, std::abs(expected->pixels()[i] - computed->pixels()[i]));
                 }
             }
             Assertions::require(largest <= goldenTolerance, "the largest difference is {}, above the tolerance of {}", largest,
@@ -392,7 +400,7 @@ const speclab::Register cardAgrees{"The patch predictor gives the same frames on
                     Assertions::assertEqual(2 * 128 * 128 * 4, after.bytesPlaced - before.bytesPlaced);
                     Assertions::assertEqual(128 * 128 * 4, after.bytesFetched - before.bytesFetched);
                     for (std::size_t i = 0; i < expected->pixels().size(); ++i) {
-                        largest = std::max(largest, std::abs(expected->pixels()[i] - computed->pixels()[i]));
+                        largest = widened(largest, std::abs(expected->pixels()[i] - computed->pixels()[i]));
                     }
                 }
                 std::println("{}: largest pixel difference from the reference {:.3g}", (*backend)->device(), largest);
@@ -458,7 +466,7 @@ const speclab::Register laterVersionsReproduceTraining{"Every committed version 
                 Assertions::require(output.has_value(), "{} must compute its example", version);
                 float largest = 0.0F;
                 for (std::size_t i = 0; i < output->pixels().size(); ++i) {
-                    largest = std::max(largest, std::abs(output->pixels()[i] - (*expected->floats())[i]));
+                    largest = widened(largest, std::abs(output->pixels()[i] - (*expected->floats())[i]));
                 }
                 std::println("{}: largest difference from what trained it {:.3g}", version, largest);
                 Assertions::require(largest <= goldenTolerance, "{}: the largest difference is {}, above the tolerance of {}", version, largest,
@@ -628,7 +636,7 @@ const speclab::Register toldTheMotionOnEveryBackend{"The patch predictor told th
                     const auto computed = (*model)->step(previous, last, motion);
                     Assertions::require(expected.has_value() && computed.has_value(), "both backends must compute step {}", index);
                     for (std::size_t i = 0; i < expected->pixels().size(); ++i) {
-                        largest = std::max(largest, std::abs(expected->pixels()[i] - computed->pixels()[i]));
+                        largest = widened(largest, std::abs(expected->pixels()[i] - computed->pixels()[i]));
                     }
                 }
                 std::println("version 4 on {}: largest pixel difference from the reference {:.3g}", backend->name(), largest);
@@ -701,7 +709,7 @@ const speclab::Register looksSeveralFramesAhead{"The patch predictor predicts se
                 float largest = 0.0F;
                 for (std::size_t step = 0; step < 4; ++step) {
                     for (std::size_t i = 0; i < (*four)[step].pixels().size(); ++i) {
-                        largest = std::max(largest, std::abs((*four)[step].pixels()[i] - (*computed)[step].pixels()[i]));
+                        largest = widened(largest, std::abs((*four)[step].pixels()[i] - (*computed)[step].pixels()[i]));
                     }
                 }
                 std::println("version 6, four frames ahead on {}: largest pixel difference from the reference {:.3g}", backend->name(), largest);

@@ -26,6 +26,14 @@ using namespace worldbolt;
 using speclab::core::Assertions;
 using Tensors = std::map<std::string, compute::Tensor, std::less<>>;
 
+/// The larger of a largest difference so far and one more, which has to be a number: a maximum
+/// alone would let a result that is not a number through, since nothing compares with it.
+template <std::floating_point Real>
+Real widened(Real largest, Real difference) {
+    Assertions::require(std::isfinite(difference), "a difference between what was computed and what was expected is not a number");
+    return std::max(largest, difference);
+}
+
 /// A value in [-1, 1) that depends only on its arguments.
 double patterned(std::size_t i, std::size_t salt) {
     const std::uint64_t mixed = (i * 0x9E3779B97F4A7C15ULL + salt * 0xBF58476D1CE4E5B9ULL) ^ ((i + salt) << 21);
@@ -301,7 +309,7 @@ const speclab::Register encodesOnEveryBackend{"The image encoder gives the same 
                 Assertions::require(computed.size() == wanted.size(), "{} gives as many numbers as the reference", backend->name());
                 double largest = 0.0;
                 for (std::size_t i = 0; i < wanted.size(); ++i) {
-                    largest = std::max(largest, std::abs(static_cast<double>(computed[i]) - static_cast<double>(wanted[i])));
+                    largest = widened(largest, std::abs(static_cast<double>(computed[i]) - static_cast<double>(wanted[i])));
                 }
                 std::println("an encoder of four blocks on {}: the largest difference of a number of a token from the reference is {:.2e}, among numbers up to {:.2f}",
                              backend->name(), largest, spread);
@@ -339,7 +347,7 @@ const speclab::Register encodesAsDefined{"The image encoder gives what its defin
             double largest = 0.0;
             double spread = 0.0;
             for (std::size_t i = 0; i < expected.size(); ++i) {
-                largest = std::max(largest, std::abs(expected[i] - static_cast<double>(computed[i])));
+                largest = widened(largest, std::abs(expected[i] - static_cast<double>(computed[i])));
                 spread = std::max(spread, std::abs(expected[i]));
             }
             std::println("a small encoder of two blocks: the largest difference from its definition is {:.2e}, among numbers up to {:.2f}", largest, spread);
@@ -367,7 +375,7 @@ const speclab::Register encodesAsDefined{"The image encoder gives what its defin
             const std::vector<double> plainExpected = byDefinition(unscaled, sizes, pixels, config.epsilon);
             double plainLargest = 0.0;
             for (std::size_t i = 0; i < plainExpected.size(); ++i) {
-                plainLargest = std::max(plainLargest, std::abs(plainExpected[i] - static_cast<double>((*plainly->tokens.floats())[i])));
+                plainLargest = widened(plainLargest, std::abs(plainExpected[i] - static_cast<double>((*plainly->tokens.floats())[i])));
             }
             Assertions::assertTrue(plainLargest <= 1e-5 && !std::ranges::equal(*plainly->tokens.floats(), computed), "the scales count, and a block without them is its definition too");
         })
@@ -547,7 +555,7 @@ const speclab::Register reproducesAPublishedModel{"The engine gives what the cod
                 double spread = 0.0;
                 const auto apart = [&](std::span<const float> computed, std::span<const float> wanted) {
                     for (std::size_t i = 0; i < wanted.size(); ++i) {
-                        largest = std::max(largest, std::abs(static_cast<double>(computed[i]) - static_cast<double>(wanted[i])));
+                        largest = widened(largest, std::abs(static_cast<double>(computed[i]) - static_cast<double>(wanted[i])));
                         spread = std::max(spread, std::abs(static_cast<double>(wanted[i])));
                     }
                 };

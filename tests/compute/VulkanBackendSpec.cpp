@@ -25,6 +25,14 @@ using namespace worldbolt;
 using namespace worldbolt::compute;
 using speclab::core::Assertions;
 
+/// The larger of a largest difference so far and one more, which has to be a number: a maximum
+/// alone would let a result that is not a number through, since nothing compares with it.
+template <std::floating_point Real>
+Real widened(Real largest, Real difference) {
+    Assertions::require(std::isfinite(difference), "a difference between what was computed and what was expected is not a number");
+    return std::max(largest, difference);
+}
+
 /// A value in [-1, 1) that depends only on its arguments.
 float patterned(std::size_t i, std::size_t salt) {
     const std::uint64_t mixed = (i * 0x9E3779B97F4A7C15ULL + salt * 0xBF58476D1CE4E5B9ULL) ^ ((i + salt) << 21);
@@ -723,7 +731,7 @@ const speclab::Register computesATransformer{"The Vulkan backend normalises rows
                     const auto computedLarge = fetched(vulkan, large);
                     double apartLarge = 0.0;
                     for (std::size_t at = 0; at < wantedLarge.size(); ++at) {
-                        apartLarge = std::max(apartLarge, std::abs(static_cast<double>(wantedLarge[at]) - static_cast<double>(computedLarge[at])));
+                        apartLarge = widened(apartLarge, std::abs(static_cast<double>(wantedLarge[at]) - static_cast<double>(computedLarge[at])));
                     }
                     Assertions::assertTrue(apartLarge <= VulkanBackend::attentionTolerance, std::format("and is the reference's all the same: {}", apartLarge));
                 }
