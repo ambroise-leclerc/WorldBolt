@@ -14,6 +14,7 @@ export module worldbolt.compute.vulkan.backend;
 
 import std;
 import worldbolt.core;
+import worldbolt.events;
 import worldbolt.compute.inventory;
 import worldbolt.compute.tensor;
 import worldbolt.compute.backend;
@@ -91,6 +92,45 @@ public:
     [[nodiscard]] Result<ExportedImage> exportImage(const Tensor& matrix, std::uint32_t width, std::uint32_t height,
                                                     ImageFormat format) const;
 
+    /// How a tensor holds an image of `columns` by `rows` pixels: row by row (`patch` 0 or 1), or
+    /// one row of the tensor for each square of `patch` by `patch` pixels, the squares in the
+    /// order of the rows of the image, which is how a model that works on patches holds a frame.
+    struct ImageLayout {
+        std::uint32_t columns{0};
+        std::uint32_t rows{0};
+        std::uint32_t patch{0};
+    };
+
+    /// A rectangle of a scene and the image drawn in it. The image keeps its proportions, as
+    /// large as the rectangle lets it be and in the middle of it. With `minus`, an image of the
+    /// same size held with its own `minusPatch`, what is drawn is the distance between the two,
+    /// pixel by pixel. Either way the value is multiplied by `gain` before it becomes a grey.
+    struct Tile {
+        const Tensor* shown{nullptr};
+        ImageLayout layout{};
+        const Tensor* minus{nullptr};
+        std::uint32_t minusPatch{0};
+        float gain{1.0F};
+        std::uint32_t x{0};
+        std::uint32_t y{0};
+        std::uint32_t width{0};
+        std::uint32_t height{0};
+    };
+
+    /// Opaque black: blue, green, red, alpha in the four bytes of a little-endian word.
+    static constexpr std::uint32_t black = 0xFF000000U;
+
+    /// Draws a scene of `width` x `height` on the adapter, from tensors this backend holds, and
+    /// hands it over: `background` everywhere, then each tile in its rectangle, in their order.
+    /// No byte comes back to host memory. The refusals are those of `exportImage`, and a tile
+    /// outside the scene, without a tensor, or whose tensor does not hold the image it says.
+    [[nodiscard]] Result<ExportedImage> exportScene(std::span<const Tile> tiles, std::uint32_t width, std::uint32_t height,
+                                                    ImageFormat format, std::uint32_t background = black) const;
+
+    /// The same scene as pixels in host memory, four bytes each, row by row.
+    [[nodiscard]] Result<std::vector<std::uint8_t>> drawSceneToHost(std::span<const Tile> tiles, std::uint32_t width, std::uint32_t height,
+                                                                    std::uint32_t background = black) const;
+
     /// Says that whoever imported an image no longer reads it: it may be drawn again.
     void releaseImage(std::uint64_t ticket) const;
 
@@ -105,7 +145,8 @@ public:
     /// Fails with Unsupported, and the reason, when this build cannot compute with Vulkan, when
     /// no loader can be opened, or when the adapter has no queue that computes or no memory this
     /// backend can use; and with InvalidArgument when there is no such adapter.
-    [[nodiscard]] static Result<std::shared_ptr<const VulkanBackend>> create(std::size_t adapterIndex, DomainId domain);
+    [[nodiscard]] static Result<std::shared_ptr<const VulkanBackend>> create(std::size_t adapterIndex, DomainId domain,
+                                                                             std::shared_ptr<EventStream> events = nullptr);
 
     ~VulkanBackend() override;
 

@@ -9,6 +9,7 @@ export module worldbolt.session;
 
 import std;
 import worldbolt.core;
+import worldbolt.events;
 import worldbolt.sources;
 import worldbolt.models;
 import worldbolt.sinks;
@@ -37,7 +38,9 @@ public:
         if (finished_) {
             return false;
         }
+        const auto beforeSource = std::chrono::steady_clock::now();
         auto observed = source_->next();
+        told(Part::Source, beforeSource);
         if (!observed) {
             if (observed.error().code != ErrorCode::EndOfStream) {
                 return std::unexpected(observed.error());
@@ -59,18 +62,25 @@ public:
         if (!predicted && predicted.error().code != ErrorCode::NotReady) {
             return std::unexpected(predicted.error());
         }
+        if (predicted) {
+            told(Part::Predict, before);
+        }
         const Step current{.observed = *observed,
                            .predicted = predicted ? &*predicted : nullptr,
                            .predictionTime = predicted ? std::chrono::duration_cast<std::chrono::nanoseconds>(took)
                                                        : std::chrono::nanoseconds{0}};
+        const auto beforeSinks = std::chrono::steady_clock::now();
         for (Sink* sink : sinks_) {
             if (auto consumed = sink->consume(current); !consumed) {
                 return std::unexpected(consumed.error());
             }
         }
+        told(Part::Sinks, beforeSinks);
+        const auto beforeObserve = std::chrono::steady_clock::now();
         if (auto seen = model_->observe(*observed); !seen) {
             return std::unexpected(seen.error());
         }
+        told(Part::Observe, beforeObserve);
         ++steps_;
         return true;
     }
@@ -106,10 +116,32 @@ public:
         return {};
     }
 
+    /// From now on the session says, in `events`, what each part of a step took: the source giving
+    /// its frame ("source"), the model predicting ("predict", when it had a prediction to give),
+    /// the sinks ("sinks") and the model observing ("observe"). The order of a step is unchanged.
+    void publishTo(std::shared_ptr<EventStream> events) {
+        events_ = std::move(events);
+        if (events_) {
+            parts_ = {events_->name("source"), events_->name("predict"), events_->name("sinks"), events_->name("observe")};
+        }
+    }
+
     [[nodiscard]] std::uint64_t steps() const noexcept { return steps_; }
     [[nodiscard]] bool finished() const noexcept { return finished_; }
 
 private:
+    enum class Part : std::uint8_t { Source, Predict, Sinks, Observe };
+
+    void told(Part part, std::chrono::steady_clock::time_point since) const {
+        if (events_) {
+            events_->publish({.kind = EventKind::Part,
+                              .what = parts_[static_cast<std::size_t>(part)],
+                              .took = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - since)});
+        }
+    }
+
+    std::shared_ptr<EventStream> events_;
+    std::array<std::uint32_t, 4> parts_{};
     Source* source_;
     WorldModel* model_;
     std::vector<Sink*> sinks_;

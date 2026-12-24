@@ -21,6 +21,7 @@ module worldbolt.compute.vulkan.backend;
 
 import std;
 import worldbolt.core;
+import worldbolt.events;
 import worldbolt.compute.inventory;
 import worldbolt.compute.tensor;
 import worldbolt.compute.backend;
@@ -61,7 +62,8 @@ enum Kernel : std::size_t {
     MeanOfRowsKernel,
     RepeatRowKernel,
     ClampKernel,
-    PresentKernel,
+    TileKernel,
+    FillKernel,
     kernelCount
 };
 
@@ -87,9 +89,16 @@ const std::uint32_t repeatRowWords[] = {
 const std::uint32_t clampWords[] = {
 #include "clamp.spv.inc"
 };
-const std::uint32_t presentWords[] = {
-#include "present.spv.inc"
+const std::uint32_t tileWords[] = {
+#include "tile.spv.inc"
 };
+const std::uint32_t fillWords[] = {
+#include "fill.spv.inc"
+};
+
+/// The names the kernels have in what the backend publishes, in the order of `Kernel`.
+constexpr std::array<std::string_view, kernelCount> kernelNames{"linear",     "gelu",  "add",  "copy_columns", "mean_of_rows",
+                                                                "repeat_row", "clamp", "tile", "fill"};
 
 [[nodiscard]] std::span<const std::uint32_t> wordsOf(std::size_t kernel) {
     switch (kernel) {
@@ -99,7 +108,8 @@ const std::uint32_t presentWords[] = {
     case CopyColumnsKernel: return copyColumnsWords;
     case MeanOfRowsKernel: return meanOfRowsWords;
     case RepeatRowKernel: return repeatRowWords;
-    case PresentKernel: return presentWords;
+    case TileKernel: return tileWords;
+    case FillKernel: return fillWords;
     default: return clampWords;
     }
 }
@@ -113,6 +123,10 @@ struct Parameters {
     std::uint32_t c{0};
     float low{0.0F};
     float high{0.0F};
+    std::uint32_t d{0}; ///< This one and the next three are read by the kernels that draw only.
+    std::uint32_t e{0};
+    std::uint32_t f{0};
+    std::uint32_t g{0};
 };
 
 constexpr std::uint32_t bindingsPerKernel = 4;       ///< The most buffers a kernel is given.
@@ -137,6 +151,7 @@ struct Target {
     std::uint32_t offset{0};
     std::uint32_t rowBytes{0};
     std::uint64_t ticket{0};
+    std::uint64_t reserved{0}; ///< What the driver took for it.
     bool out{false}; ///< Handed over and not released: it must not be drawn again.
 };
 
@@ -164,6 +179,7 @@ public:
             if (target.backing != VK_NULL_HANDLE && api.FreeMemory != nullptr) {
                 api.FreeMemory(device, target.backing, nullptr);
             }
+            publish({.kind = EventKind::Released, .domain = domain.value, .bytes = target.reserved});
         }
         for (const VkPipeline pipeline : pipelines) {
             if (pipeline != VK_NULL_HANDLE && api.DestroyPipeline != nullptr) {
@@ -200,7 +216,9 @@ public:
     [[nodiscard]] Result<Tensor> produce(Kernel kernel, std::initializer_list<std::shared_ptr<const Buffer>> operands,
                                          std::vector<std::size_t> shape, Parameters parameters);
     [[nodiscard]] std::vector<std::uint64_t> exportableModifiers() const;
-    [[nodiscard]] Result<std::shared_ptr<Buffer>> draw(const Tensor& matrix, std::uint32_t width, std::uint32_t height);
+    [[nodiscard]] Result<void> checkScene(std::span<const Tile> tiles, std::uint32_t width, std::uint32_t height) const;
+    [[nodiscard]] Result<std::shared_ptr<Buffer>> draw(std::span<const Tile> tiles, std::uint32_t width, std::uint32_t height,
+                                                       std::uint32_t background);
     [[nodiscard]] Result<Target*> targetFor(std::uint32_t width, std::uint32_t height, std::uint64_t modifier);
 
     std::unique_ptr<Session> session; ///< The loader and the instance: closed after the device.
@@ -224,6 +242,17 @@ public:
     VkPhysicalDeviceMemoryProperties memory{};
     std::string description;
     DomainId domain{};
+    std::shared_ptr<EventStream> events;                ///< Where what the adapter does is published. Null: nowhere.
+    std::uint32_t executor{0};                          ///< The number of this adapter's name in the stream.
+    std::array<std::uint32_t, kernelCount> kernelName{}; ///< The numbers of the kernels' names.
+
+    /// Says what was done, when someone gave a stream to say it in.
+    void publish(Event event) const {
+        if (events) {
+            event.executor = executor;
+            events->publish(event);
+        }
+    }
     std::uint64_t largestBuffer{0};
     std::uint32_t widestRow{0};
     std::uint32_t mostRows{0};
@@ -250,6 +279,9 @@ public:
         if (backing != VK_NULL_HANDLE) {
             owner->api.FreeMemory(owner->device, backing, nullptr); // unmaps
         }
+        if (reserved != 0) {
+            owner->publish({.kind = EventKind::Released, .domain = inDomain, .bytes = reserved});
+        }
     }
 
     [[nodiscard]] const void* holder() const noexcept override { return owner.get(); }
@@ -260,6 +292,8 @@ public:
     std::uint64_t bytes{0};
     void* mapped{nullptr};
     bool coherent{true}; ///< False: what the adapter wrote must be asked for before it is read.
+    std::uint64_t reserved{0};  ///< What the driver took for it, once it was published as taken.
+    std::uint32_t inDomain{0};  ///< The memory domain it was taken in.
 };
 
 } // namespace
@@ -307,6 +341,11 @@ Result<std::shared_ptr<Buffer>> VulkanBackend::Device::allocate(std::uint64_t by
     }
     result->bytes = bytes;
     result->coherent = (memory.memoryTypes[*type].propertyFlags & coherent) != 0;
+    // Memory of the adapter is in its domain; memory shared with the adapter, through which bytes
+    // go to it and come back, is the host's.
+    result->inDomain = kind == Memory::OnAdapter ? domain.value : hostDomain.value;
+    result->reserved = needed.size;
+    publish({.kind = EventKind::Reserved, .domain = result->inDomain, .bytes = needed.size});
     if (kind != Memory::OnAdapter &&
         api.MapMemory(device, result->backing, 0, VK_WHOLE_SIZE, 0, &result->mapped) != VK_SUCCESS) {
         return fail(ErrorCode::Io, "memory shared with the adapter could not be mapped");
@@ -370,6 +409,7 @@ Result<void> VulkanBackend::Device::handOver() {
         return {};
     }
     recording = false;
+    const auto handedAt = std::chrono::steady_clock::now();
     VkSubmitInfo submission{};
     submission.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
     submission.commandBufferCount = 1;
@@ -380,7 +420,11 @@ Result<void> VulkanBackend::Device::handOver() {
     if (!done) {
         api.DeviceWaitIdle(device); // nothing of the batch may still run when its buffers go
     }
+    const auto waited = std::chrono::steady_clock::now() - handedAt;
     api.ResetDescriptorPool(device, descriptors, 0);
+    publish({.kind = EventKind::Batch,
+             .count = kernelsRecorded,
+             .took = std::chrono::duration_cast<std::chrono::nanoseconds>(waited)});
     kernelsRecorded = 0;
     stagedBytes = 0;
     inBatch.clear();
@@ -451,6 +495,7 @@ Result<void> VulkanBackend::Device::run(Kernel kernel, std::initializer_list<con
     separate();
     ++kernelsRecorded;
     ++activity.dispatches;
+    publish({.kind = EventKind::Kernel, .what = kernelName[kernel], .count = parameters.count});
     return {};
 }
 
@@ -484,7 +529,8 @@ Result<Tensor> VulkanBackend::Device::produce(Kernel kernel, std::initializer_li
     return Tensor::held(std::move(shape), ElementType::Float32, domain, std::move(*output));
 }
 
-Result<std::shared_ptr<const VulkanBackend>> VulkanBackend::create(std::size_t adapterIndex, DomainId domain) {
+Result<std::shared_ptr<const VulkanBackend>> VulkanBackend::create(std::size_t adapterIndex, DomainId domain,
+                                                                   std::shared_ptr<EventStream> events) {
     auto opened = openSession();
     if (!opened) {
         return std::unexpected(opened.error());
@@ -683,7 +729,20 @@ Result<std::shared_ptr<const VulkanBackend>> VulkanBackend::create(std::size_t a
             return fail(ErrorCode::Unsupported, std::format("the driver of {} could not build a kernel", d->description));
         }
     }
-    return std::shared_ptr<const VulkanBackend>{new VulkanBackend{std::move(d)}};
+    std::shared_ptr<const VulkanBackend> backend{new VulkanBackend{d}};
+    if (events) {
+        // From here on: nothing was taken or moved while the adapter was being opened.
+        const std::lock_guard lock{d->mutex};
+        d->executor = events->name(backend->device());
+        if (d->domain != hostDomain) {
+            events->describeDomain(d->domain.value, std::format("memory of {}", d->description));
+        }
+        for (std::size_t kernel = 0; kernel < kernelCount; ++kernel) {
+            d->kernelName[kernel] = events->name(kernelNames[kernel]);
+        }
+        d->events = std::move(events);
+    }
+    return backend;
 }
 
 VulkanBackend::VulkanBackend(std::shared_ptr<Device> device) : device_{std::move(device)} {}
@@ -738,6 +797,7 @@ Result<Tensor> VulkanBackend::place(Tensor tensor) const {
     d.inBatch.push_back(*target);
     d.stagedBytes += *bytes;
     d.activity.bytesPlaced += *bytes;
+    d.publish({.kind = EventKind::Placed, .domain = d.domain.value, .bytes = *bytes});
     auto placed = Tensor::held({tensor.shape().begin(), tensor.shape().end()}, ElementType::Float32, d.domain, std::move(*target));
     if (d.stagedBytes > stagedBeforeHandover) {
         if (auto handed = d.handOver(); !handed) {
@@ -784,6 +844,7 @@ Result<Tensor> VulkanBackend::fetch(Tensor tensor) const {
     }
     std::memcpy(result->floats()->data(), (*readback)->mapped, static_cast<std::size_t>((*source)->bytes));
     d.activity.bytesFetched += (*source)->bytes;
+    d.publish({.kind = EventKind::Fetched, .domain = d.domain.value, .bytes = (*source)->bytes});
     return result;
 }
 
@@ -999,38 +1060,91 @@ std::vector<std::uint64_t> VulkanBackend::Device::exportableModifiers() const {
     return modifiers;
 }
 
-/// Records the kernel that draws `matrix` as `width` x `height` pixels, and gives the buffer the
-/// pixels will be in once the batch is done.
-Result<std::shared_ptr<Buffer>> VulkanBackend::Device::draw(const Tensor& matrix, std::uint32_t width, std::uint32_t height) {
-    const auto source = own(matrix, "the matrix to show");
-    if (!source) {
-        return std::unexpected(source.error());
-    }
-    if (matrix.rank() != 2) {
-        return fail(ErrorCode::ShapeMismatch, "only a matrix can be shown as an image");
-    }
-    // The kernel multiplies a side of the image by a side of the matrix in 32 bits.
-    if (matrix.shape()[0] == 0 || matrix.shape()[1] == 0 || matrix.shape()[0] > 65536 || matrix.shape()[1] > 65536) {
-        return fail(ErrorCode::InvalidArgument, std::format("a matrix of {}x{} cannot be drawn", matrix.shape()[0], matrix.shape()[1]));
-    }
+/// Whether a scene can be drawn: its size, and for each tile its rectangle, its tensors and how
+/// they hold their images.
+Result<void> VulkanBackend::Device::checkScene(std::span<const Tile> tiles, std::uint32_t width, std::uint32_t height) const {
     if (width == 0 || height == 0 || width > 16384 || height > 16384 ||
         static_cast<std::uint64_t>(width) * height * 4 > largestBuffer) {
         return fail(ErrorCode::InvalidArgument, std::format("an image of {}x{} cannot be drawn", width, height));
     }
+    const auto holds = [](const Tensor& tensor, const ImageLayout& held) {
+        const bool byPatch = held.patch > 1;
+        if (byPatch && (held.patch > 0xFFFF || held.columns % held.patch != 0 || held.rows % held.patch != 0)) {
+            return false;
+        }
+        return tensor.elementCount() == static_cast<std::size_t>(held.columns) * held.rows;
+    };
+    for (const Tile& tile : tiles) {
+        if (tile.shown == nullptr) {
+            return fail(ErrorCode::InvalidArgument, "a tile of a scene shows nothing");
+        }
+        if (auto held = own(*tile.shown, "the tensor a tile shows"); !held) {
+            return std::unexpected(held.error());
+        }
+        // The kernel multiplies a side of the rectangle by a side of the image in 32 bits.
+        if (tile.layout.columns == 0 || tile.layout.rows == 0 || tile.layout.columns > 65536 || tile.layout.rows > 65536) {
+            return fail(ErrorCode::InvalidArgument,
+                        std::format("an image of {}x{} cannot be shown", tile.layout.columns, tile.layout.rows));
+        }
+        if (!holds(*tile.shown, tile.layout)) {
+            return fail(ErrorCode::ShapeMismatch, std::format("a tensor of {} elements does not hold an image of {}x{} in patches of {}",
+                                                              tile.shown->elementCount(), tile.layout.columns, tile.layout.rows,
+                                                              tile.layout.patch));
+        }
+        if (tile.minus != nullptr) {
+            if (auto held = own(*tile.minus, "the tensor a tile takes away"); !held) {
+                return std::unexpected(held.error());
+            }
+            const ImageLayout other{.columns = tile.layout.columns, .rows = tile.layout.rows, .patch = tile.minusPatch};
+            if (!holds(*tile.minus, other)) {
+                return fail(ErrorCode::ShapeMismatch, "the two images of a difference do not have the same size");
+            }
+        }
+        if (tile.width == 0 || tile.height == 0 || tile.x >= width || tile.y >= height || tile.width > width - tile.x ||
+            tile.height > height - tile.y) {
+            return fail(ErrorCode::InvalidArgument, std::format("a tile of {}x{} at {},{} is not inside a scene of {}x{}", tile.width,
+                                                                tile.height, tile.x, tile.y, width, height));
+        }
+    }
+    return {};
+}
+
+/// Records the kernels that draw a scene of `width` x `height` pixels, its ground first and then
+/// its tiles in their order, and gives the buffer the pixels will be in once the batch is done.
+/// The scene was checked.
+Result<std::shared_ptr<Buffer>> VulkanBackend::Device::draw(std::span<const Tile> tiles, std::uint32_t width, std::uint32_t height,
+                                                            std::uint32_t background) {
     auto pixels = allocate(static_cast<std::uint64_t>(width) * height * 4, Memory::OnAdapter);
     if (!pixels) {
         return pixels;
     }
-    const auto recorded = run(PresentKernel, {source->get(), pixels->get()},
-                              {.count = width * height,
-                               .a = width,
-                               .b = static_cast<std::uint32_t>(matrix.shape()[1]),
-                               .c = static_cast<std::uint32_t>(matrix.shape()[0])});
-    if (!recorded) {
-        return std::unexpected(recorded.error());
+    if (auto filled = run(FillKernel, {pixels->get()}, {.count = width * height, .a = background}); !filled) {
+        return std::unexpected(filled.error());
     }
-    inBatch.push_back(*source);
     inBatch.push_back(*pixels);
+    for (const Tile& tile : tiles) {
+        const auto shown = own(*tile.shown, "the tensor a tile shows");
+        const auto minus = tile.minus != nullptr ? own(*tile.minus, "the tensor a tile takes away") : shown;
+        if (!shown || !minus) {
+            return std::unexpected(!shown ? shown.error() : minus.error());
+        }
+        const auto recorded = run(TileKernel, {shown->get(), minus->get(), pixels->get()},
+                                  {.count = tile.width * tile.height,
+                                   .a = width,
+                                   .b = tile.x,
+                                   .c = tile.y,
+                                   .low = tile.gain,
+                                   .high = tile.minus != nullptr ? 1.0F : 0.0F,
+                                   .d = tile.width,
+                                   .e = tile.layout.columns,
+                                   .f = tile.layout.rows,
+                                   .g = tile.layout.patch | (tile.minusPatch << 16)});
+        if (!recorded) {
+            return std::unexpected(recorded.error());
+        }
+        inBatch.push_back(*shown);
+        inBatch.push_back(*minus);
+    }
     return pixels;
 }
 
@@ -1047,6 +1161,7 @@ Result<Target*> VulkanBackend::Device::targetFor(std::uint32_t width, std::uint3
         ::close(spare->descriptor);
         api.DestroyImage(device, spare->image, nullptr);
         api.FreeMemory(device, spare->backing, nullptr);
+        publish({.kind = EventKind::Released, .domain = domain.value, .bytes = spare->reserved});
         targets.erase(spare);
     }
     if (targets.size() >= maxExportedImages) {
@@ -1123,6 +1238,8 @@ Result<Target*> VulkanBackend::Device::targetFor(std::uint32_t width, std::uint3
     api.GetImageSubresourceLayout(device, target.image, &plane, &layoutOfPlane);
     target.offset = static_cast<std::uint32_t>(layoutOfPlane.offset);
     target.rowBytes = static_cast<std::uint32_t>(layoutOfPlane.rowPitch);
+    target.reserved = needed.size;
+    publish({.kind = EventKind::Reserved, .domain = domain.value, .bytes = needed.size});
     targets.push_back(target);
     return &targets.back();
 }
@@ -1143,8 +1260,39 @@ Result<std::vector<VulkanBackend::ImageFormat>> VulkanBackend::exportFormats() c
     return formats;
 }
 
+namespace {
+
+/// A scene of one tile: the matrix, row by row, over the whole image.
+VulkanBackend::Tile wholeImage(const Tensor& matrix, std::uint32_t width, std::uint32_t height) {
+    const bool isMatrix = matrix.rank() == 2;
+    return {.shown = &matrix,
+            .layout = {.columns = isMatrix ? static_cast<std::uint32_t>(std::min<std::size_t>(matrix.shape()[1], 0xFFFFFFFFU)) : 0,
+                       .rows = isMatrix ? static_cast<std::uint32_t>(std::min<std::size_t>(matrix.shape()[0], 0xFFFFFFFFU)) : 0},
+            .width = width,
+            .height = height};
+}
+
+} // namespace
+
 Result<VulkanBackend::ExportedImage> VulkanBackend::exportImage(const Tensor& matrix, std::uint32_t width, std::uint32_t height,
                                                                 ImageFormat format) const {
+    if (matrix.rank() != 2) {
+        return fail(ErrorCode::ShapeMismatch, "only a matrix can be shown as an image");
+    }
+    const std::array<Tile, 1> tiles{wholeImage(matrix, width, height)};
+    return exportScene(tiles, width, height, format);
+}
+
+Result<std::vector<std::uint8_t>> VulkanBackend::drawToHost(const Tensor& matrix, std::uint32_t width, std::uint32_t height) const {
+    if (matrix.rank() != 2) {
+        return fail(ErrorCode::ShapeMismatch, "only a matrix can be shown as an image");
+    }
+    const std::array<Tile, 1> tiles{wholeImage(matrix, width, height)};
+    return drawSceneToHost(tiles, width, height);
+}
+
+Result<VulkanBackend::ExportedImage> VulkanBackend::exportScene(std::span<const Tile> tiles, std::uint32_t width, std::uint32_t height,
+                                                                ImageFormat format, std::uint32_t background) const {
     Device& d = *device_;
     const std::lock_guard lock{d.mutex};
     if (!d.exportRefusal.empty()) {
@@ -1154,14 +1302,8 @@ Result<VulkanBackend::ExportedImage> VulkanBackend::exportImage(const Tensor& ma
         !std::ranges::contains(d.exportableModifiers(), format.modifier)) {
         return fail(ErrorCode::Unsupported, std::format("{} does not export images of modifier {:#x}", d.description, format.modifier));
     }
-    if (width == 0 || height == 0 || width > 16384 || height > 16384) {
-        return fail(ErrorCode::InvalidArgument, std::format("an image of {}x{} cannot be drawn", width, height));
-    }
-    if (auto held = d.own(matrix, "the matrix to show"); !held) {
-        return std::unexpected(held.error());
-    }
-    if (matrix.rank() != 2) {
-        return fail(ErrorCode::ShapeMismatch, "only a matrix can be shown as an image");
+    if (auto checked = d.checkScene(tiles, width, height); !checked) {
+        return std::unexpected(checked.error());
     }
     // The image first: when none is free nothing was asked of the adapter.
     const auto target = d.targetFor(width, height, format.modifier);
@@ -1169,7 +1311,7 @@ Result<VulkanBackend::ExportedImage> VulkanBackend::exportImage(const Tensor& ma
         return std::unexpected(target.error());
     }
     Target& image = **target;
-    const auto pixels = d.draw(matrix, width, height);
+    const auto pixels = d.draw(tiles, width, height, background);
     if (!pixels) {
         return std::unexpected(pixels.error());
     }
@@ -1207,6 +1349,7 @@ Result<VulkanBackend::ExportedImage> VulkanBackend::exportImage(const Tensor& ma
     image.out = true;
     image.ticket = d.nextTicket++;
     ++d.activity.imagesExported;
+    d.publish({.kind = EventKind::HandedOver, .domain = d.domain.value, .count = 1});
     return ExportedImage{.width = width,
                          .height = height,
                          .format = format,
@@ -1225,10 +1368,14 @@ void VulkanBackend::releaseImage(std::uint64_t ticket) const {
     }
 }
 
-Result<std::vector<std::uint8_t>> VulkanBackend::drawToHost(const Tensor& matrix, std::uint32_t width, std::uint32_t height) const {
+Result<std::vector<std::uint8_t>> VulkanBackend::drawSceneToHost(std::span<const Tile> tiles, std::uint32_t width, std::uint32_t height,
+                                                                 std::uint32_t background) const {
     Device& d = *device_;
     const std::lock_guard lock{d.mutex};
-    const auto pixels = d.draw(matrix, width, height);
+    if (auto checked = d.checkScene(tiles, width, height); !checked) {
+        return std::unexpected(checked.error());
+    }
+    const auto pixels = d.draw(tiles, width, height, background);
     if (!pixels) {
         return std::unexpected(pixels.error());
     }
@@ -1253,6 +1400,7 @@ Result<std::vector<std::uint8_t>> VulkanBackend::drawToHost(const Tensor& matrix
     std::vector<std::uint8_t> bytes(static_cast<std::size_t>((*pixels)->bytes));
     std::memcpy(bytes.data(), (*readback)->mapped, bytes.size());
     d.activity.bytesFetched += bytes.size();
+    d.publish({.kind = EventKind::Fetched, .domain = d.domain.value, .bytes = bytes.size()});
     return bytes;
 }
 

@@ -54,11 +54,12 @@ assemble les briques de l'utilisation, de l'entraînement et des applications de
 qui montre ce qui se passe : le processeur, le disque et la carte graphique avec ce qui circule
 entre eux, l'inférence et son espace latent, les sorties simulées. Des panneaux translucides se
 déplacent au-dessus de la scène ; un panneau qui représente un appareil, une sonde ou un bras, se
-détache dans sa propre fenêtre ([ADR-017](adr/ADR-017-native-application.md)). **Rien de cela n'est
-encore construit.** Ce qui existe est un essai, `worldbolt-native-trial` : une fenêtre qui montre
-des images simulées dessinées sur la carte sous un panneau translucide, et une seconde fenêtre pour
-la source, afin de mesurer sur une machine si cette voie tient. Elle a tenu sur la machine de
-développement, et la voie est acceptée. La [feuille de route](roadmap.md) donne les épiques qui y mènent, et la page
+détache dans sa propre fenêtre ([ADR-017](adr/ADR-017-native-application.md)). **C'est
+commencé.** `worldbolt --view` montre une session dans une fenêtre native : l'image observée, la
+prédiction et leur différence, dessinées sur la carte là où elles se trouvent, sous un panneau
+translucide, avec une seconde fenêtre pour la source sur demande. Il n'y a pas encore de commande :
+la session est celle de la ligne de commande. `worldbolt-native-trial` est l'essai qui a mesuré,
+sur la machine de développement, que cette voie tient. La [feuille de route](roadmap.md) donne les épiques qui y mènent, et la page
 [jeux de données](datasets.md) recense des données qui pourraient améliorer l'entraînement. Ces
 deux documents sont en anglais.
 

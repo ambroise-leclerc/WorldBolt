@@ -11,6 +11,7 @@
 | Unit | File | Verified by |
 |---|---|---|
 | `worldbolt.core` | `src/core/Core.cppm` | `core_spec` |
+| `worldbolt.events` | `src/core/Events.cppm` | `core_spec`, `session_spec`, `compute_spec`, `app_spec`, `cli.events` |
 | `worldbolt.compute.inventory` | `src/compute/Inventory.cppm` | `compute_spec` |
 | `worldbolt.compute.links` | `src/compute/Links.cppm` | `compute_spec` |
 | `worldbolt.compute.host` | `src/compute/Host.cppm` | `compute_spec` |
@@ -21,6 +22,7 @@
 | `worldbolt.compute.lanes` | `src/compute/Lanes.cppm` | `compute_spec`, `app_spec`, `cli.learned_direct`, `cli.probe_read` |
 | `worldbolt.compute.safetensors` | `src/compute/Safetensors.cppm` | `compute_spec` |
 | `worldbolt.compute.backend` | `src/compute/Backend.cppm` | `compute_spec` |
+| `worldbolt.compute.watched` | `src/compute/Watched.cppm` | `compute_spec` |
 | `worldbolt.compute.bricks` | `src/compute/Bricks.cppm` | `compute_spec` |
 | `worldbolt.compute.plan` | `src/compute/Plan.cppm` | `compute_spec`, `app_spec`, `cli.plan` |
 | `worldbolt.compute.avx2` | `src/compute/Avx2.cppm`, `Avx2Kernels.cpp`, `Avx2Kernels.hpp` | `compute_spec`, `models_spec` |
@@ -43,7 +45,10 @@
 | `worldbolt.app.workbench` | `app/Workbench.cppm` | `app_spec` |
 | Interface adapter and server | `app/Interface.cpp`, `app/InterfaceServer.cpp`, `app/InterfaceBridge.hpp` | by hand |
 | Page | `app/ui/workshop.js` | by hand |
-| Trial of the native window | `app/NativeTrial.cpp`, `app/NativeTrialWindow.cpp`, `app/NativeTrial.hpp`, `app/ui/native-trial.js` | by hand: a run prints what it measured (ADR-017) |
+| `worldbolt.app.run` | `app/Run.cppm` | `app_spec`, the `cli.*` tests |
+| `worldbolt.app.shown` | `app/Shown.cppm` | `app_spec` |
+| Native window | `app/NativeWindow.cpp`, `app/NativeWindow.hpp`, `app/SessionWindow.cpp`, `app/ui/window.js` | by hand, in a GNOME Shell without a screen and on a display (ADR-017) |
+| Trial of the native window | `app/NativeTrial.cpp` | by hand: a run prints what it measured (ADR-017) |
 
 ## 2. Design notes
 

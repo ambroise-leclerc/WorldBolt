@@ -12,8 +12,11 @@ flowchart TB
         workbench["worldbolt.app.workbench"]
         iface["Interface.cpp"]
         server["InterfaceServer.cpp - includes WebFront"]
+        run["worldbolt.app.run"]
+        shown["worldbolt.app.shown"]
+        sessionwindow["SessionWindow.cpp"]
         trial["worldbolt-native-trial (NativeTrial.cpp)"]
-        trialwindow["NativeTrialWindow.cpp - includes WebFront"]
+        nativewindow["NativeWindow.cpp - includes WebFront"]
     end
     subgraph lib ["Library (src/)"]
         session["worldbolt.session"]
@@ -23,7 +26,8 @@ flowchart TB
         sources["worldbolt.sources"]
         recording["worldbolt.recording"]
         learned["worldbolt.models.learned"]
-        compute["worldbolt.compute.* (inventory, links, host, vulkan, machine; tensor, backend, avx2, vulkan.backend, bricks, plan, lanes, safetensors, sha256)"]
+        compute["worldbolt.compute.* (inventory, links, host, vulkan, machine; tensor, backend, watched, avx2, vulkan.backend, bricks, plan, lanes, safetensors, sha256)"]
+        events["worldbolt.events"]
         core["worldbolt.core"]
     end
     probe["worldbolt.app.probe"]
@@ -56,6 +60,7 @@ flowchart TB
 | Item | Role | Imports |
 |---|---|---|
 | `worldbolt.core` | Errors, stream description, frame, measures | standard library |
+| `worldbolt.events` | What the engine does, told as it does it: the event, the stream a backend or a session publishes in and a view reads, the replay of events into totals (ADR-017, point 7) | core |
 | `worldbolt.compute.inventory` | Processor, memory domains, accelerators; grouping of adapter views (ADR-012) | standard library |
 | `worldbolt.compute.links` | Description and statistics of a measured link; probes of host copies and of direct reads | core |
 | `worldbolt.compute.host` | What Linux and the processor say of the host and of the storage of a file | core, inventory |
@@ -66,10 +71,11 @@ flowchart TB
 | `worldbolt.compute.lanes` | Read lanes: how the bytes of a file reach memory, by its mapping or by direct reads, and the reader of a whole range (ADR-012) | core |
 | `worldbolt.compute.safetensors` | Reading a weights file as untrusted input, through a read lane | core, tensor, sha256, lanes |
 | `worldbolt.compute.backend` | The operations of the engine; the reference backend that defines them | core, inventory, tensor |
+| `worldbolt.compute.watched` | A backend in host memory, watched: each operation that succeeds is published as a kernel with its time | core, events, inventory, tensor, backend |
 | `worldbolt.compute.bricks` | Linear layer and two-layer perceptron, assembled into models | core, tensor, backend, safetensors |
 | `worldbolt.compute.plan` | The program a model asks of a backend, the plan that puts it on an executor of a machine, and the choice among plans by measurement (ADR-012) | core, inventory, links, tensor, sha256, backend |
 | `worldbolt.compute.avx2` | A backend whose linear layer uses 256-bit vector instructions | core, inventory, tensor, backend; `Avx2Kernels.cpp` through a plain header |
-| `worldbolt.compute.vulkan.backend` | A backend that computes on an adapter a Vulkan driver shows | core, inventory, tensor, backend; the Vulkan loader, opened at run time |
+| `worldbolt.compute.vulkan.backend` | A backend that computes on an adapter a Vulkan driver shows; draws a matrix it holds and hands the image over; publishes what it does when given a stream | core, events, inventory, tensor, backend; the Vulkan loader, opened at run time |
 | `src/compute/shaders/*.comp` | The seven kernels of the Vulkan backend, compiled to SPIR-V when the project is built | - |
 | `worldbolt.recording` | Reading and writing `.wbrec` files (ADR-011) | core |
 | `worldbolt.sources` | `Source`; synthetic ultrasound phantom; replay | core, recording |
@@ -90,9 +96,12 @@ flowchart TB
 | `Interface.cpp` | Adapts a workbench to the interface boundary | workbench, `InterfaceBridge.hpp` |
 | `InterfaceServer.cpp` | Serves the page and its three functions | WebFront, `InterfaceBridge.hpp` |
 | `app/ui/workshop.js` | The page, embedded in the executable | - |
-| `NativeTrial.cpp` | The trial of the native window (ADR-017), a program of its own, on Linux: its command line and its scene, frames of the simulated source held on an adapter and drawn there | core, sources, compute, engine, `NativeTrial.hpp` |
-| `NativeTrialWindow.cpp` | The windows of the trial, of WebFront's GTK adapter: validates the import of the adapter's images, qualifies the page over the scene, gives each window images from a thread of its own, opens the second window, prints what was measured | WebFront, `NativeTrial.hpp` |
-| `app/ui/native-trial.js` | The page of the trial: one panel, over the scene or beside it, embedded in the program | - |
+| `worldbolt.app.run` | What a run of the command line is made of, a source, a model, a session and its sinks, and its summary: driven to its end at once, or step by step under a window | library, options, engine |
+| `worldbolt.app.shown` | What a window shows of a session: a sink that keeps the observed frame and the prediction on the adapter that draws, and the scene of three images drawn from them | core, compute, models.learned, sinks |
+| `SessionWindow.cpp` | `worldbolt --view`: runs the session on a thread at the rate of its source and gives the window its scene, its rows and its captions | run, shown, `NativeWindow.hpp` |
+| `NativeWindow.cpp` | The native window, of WebFront's GTK adapter, for any scene: validates the import of the adapter's images, qualifies the page over the scene, gives each window images from a thread of its own, opens the window of the source, serves the page its rows; asked to, prints what that cost | WebFront, `NativeWindow.hpp` |
+| `app/ui/window.js` | The page of the window: a panel over the scene or beside it, and the captions of the scene; embedded in the programs | - |
+| `NativeTrial.cpp` | The trial of the native window (ADR-017), a program of its own: its command line and its scene, a loop of frames of the simulated source held on an adapter | core, sources, compute, engine, `NativeWindow.hpp` |
 
 Of the compute engine (ADR-006, ADR-012), what exists: the inventory with the adapters the kernel
 and Vulkan drivers show, the links of the host and of each card, the tensor, the operations one
@@ -107,18 +116,29 @@ system, a lane chosen by measurement, reading only part of the weights, and read
 into the memory of a card. The whole file is still brought into host memory. The one learned model runs on one
 backend, in host memory or on one adapter, named on the command line or chosen by measurement when
 the workshop starts.
+The engine tells what it does (ADR-017, point 7): a backend on an adapter, a watched backend in
+host memory and a session publish events into a stream they are given, and know nothing of who
+reads it. The stream keeps the latest 65,536 events and the totals of all. Today its one reader is
+the summary of `worldbolt --events`. What is not published: the memory of the tensors the program
+reads, which are the program's own allocations; the time of one kernel on an adapter, which is
+only known for its batch; the links of ADR-012, which an event does not name: an event says the
+memory domain bytes went to or came from. A run is replayed from its events in memory; they are
+not written to a file.
 The simulated robot is a sink paired with what the simulated source asks for the pose of its
 probe (ADR-007): they share one simulation of the arm. The page does not show the arm.
 
-Not yet present: the native application that is the workshop's main objective (ADR-017). It will
-add a scene renderer on the engine's device, a stream of events from the engine to the views, and
-a page laid over the scene; the page of today stays until it is replaced. Its planned
-requirements are in section 9 of the SRS. What exists of it is a trial, `worldbolt-native-trial`,
-which is not the application and shares nothing with `worldbolt` but the library: it shows a loop
-of simulated frames in a window and measures how. The one part of it that entered the engine is
-that the Vulkan backend draws a matrix it holds and hands the image over (REQ-CMP-30). The two
-files that include WebFront are each a target compiled without modules, and neither knows the
-other.
+The native application that is the workshop's main objective (ADR-017) is begun. What exists:
+`worldbolt --view` shows a session in a window of WebFront's GTK adapter, its observed frame, its
+prediction and their difference drawn on a card by the Vulkan backend (REQ-CMP-33) from tensors
+kept there by a sink (`worldbolt.app.shown`), under a panel of a page that shows the figures of the
+session and what the engine published of it. The same window serves `worldbolt-native-trial`,
+which measures what showing costs. The window file includes WebFront and is compiled without
+modules, as the server of the browser page is; neither knows the other, and each is reached
+through a plain header. What does not exist: every control (the session runs from the command
+line and cannot be paused, restarted or given another model from the window), the chart of the
+error over time, the views of the hardware and of the latents, the graph of an experiment. The
+browser page of `--ui` stays until the window does what it does. The requirements are in section 9
+of the SRS.
 
 ## 2. Interfaces (§5.3.2)
 

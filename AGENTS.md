@@ -46,12 +46,16 @@ Warnings are errors.
 
 ## Rules that are easy to break
 
-- **Only `app/InterfaceServer.cpp` and `app/NativeTrialWindow.cpp` include WebFront, and they
+- **Only `app/InterfaceServer.cpp` and `app/NativeWindow.cpp` include WebFront, and they
   import no module.** GCC 16.1 fails with an internal error otherwise
   ([ADR-004](docs/adr/ADR-004-webfront-interface.md)).
 - **An image the backend draws to be shown keeps the proportions of what it shows**, and a run of
   `worldbolt-native-trial` is a trial, not a test: say what it measured on which machine
   ([ADR-017](docs/adr/ADR-017-native-application.md)).
+- **The scene draws no text and the page computes nothing.** What a window shows is drawn on a
+  card from tensors held there; every word and figure of its page is written by the C++ side and
+  only placed by the page. What a window shows is compared with the frames of the session in a
+  scenario; the window itself is looked at by hand, and a document says so.
 - **A module imports only the modules below it** ([ADR-005](docs/adr/ADR-005-sources-models-sinks-session.md)).
 - **A session scores a model on a frame before the model observes it.** Do not reorder a step.
 - **The page computes no figure of the experiment.** Figures come from the workbench.
@@ -105,5 +109,9 @@ Warnings are errors.
   the SOUP list.
 - In a module interface, write a defaulted comparison as a member, not as a friend: GCC 16.1 has
   failed with an internal error on the friend form (SOUP list, tools).
+- **The engine publishes what it does into a stream it is given, and never reads it**
+  ([ADR-017](docs/adr/ADR-017-native-application.md), point 7). A view reads the stream; nothing in
+  the engine depends on whether one does, and a session measures the same with a stream as
+  without. What a backend publishes is compared with a counter or a known size in a scenario.
 - **In the compute engine, what is not measured is unknown** ([ADR-012](docs/adr/ADR-012-placement-by-measurement.md)):
   no throughput, memory budget or fast path is assumed from a data sheet or a reputation.

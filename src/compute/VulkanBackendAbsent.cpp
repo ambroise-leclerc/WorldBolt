@@ -8,6 +8,7 @@ module worldbolt.compute.vulkan.backend;
 
 import std;
 import worldbolt.core;
+import worldbolt.events;
 import worldbolt.compute.inventory;
 import worldbolt.compute.tensor;
 
@@ -23,7 +24,9 @@ namespace {
 
 class VulkanBackend::Device {};
 
-Result<std::shared_ptr<const VulkanBackend>> VulkanBackend::create(std::size_t, DomainId) { return std::unexpected(absent()); }
+Result<std::shared_ptr<const VulkanBackend>> VulkanBackend::create(std::size_t, DomainId, std::shared_ptr<EventStream>) {
+    return std::unexpected(absent());
+}
 
 VulkanBackend::VulkanBackend(std::shared_ptr<Device> device) : device_{std::move(device)} {}
 VulkanBackend::~VulkanBackend() = default;
@@ -42,6 +45,13 @@ Result<Tensor> VulkanBackend::clamp(const Tensor&, float, float) const { return 
 VulkanBackend::Activity VulkanBackend::activity() const { return {}; }
 Result<std::vector<VulkanBackend::ImageFormat>> VulkanBackend::exportFormats() const { return std::unexpected(absent()); }
 Result<VulkanBackend::ExportedImage> VulkanBackend::exportImage(const Tensor&, std::uint32_t, std::uint32_t, ImageFormat) const {
+    return std::unexpected(absent());
+}
+Result<VulkanBackend::ExportedImage> VulkanBackend::exportScene(std::span<const Tile>, std::uint32_t, std::uint32_t, ImageFormat,
+                                                                std::uint32_t) const {
+    return std::unexpected(absent());
+}
+Result<std::vector<std::uint8_t>> VulkanBackend::drawSceneToHost(std::span<const Tile>, std::uint32_t, std::uint32_t, std::uint32_t) const {
     return std::unexpected(absent());
 }
 void VulkanBackend::releaseImage(std::uint64_t) const {}

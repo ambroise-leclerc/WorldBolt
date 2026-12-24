@@ -438,4 +438,117 @@ const speclab::Register showsWhatItHolds{"The Vulkan backend draws a matrix it h
         .Execute();
 }};
 
+const speclab::Register drawsScene{"The Vulkan backend draws a scene of several images, one of them a difference", "compute,integration", [] {
+    return speclab::Test("CMP-VKB-005")
+        .Then("each tile is drawn in its rectangle from a tensor held row by row or patch by patch, a difference is the distance between two images times its gain, and handing the scene over brings no byte back", [] {
+            // Two images of 4 by 4, in fifths so that no grey falls on a rounding.
+            const std::array<float, 16> first{0.0F, 0.2F, 0.4F, 0.6F, 0.8F, 1.0F, 0.8F, 0.6F, 0.4F, 0.2F, 0.0F, 0.2F, 0.4F, 0.6F, 0.8F, 1.0F};
+            const std::array<float, 16> second{0.2F, 0.2F, 0.0F, 1.0F, 0.6F, 0.4F, 0.8F, 0.2F, 0.4F, 0.6F, 0.2F, 0.0F, 1.0F, 0.6F, 0.4F, 1.0F};
+            const auto grey = [](float value) { return static_cast<std::uint8_t>(std::clamp(value, 0.0F, 1.0F) * 255.0F + 0.5F); };
+            // The second image as a model that works on patches of 2 by 2 holds it: one row for each patch.
+            std::array<float, 16> byPatch{};
+            for (std::size_t row = 0; row < 4; ++row) {
+                for (std::size_t column = 0; column < 4; ++column) {
+                    byPatch[((row / 2) * 2 + column / 2) * 4 + (row % 2) * 2 + column % 2] = second[row * 4 + column];
+                }
+            }
+            const auto refusedWith = [](const auto& result, ErrorCode expected, std::string_view what) {
+                Assertions::require(!result.has_value(), "{} must fail", what);
+                Assertions::require(result.error().code == expected && !result.error().message.empty(), "{} must give '{}', not '{}': {}",
+                                    what, toString(expected), toString(result.error().code), result.error().message);
+            };
+            for (const auto& created : everyAdapter()) {
+                const VulkanBackend& vulkan = *created;
+                const Tensor readable = *Tensor::fromFloats({4, 4}, first);
+                const Tensor shown = placed(vulkan, readable);
+                const Tensor patches = placed(vulkan, *Tensor::fromFloats({4, 4}, byPatch));
+                const VulkanBackend::ImageLayout rowByRow{.columns = 4, .rows = 4};
+                const VulkanBackend::ImageLayout patchByPatch{.columns = 4, .rows = 4, .patch = 2};
+                constexpr std::uint32_t ground = 0xFF102030U; // blue 0x30, green 0x20, red 0x10
+                // Three images side by side, one pixel of ground around and between them; the third is the distance, doubled.
+                constexpr std::uint32_t width = 16;
+                constexpr std::uint32_t height = 6;
+                const std::array<VulkanBackend::Tile, 3> tiles{
+                    VulkanBackend::Tile{.shown = &shown, .layout = rowByRow, .x = 1, .y = 1, .width = 4, .height = 4},
+                    VulkanBackend::Tile{.shown = &patches, .layout = patchByPatch, .x = 6, .y = 1, .width = 4, .height = 4},
+                    VulkanBackend::Tile{.shown = &shown, .layout = rowByRow, .minus = &patches, .minusPatch = 2, .gain = 2.0F, .x = 11, .y = 1,
+                                        .width = 4, .height = 4}};
+                const auto pixels = vulkan.drawSceneToHost(tiles, width, height, ground);
+                Assertions::require(pixels.has_value(), "the scene must be drawn: {}", pixels ? "" : pixels.error().message);
+                Assertions::assertEqual(width * height * 4, pixels->size());
+                for (std::uint32_t y = 0; y < height; ++y) {
+                    for (std::uint32_t x = 0; x < width; ++x) {
+                        const std::size_t at = (static_cast<std::size_t>(y) * width + x) * 4;
+                        const std::array<std::uint8_t, 4> drawn{(*pixels)[at], (*pixels)[at + 1], (*pixels)[at + 2], (*pixels)[at + 3]};
+                        std::array<std::uint8_t, 4> expected{0x30, 0x20, 0x10, 0xFF};
+                        if (y >= 1 && y < 5 && x % 5 != 0) {
+                            const std::size_t element = (y - 1) * 4 + (x % 5 - 1);
+                            const std::uint8_t value = x < 5    ? grey(first[element])
+                                                       : x < 10 ? grey(second[element])
+                                                                : grey(std::abs(first[element] - second[element]) * 2.0F);
+                            expected = {value, value, value, 0xFF};
+                        }
+                        Assertions::assertTrue(drawn == expected, std::format("pixel {},{} is {},{},{},{}", x, y, expected[0], expected[1],
+                                                                              expected[2], expected[3]));
+                    }
+                }
+
+                // A rectangle of other proportions: the image stays whole in its middle, and what it does not cover stays the ground.
+                const std::array<VulkanBackend::Tile, 1> narrow{
+                    VulkanBackend::Tile{.shown = &patches, .layout = patchByPatch, .x = 0, .y = 0, .width = 2, .height = 4}};
+                const auto fitted = vulkan.drawSceneToHost(narrow, 2, 4, ground);
+                Assertions::require(fitted.has_value(), "the narrow scene must be drawn: {}", fitted ? "" : fitted.error().message);
+                for (std::uint32_t y = 0; y < 4; ++y) {
+                    for (std::uint32_t x = 0; x < 2; ++x) {
+                        const std::size_t at = (static_cast<std::size_t>(y) * 2 + x) * 4;
+                        // Two pixels of the scene for four of the image: each takes the image's pixel it falls in.
+                        const std::uint8_t expected = y >= 1 && y < 3 ? grey(second[(y - 1) * 2 * 4 + x * 2]) : std::uint8_t{0x30};
+                        Assertions::assertTrue((*fitted)[at] == expected, std::format("pixel {},{} of the narrow scene is {}", x, y, expected));
+                    }
+                }
+                const auto nothing = vulkan.drawSceneToHost({}, 2, 2, ground);
+                Assertions::assertTrue(nothing.has_value() && (*nothing)[0] == 0x30 && (*nothing)[15] == 0xFF, "a scene without a tile is its ground");
+
+                // What cannot be drawn.
+                const auto with = [&](VulkanBackend::Tile tile) { return vulkan.drawSceneToHost(std::array{tile}, width, height); };
+                refusedWith(with({.shown = nullptr, .layout = rowByRow, .width = 4, .height = 4}), ErrorCode::InvalidArgument, "a tile that shows nothing");
+                refusedWith(with({.shown = &readable, .layout = rowByRow, .width = 4, .height = 4}), ErrorCode::InvalidArgument,
+                            "a tensor that was not placed");
+                refusedWith(with({.shown = &shown, .layout = {.columns = 8, .rows = 4}, .width = 4, .height = 4}), ErrorCode::ShapeMismatch,
+                            "an image larger than its tensor");
+                refusedWith(with({.shown = &shown, .layout = {.columns = 4, .rows = 4, .patch = 3}, .width = 4, .height = 4}),
+                            ErrorCode::ShapeMismatch, "patches that do not divide the image");
+                refusedWith(with({.shown = &shown, .layout = rowByRow, .minus = &patches, .minusPatch = 3, .width = 4, .height = 4}),
+                            ErrorCode::ShapeMismatch, "a difference with an image held otherwise than said");
+                refusedWith(with({.shown = &shown, .layout = rowByRow, .x = 14, .y = 1, .width = 4, .height = 4}), ErrorCode::InvalidArgument,
+                            "a tile that leaves the scene");
+                refusedWith(with({.shown = &shown, .layout = rowByRow, .width = 0, .height = 4}), ErrorCode::InvalidArgument, "a tile without a column");
+
+                // Handed over, the scene crosses no link: what was fetched so far is all that was fetched.
+                const auto formats = vulkan.exportFormats();
+                if (!formats) {
+                    continue;
+                }
+                const VulkanBackend::Activity before = vulkan.activity();
+                for (const VulkanBackend::ImageFormat& format : *formats) {
+                    const auto image = vulkan.exportScene(tiles, width, height, format, ground);
+                    Assertions::require(image.has_value(), "the scene must be handed over: {}", image ? "" : image.error().message);
+                    if (format.modifier == 0) {
+                        if (const auto read = mappedPixels(*image); !read.empty()) {
+                            Assertions::assertTrue(read == *pixels, "the scene read through its descriptor is the one drawn");
+                        }
+                    }
+                    vulkan.releaseImage(image->ticket);
+                }
+                const VulkanBackend::Activity after = vulkan.activity();
+                Assertions::assertEqual(before.bytesFetched, after.bytesFetched);
+                Assertions::assertEqual(before.bytesPlaced, after.bytesPlaced);
+                Assertions::assertEqual(before.imagesExported + formats->size(), after.imagesExported);
+                // A ground and three tiles for each scene.
+                Assertions::assertEqual(before.dispatches + 4 * formats->size(), after.dispatches);
+            }
+        })
+        .Execute();
+}};
+
 } // namespace

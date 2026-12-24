@@ -136,7 +136,25 @@ public:
     void reset() noexcept override {
         last_.reset();
         previous_.reset();
+        held_.reset();
     }
+
+    /// A frame the model computed, where it was computed: one row for each patch of `patch` by
+    /// `patch` pixels, the patches in the order of the rows of the frame.
+    struct HeldPrediction {
+        compute::Tensor rowsOfPatches;
+        std::size_t patch{0};
+        FrameGeometry geometry{};
+    };
+
+    /// The last frame `step` computed, as the executor of the model's backend holds it. Nothing
+    /// when the backend computes in host memory the program reads, where the frame `predict`
+    /// gave is all there is, and nothing before the first step or after a reset.
+    [[nodiscard]] const std::optional<HeldPrediction>& heldPrediction() const noexcept { return held_; }
+
+    /// What computes the model, for whoever must keep it: a held prediction is drawn by the
+    /// backend that holds it and by no other.
+    [[nodiscard]] const std::shared_ptr<const compute::Backend>& sharedBackend() const noexcept { return backend_; }
 
     /// The frame that follows `previous` and `last`, with the sequence number and time of `last`.
     [[nodiscard]] Result<Frame> step(const Frame& previous, const Frame& last) const {
@@ -191,6 +209,13 @@ public:
         auto bounded = compute.clamp(*sum, 0.0F, 1.0F);
         if (!bounded) {
             return std::unexpected(bounded.error());
+        }
+        // Where an executor holds the frame, it is kept there for whoever shows it: bringing it
+        // back for the session is then the only time it crosses to host memory.
+        if (bounded->heldElements() != nullptr) {
+            held_ = HeldPrediction{.rowsOfPatches = *bounded, .patch = patch_, .geometry = last.geometry()};
+        } else {
+            held_.reset();
         }
         const auto readable = compute.fetch(std::move(*bounded));
         if (!readable) {
@@ -264,6 +289,7 @@ private:
     std::shared_ptr<const compute::Backend> backend_;
     std::optional<Frame> last_;
     std::optional<Frame> previous_;
+    mutable std::optional<HeldPrediction> held_; ///< Of the last step computed; `step` is const, as `predict` is.
 };
 
 } // namespace worldbolt

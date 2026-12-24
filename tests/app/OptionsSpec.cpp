@@ -70,6 +70,11 @@ const speclab::Register everyOption{"Every option is read", "app,unit", [] {
             const auto direct = parse({"--model", "learned", "--weights", "w.safetensors", "--lane", "direct"});
             Assertions::require(direct.has_value() && direct->lane == LaneKind::Direct && learned->lane == LaneKind::Mapping,
                                 "--lane names the read lane, the mapping unless told otherwise");
+            const auto viewed = parse({"--view", "--beside", "--detach-source", "--close-after", "12", "--events"});
+            Assertions::require(viewed.has_value() && viewed->view && viewed->beside && viewed->detachSource && viewed->closeAfter == 12 &&
+                                    viewed->events,
+                                "--view shows the session in a window, with its layout, its second window and its end");
+            Assertions::assertTrue(!learned->view && !learned->events && learned->closeAfter == 0, "without them there is no window and no report");
             const auto planned = parse({"--model", "learned", "--weights", "w.safetensors", "--plan"});
             Assertions::require(planned.has_value() && planned->plan && !learned->plan, "--plan asks for the whole plan");
 
@@ -187,6 +192,13 @@ const speclab::Register refusals{"A command line that cannot be honoured is refu
                 {"--model", "linear", "--weights", "w.safetensors"},
                 {"--probe", "--ui"},
                 {"--ui", "--record", "out.wbrec"},
+                {"--view", "--ui"},
+                {"--beside"},
+                {"--detach-source"},
+                {"--close-after", "5"},
+                {"--view", "--close-after", "0"},
+                {"--view", "--close-after", "soon"},
+                {"--ui", "--events"},
             };
             for (const auto& commandLine : commandLines) {
                 const auto options = parse(commandLine);
