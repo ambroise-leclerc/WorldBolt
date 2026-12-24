@@ -46,7 +46,8 @@ worldbolt_add_spec(compute_spec
     compute/LanesSpec.cpp
     compute/EngineSpec.cpp)
 worldbolt_add_spec(recording_spec recording/RecordingSpec.cpp)
-worldbolt_add_spec(sources_spec sources/SourcesSpec.cpp sources/NiftiSpec.cpp sources/DicomSpec.cpp)
+worldbolt_add_spec(sources_spec sources/SourcesSpec.cpp sources/NiftiSpec.cpp sources/DicomSpec.cpp
+    sources/SimulatedSpec.cpp)
 worldbolt_add_spec(models_spec models/ModelsSpec.cpp models/LearnedSpec.cpp)
 target_compile_definitions(models_spec PRIVATE WORLDBOLT_MODELS_DIR="${PROJECT_SOURCE_DIR}/models")
 worldbolt_add_spec(session_spec session/SessionSpec.cpp)
@@ -68,6 +69,11 @@ if(WORLDBOLT_BUILD_APP)
     set_tests_properties(cli.replay PROPERTIES
         FIXTURES_REQUIRED cli_recording
         PASS_REGULAR_EXPRESSION "data        synthetic, replayed.*frames      20 observed, 19 scored")
+    # The simulated source from its command line: its data is said to be simulated.
+    add_test(NAME cli.simulated
+        COMMAND worldbolt_app --source simulated --size 64x64 --frames 12 --probe-sweep 5:4)
+    set_tests_properties(cli.simulated PROPERTIES
+        PASS_REGULAR_EXPRESSION "source      simulated ultrasound, linear pulse-echo model of a pulsating cavity .64x64, ultrasound.*data        simulated.*frames      12 observed, 11 scored")
     # The probe on the machine that runs the tests, then on a file: the recording made above. Where
     # that file is decides whether its storage can be measured; both answers are accepted.
     add_test(NAME cli.probe COMMAND worldbolt_app --probe)

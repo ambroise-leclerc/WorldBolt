@@ -1,0 +1,446 @@
+// SPDX-License-Identifier: EUPL-1.2
+// Author: Ambroise Leclerc
+//
+// WorldBolt - worldbolt.sources.simulated
+// Role: a source whose frames come from a physical simulation of the imaging chain (ADR-016): a
+//       B-mode view of tissue computed with the linear model of pulse-echo imaging.
+//
+//         tissue     a field of scatterers attached to the tissue, which moves and deforms
+//         pulse      what the probe receives from one scatterer: a carrier under a Gaussian
+//                    envelope in depth, a Gaussian beam across
+//         echo       the sum of what every scatterer returns, attenuated with depth
+//         receiver   noise added, depth gain, envelope of the echo, logarithmic compression
+//
+//       What the probe sees depends on where it is: its pose is an input of every frame, which
+//       is what lets a simulated robot hold it (ADR-007).
+//
+// It is a first-order model: one scattering, a beam that does not change with depth, a straight
+// path, a linear array. It has no refraction, no shadow behind a structure, no reverberation, no
+// harmonics and no elevation. Its speckle is physical in kind, and nothing measured on it says
+// anything about a clinical image.
+
+export module worldbolt.sources.simulated;
+
+import std;
+import worldbolt.core;
+import worldbolt.sources;
+
+namespace worldbolt {
+
+/// SplitMix64 finaliser: a fixed integer mixing, so that the field does not depend on the
+/// implementation-defined sequences of the standard library's distributions.
+[[nodiscard]] constexpr std::uint64_t scramble(std::uint64_t value) noexcept {
+    value += 0x9E3779B97F4A7C15ULL;
+    value = (value ^ (value >> 30)) * 0xBF58476D1CE4E5B9ULL;
+    value = (value ^ (value >> 27)) * 0x94D049BB133111EBULL;
+    return value ^ (value >> 31);
+}
+
+/// A number of mean 0 and variance 1, uniform between -sqrt(3) and sqrt(3), that depends only on
+/// its arguments. A scatterer's strength needs no particular law: the sum over a resolution cell
+/// is what the image shows.
+[[nodiscard]] constexpr double strength(std::uint64_t seed, std::int64_t a, std::int64_t b, std::uint64_t c) noexcept {
+    const std::uint64_t mixed =
+        scramble(scramble(scramble(scramble(seed) ^ static_cast<std::uint64_t>(a)) ^ static_cast<std::uint64_t>(b)) ^ c);
+    return (static_cast<double>(mixed >> 11) * (1.0 / 9007199254740992.0) - 0.5) * 3.4641016151377544;
+}
+
+/// The standard deviation of a Gaussian whose full width at half maximum is `width`.
+[[nodiscard]] constexpr double deviationOf(double width) noexcept { return width / 2.3548200450309493; }
+
+} // namespace worldbolt
+
+export namespace worldbolt {
+
+/// Where the probe is: the position of the centre of its aperture along the surface of the
+/// tissue, in metres, in the frame of the tissue.
+struct ProbePose {
+    double lateralMetres{0.0};
+    bool operator==(const ProbePose&) const = default;
+};
+
+/// What says where the probe is at each frame: a script, or a simulated robot that holds it.
+class ProbeMotion {
+public:
+    ProbeMotion() = default;
+    ProbeMotion(const ProbeMotion&) = delete;
+    ProbeMotion& operator=(const ProbeMotion&) = delete;
+    virtual ~ProbeMotion() = default;
+
+    /// The pose of the probe when frame `frame` is acquired, `seconds` after the first.
+    [[nodiscard]] virtual ProbePose poseAt(std::uint64_t frame, double seconds) const = 0;
+};
+
+/// A probe that goes back and forth along the surface, following a sine.
+class SweepingProbe final : public ProbeMotion {
+public:
+    SweepingProbe(double amplitudeMetres, double periodSeconds) : amplitude_{amplitudeMetres}, period_{periodSeconds} {}
+    [[nodiscard]] ProbePose poseAt(std::uint64_t, double seconds) const override {
+        return {.lateralMetres = period_ > 0.0 ? amplitude_ * std::sin(2.0 * std::numbers::pi * seconds / period_) : 0.0};
+    }
+
+private:
+    double amplitude_;
+    double period_;
+};
+
+struct SimulatedUltrasoundConfig {
+    FrameGeometry geometry{128, 128};
+    double widthMetres{0.040}; ///< What the image covers across.
+    double depthMetres{0.040}; ///< What the image covers in depth, from the surface.
+    double framesPerSecond{30.0};
+    /// Number of frames before the end of the stream. 0: the stream never ends.
+    std::uint64_t frameCount{0};
+    /// Selects the scatterers and the noise. The same seed gives the same tissue.
+    std::uint64_t seed{1};
+
+    // The probe and its receiver.
+    double centreFrequencyHertz{2.5e6};
+    double speedOfSoundMetresPerSecond{1540.0};
+    /// The length of the pulse: the width at half maximum of its envelope, in periods of the carrier.
+    double pulseCycles{2.0};
+    /// The width at half maximum of the beam, across.
+    double beamWidthMetres{0.0012};
+    /// What tissue takes from the wave, in decibels per centimetre travelled and per megahertz.
+    double attenuation{0.5};
+    /// The part of that loss the receiver's depth gain gives back: 1 gives back all of it, and
+    /// amplifies the noise as much.
+    double depthGain{1.0};
+    /// The receiver's noise, in decibels relative to the echo of tissue at the surface.
+    double noiseDecibels{-40.0};
+    /// What the display shows between black and white, in decibels.
+    double dynamicRangeDecibels{50.0};
+
+    // The tissue: a cavity that pulsates in tissue that moves away from it and back.
+    double cavityDepthMetres{0.020};    ///< Of its centre, under the origin of the tissue.
+    double cavityRadiusMetres{0.008};   ///< At rest.
+    double cavityPulsation{0.2};        ///< How much the radius changes, as a fraction of its value at rest.
+    double cyclesPerSecond{1.2};        ///< Pulsations per second.
+    double wallThicknessMetres{0.0025}; ///< Of the brighter tissue around the cavity, at rest.
+    double wallDecibels{6.0};           ///< Its echo relative to the tissue's.
+    double cavityDecibels{-30.0};       ///< The echo of what fills the cavity, relative to the tissue's.
+};
+
+/// A B-mode view of a pulsating cavity, computed from scatterers and a pulse.
+class SimulatedUltrasoundSource final : public Source {
+public:
+    /// The most samples the simulation takes in depth for one row of the image.
+    static constexpr std::uint32_t maxSamplesPerRow = 64;
+
+    /// `motion` says where the probe is at each frame; without one the probe stays over the cavity.
+    [[nodiscard]] static Result<std::unique_ptr<SimulatedUltrasoundSource>> create(const SimulatedUltrasoundConfig& config,
+                                                                                   std::shared_ptr<const ProbeMotion> motion = nullptr) {
+        if (auto checked = check(config); !checked) {
+            return std::unexpected(checked.error());
+        }
+        std::unique_ptr<SimulatedUltrasoundSource> source{new SimulatedUltrasoundSource{config, std::move(motion)}};
+        source->description_ = {.name = "simulated ultrasound, linear pulse-echo model of a pulsating cavity",
+                                .geometry = config.geometry,
+                                .modality = Modality::Ultrasound,
+                                .provenance = Provenance::Simulated,
+                                .origin = Provenance::Simulated,
+                                .framesPerSecond = config.framesPerSecond};
+        return source;
+    }
+
+    [[nodiscard]] const StreamDescription& description() const noexcept override { return description_; }
+    [[nodiscard]] const SimulatedUltrasoundConfig& config() const noexcept { return config_; }
+
+    /// The pose of the probe at a frame: what its motion says, or over the cavity.
+    [[nodiscard]] ProbePose poseAt(std::uint64_t index) const {
+        return motion_ != nullptr ? motion_->poseAt(index, static_cast<double>(index) / config_.framesPerSecond) : ProbePose{};
+    }
+
+    [[nodiscard]] Result<Frame> next() override {
+        if (config_.frameCount != 0 && index_ >= config_.frameCount) {
+            return fail(ErrorCode::EndOfStream, "the simulated stream has ended");
+        }
+        auto frame = render(config_, index_, poseAt(index_));
+        if (frame) {
+            ++index_;
+        }
+        return frame;
+    }
+
+    /// How many samples the simulation takes in depth for one row of the image: enough for four
+    /// samples in each period of the echo of the carrier.
+    [[nodiscard]] static std::uint32_t samplesPerRow(const SimulatedUltrasoundConfig& config) noexcept {
+        const double period = config.speedOfSoundMetresPerSecond / config.centreFrequencyHertz / 2.0; // in depth, there and back
+        const double row = config.depthMetres / config.geometry.height;
+        return static_cast<std::uint32_t>(std::clamp(std::ceil(4.0 * row / period), 1.0, 1e9));
+    }
+
+    /// The envelope of the echo before the display compresses it, one value per pixel, row by
+    /// row, in units of the standard deviation of one quadrature of the echo of tissue at the
+    /// surface. In those units the envelope of uniform tissue has a mean of sqrt(pi / 2).
+    [[nodiscard]] static Result<std::vector<float>> renderEnvelope(const SimulatedUltrasoundConfig& config, std::uint64_t index,
+                                                                   ProbePose pose) {
+        if (auto checked = check(config); !checked) {
+            return std::unexpected(checked.error());
+        }
+        const std::size_t width = config.geometry.width;
+        const std::size_t height = config.geometry.height;
+        const std::size_t perRow = samplesPerRow(config);
+        const double dx = config.widthMetres / static_cast<double>(width);
+        const double dz = config.depthMetres / static_cast<double>(height) / static_cast<double>(perRow);
+        const double time = static_cast<double>(index) / config.framesPerSecond;
+
+        // The pulse: a Gaussian beam across; in depth a carrier under a Gaussian envelope, taken in
+        // phase and in quadrature so that the envelope of the echo can be found.
+        const double wavelength = config.speedOfSoundMetresPerSecond / config.centreFrequencyHertz;
+        const double beamDeviation = deviationOf(config.beamWidthMetres) / dx;                       // in columns
+        const double pulseDeviation = deviationOf(config.pulseCycles * wavelength / 2.0) / dz;       // in samples
+        const double radiansPerSample = 2.0 * std::numbers::pi * dz / (wavelength / 2.0);
+        const auto half = [](double deviation) { return static_cast<std::ptrdiff_t>(std::ceil(3.0 * deviation)); };
+        const std::ptrdiff_t beamHalf = half(beamDeviation);
+        const std::ptrdiff_t pulseHalf = half(pulseDeviation);
+        std::vector<double> beam(static_cast<std::size_t>(2 * beamHalf + 1));
+        std::vector<double> inPhase(static_cast<std::size_t>(2 * pulseHalf + 1));
+        std::vector<double> quadrature(inPhase.size());
+        for (std::ptrdiff_t i = -beamHalf; i <= beamHalf; ++i) {
+            beam[static_cast<std::size_t>(i + beamHalf)] = std::exp(-0.5 * static_cast<double>(i * i) / (beamDeviation * beamDeviation));
+        }
+        for (std::ptrdiff_t k = -pulseHalf; k <= pulseHalf; ++k) {
+            const double envelope = std::exp(-0.5 * static_cast<double>(k * k) / (pulseDeviation * pulseDeviation));
+            inPhase[static_cast<std::size_t>(k + pulseHalf)] = envelope * std::cos(radiansPerSample * static_cast<double>(k));
+            quadrature[static_cast<std::size_t>(k + pulseHalf)] = envelope * std::sin(radiansPerSample * static_cast<double>(k));
+        }
+        // A scatterer lies between samples and meets the pulse joined by straight lines between
+        // its samples. The energy of such a pulse is the integral of its square, which for each
+        // interval is (a^2 + ab + b^2) / 3: with one scatterer of unit variance per cell of the
+        // grid, it is the variance of the echo.
+        const auto energyOf = [](std::span<const double> taps) {
+            double energy = (taps.front() * taps.front() + taps.back() * taps.back()) / 3.0; // the two ends, which join 0
+            for (std::size_t i = 0; i + 1 < taps.size(); ++i) {
+                energy += (taps[i] * taps[i] + taps[i] * taps[i + 1] + taps[i + 1] * taps[i + 1]) / 3.0;
+            }
+            return energy;
+        };
+        // The standard deviation of one quadrature of the echo of tissue, before any loss.
+        const double tissueDeviation = std::sqrt(energyOf(beam) * (energyOf(inPhase) + energyOf(quadrature)) / 2.0);
+
+        // The scatterers the pulse reaches: the image and a margin of the size of the pulse. Each
+        // scatterer is a point somewhere between four samples of the field, and is shared between
+        // them according to how near each is.
+        // One more column and one more sample on each side, so that a scatterer just outside
+        // what the pulse reaches still gives its share to the samples inside.
+        const std::size_t marginX = static_cast<std::size_t>(beamHalf) + 1;
+        const std::size_t marginZ = static_cast<std::size_t>(pulseHalf) + 1;
+        const std::size_t columns = width + 2 * marginX;
+        const std::size_t samples = height * perRow + 2 * marginZ;
+        std::vector<double> field(columns * samples);
+        // The place of the first column and of the first sample of the field, in the frame of the tissue.
+        const double firstX = pose.lateralMetres - (static_cast<double>(marginX) + (static_cast<double>(width) - 1.0) / 2.0) * dx;
+        const double firstZ = (0.5 - static_cast<double>(marginZ)) * dz;
+        const auto place = [&](double x, double z, double value) {
+            const double gx = (x - firstX) / dx;
+            const double gz = (z - firstZ) / dz;
+            const double floorX = std::floor(gx);
+            const double floorZ = std::floor(gz);
+            if (floorX < 0.0 || floorZ < 0.0 || floorX + 1.0 >= static_cast<double>(columns) || floorZ + 1.0 >= static_cast<double>(samples)) {
+                return; // out of what the pulse reaches
+            }
+            const auto c = static_cast<std::size_t>(floorX);
+            const auto k = static_cast<std::size_t>(floorZ);
+            const double fx = gx - floorX;
+            const double fz = gz - floorZ;
+            field[c * samples + k] += value * (1.0 - fx) * (1.0 - fz);
+            field[c * samples + k + 1] += value * (1.0 - fx) * fz;
+            field[(c + 1) * samples + k] += value * fx * (1.0 - fz);
+            field[(c + 1) * samples + k + 1] += value * fx * fz;
+        };
+        const Tissue tissue{config, time, index, dx, dz};
+        tissue.scatterers(firstX, firstX + static_cast<double>(columns) * dx, firstZ, firstZ + static_cast<double>(samples) * dz, place);
+
+        // Across: every column of the image receives the scatterers its beam covers.
+        std::vector<double> beamed(width * samples);
+        for (std::size_t c = 0; c < width; ++c) {
+            for (std::size_t i = 0; i < beam.size(); ++i) {
+                const double weight = beam[i];
+                const double* from = &field[(c + i + 1) * samples];
+                double* to = &beamed[c * samples];
+                for (std::size_t k = 0; k < samples; ++k) {
+                    to[k] += weight * from[k];
+                }
+            }
+        }
+
+        // In depth: the two quadratures of the echo, the loss on the way there and back, the
+        // receiver's noise and its depth gain; then the envelope, averaged over the samples of a row.
+        const double decibelsPerMetre = config.attenuation * 100.0 * config.centreFrequencyHertz / 1e6;
+        const double noiseDeviation = std::pow(10.0, config.noiseDecibels / 20.0);
+        std::vector<float> envelope(width * height);
+        for (std::size_t c = 0; c < width; ++c) {
+            const double* column = &beamed[c * samples];
+            for (std::size_t r = 0; r < height; ++r) {
+                double sum = 0.0;
+                for (std::size_t s = 0; s < perRow; ++s) {
+                    const std::size_t k = r * perRow + s; // its centre is at sample k + marginZ of the column
+                    double i = 0.0;
+                    double q = 0.0;
+                    for (std::size_t tap = 0; tap < inPhase.size(); ++tap) {
+                        const double value = column[k + tap + 1];
+                        i += inPhase[tap] * value;
+                        q += quadrature[tap] * value;
+                    }
+                    const double depth = (static_cast<double>(k) + 0.5) * dz;
+                    const double loss = std::pow(10.0, -decibelsPerMetre * 2.0 * depth / 20.0);
+                    const double gain = std::pow(10.0, config.depthGain * decibelsPerMetre * 2.0 * depth / 20.0);
+                    const auto sample = static_cast<std::int64_t>(c * height * perRow + k);
+                    i = (i / tissueDeviation * loss + noiseDeviation * strength(config.seed ^ 0x5EEDULL, sample, 1, index)) * gain;
+                    q = (q / tissueDeviation * loss + noiseDeviation * strength(config.seed ^ 0x5EEDULL, sample, 2, index)) * gain;
+                    sum += std::sqrt(i * i + q * q);
+                }
+                envelope[r * width + c] = static_cast<float>(sum / static_cast<double>(perRow));
+            }
+        }
+        return envelope;
+    }
+
+    /// Frame `index` of the stream described by `config`, seen from `pose`: the envelope shown over
+    /// the dynamic range of the display, whose white is 12 decibels above the mean of tissue.
+    [[nodiscard]] static Result<Frame> render(const SimulatedUltrasoundConfig& config, std::uint64_t index, ProbePose pose = {}) {
+        const auto envelope = renderEnvelope(config, index, pose);
+        if (!envelope) {
+            return std::unexpected(envelope.error());
+        }
+        const auto nanoseconds = static_cast<std::int64_t>(std::llround(static_cast<double>(index) / config.framesPerSecond * 1e9));
+        auto frame = Frame::create(config.geometry, index, Timestamp{nanoseconds});
+        if (!frame) {
+            return frame;
+        }
+        const double white = std::sqrt(std::numbers::pi / 2.0) * std::pow(10.0, 12.0 / 20.0);
+        const auto pixels = frame->pixels();
+        for (std::size_t i = 0; i < pixels.size(); ++i) {
+            const double relative = static_cast<double>((*envelope)[i]) / white;
+            const double decibels = relative > 0.0 ? 20.0 * std::log10(relative) : -std::numeric_limits<double>::infinity();
+            pixels[i] = static_cast<float>(std::clamp((decibels + config.dynamicRangeDecibels) / config.dynamicRangeDecibels, 0.0, 1.0));
+        }
+        return frame;
+    }
+
+private:
+    /// The tissue at one instant: where each of its points came from, and what it returns.
+    class Tissue {
+    public:
+        Tissue(const SimulatedUltrasoundConfig& config, double time, std::uint64_t frame, double dx, double dz)
+            : seed_{config.seed}, frame_{frame}, dx_{dx}, dz_{dz}, centreDepth_{config.cavityDepthMetres},
+              rest_{config.cavityRadiusMetres},
+              radius_{config.cavityRadiusMetres *
+                      (1.0 + config.cavityPulsation * std::sin(2.0 * std::numbers::pi * config.cyclesPerSecond * time))},
+              wall_{config.wallThicknessMetres}, wallGain_{std::pow(10.0, config.wallDecibels / 20.0)},
+              cavityGain_{std::pow(10.0, config.cavityDecibels / 20.0)} {}
+
+        /// Gives `place(x, z, strength)` every scatterer that is now inside the rectangle, in the
+        /// frame of the tissue: `x` across from its origin and `z` under its surface.
+        ///
+        /// Tissue at rest has one scatterer in each cell of a grid, at a place of its own inside
+        /// the cell. It fills the plane: there is tissue above the first row of the image too, as
+        /// if the probe stood on a layer of it, so that tissue drawn towards the cavity leaves no
+        /// gap under the probe. Tissue keeps its area when the cavity changes: a point that is at a distance
+        /// rho of the centre at rest is at the distance r such that the ring between the cavity
+        /// and the point has the same area, r^2 - radius^2 = rho^2 - rest^2. What fills the cavity
+        /// moves too fast to be followed: it has other scatterers at each frame.
+        template <typename Place>
+        void scatterers(double x0, double x1, double z0, double z1, Place&& place) const {
+            // Tissue: the cells at rest that can have moved into the rectangle.
+            const double reach = std::abs(radius_ - rest_);
+            const auto firstColumn = static_cast<std::int64_t>(std::floor((x0 - reach) / dx_));
+            const auto lastColumn = static_cast<std::int64_t>(std::floor((x1 + reach) / dx_));
+            const auto firstSample = static_cast<std::int64_t>(std::floor((z0 - reach) / dz_));
+            const auto lastSample = static_cast<std::int64_t>(std::floor((z1 + reach) / dz_));
+            for (std::int64_t i = firstColumn; i <= lastColumn; ++i) {
+                for (std::int64_t j = firstSample; j <= lastSample; ++j) {
+                    const double restX = (static_cast<double>(i) + within(seed_, i, j, 1)) * dx_;
+                    const double restZ = (static_cast<double>(j) + within(seed_, i, j, 2)) * dz_;
+                    const double fromCentreX = restX;
+                    const double fromCentreZ = restZ - centreDepth_;
+                    const double atRest = std::hypot(fromCentreX, fromCentreZ);
+                    if (atRest < rest_) {
+                        continue; // inside the cavity at rest: not tissue
+                    }
+                    const double now = std::sqrt(atRest * atRest - rest_ * rest_ + radius_ * radius_);
+                    const double scale = now / atRest;
+                    const double gain = atRest < rest_ + wall_ ? wallGain_ : 1.0;
+                    place(fromCentreX * scale, centreDepth_ + fromCentreZ * scale, gain * strength(seed_, i, j, 0));
+                }
+            }
+            // What fills the cavity, in the cells of the same grid that are inside it now.
+            const auto cavityFirstColumn = static_cast<std::int64_t>(std::floor(std::max(x0, -radius_) / dx_));
+            const auto cavityLastColumn = static_cast<std::int64_t>(std::floor(std::min(x1, radius_) / dx_));
+            const auto cavityFirstSample = static_cast<std::int64_t>(std::floor(std::max(z0, centreDepth_ - radius_) / dz_));
+            const auto cavityLastSample = static_cast<std::int64_t>(std::floor(std::min(z1, centreDepth_ + radius_) / dz_));
+            for (std::int64_t i = cavityFirstColumn; i <= cavityLastColumn; ++i) {
+                for (std::int64_t j = cavityFirstSample; j <= cavityLastSample; ++j) {
+                    const double x = (static_cast<double>(i) + within(seed_ ^ 0xB100DULL, i, j, 2 * frame_ + 1)) * dx_;
+                    const double z = (static_cast<double>(j) + within(seed_ ^ 0xB100DULL, i, j, 2 * frame_ + 2)) * dz_;
+                    if (std::hypot(x, z - centreDepth_) < radius_) {
+                        place(x, z, cavityGain_ * strength(seed_ ^ 0xB100DULL, i, j, 2 * frame_ + 3));
+                    }
+                }
+            }
+        }
+
+    private:
+        /// A place inside a cell, from 0 to 1 along one axis, that depends only on its arguments.
+        [[nodiscard]] static double within(std::uint64_t seed, std::int64_t a, std::int64_t b, std::uint64_t c) noexcept {
+            return strength(seed ^ 0x9A7EULL, a, b, c) / 3.4641016151377544 + 0.5;
+        }
+
+        std::uint64_t seed_;
+        std::uint64_t frame_;
+        double dx_;
+        double dz_;
+        double centreDepth_;
+        double rest_;
+        double radius_;
+        double wall_;
+        double wallGain_;
+        double cavityGain_;
+    };
+
+    SimulatedUltrasoundSource(const SimulatedUltrasoundConfig& config, std::shared_ptr<const ProbeMotion> motion)
+        : config_{config}, motion_{std::move(motion)} {}
+
+    /// What a configuration must be for the model to mean something.
+    [[nodiscard]] static Result<void> check(const SimulatedUltrasoundConfig& config) {
+        const auto positive = [](double value) { return std::isfinite(value) && value > 0.0; };
+        if (!config.geometry.valid()) {
+            return fail(ErrorCode::InvalidArgument, "the geometry of the simulated source is out of range");
+        }
+        if (!positive(config.widthMetres) || !positive(config.depthMetres) || !positive(config.framesPerSecond)) {
+            return fail(ErrorCode::InvalidArgument, "the field of view and the frame rate of the simulated source must be positive");
+        }
+        if (!positive(config.centreFrequencyHertz) || !positive(config.speedOfSoundMetresPerSecond) || !positive(config.pulseCycles) ||
+            !positive(config.beamWidthMetres)) {
+            return fail(ErrorCode::InvalidArgument, "the frequency, the speed of sound, the pulse and the beam of the probe must be positive");
+        }
+        if (!std::isfinite(config.attenuation) || config.attenuation < 0.0 || !std::isfinite(config.depthGain) || config.depthGain < 0.0 ||
+            config.depthGain > 1.0 || !std::isfinite(config.noiseDecibels) || !positive(config.dynamicRangeDecibels)) {
+            return fail(ErrorCode::InvalidArgument, "the attenuation, the depth gain, the noise or the dynamic range is not usable");
+        }
+        if (!positive(config.cavityRadiusMetres) || !std::isfinite(config.cavityDepthMetres) || !std::isfinite(config.cavityPulsation) ||
+            std::abs(config.cavityPulsation) >= 1.0 || !std::isfinite(config.cyclesPerSecond) || !std::isfinite(config.wallThicknessMetres) ||
+            config.wallThicknessMetres < 0.0 || !std::isfinite(config.wallDecibels) || !std::isfinite(config.cavityDecibels)) {
+            return fail(ErrorCode::InvalidArgument, "the cavity of the simulated tissue is not usable");
+        }
+        if (samplesPerRow(config) > maxSamplesPerRow) {
+            return fail(ErrorCode::InvalidArgument,
+                        std::format("a carrier of {} MHz needs {} samples in depth per row of this image, and at most {} are taken: "
+                                    "lower the frequency, or take more rows or less depth",
+                                    config.centreFrequencyHertz / 1e6, samplesPerRow(config), maxSamplesPerRow));
+        }
+        const double beamColumns = config.beamWidthMetres / (config.widthMetres / config.geometry.width);
+        if (beamColumns > 256.0) {
+            return fail(ErrorCode::InvalidArgument, "the beam covers more than 256 columns of this image");
+        }
+        return {};
+    }
+
+    SimulatedUltrasoundConfig config_;
+    std::shared_ptr<const ProbeMotion> motion_;
+    StreamDescription description_;
+    std::uint64_t index_{0};
+};
+
+} // namespace worldbolt

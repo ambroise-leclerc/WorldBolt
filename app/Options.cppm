@@ -11,7 +11,7 @@ import worldbolt.core;
 
 export namespace worldbolt::app {
 
-enum class SourceKind : std::uint8_t { Synthetic, Replay, Nifti, Dicom };
+enum class SourceKind : std::uint8_t { Synthetic, Simulated, Replay, Nifti, Dicom };
 enum class ModelKind : std::uint8_t { Persistence, Linear, Learned };
 /// Which backend computes a learned model. Fastest: the one on which a step of the model was
 /// measured to be the fastest, among all those this machine can run.
@@ -32,6 +32,9 @@ struct Options {
     std::optional<std::size_t> adapter{}; ///< With the Vulkan backend: the accelerator, as --probe numbers it.
     LaneKind lane{LaneKind::Mapping};     ///< The read lane the weights come through.
     FrameGeometry geometry{128, 128};
+    /// Of the simulated source: how far the probe goes to each side, in metres, and how long one
+    /// return trip takes, in seconds. Absent: the probe stays over the cavity.
+    std::optional<std::pair<double, double>> probeSweep{};
     std::uint64_t frames{300};    ///< Steps to run; 0: until the source ends.
     std::uint64_t seed{1};
     bool ui{false};        ///< Serve the interface instead of printing a summary.
@@ -45,8 +48,9 @@ struct Options {
 constexpr std::string_view usage =
     "Usage: worldbolt [options]\n"
     "\n"
-    "  --source synthetic|replay|nifti|dicom\n"
-    "                              where frames come from (default: synthetic)\n"
+    "  --source synthetic|simulated|replay|nifti|dicom\n"
+    "                              where frames come from (default: synthetic). synthetic is a test\n"
+    "                              pattern; simulated computes ultrasound images from a physical model\n"
     "  --input PATH                recording to replay, NIfTI volume (.nii) to read slice by slice,\n"
     "                              DICOM image, or folder that holds the DICOM images of one series\n"
     "  --modality ultrasound|radiograph|ct|mr\n"
@@ -67,8 +71,10 @@ constexpr std::string_view usage =
     "                              direct reads past the page cache (default: mapping)\n"
     "  --plan                      with a learned predictor, print the whole plan it is computed with\n"
     "  --frames N                  steps to run, 0 until the source ends (default: 300)\n"
-    "  --size WIDTHxHEIGHT         geometry of the synthetic source (default: 128x128)\n"
-    "  --seed N                    seed of the synthetic source (default: 1)\n"
+    "  --size WIDTHxHEIGHT         geometry of the synthetic or simulated source (default: 128x128)\n"
+    "  --seed N                    seed of the synthetic or simulated source (default: 1)\n"
+    "  --probe-sweep MM:SECONDS    with --source simulated, the probe goes MM millimetres to each side\n"
+    "                              and back in SECONDS (default: it stays over the cavity)\n"
     "  --record FILE               write the observed frames to a recording\n"
     "  --ui                        open the interface instead of printing a summary\n"
     "  --no-browser                with --ui, serve the interface without opening a browser\n"
@@ -119,6 +125,8 @@ template <typename Integer>
             if (!text) { return std::unexpected(text.error()); }
             if (*text == "synthetic") {
                 options.source = SourceKind::Synthetic;
+            } else if (*text == "simulated") {
+                options.source = SourceKind::Simulated;
             } else if (*text == "replay") {
                 options.source = SourceKind::Replay;
             } else if (*text == "nifti") {
@@ -186,6 +194,20 @@ template <typename Integer>
                 return fail(ErrorCode::InvalidArgument, std::format("'{}' is not a window such as -160:240", *text));
             }
             options.window = std::pair{low, high};
+        } else if (argument == "--probe-sweep") {
+            const auto text = value();
+            if (!text) { return std::unexpected(text.error()); }
+            const auto separator = text->find(':');
+            double millimetres = 0.0;
+            double seconds = 0.0;
+            const bool parsed = separator != std::string_view::npos && separator > 0 && separator + 1 < text->size() &&
+                                std::from_chars(text->data(), text->data() + separator, millimetres).ptr == text->data() + separator &&
+                                std::from_chars(text->data() + separator + 1, text->data() + text->size(), seconds).ptr ==
+                                    text->data() + text->size();
+            if (!parsed || !(millimetres >= 0.0) || !(millimetres <= 1000.0) || !(seconds > 0.0) || !std::isfinite(seconds)) {
+                return fail(ErrorCode::InvalidArgument, std::format("'{}' is not a sweep such as 5:4 (millimetres, then seconds)", *text));
+            }
+            options.probeSweep = std::pair{millimetres / 1000.0, seconds};
         } else if (argument == "--backend") {
             const auto text = value();
             if (!text) { return std::unexpected(text.error()); }
@@ -303,6 +325,12 @@ template <typename Integer>
     }
     if (options.ui && !options.record.empty()) {
         return fail(ErrorCode::InvalidArgument, "--record is not available with --ui");
+    }
+    if (options.probeSweep && options.source != SourceKind::Simulated) {
+        return fail(ErrorCode::InvalidArgument, "--probe-sweep is only used with --source simulated");
+    }
+    if (options.source == SourceKind::Simulated && !options.input.empty()) {
+        return fail(ErrorCode::InvalidArgument, "--input is only used with --source replay, --source nifti or --source dicom");
     }
     if (options.source == SourceKind::Synthetic && !options.input.empty()) {
         return fail(ErrorCode::InvalidArgument, "--input is only used with --source replay, --source nifti or --source dicom");

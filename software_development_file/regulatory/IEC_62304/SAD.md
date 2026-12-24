@@ -68,6 +68,7 @@ flowchart TB
 | `worldbolt.sources` | `Source`; synthetic ultrasound phantom; replay | core, recording |
 | `worldbolt.sources.nifti` | A NIfTI-1 volume as a stream of its slices (ADR-014) | core, sources |
 | `worldbolt.sources.dicom` | A DICOM multi-frame image, or a folder of one series, as a stream (ADR-015) | core, sources |
+| `worldbolt.sources.simulated` | Ultrasound frames from a physical model: point scatterers, a pulse, a receiver; the pose of the probe as an input (ADR-016) | core, sources |
 | `worldbolt.models` | `WorldModel`; persistence; linear extrapolation | core |
 | `worldbolt.models.learned` | The patch predictor: a learned model assembled from bricks | core, models, compute |
 | `models/patch-predictor-v1.safetensors` | The weights of the patch predictor: a configuration item (ADR-013) | - |
@@ -108,6 +109,7 @@ Not yet present, and where they will fit: a simulated robot is a `Sink` paired w
 | `.wbrec` file | A stream description and its frames | ADR-011; treated as untrusted on reading |
 | NIfTI-1 volume (`.nii`) | Voxels and their geometry; nothing of the file's text | ADR-014; treated as untrusted on reading; real data unless stated otherwise |
 | DICOM image, or folder of one series | Pixels, and the few elements that describe them; nothing about the patient | ADR-015; treated as untrusted on reading; real data unless stated otherwise; the identity the file carries is the user's responsibility |
+| `ProbeMotion` | The pose of the probe at each frame of the simulated source | A script today; what a simulated robot will implement (ADR-007) |
 | Weights file (safetensors) | Named tensors of 32-bit floats and text metadata | ADR-013; treated as untrusted on reading; identified by its SHA-256 |
 | Execution plan | A text, and an identity of 12 hexadecimal digits | The same for the same program on the same executor; printed with every result of a learned model (ADR-012) |
 | `Backend` | Tensors in, a tensor out, for each operation; `place` and `fetch` between host memory and where the backend computes | Operands placed on the backend or produced by it, and of its element type; shapes checked; no operand is modified |

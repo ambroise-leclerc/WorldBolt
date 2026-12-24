@@ -362,6 +362,24 @@ const speclab::Register sourceChoice{"The source asked for is the one that is op
             Assertions::require(synthetic.has_value(), "the synthetic source must open");
             Assertions::assertTrue((*synthetic)->description().origin == Provenance::Synthetic, "synthetic data");
 
+            options.source = SourceKind::Simulated;
+            const auto simulated = makeSource(options);
+            Assertions::require(simulated.has_value(), "the simulated source must open");
+            Assertions::assertTrue((*simulated)->description().origin == Provenance::Simulated &&
+                                       (*simulated)->description().geometry == FrameGeometry{16, 16},
+                                   "simulated data, of the size asked");
+            options.probeSweep = std::pair{0.004, 2.0};
+            const auto still = (*simulated)->next();
+            auto swept = makeSource(options);
+            Assertions::require(swept.has_value() && still.has_value(), "a swept probe must open too");
+            const auto first = (*swept)->next();
+            const auto second = (*swept)->next();
+            const auto unmoved = (*simulated)->next();
+            Assertions::require(first.has_value() && second.has_value() && unmoved.has_value(), "frames must be computed");
+            Assertions::assertTrue(std::ranges::equal(first->pixels(), still->pixels()), "the sweep starts over the cavity");
+            Assertions::assertTrue(!std::ranges::equal(second->pixels(), unmoved->pixels()), "and then the probe has moved");
+            options.probeSweep.reset();
+
             options.source = SourceKind::Nifti;
             options.input = "/nonexistent/worldbolt/volume.nii";
             const auto volume = makeSource(options);

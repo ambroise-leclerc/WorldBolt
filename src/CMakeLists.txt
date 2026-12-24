@@ -32,6 +32,7 @@ target_sources(worldbolt
             sources/Sources.cppm
             sources/Nifti.cppm
             sources/Dicom.cppm
+            sources/Simulated.cppm
             models/Models.cppm
             models/Learned.cppm
             sinks/Sinks.cppm

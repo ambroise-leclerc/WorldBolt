@@ -15,6 +15,7 @@ import worldbolt.models.learned;
 import worldbolt.sources;
 import worldbolt.sources.nifti;
 import worldbolt.sources.dicom;
+import worldbolt.sources.simulated;
 import worldbolt.compute.inventory;
 import worldbolt.compute.tensor;
 import worldbolt.compute.host;
@@ -100,6 +101,13 @@ export namespace worldbolt::app {
     case SourceKind::Nifti:
         return NiftiSource::open(options.input, {.modality = options.modality, .origin = options.origin, .window = options.window});
     case SourceKind::Dicom: return DicomSource::open(options.input, {.origin = options.origin, .window = options.window});
+    case SourceKind::Simulated: {
+        std::shared_ptr<const ProbeMotion> motion;
+        if (options.probeSweep) {
+            motion = std::make_shared<SweepingProbe>(options.probeSweep->first, options.probeSweep->second);
+        }
+        return SimulatedUltrasoundSource::create({.geometry = options.geometry, .seed = options.seed}, std::move(motion));
+    }
     case SourceKind::Synthetic: break;
     }
     return SyntheticUltrasoundSource::create({.geometry = options.geometry, .seed = options.seed});

@@ -91,6 +91,15 @@ const speclab::Register everyOption{"Every option is read", "app,unit", [] {
                                        images->window == std::pair{-160.0, 240.0} && images->input == "series/",
                                    "the source, the origin, the window and the path given");
 
+            const auto simulated = parse({"--source", "simulated", "--size", "64x64", "--seed", "3", "--probe-sweep", "5:4"});
+            Assertions::require(simulated.has_value(), "the simulated source with its options is valid");
+            Assertions::assertTrue(simulated->source == SourceKind::Simulated && simulated->geometry == FrameGeometry{64, 64} && simulated->seed == 3,
+                                   "the simulated source, its size and its seed");
+            Assertions::require(simulated->probeSweep.has_value(), "a sweep was given");
+            Assertions::assertNear(0.005, simulated->probeSweep->first, 1e-12, "five millimetres, kept in metres");
+            Assertions::assertNear(4.0, simulated->probeSweep->second, 1e-12, "in four seconds");
+            Assertions::assertTrue(!parse({"--source", "simulated"})->probeSweep, "without a sweep the probe stays where it is");
+
             const auto probe = parse({"--probe"});
             Assertions::require(probe.has_value(), "--probe is valid");
             Assertions::assertTrue(probe->probe && probe->probeRead.empty(), "--probe alone reads no file");
@@ -126,6 +135,11 @@ const speclab::Register refusals{"A command line that cannot be honoured is refu
                 {"--model", "learned", "--weights", "w.safetensors", "--adapter", "0"},
                 {"--plan"},
                 {"--source", "dicom"},
+                {"--probe-sweep", "5:4"},
+                {"--source", "simulated", "--probe-sweep", "5"},
+                {"--source", "simulated", "--probe-sweep", "5:0"},
+                {"--source", "simulated", "--probe-sweep", "-5:4"},
+                {"--source", "simulated", "--input", "file.bin"},
                 {"--source", "dicom", "--input", "image.dcm", "--modality", "ct"},
                 {"--lane", "direct"},
                 {"--model", "learned", "--weights", "w.safetensors", "--lane", "tape"},
