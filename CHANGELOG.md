@@ -39,6 +39,13 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- A model is judged by what it is used for: `worldbolt-train --judge` has weights guide the
+  simulated arm over several seeds, beside the reference predictors, and compares two guides seed
+  by seed; `worldbolt-train --loop` judges each candidate of a training that way and chooses its
+  weights on both measures.
+- Version 5 of the patch predictor was chosen in the loop. It guides the simulated arm better
+  than persistence, by little: 0.201 mm against 0.208 mm over 16 seeds. It predicts images worse
+  than version 4: the better guide is not the better predictor.
 - Version 4 of the patch predictor is told how the probe moves: it displaces its frames as the
   probe moved before it predicts, in another format of weights the same model reads. On tissue
   that stays in place under a swept probe it is below shifted persistence, and a third below it

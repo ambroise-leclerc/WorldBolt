@@ -350,7 +350,7 @@ const speclab::Register laterVersionsReproduceTraining{"Every committed version 
     return speclab::Test("MOD-LEARNED-007")
         .Then("on the example each file carries, with the motion it carries when the model is told one, no pixel differs by more than the stated tolerance, and each model names its own file", [] {
             std::set<std::string> digests;
-            for (const std::string_view version : {"v1", "v2", "v3", "v4"}) {
+            for (const std::string_view version : {"v1", "v2", "v3", "v4", "v5"}) {
                 const auto path = std::filesystem::path{WORLDBOLT_MODELS_DIR} / std::format("patch-predictor-{}.safetensors", version);
                 const auto weights = compute::readSafetensors(path);
                 Assertions::require(weights.has_value(), "the weights of {} must be readable", version);
@@ -380,7 +380,7 @@ const speclab::Register laterVersionsReproduceTraining{"Every committed version 
                 Assertions::require(largest <= goldenTolerance, "{}: the largest difference is {}, above the tolerance of {}", version, largest,
                                     goldenTolerance);
             }
-            Assertions::assertEqual(4, digests.size());
+            Assertions::assertEqual(5, digests.size());
             const auto fourth = loadVersion("v4");
             const auto third = loadVersion("v3");
             Assertions::assertTrue(fourth->usesActions() && !third->usesActions(), "version 4 is the first that is told the motion of the probe");

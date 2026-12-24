@@ -40,6 +40,9 @@ training. Extending the script would have kept what was already uncomfortable:
 ## Decision
 1. **New weights are trained by `worldbolt-train`**, written in C++ in this repository
    (`worldbolt.training`, `worldbolt.app.train`), with no dependency beyond the standard library.
+   Judging a candidate as a guide of the simulated arm (`--loop`, `--judge`: roadmap, T4) uses
+   the simulator the workshop already has for that arm (ADR-007); a build without it trains all
+   the same and refuses to judge, with the reason.
 2. **The trainer is not the engine.** ADR-006, point 8, stands: the engine computes inference
    only, no operation was added to a backend, and whether the engine learns is still undecided
    (roadmap, T7). The trainer holds the patch predictor once more, as plain arrays, with the
@@ -56,7 +59,9 @@ training. Extending the script would have kept what was already uncomfortable:
    the same file, bit for bit, on any number of threads: the gradient of each sample is computed
    alone and the samples are added in their order; random numbers come from a generator written
    here; nothing in the file changes from one run to the next. The trainer never writes over a
-   file.
+   file. Weights chosen in the loop also depend on what the simulator of the arm computes: version
+   5 was trained twice on the development machine and gave the same file, and nothing more is
+   claimed.
 6. **It computes on the processor.** No card, no backend of the engine.
 7. **The Python script stays, as the record of how versions 1 to 3 were made** (ADR-013, point 4).
    It is not extended and trains nothing new.

@@ -28,6 +28,22 @@ What was measured when the loop was first closed, on the development machine: 24
 | The frame linear extrapolation predicts | 0.50 mm | 1.33 mm |
 | The frame the patch predictor predicts | 0.64 mm | 1.83 mm |
 
+Measured again when models were first judged in the loop (roadmap, T4), on 16 runs, seeds 101 to
+116, each guide compared with persistence seed by seed:
+
+| What guides the arm | Cavity off centre, mean | Against persistence |
+|---|---|---|
+| The frame just acquired, with no delay | 0.195 mm | -0.013 ± 0.001 mm |
+| The frame persistence predicts | 0.208 mm | |
+| The frame version 5 of the patch predictor predicts, chosen in the loop | 0.201 mm | -0.007 ± 0.002 mm |
+| The frame version 4 predicts, told the motion of the probe | 0.211 mm | +0.003 ± 0.002 mm |
+| The frame shifted persistence predicts | 0.324 mm | +0.116 ± 0.001 mm |
+
+One seed does not tell two guides apart: what a seed changes, 0.005 mm, is as large as what
+separates the best of them. And predicting the frame cannot do better than having it: 0.195 mm is
+the floor of this loop, set by the arm's response and by a controller that follows what it sees
+at once. A guide that does better has to anticipate, which this record does not describe.
+
 Two things in it were not expected. Guiding by the predicted frame of the simplest model costs
 little against guiding with no delay: the arm takes about three frames to settle, and that, not
 the frame of delay, is what limits it. And the model that is told the arm's motion guides *worse*
