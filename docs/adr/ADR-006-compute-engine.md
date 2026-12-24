@@ -78,6 +78,8 @@ tolerates.
 9. A learned model implements `WorldModel` and is scored in image space like any other (ADR-005).
    A model that predicts in a latent space may also expose its latents as tensors, for inspection
    and for measures of its own; they are never the basis of a comparison between two models.
+   The patch predictor does (`PatchPredictor::latents`), and one measure is made of them: whether
+   the phase of the simulated cavity's cycle can be told from them (`worldbolt-train --latents`).
 
 ## Alternatives Considered
 - **ONNX Runtime** (the first text of this record). A model is an opaque graph; two vendor stacks

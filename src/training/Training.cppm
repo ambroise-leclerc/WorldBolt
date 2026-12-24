@@ -677,6 +677,23 @@ template <std::floating_point Real>
     return result;
 }
 
+/// The latents of a step as the trainer computes them, one row for each patch.
+template <std::floating_point Real>
+struct StepLatents {
+    std::vector<Real> before;    ///< What the encoder gives of the frame before the last.
+    std::vector<Real> ofLast;    ///< And of the last frame.
+    std::vector<Real> predicted; ///< What the predictor gives for the frame to come.
+};
+
+/// The latents the weights give for two frames, as the model of the workshop would.
+template <std::floating_point Real>
+[[nodiscard]] StepLatents<Real> stepLatents(const Weights<Real>& weights, const Frame& previous, const Frame& last, ImageMotion motion = {}) {
+    Batch<Real> batch;
+    addSample(batch, weights.shape, previous, last, last, motion);
+    SamplePass<Real> pass = forward(ReadyWeights<Real>{weights}, batch, 0);
+    return {.before = std::move(pass.before.output), .ofLast = std::move(pass.current.output), .predicted = std::move(pass.predicted.output)};
+}
+
 /// How a training is run.
 struct Config {
     Shape shape{};

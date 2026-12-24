@@ -222,6 +222,84 @@ public:
     /// A model told the motion of the probe first displaces both frames by `motion`, as seen from
     /// where the next frame is taken; a model that is not ignores `motion`.
     [[nodiscard]] Result<Frame> step(const Frame& previous, const Frame& last, Motion motion = {}) const {
+        auto ahead = lookAhead(previous, last, motion);
+        if (!ahead) {
+            return std::unexpected(ahead.error());
+        }
+        const compute::Backend& compute = *backend_;
+        const auto change = decoder_.apply(compute, ahead->latentNext);
+        if (!change) {
+            return std::unexpected(change.error());
+        }
+        const auto sum = compute.add(ahead->current, *change);
+        if (!sum) {
+            return std::unexpected(sum.error());
+        }
+        auto bounded = compute.clamp(*sum, 0.0F, 1.0F);
+        if (!bounded) {
+            return std::unexpected(bounded.error());
+        }
+        // Where an executor holds the frame, it is kept there for whoever shows it: bringing it
+        // back for the session is then the only time it crosses to host memory.
+        if (bounded->heldElements() != nullptr) {
+            held_ = HeldPrediction{.rowsOfPatches = *bounded, .patch = patch_, .geometry = ahead->geometry};
+        } else {
+            held_.reset();
+        }
+        const auto readable = compute.fetch(std::move(*bounded));
+        if (!readable) {
+            return std::unexpected(readable.error());
+        }
+        return frame(*readable, last);
+    }
+
+    /// The latents of a step, brought to where the program reads them (ADR-006, point 9): one row
+    /// for each patch, the patches in the order of the rows of the frame. They are for inspection
+    /// and for measures of their own, never the basis of a comparison between two models.
+    struct StepLatents {
+        compute::Tensor before;    ///< What the encoder gives of the frame before the last.
+        compute::Tensor ofLast;    ///< And of the last frame.
+        compute::Tensor predicted; ///< What the predictor gives for the frame to come: what the decoder turns into a change.
+    };
+
+    /// The latents of the step `step` would compute from the same frames and motion. It computes
+    /// them again and brings them back: it is asked by whoever looks, not by a session, and it
+    /// leaves the model as it was.
+    [[nodiscard]] Result<StepLatents> latents(const Frame& previous, const Frame& last, Motion motion = {}) const {
+        auto ahead = lookAhead(previous, last, motion);
+        if (!ahead) {
+            return std::unexpected(ahead.error());
+        }
+        const compute::Backend& compute = *backend_;
+        auto before = compute.fetch(std::move(ahead->latentBefore));
+        auto ofLast = compute.fetch(std::move(ahead->latentCurrent));
+        auto predicted = compute.fetch(std::move(ahead->latentNext));
+        if (!before || !ofLast || !predicted) {
+            return std::unexpected(!before ? before.error() : !ofLast ? ofLast.error() : predicted.error());
+        }
+        return StepLatents{.before = std::move(*before), .ofLast = std::move(*ofLast), .predicted = std::move(*predicted)};
+    }
+
+    /// The size of a latent: what the encoder gives of one patch.
+    [[nodiscard]] std::size_t latentSize() const noexcept { return encoder_.outputs(); }
+
+private:
+    PatchPredictor(compute::Mlp encoder, compute::Mlp predictor, compute::Mlp decoder, std::size_t patch, std::string digest,
+                   std::shared_ptr<const compute::Backend> backend, bool withActions, double metresPerColumn)
+        : encoder_{std::move(encoder)}, predictor_{std::move(predictor)}, decoder_{std::move(decoder)}, patch_{patch},
+          digest_{std::move(digest)}, backend_{std::move(backend)}, withActions_{withActions}, metresPerColumn_{metresPerColumn} {}
+
+    /// A step up to the latent of the frame to come, where the backend computes.
+    struct Ahead {
+        FrameGeometry geometry{};
+        compute::Tensor current;       ///< The last frame, displaced when the model is told a motion: what the change is added to.
+        compute::Tensor latentBefore;
+        compute::Tensor latentCurrent;
+        compute::Tensor latentNext;
+    };
+
+    /// The part of a step `step` and `latents` have in common.
+    [[nodiscard]] Result<Ahead> lookAhead(const Frame& previous, const Frame& last, Motion motion) const {
         if (previous.geometry() != last.geometry()) {
             return fail(ErrorCode::ShapeMismatch, "the two frames do not have the same geometry");
         }
@@ -230,6 +308,7 @@ public:
             alignedLast = shiftedAcross(last, motion.toNext);
         }
         const Frame& from = alignedLast ? *alignedLast : last; // what the change is added to
+        const FrameGeometry geometry = from.geometry();
         auto patchesBefore = withActions_ ? patches(shiftedAcross(previous, motion.toLast + motion.toNext)) : patches(previous);
         auto patchesCurrent = patches(from);
         if (!patchesBefore || !patchesCurrent) {
@@ -237,14 +316,14 @@ public:
         }
         // The two frames go where the backend computes; only the predicted frame comes back.
         const compute::Backend& compute = *backend_;
-        const auto before = compute.place(std::move(*patchesBefore));
-        const auto current = compute.place(std::move(*patchesCurrent));
+        auto before = compute.place(std::move(*patchesBefore));
+        auto current = compute.place(std::move(*patchesCurrent));
         if (!before || !current) {
             return std::unexpected(!before ? before.error() : current.error());
         }
         const std::size_t count = current->shape()[0];
-        const auto latentBefore = encoder_.apply(compute, *before);
-        const auto latentCurrent = encoder_.apply(compute, *current);
+        auto latentBefore = encoder_.apply(compute, *before);
+        auto latentCurrent = encoder_.apply(compute, *current);
         if (!latentBefore || !latentCurrent) {
             return std::unexpected(!latentBefore ? latentBefore.error() : latentCurrent.error());
         }
@@ -281,41 +360,16 @@ public:
         if (!joined) {
             return std::unexpected(joined.error());
         }
-        const auto latentNext = predictor_.apply(compute, *joined);
+        auto latentNext = predictor_.apply(compute, *joined);
         if (!latentNext) {
             return std::unexpected(latentNext.error());
         }
-        const auto change = decoder_.apply(compute, *latentNext);
-        if (!change) {
-            return std::unexpected(change.error());
-        }
-        const auto sum = compute.add(*current, *change);
-        if (!sum) {
-            return std::unexpected(sum.error());
-        }
-        auto bounded = compute.clamp(*sum, 0.0F, 1.0F);
-        if (!bounded) {
-            return std::unexpected(bounded.error());
-        }
-        // Where an executor holds the frame, it is kept there for whoever shows it: bringing it
-        // back for the session is then the only time it crosses to host memory.
-        if (bounded->heldElements() != nullptr) {
-            held_ = HeldPrediction{.rowsOfPatches = *bounded, .patch = patch_, .geometry = from.geometry()};
-        } else {
-            held_.reset();
-        }
-        const auto readable = compute.fetch(std::move(*bounded));
-        if (!readable) {
-            return std::unexpected(readable.error());
-        }
-        return frame(*readable, last);
+        return Ahead{.geometry = geometry,
+                     .current = std::move(*current),
+                     .latentBefore = std::move(*latentBefore),
+                     .latentCurrent = std::move(*latentCurrent),
+                     .latentNext = std::move(*latentNext)};
     }
-
-private:
-    PatchPredictor(compute::Mlp encoder, compute::Mlp predictor, compute::Mlp decoder, std::size_t patch, std::string digest,
-                   std::shared_ptr<const compute::Backend> backend, bool withActions, double metresPerColumn)
-        : encoder_{std::move(encoder)}, predictor_{std::move(predictor)}, decoder_{std::move(decoder)}, patch_{patch},
-          digest_{std::move(digest)}, backend_{std::move(backend)}, withActions_{withActions}, metresPerColumn_{metresPerColumn} {}
 
     /// An action as a displacement of the image, in columns. 0 when the model does not know what a
     /// column covers: a motion in metres then moves nothing.

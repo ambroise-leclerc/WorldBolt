@@ -20,7 +20,10 @@ int main(int argc, char** argv) {
         std::cout << app::trainUsage;
         return 0;
     }
-    if (const auto done = options->judge.empty() ? app::runTraining(*options, std::cout) : app::runJudging(*options, std::cout); !done) {
+    if (const auto done = !options->latents.empty() ? app::runAskingLatents(*options, std::cout)
+                          : !options->judge.empty() ? app::runJudging(*options, std::cout)
+                                                    : app::runTraining(*options, std::cout);
+        !done) {
         std::cerr << "worldbolt-train: " << toString(done.error().code) << ": " << done.error().message << '\n';
         return 1;
     }

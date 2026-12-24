@@ -39,6 +39,10 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- The patch predictor gives the latents of a step to whoever asks, and `worldbolt-train
+  --latents` asks them one question: can the phase of the cavity's cycle be told from them? From
+  two frames it can, to about 5 degrees; from one it cannot; the latent the model predicts holds
+  it by itself; and the pixels tell nearly as much.
 - A model is judged by what it is used for: `worldbolt-train --judge` has weights guide the
   simulated arm over several seeds, beside the reference predictors, and compares two guides seed
   by seed; `worldbolt-train --loop` judges each candidate of a training that way and chooses its

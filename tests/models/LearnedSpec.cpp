@@ -222,6 +222,90 @@ const speclab::Register followsWhatItIsTold{"A patch predictor told the motion o
         .Execute();
 }};
 
+const speclab::Register givesItsLatents{"The patch predictor gives the latents of a step to whoever looks", "models,integration", [] {
+    return speclab::Test("MOD-LEARNED-013")
+        .Then("they are those the trainer computes from the same weights, the same on every backend within a tolerance, and asking for them leaves the model as it was", [] {
+            // Weights drawn, larger than a training starts from, of a model told the motion.
+            training::Random random{31};
+            training::Weights<float> weights = training::started<float>({.actions = true}, random);
+            for (const auto values : training::parametersOf(weights)) {
+                for (float& value : *values) {
+                    value *= 3.0F;
+                }
+            }
+            auto tensors = training::tensorsOf(weights);
+            Assertions::require(tensors.has_value(), "the weights must be given as tensors");
+            const auto file = compute::encodeSafetensors(*tensors, {{"format", std::string{PatchPredictor::formatWithActions}}, {"patch", "8"}});
+            Assertions::require(file.has_value(), "the file must be written");
+            const auto read = compute::parseSafetensors(*file);
+            Assertions::require(read.has_value(), "the file must be read");
+            auto model = PatchPredictor::create(*read, std::make_shared<compute::ReferenceBackend>());
+            Assertions::require(model.has_value(), "the weights must give a model");
+            const Frame previous = synthetic(7, 0, {64, 48});
+            const Frame last = synthetic(7, 1, {64, 48});
+            const PatchPredictor::Motion motion{.toLast = 0.6, .toNext = -1.7};
+
+            const auto latents = (*model)->latents(previous, last, motion);
+            Assertions::require(latents.has_value(), "the latents must be given: {}", latents ? "" : latents.error().message);
+            Assertions::assertEqual(64U, (*model)->latentSize());
+            for (const compute::Tensor* tensor : {&latents->before, &latents->ofLast, &latents->predicted}) {
+                Assertions::assertTrue(tensor->rank() == 2 && tensor->shape()[0] == 8 * 6 && tensor->shape()[1] == 64, "one row of 64 numbers for each of the 48 patches");
+            }
+            // Against the trainer, in the precision the reference backend sums in.
+            const training::StepLatents<double> expected = training::stepLatents(training::converted<double>(weights), previous, last, motion);
+            const auto apart = [](const compute::Tensor& tensor, const std::vector<double>& values) {
+                double largest = 0.0;
+                const auto floats = *tensor.floats();
+                Assertions::require(floats.size() == values.size(), "the latents have the size the trainer gives them");
+                for (std::size_t i = 0; i < values.size(); ++i) {
+                    largest = std::max(largest, std::abs(static_cast<double>(floats[i]) - values[i]));
+                }
+                return largest;
+            };
+            const double largest = std::max({apart(latents->before, expected.before), apart(latents->ofLast, expected.ofLast), apart(latents->predicted, expected.predicted)});
+            std::println("latents of the engine against the trainer's: the largest difference is {:.2e}", largest);
+            Assertions::require(largest <= 1e-5, "the largest difference is {}, above the tolerance of 1e-5", largest);
+            Assertions::assertTrue(apart(latents->ofLast, expected.before) > 0.01, "the latents of two frames differ: the comparison is not of two copies");
+
+            // Told another motion, the frames are displaced otherwise and their latents differ.
+            const auto still = (*model)->latents(previous, last);
+            Assertions::require(still.has_value(), "the latents must be given");
+            Assertions::assertTrue(!std::ranges::equal(*still->ofLast.floats(), *latents->ofLast.floats()), "the latents are of the frames as the model displaces them");
+
+            // Asking leaves the model as it was: what it predicts, and what it holds for whoever shows it.
+            Assertions::require((*model)->observe(previous).has_value() && (*model)->observe(last).has_value(), "two frames are accepted");
+            const auto before = (*model)->predict(1);
+            const auto asked = (*model)->latents(last, previous, motion);
+            const auto after = (*model)->predict(1);
+            Assertions::require(before.has_value() && asked.has_value() && after.has_value(), "the model must predict and give its latents");
+            Assertions::assertTrue(std::ranges::equal(before->pixels(), after->pixels()), "asking for latents changes nothing of what the model predicts");
+            Assertions::assertTrue(!(*model)->latents(previous, synthetic(7, 1, {32, 48})).has_value(), "frames of two geometries are refused");
+
+            // The same on every other backend, within the tolerance of the golden example.
+            std::vector<std::shared_ptr<const compute::Backend>> backends;
+            if (const auto avx2 = compute::Avx2Backend::create(compute::probeProcessor().vectorUnits); avx2) {
+                backends.push_back(*avx2);
+            }
+            if (const auto adapters = compute::enumerateVulkanAdapters(); adapters) {
+                for (std::size_t adapter = 0; adapter < adapters->size(); ++adapter) {
+                    if (const auto backend = compute::VulkanBackend::create(adapter, compute::hostDomain); backend) {
+                        backends.push_back(*backend);
+                    }
+                }
+            }
+            for (const auto& backend : backends) {
+                auto other = PatchPredictor::create(*read, backend);
+                Assertions::require(other.has_value(), "the model must be made on {}", backend->name());
+                const auto theirs = (*other)->latents(previous, last, motion);
+                Assertions::require(theirs.has_value(), "{} must give the latents: {}", backend->name(), theirs ? "" : theirs.error().message);
+                const double worst = std::max({apart(theirs->before, expected.before), apart(theirs->ofLast, expected.ofLast), apart(theirs->predicted, expected.predicted)});
+                std::println("latents on {}: the largest difference from the trainer's is {:.2e}", backend->name(), worst);
+                Assertions::require(worst <= 1e-5, "{}: the largest difference is {}, above the tolerance of 1e-5", backend->name(), worst);
+            }
+        })
+        .Execute();
+}};
+
 const speclab::Register refusesForeignWeights{"Weights that are not those of a patch predictor are refused", "models,robustness", [] {
     return speclab::Test("MOD-LEARNED-003")
         .Then("another declared format, a missing layer, a layer of another size and no backend are refused", [] {
