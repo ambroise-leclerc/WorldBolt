@@ -158,6 +158,63 @@ const speclab::Register actionsComeFirst{"A model is told what was done before i
         .Execute();
 }};
 
+/// Keeps the action each step came with, or nothing.
+class ActionsSeen final : public Sink {
+public:
+    [[nodiscard]] Result<void> consume(const Step& step) override {
+        seen.push_back(step.action != nullptr ? std::optional{step.action->probeLateralMetres} : std::nullopt);
+        return {};
+    }
+    [[nodiscard]] Result<void> finish() override { return {}; }
+
+    std::vector<std::optional<double>> seen;
+};
+
+const speclab::Register actionsReachTheSinks{"The action that led to a frame goes to the sinks with it, and into a recording", "session,integration", [] {
+    return speclab::Test("SES-ACT-002")
+        .Then("with actions each step carries its own, a recording keeps them and a replay gives them back; without, a step carries none", [] {
+            const TempFile file{"actions.wbrec"};
+            ScriptedSource source{{0.1F, 0.2F, 0.3F}};
+            PersistenceModel model;
+            ActionsSeen seen;
+            RankActions actions;
+            auto recording = RecordingSink::create(file.path(), source.description(), true);
+            Assertions::require(recording.has_value(), "the recording must be creatable");
+            Session session{source, model};
+            session.attach(seen);
+            session.attach(**recording);
+            session.setActions(actions);
+            Assertions::require(session.run().has_value(), "the session must run");
+            Assertions::assertTrue(seen.seen == std::vector<std::optional<double>>{0.0, 1e-3, 2e-3}, "each step carries the action that led to its frame");
+
+            auto replay = ReplaySource::open(file.path());
+            Assertions::require(replay.has_value() && (*replay)->carriesActions(), "the recording says that it carries actions");
+            Assertions::assertTrue(!(*replay)->actionOfLast().has_value(), "before its first frame a replay has no action");
+            for (const double expected : {0.0, 1e-3, 2e-3}) {
+                Assertions::require((*replay)->next().has_value(), "a frame must be read");
+                Assertions::require((*replay)->actionOfLast().has_value(), "the frame has its action");
+                Assertions::assertEqual(expected, (*replay)->actionOfLast()->probeLateralMetres);
+            }
+
+            // Without actions a step carries none, and a recording that was to keep them says so instead of inventing them.
+            ScriptedSource again{{0.1F, 0.2F}};
+            ActionsSeen none;
+            Session untold{again, model};
+            untold.attach(none);
+            Assertions::require(untold.run().has_value(), "the session must run");
+            Assertions::assertTrue(none.seen == std::vector<std::optional<double>>{std::nullopt, std::nullopt}, "a session without actions gives none");
+            ScriptedSource third{{0.1F}};
+            auto wanting = RecordingSink::create(file.path(), third.description(), true);
+            Assertions::require(wanting.has_value(), "the recording must be creatable");
+            Session missing{third, model};
+            missing.attach(**wanting);
+            const auto refused = missing.run();
+            Assertions::require(!refused.has_value() && refused.error().code == ErrorCode::InvalidArgument,
+                                "a recording with actions refuses a step that has none");
+        })
+        .Execute();
+}};
+
 const speclab::Register boundedRun{"A run stops after the asked number of steps", "session,unit", [] {
     return speclab::Test("SES-RUN-001")
         .Then("run(2) runs two steps, leaves the session open, and finish closes the sinks once", [] {

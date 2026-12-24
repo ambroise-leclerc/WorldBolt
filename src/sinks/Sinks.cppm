@@ -21,6 +21,9 @@ struct Step {
     const Frame* predicted{nullptr};
     /// How long the model took to give `predicted`. Zero when there is no prediction.
     std::chrono::nanoseconds predictionTime{0};
+    /// What was done to the scene since the frame before, when the session is told: the action
+    /// that led to `observed` (ADR-007). Null in a session without actions.
+    const Action* action{nullptr};
 };
 
 class Sink {
@@ -39,16 +42,26 @@ public:
 /// Writes the observed frames to a recording that a ReplaySource can read back.
 class RecordingSink final : public Sink {
 public:
+    /// With `withActions`, the recording keeps the action of each step; a step that then comes
+    /// without one is an error, since a recording that says it carries actions must hold them all.
     [[nodiscard]] static Result<std::unique_ptr<RecordingSink>> create(const std::filesystem::path& path,
-                                                                       const StreamDescription& description) {
-        auto writer = RecordingWriter::create(path, description);
+                                                                       const StreamDescription& description, bool withActions = false) {
+        auto writer = RecordingWriter::create(path, description, withActions);
         if (!writer) {
             return std::unexpected(writer.error());
         }
         return std::unique_ptr<RecordingSink>{new RecordingSink{std::move(*writer)}};
     }
 
-    [[nodiscard]] Result<void> consume(const Step& step) override { return writer_.write(step.observed); }
+    [[nodiscard]] Result<void> consume(const Step& step) override {
+        if (!writer_.carriesActions()) {
+            return writer_.write(step.observed);
+        }
+        if (step.action == nullptr) {
+            return fail(ErrorCode::InvalidArgument, "a recording with actions was given a step without one");
+        }
+        return writer_.write(step.observed, step.action);
+    }
     [[nodiscard]] Result<void> finish() override { return writer_.close(); }
     [[nodiscard]] std::uint64_t frameCount() const noexcept { return writer_.frameCount(); }
 

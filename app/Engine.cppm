@@ -191,29 +191,63 @@ export namespace worldbolt::app {
     return SyntheticUltrasoundSource::create({.geometry = options.geometry, .seed = options.seed});
 }
 
-/// What a session runs on: a source, and with the simulated source what moves its probe and tells
-/// the session how.
+/// The actions a recording carries, for the session that replays it: the session asks for the
+/// action of a frame just after the source gave that frame.
+class ReplayedActions final : public ActionSource {
+public:
+    /// `source` must outlive these actions.
+    explicit ReplayedActions(const ReplaySource& source) noexcept : source_{&source} {}
+
+    [[nodiscard]] Action actionBefore(std::uint64_t frame) override {
+        static_cast<void>(frame);
+        return source_->actionOfLast().value_or(Action{});
+    }
+
+private:
+    const ReplaySource* source_;
+};
+
+/// What a session runs on: a source, and what tells the session how its probe was moved: the
+/// simulated arm, a script, or the recording that is replayed.
 struct Scene {
     std::unique_ptr<Source> source;
     std::shared_ptr<HeldProbe> held;           ///< The probe as the simulated arm holds it. Absent without `--robot`.
     std::unique_ptr<ScriptedActions> scripted; ///< The actions of a swept probe. Absent without a sweep.
-    double metresPerColumn{0.0};               ///< Of the simulated source. 0 for the others, which do not say.
+    std::unique_ptr<ReplayedActions> replayed; ///< The actions of a recording that carries them. Absent otherwise.
+    double metresPerColumn{0.0};               ///< What a column of the stream covers. 0 when the stream does not say.
 
     /// Where the actions of the session come from, or nothing.
     [[nodiscard]] ActionSource* actions() const noexcept {
-        return held != nullptr ? static_cast<ActionSource*>(held.get()) : scripted.get();
+        return held != nullptr ? static_cast<ActionSource*>(held.get()) : scripted != nullptr ? static_cast<ActionSource*>(scripted.get()) : replayed.get();
     }
 };
 
 /// The scene the command line asks for. With `--robot`, the simulated arm holds the probe of the
 /// simulated source over tissue that drifts; a build without MuJoCo refuses it with the reason.
 [[nodiscard]] Result<Scene> makeScene(const Options& options) {
+    if (options.source == SourceKind::Replay) {
+        // A recording that carries the actions of its frames tells them again, and says what a column covers.
+        auto replay = ReplaySource::open(options.input);
+        if (!replay) {
+            return std::unexpected(replay.error());
+        }
+        Scene scene;
+        scene.metresPerColumn = (*replay)->description().metresPerColumn;
+        if ((*replay)->carriesActions()) {
+            scene.replayed = std::make_unique<ReplayedActions>(**replay);
+        }
+        scene.source = std::move(*replay);
+        return scene;
+    }
     if (options.source != SourceKind::Simulated) {
         auto source = makeSource(options);
         if (!source) {
             return std::unexpected(source.error());
         }
-        return Scene{.source = std::move(*source), .held = {}, .scripted = {}, .metresPerColumn = 0.0};
+        Scene scene;
+        scene.metresPerColumn = (*source)->description().metresPerColumn;
+        scene.source = std::move(*source);
+        return scene;
     }
     const SimulatedUltrasoundConfig config{.geometry = options.geometry, .seed = options.seed};
     Scene scene;

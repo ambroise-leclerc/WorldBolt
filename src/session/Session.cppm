@@ -32,8 +32,9 @@ public:
     ///
     /// Within a step the order is fixed: the model is told the action that led to the frame, when
     /// the session has actions; it predicts; then the sinks receive the observed frame with that
-    /// prediction; then the model observes the frame. A model therefore never sees a frame before
-    /// it is scored on it. An action says what was done, not what was seen.
+    /// prediction, and with the action when there is one; then the model observes the frame. A
+    /// model therefore never sees a frame before it is scored on it. An action says what was done,
+    /// not what was seen.
     [[nodiscard]] Result<bool> step() {
         if (finished_) {
             return false;
@@ -53,8 +54,10 @@ public:
             }
             return false;
         }
+        std::optional<Action> action;
         if (actions_ != nullptr) {
-            model_->act(actions_->actionBefore(steps_));
+            action = actions_->actionBefore(steps_);
+            model_->act(*action);
         }
         const auto before = std::chrono::steady_clock::now();
         auto predicted = model_->predict(1);
@@ -68,7 +71,8 @@ public:
         const Step current{.observed = *observed,
                            .predicted = predicted ? &*predicted : nullptr,
                            .predictionTime = predicted ? std::chrono::duration_cast<std::chrono::nanoseconds>(took)
-                                                       : std::chrono::nanoseconds{0}};
+                                                       : std::chrono::nanoseconds{0},
+                           .action = action ? &*action : nullptr};
         const auto beforeSinks = std::chrono::steady_clock::now();
         for (Sink* sink : sinks_) {
             if (auto consumed = sink->consume(current); !consumed) {

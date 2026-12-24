@@ -44,20 +44,30 @@ PATCH = 8
 LATENT = 64
 
 
+def layout_of(path, data):
+    """Where the name length is and how long the head of a frame is, by the version of the file (ADR-011)."""
+    if data[:8] == b"WBREC001":
+        return 28, 16
+    if data[:8] == b"WBREC002":
+        return 36, 24
+    raise ValueError(f"{path} is not a WorldBolt recording")
+
+
 def read_recording(path):
-    """The frames of a .wbrec file as an array [frames, height, width] of float32 (ADR-011)."""
+    """The frames of a .wbrec file as an array [frames, height, width] of float32 (ADR-011).
+
+    The actions a recording of version 2 may carry are not read: this model is told none."""
     with open(path, "rb") as file:
         data = file.read()
-    if data[:8] != b"WBREC001":
-        raise ValueError(f"{path} is not a WorldBolt recording")
+    name_at, head = layout_of(path, data)
     width, height = struct.unpack_from("<II", data, 8)
-    (name_length,) = struct.unpack_from("<I", data, 28)
-    offset = 32 + name_length
-    frame_bytes = 16 + width * height * 4
+    (name_length,) = struct.unpack_from("<I", data, name_at)
+    offset = name_at + 4 + name_length
+    frame_bytes = head + width * height * 4
     count = (len(data) - offset) // frame_bytes
     frames = np.empty((count, height, width), dtype=np.float32)
     for index in range(count):
-        start = offset + index * frame_bytes + 16
+        start = offset + index * frame_bytes + head
         frames[index] = np.frombuffer(data, dtype="<f4", count=width * height, offset=start).reshape(height, width)
     return frames
 
@@ -68,11 +78,10 @@ ORIGINS = {0: "synthetic", 1: "real", 2: "simulated", 3: "replayed"}
 def describe_recording(path):
     """What a .wbrec file says of its stream: its name and the origin of its data (ADR-010, ADR-011)."""
     with open(path, "rb") as file:
-        data = file.read(32 + 256)
-    if data[:8] != b"WBREC001":
-        raise ValueError(f"{path} is not a WorldBolt recording")
-    (name_length,) = struct.unpack_from("<I", data, 28)
-    name = data[32:32 + name_length].decode("utf-8", errors="replace")
+        data = file.read(40 + 256)
+    name_at, _ = layout_of(path, data)
+    (name_length,) = struct.unpack_from("<I", data, name_at)
+    name = data[name_at + 4:name_at + 4 + name_length].decode("utf-8", errors="replace")
     return f"{name} ({ORIGINS.get(data[17], 'unknown origin')})"
 
 

@@ -5,8 +5,9 @@
 // Role: what predicts. `WorldModel` is the interface; this file holds the two reference
 //       predictors every learned model has to beat before its figures mean anything:
 //       persistence (the next frame is the last one) and linear extrapolation. It also holds
-//       what a model may be told of what is done to the scene, an action (ADR-007), and the
-//       simplest model that uses one: persistence that knows how far the probe moved.
+//       where the actions of a session come from (an action, what a model may be told of what is
+//       done to the scene, is in the core: ADR-007), and the simplest model that uses one:
+//       persistence that knows how far the probe moved.
 
 export module worldbolt.models;
 
@@ -14,13 +15,6 @@ import std;
 import worldbolt.core;
 
 export namespace worldbolt {
-
-/// What is done to the scene between two frames, as far as whoever does it knows: here, how far
-/// the probe was moved along the surface. It is what a robot knows of itself, with no image.
-struct Action {
-    double probeLateralMetres{0.0};
-    bool operator==(const Action&) const = default;
-};
 
 /// Where the actions of a session come from: a script, or a simulated robot.
 class ActionSource {

@@ -139,7 +139,8 @@ public:
                                 .modality = Modality::Ultrasound,
                                 .provenance = Provenance::Simulated,
                                 .origin = Provenance::Simulated,
-                                .framesPerSecond = config.framesPerSecond};
+                                .framesPerSecond = config.framesPerSecond,
+                                .metresPerColumn = config.widthMetres / static_cast<double>(config.geometry.width)};
         return source;
     }
 

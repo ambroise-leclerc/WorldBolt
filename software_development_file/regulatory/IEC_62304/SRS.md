@@ -47,12 +47,14 @@
 
 | Id | Requirement | Verified by |
 |---|---|---|
-| REQ-REC-01 | A recording is read back bit for bit: description, frames, end of stream. | REC-ROUNDTRIP-001 |
-| REQ-REC-02 | The layout of a recording is the documented one and does not depend on the machine. | REC-LAYOUT-001 |
-| REQ-REC-03 | A file that is not a recording is refused with a format error. | REC-REFUSE-001 |
-| REQ-REC-04 | A header that declares an out-of-range size, an unknown modality, an invalid origin, an invalid frame rate or an oversized name is refused before any allocation that depends on it. | REC-REFUSE-002 |
+| REQ-REC-01 | A recording is read back bit for bit: description, with what a column covers, frames, end of stream. | REC-ROUNDTRIP-001 |
+| REQ-REC-02 | The layout of a recording is the documented one, of version 2, and does not depend on the machine: with or without actions, the same bytes but for the flag and the action of each frame. | REC-LAYOUT-001 |
+| REQ-REC-03 | A file that is not a recording, or is of a version that does not exist, is refused with a format error. | REC-REFUSE-001 |
+| REQ-REC-04 | A header that declares an out-of-range size, an unknown modality, an invalid origin, a flag the version does not know, an invalid frame rate, a width of a column that is not a finite non-negative number or an oversized name is refused before any allocation that depends on it. | REC-REFUSE-002 |
 | REQ-REC-05 | A recording cut in the middle of a frame is reported as a format error, not as the end of the stream. | REC-REFUSE-003 |
-| REQ-REC-06 | The writer refuses an origin of `Replayed`, a name longer than 256 bytes and a frame of another geometry. | REC-WRITE-001 |
+| REQ-REC-06 | The writer refuses an origin of `Replayed`, a name longer than 256 bytes, a width of a column that is not a finite non-negative number, a frame of another geometry, an action given to a recording created without actions and an action that is not a finite number. | REC-WRITE-001 |
+| REQ-REC-07 | A recording created with actions keeps, with each frame, the action that led to it, and gives it back bit for bit with that frame; before the first frame it gives none. An action read that is not a finite number is a format error. | REC-ACTION-001 |
+| REQ-REC-08 | A recording of version 1 is still read: its description and its frames as they were written. It says neither what a column covers nor what was done, and its reserved bytes are not looked at. | REC-V1-001 |
 
 ## 4. Models
 
@@ -90,7 +92,8 @@
 | REQ-SES-04 | The measured error is the mean, over the scored steps, of the mean squared error of each step; the worst and the last step are kept. | SES-METRICS-001, SES-METRICS-002 |
 | REQ-SES-05 | A recorded session replays to the same figures. | SES-REPLAY-001 |
 | REQ-SES-06 | The time a model takes to predict is measured at each scored step; its mean and its worst are kept. | SES-TIME-001 |
-| REQ-SES-07 | A session given a stream publishes what each part of a step took, in the order of the step: the source, the prediction when the model gave one, the sinks, the observation. It measures the same figures with a stream as without. | SES-EVT-001 |
+| REQ-SES-08 | A session given a stream publishes what each part of a step took, in the order of the step: the source, the prediction when the model gave one, the sinks, the observation. It measures the same figures with a stream as without. | SES-EVT-001 |
+| REQ-SES-09 | In a session that has actions, each step goes to the sinks with the action that led to its frame, and a recording created with actions keeps it; in a session without, a step carries none, and a recording created with actions refuses it instead of inventing one. | SES-ACT-002 |
 
 ## 6. Application
 
@@ -120,6 +123,7 @@
 | REQ-APP-22 | A session a window shows is started again from its first frame, with the same model or with another the session offers: the reference predictors, the learned one when weights were given, shifted persistence when the source says how far a pixel is. Its figures start again, it stays paused if it was, and how many times it was started is kept. A learned model is prepared once: started again, it is made from the same weights on the same backend, which goes on drawing. A restart that cannot be made leaves the session as it was and gives its reason; a session that is being recorded is not started again. | APP-COND-002 |
 | REQ-APP-23 | Where the panels of a window were left is kept as one line for each kind of window, in `worldbolt/window-places` of the user's configuration, and given back at the next run. What is not one printable line of at most 4,096 characters is refused and changes nothing; a file that is missing, or that holds something else, is as if nothing had been kept. | APP-PLACES-001 |
 | REQ-APP-24 | A session a window shows keeps what its simulated arm was after each step: its simulator, its joints, where its tip is and was asked to be, how far it is off its line, where the tissue has drifted to at the time of the last frame, what its image covers of the line, where the guidance saw the cavity in that frame or that it did not, which frame guides the arm and whether anything does, and the figures of its guidance. It keeps the last 120 of those moments, the oldest first, each with the truth of its frame. A session without an arm tells nothing of one, and a session started again has its arm at rest and no past. | APP-DEVICE-003 |
+| REQ-APP-25 | A run that is told how its probe moves, by the simulated arm or by the script of a swept probe, records each frame with the action that led to it, and its recording says what a column covers. Replayed, the recording tells the actions again: a model told the motion of the probe has the same error on the recording as on the stream, bit for bit. A run of a probe that stays still records no action, and the replay of its recording refuses shifted persistence, which told nothing would be persistence under another name. What a run prints says whether the model was told actions and by what, and whether its recording holds them. | APP-REPLAY-001 |
 
 ## 7. Compute engine: inventory, links and tensors
 
