@@ -37,6 +37,7 @@
 | `worldbolt.training` | `src/training/Training.cppm` | `training_spec` |
 | `worldbolt.app.train`, `worldbolt-train` | `app/Train.cppm`, `app/TrainMain.cpp` | `app_spec` (APP-TRAIN-001, APP-LOOP-001, APP-LOOP-002) |
 | `worldbolt.app.loop` | `app/Loop.cppm` | `app_spec` (APP-LOOP-001 to APP-LOOP-003) |
+| `worldbolt.app.latents` | `app/Latents.cppm` | `app_spec` (APP-LATENT-001, APP-LATENT-002) |
 | Training tool of versions 1 to 3 | `tools/train/train_patch_predictor.py` | by its golden examples, reproduced by `MOD-LEARNED-001` and `MOD-LEARNED-007`; kept as a record, not extended (ADR-018) |
 | Weights tool | `tools/weights/worldbolt_weights.py`, `tools/weights/catalogue.json` | `cli.weights_tool_inspect`, `cli.weights_tool_catalogue`, `cli.weights_tool_refusal`; its searches and downloads by hand |
 | `worldbolt.sinks` | `src/sinks/Sinks.cppm` | `session_spec` |

@@ -20,6 +20,7 @@ target_sources(worldbolt_app_support
             MachineView.cppm
             Workbench.cppm
             Loop.cppm
+            Latents.cppm
             Train.cppm)
 target_link_libraries(worldbolt_app_support PUBLIC WorldBolt::WorldBolt)
 worldbolt_set_warnings(worldbolt_app_support)

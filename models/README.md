@@ -80,6 +80,36 @@ What these figures say and do not say:
 - The simulated source is one scene, a cavity, from a first-order model (ADR-016). Nothing here is
   a statement about ultrasound images of a patient.
 
+## What the latents hold
+
+The model predicts in a latent space: its encoder turns each patch of 8 x 8 pixels into 64
+numbers, and its predictor gives the 64 numbers of that patch in the frame to come. One question
+was asked of them (roadmap, T5; `worldbolt-train --latents`): **can the phase of the cavity's
+cycle be told from them?** The cavity of the simulated source pulsates 1.2 times a second, so the
+phase of every frame is known. A straight line was fitted from the latents to that phase on 6
+runs of 100 frames, seeds 1 to 6, and tried on 4 others, seeds 101 to 104. What follows is how far
+what the line tells is from the phase, on average; a line that tells nothing is 90 degrees away.
+Measured on 2026-12-24.
+
+| From | Pixels | v1 | v2 | v3 | v4 | v5 |
+|---|---|---|---|---|---|---|
+| One frame: its mean latent, or its mean patch | 50.1 | 46.1 | 47.9 | 47.9 | 48.8 | 47.7 |
+| Two frames that follow each other | 6.0 | 4.8 | 4.4 | 3.7 | 4.5 | 5.0 |
+| The latent predicted for the next frame, alone, for the phase of that frame | | 6.7 | 4.5 | 5.8 | 4.8 | 5.0 |
+
+What these figures say and do not say:
+- **The phase can be told from the latents of two frames, to about 5 degrees, and not from those
+  of one.** One frame says how large the cavity is and not whether it grows or shrinks: its phase
+  is half told, which is what the sine of an angle without its cosine gives.
+- **The latent the model predicts holds the phase by itself.** It is 64 numbers, as the latent of
+  one frame is, and it tells the phase of the frame to come as well as two frames tell that of the
+  last: the predictor carries which way the cavity is going into what it gives the decoder.
+- **The latents add little over the pixels.** The mean patch of two frames tells the phase to 6
+  degrees. What the encoder adds is a degree or two.
+- A straight line is all that was fitted, to the mean over the patches of a frame. What it does
+  not read is not shown to be absent. One scene, one pace of the cavity.
+- Latents are for inspection: they are never what two models are compared on (ADR-006, point 9).
+
 ## Patch predictor, version 5: chosen in the loop
 
 The model and the format of version 4. What differs is what it learned from and how its weights

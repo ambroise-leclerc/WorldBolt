@@ -22,6 +22,7 @@ import worldbolt.compute.backend;
 import worldbolt.robot;
 import worldbolt.training;
 import worldbolt.app.loop;
+import worldbolt.app.latents;
 
 export namespace worldbolt::app {
 
@@ -44,6 +45,8 @@ struct TrainOptions {
     std::size_t loopRuns{8};        ///< Runs of the arm a model is judged on, one a seed.
     std::uint64_t loopSeed{101};    ///< The seed of the first of them.
     std::uint64_t loopFrames{240};  ///< Frames in a run.
+    /// Weights files whose latents are asked what they hold, instead of training.
+    std::vector<std::filesystem::path> latents;
     bool help{false};
 };
 
@@ -79,11 +82,18 @@ constexpr std::string_view trainUsage =
     "  --judge             the files that follow are weights to judge, not recordings to learn from\n"
     "  --loop-runs N       runs of the arm for each guide, one a seed (default: 8)\n"
     "  --loop-seed N       the seed of the first run (default: 101)\n"
-    "  --loop-frames N     frames in a run (default: 240)\n";
+    "  --loop-frames N     frames in a run (default: 240)\n"
+    "\n"
+    "       worldbolt-train --latents WEIGHTS...\n"
+    "\n"
+    "Says what the latents of weights hold: whether the phase of the cavity's cycle can be told\n"
+    "from them by a straight line, on runs of the simulated source the line was not fitted on,\n"
+    "beside what the same line tells from the pixels.\n";
 
 [[nodiscard]] Result<TrainOptions> parseTrainOptions(std::span<const std::string_view> arguments) {
     TrainOptions options;
     bool judging = false;
+    bool asking = false;
     const auto number = [](std::string_view name, std::string_view text, std::uint64_t least) -> Result<std::uint64_t> {
         std::uint64_t value = 0;
         const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
@@ -108,6 +118,8 @@ constexpr std::string_view trainUsage =
             options.loop = true;
         } else if (argument == "--judge") {
             judging = true;
+        } else if (argument == "--latents") {
+            asking = true;
         } else if (argument == "--validation" || argument == "--output") {
             const auto text = value();
             if (!text) {
@@ -144,10 +156,16 @@ constexpr std::string_view trainUsage =
         } else if (argument.starts_with("--")) {
             return fail(ErrorCode::InvalidArgument, std::format("unknown option '{}'", argument));
         } else {
-            (judging ? options.judge : options.recordings).emplace_back(argument);
+            (asking ? options.latents : judging ? options.judge : options.recordings).emplace_back(argument);
         }
     }
     if (options.help) {
+        return options;
+    }
+    if (asking) {
+        if (options.latents.empty() || judging || !options.recordings.empty() || !options.validation.empty() || !options.output.empty()) {
+            return fail(ErrorCode::InvalidArgument, "--latents takes weights files, and nothing of a training or of a judging");
+        }
         return options;
     }
     if (judging) {
@@ -373,6 +391,42 @@ struct LoadedStream {
             return std::unexpected(measured.error());
         }
         out << describeGuide(name, *measured, &*reference) << std::flush;
+    }
+    return {};
+}
+
+/// Asks the latents of weights files what they hold, and says it in `out`.
+[[nodiscard]] Result<void> runAskingLatents(const TrainOptions& options, std::ostream& out, LatentConditions conditions = {}) {
+    conditions.workers = options.threads != 0 ? options.threads : std::max(1U, std::thread::hardware_concurrency());
+    bool first = true;
+    for (const std::filesystem::path& path : options.latents) {
+        auto read = compute::readSafetensors(path);
+        if (!read) {
+            return fail(read.error().code, std::format("'{}': {}", path.string(), read.error().message));
+        }
+        const auto weights = std::make_shared<const compute::WeightsFile>(std::move(*read));
+        const auto backend = std::make_shared<const compute::ReferenceBackend>();
+        const LearnedMaker maker = [weights, backend] { return PatchPredictor::create(*weights, backend); };
+        if (const auto checked = maker(); !checked) {
+            return fail(checked.error().code, std::format("'{}': {}", path.string(), checked.error().message));
+        }
+        const auto measured = measureLatents(maker, conditions);
+        if (!measured) {
+            return std::unexpected(measured.error());
+        }
+        if (first) {
+            out << std::format("latents     asked for the phase of the cavity's cycle, by a straight line fitted on {} runs of {} frames of the simulated source "
+                               "(seeds {} to {}) and tried on {} others (seeds {} to {}): {} rows fitted, {} tried\n",
+                               conditions.fitRuns, conditions.frames, conditions.fitSeed, conditions.fitSeed + conditions.fitRuns - 1, conditions.testRuns,
+                               conditions.testSeed, conditions.testSeed + conditions.testRuns - 1, measured->fitted, measured->tested);
+            out << "            how far what the line tells is from the phase, on average; a line that tells nothing is 90 degrees away\n";
+            out << std::format("  from the pixels: the mean patch of one frame {:.1f} degrees, of two frames {:.1f} degrees\n", measured->pixelsOne.degrees,
+                               measured->pixelsTwo.degrees);
+            first = false;
+        }
+        out << std::format("  {:<34} the mean latent of one frame {:.1f} degrees, of two frames {:.1f} degrees; the latent predicted for the next frame {:.1f} degrees\n",
+                           path.filename().string(), measured->oneFrame.degrees, measured->twoFrames.degrees, measured->predicted.degrees)
+            << std::flush;
     }
     return {};
 }
