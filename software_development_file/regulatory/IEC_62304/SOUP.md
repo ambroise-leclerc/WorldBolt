@@ -100,6 +100,8 @@ Not part of the delivered software. A tool that can alter the result is assessed
 | Item | Identity | Produced by |
 |---|---|---|
 | `models/patch-predictor-v1.safetensors` | SHA-256 `ad4fa03af5fa698c581aa43cc17d1e1e1384b127dcb7bbbfc9004b47247e9697` | `tools/train/train_patch_predictor.py`, 6,000 steps, on recordings of the synthetic source |
+| `models/patch-predictor-v2.safetensors` | SHA-256 `161f3be32005a9e37db82ac2c9cd4273be5b55b5c5e7c3837709fcfecaa7a3b4` | the same tool, 24,000 steps, on recordings of the simulated source |
+| `models/patch-predictor-v3.safetensors` | SHA-256 `f52e18f148cc626f468d4651cd5576570cdc2209958603f8defafd7d290e70cc` | the same tool, 24,000 steps, on recordings of the simulated and of the synthetic source |
 
 ## 6. Platform interfaces
 

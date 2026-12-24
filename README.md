@@ -76,8 +76,8 @@ build-gcc/app/worldbolt --frames 120
 build-gcc/app/worldbolt --frames 120 --model linear
 
 # The learned predictor: the summary names its weights, the backend and the time to predict a step
-build-gcc/app/worldbolt --frames 120 --model learned --weights models/patch-predictor-v1.safetensors
-build-gcc/app/worldbolt --frames 120 --model learned --weights models/patch-predictor-v1.safetensors --backend reference
+build-gcc/app/worldbolt --frames 120 --model learned --weights models/patch-predictor-v3.safetensors
+build-gcc/app/worldbolt --frames 120 --model learned --weights models/patch-predictor-v3.safetensors --backend reference
 
 # The same on a graphics card: the summary also names the card and its driver
 build-gcc/app/worldbolt --frames 120 --model learned --weights models/patch-predictor-v1.safetensors --backend vulkan

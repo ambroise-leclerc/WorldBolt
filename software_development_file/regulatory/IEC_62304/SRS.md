@@ -72,6 +72,9 @@
 | REQ-MOD-13 | On the example stored with its weights, the patch predictor computed by the engine differs from the output of the framework that trained it by at most 1e-5 on any pixel. | MOD-LEARNED-001 |
 | REQ-MOD-14 | Weights that are not those of a patch predictor, or whose layers do not fit, are refused. | MOD-LEARNED-003 |
 | REQ-MOD-15 | On a stream kept out of its training, the committed patch predictor has a lower mean squared error than both reference predictors. | MOD-LEARNED-004 |
+| REQ-MOD-17 | Every committed version of the patch predictor is computed by the engine as the framework that trained it computed it, on the example its file carries, to within 1e-5 on a pixel; each is identified by the digest of its own file. | MOD-LEARNED-007 |
+| REQ-MOD-18 | On a simulated stream kept out of training, the versions trained on the simulated source (2 and 3) have a mean squared error below 0.8 times that of persistence, itself below linear extrapolation; version 1, which never saw that source, does worse than persistence. | MOD-LEARNED-008 |
+| REQ-MOD-19 | On the synthetic stream, version 3, trained on both sources, is below 0.8 times persistence; version 2, trained on simulated frames only, is more than five times above it. The limit is a requirement so that it cannot change unnoticed. | MOD-LEARNED-009 |
 
 ## 5. Sessions and measures
 
