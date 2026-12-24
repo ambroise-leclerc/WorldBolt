@@ -55,7 +55,7 @@ that stands for a device, a probe or an arm, can be detached into a window of it
 ([ADR-017](docs/adr/ADR-017-native-application.md)). **None of it is built yet.** What exists is
 a trial, `worldbolt-native-trial`: a window that shows simulated frames drawn on the card under a
 translucent panel, and a second window for the source, to measure on a machine whether that route
-holds. The
+holds. It did on the development machine, and the route is accepted. The
 [roadmap](docs/roadmap.md) gives the epics that lead to it, and [datasets](docs/datasets.md) lists
 data that could improve the training.
 

@@ -134,7 +134,7 @@ What the application draws, the engine must first know and say.
 
 | Epic | Goal | Done when |
 |---|---|---|
-| **A0. Trial: one window** (run on 2026-12-24) | Decide the route of ADR-017 on a measurement: a window of WebFront's Linux adapter, a test scene rendered on the engine's device, a translucent panel over it, a second window detached | Run on the development machine: whether the engine's images are imported without a copy, whether the page can lie over the scene, at what rate frames are shown. ADR-017 is accepted for its route, or changed. **Run:** the import is validated, the page lies over the scene, 60 images a second are given at 0.46 ms each, a second window opens in under 0.1 s; the measures and what was not tried are in ADR-017. The acceptance is the author's |
+| **A0. Trial: one window** (run on 2026-12-24) | Decide the route of ADR-017 on a measurement: a window of WebFront's Linux adapter, a test scene rendered on the engine's device, a translucent panel over it, a second window detached | Run on the development machine: whether the engine's images are imported without a copy, whether the page can lie over the scene, at what rate frames are shown. ADR-017 is accepted for its route, or changed. **Run:** the import is validated, the page lies over the scene, 60 images a second are given at 0.46 ms each, a second window opens in under 0.1 s; the measures and what was not tried are in ADR-017, whose route the author accepted on them |
 | **A1. Scene renderer** | Draw on the engine's device: images as textures, lines, shapes, text labels left to the page. A frame computed on the card is shown without coming back to host memory | The observed, predicted and error frames of a session are in the window, and a scenario shows that no frame crossed to host memory to be drawn |
 | **A2. Panels** | The interface as a page over the scene: translucent panels that are moved, resized and hidden, whose places are kept between sessions; the pointer goes to the scene where no panel is | Everything the browser page does today is done in the window; the statement of status and the origin of the data are on it |
 | **A3. Device panels, detachable** | A source or a sink is a device with a panel of its own: the probe and its image, a recording, the arm, a recorder. Such a panel detaches into a window; the scene keeps the link drawn between the machine and it. Panels that analyse do not detach (ADR-017, point 5) | A probe's image and the arm's view are detached, moved to another screen and brought back, the session running |
@@ -158,7 +158,6 @@ What the application draws, the engine must first know and say.
 
 ## Decisions that are the author's
 
-- **The route of the native application**: the trial of A0 found nothing against it (ADR-017).
 - **The physical model** of the simulated source: ADR-016 is still proposed.
 - **Restricted licences** (D6): may weights trained on non-commercial, share-alike data be
   committed, and how are they kept apart?

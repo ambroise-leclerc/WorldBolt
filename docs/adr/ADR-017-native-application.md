@@ -1,11 +1,11 @@
 # ADR-017: The workshop becomes a native application: a scene rendered by Vulkan under a web interface
 
 ## Status
-Accepted for its objective, which the author of the workshop stated on 2026-12-24. The route to it
-(points 2 to 9) is **proposed**: nothing of it is built. Its first step, the trial of point 10, ran
-on the same day on the development machine and found nothing against the route; what it measured,
-and what it did not try, is in [The trial](#the-trial-2026-12-24). Accepting the route is the
-author's decision.
+**Accepted**, objective and route. The author of the workshop stated the objective on 2026-12-24.
+The route to it (points 2 to 9) was proposed with a trial as its first step (point 10); the trial
+ran on the same day on the development machine and found nothing against the route, and the
+author accepted it on that result. What the trial measured, and what it did not try, is in
+[The trial](#the-trial-2026-12-24). Nothing of the route is built yet beyond that trial.
 
 ## Context
 The workshop is, today, a command line and one page served to a browser (ADR-004): three images, a
@@ -205,8 +205,8 @@ them, and CMP-VKB-004 checks it).
 
 ## Verification
 The trial of point 10 has run on the development machine and its measures are written above;
-`worldbolt-native-trial` runs it again on any machine. The route is accepted when the author says
-so. This record is applied when: a frame computed on the card is
+`worldbolt-native-trial` runs it again on any machine. The author accepted the route on those
+measures. This record is applied when: a frame computed on the card is
 shown without passing through host memory, and a scenario proves it; every figure in a view can
 be traced to a measure of the engine; a detached panel is a device of the experiment and the
 scene draws its link; and the usability file describes the application that exists.
