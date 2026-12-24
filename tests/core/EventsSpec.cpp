@@ -220,8 +220,21 @@ const speclab::Register refusesBadEvents{"A file that is not a sound events file
             refused(sound + "e\t2\t30\tkernel\t99999999999\t0\t0\t0\t8\t5\n", "an executor past the largest number of a name");
             refused(sound + "e\t1\t30\tkernel\t1\t0\t0\t0\t8\t5\n", "an event with the sequence of the one before");
             refused(sound + "n\tcard\n", "a name without its number");
-            refused(sound + "l\t5\t0\n", "a gap of no event");
-            refused(sound + "l\t1\t1\n", "a gap before an event already read");
+            // A file that misses events says so exactly, or is refused: it cannot pass for the whole stream.
+            const std::string fifth = "e\t5\t30\tkernel\t1\t0\t0\t0\t8\t5\n";
+            refused(sound + fifth, "events that skip three with no gap");
+            refused(sound + "l\t5\t0\n" + fifth, "a gap of no event");
+            refused(sound + "l\t1\t1\n" + fifth, "a gap before an event already read");
+            refused(sound + "l\t5\t2\n" + fifth, "a gap that accounts for two events of the three missing");
+            refused(sound + "l\t6\t4\n" + fifth, "a gap that does not end at the event that follows it");
+            refused(sound + "l\t5\t3\n", "a gap with no event after it");
+            refused(sound + "l\t5\t3\nl\t8\t3\n" + fifth, "two gaps in a row");
+            refused("WBEVENTS 1\n" + fifth, "a first event that is not the first, with no gap");
+            writeText(file.path(), sound + "l\t5\t3\n" + fifth);
+            const auto gapped = readEvents(file.path());
+            Assertions::require(gapped.has_value() && gapped->lost == 3 && gapped->events.size() == 3 && gapped->events.back().sequence == 5,
+                                "a gap that accounts for exactly what is missing is read");
+            refused(sound + std::string(100000, 'x'), "a last line too long, with no end");
             refused(sound + "n\t2\t" + std::string(5000, 'x') + "\n", "a line longer than an events file has");
             Assertions::assertTrue(readEvents("/nonexistent/events").error().code == ErrorCode::Io, "a file that cannot be opened is an Io error");
         })

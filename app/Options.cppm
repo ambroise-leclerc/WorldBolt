@@ -420,6 +420,27 @@ template <typename Integer>
     if (options.events && options.ui) {
         return fail(ErrorCode::InvalidArgument, "--events is not used with --ui");
     }
+    // A file that is written is not one that is read, nor the other file that is written: it would be emptied.
+    const auto same = [](const std::filesystem::path& first, const std::filesystem::path& second) {
+        if (first.empty() || second.empty()) {
+            return false;
+        }
+        std::error_code ignored;
+        if (std::filesystem::equivalent(first, second, ignored)) {
+            return true;
+        }
+        return std::filesystem::weakly_canonical(std::filesystem::absolute(first, ignored), ignored) ==
+               std::filesystem::weakly_canonical(std::filesystem::absolute(second, ignored), ignored);
+    };
+    for (const auto& [other, what] : {std::pair{&options.input, "--input"}, std::pair{&options.weights, "--weights"}, std::pair{&options.record, "--record"},
+                                      std::pair{&options.probeRead, "--probe-read"}, std::pair{&options.weightsInfo, "--weights-info"}}) {
+        if (same(options.eventsFile, *other)) {
+            return fail(ErrorCode::InvalidArgument, std::format("--events-file and {} name the same file: writing the events would empty it", what));
+        }
+    }
+    if (same(options.record, options.input) || same(options.record, options.weights)) {
+        return fail(ErrorCode::InvalidArgument, "--record names a file the run reads: recording would empty it");
+    }
     if (!options.eventsFile.empty() && (options.ui || options.view)) {
         return fail(ErrorCode::InvalidArgument, "--events-file is not used with --ui or --view: a session of a window is started again, and its file would be");
     }

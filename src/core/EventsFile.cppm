@@ -22,8 +22,9 @@
 //                               when the file was written: a gap, said as one
 //
 // A name or a domain is written before the first event that carries its number. A reader treats
-// the file as untrusted: a line is bounded, every number is checked, and the events are in the
-// order of their sequence.
+// the file as untrusted: a line is bounded before it is read whole, every number is checked, and
+// the events follow each other without a hole that a gap does not account for exactly, so that a
+// file that misses events cannot pass for the whole stream.
 
 export module worldbolt.events.file;
 
@@ -158,17 +159,27 @@ struct EventsRead {
         return fail(ErrorCode::Io, std::format("cannot open '{}'", path.string()));
     }
     EventsRead read;
-    std::string line;
     std::uint64_t number = 0;
-    std::optional<std::uint64_t> last;
+    std::uint64_t expected = 0; // the sequence the next event has to have
+    bool afterAGap = false;     // a gap was read, and the event that follows it was not yet
     const auto bad = [&](std::string_view what) {
         return fail(ErrorCode::Format, std::format("'{}', line {}: {}", path.string(), number, what));
     };
-    while (std::getline(file, line)) {
+    // A line is read into a place of a fixed size: one that does not fit is refused before more of it is read.
+    std::vector<char> buffer(longestEventsLine + 2);
+    for (;;) {
+        file.getline(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+        if (file.bad()) {
+            return fail(ErrorCode::Io, std::format("'{}' could not be read to its end", path.string()));
+        }
+        if (file.gcount() == 0 && file.eof()) {
+            break;
+        }
         ++number;
-        if (line.size() > longestEventsLine) {
+        if (file.fail() && !file.eof()) {
             return bad("a line longer than an events file has");
         }
+        const std::string_view line{buffer.data()};
         if (number == 1) {
             if (line != eventsSignature) {
                 return fail(ErrorCode::Format, std::format("'{}' is not an events file of WorldBolt", path.string()));
@@ -176,7 +187,7 @@ struct EventsRead {
             continue;
         }
         std::vector<std::string_view> fields;
-        for (const auto field : std::views::split(std::string_view{line}, '\t')) {
+        for (const auto field : std::views::split(line, '\t')) {
             fields.emplace_back(field.begin(), field.end());
         }
         const auto whole = [](std::string_view text) -> std::optional<std::uint64_t> {
@@ -208,12 +219,15 @@ struct EventsRead {
             break;
         }
         case 'l': {
+            // A gap starts where the events stop and says where they go on: it accounts for every event between.
             const auto before = fields.size() == 3 ? whole(fields[1]) : std::nullopt;
             const auto count = fields.size() == 3 ? whole(fields[2]) : std::nullopt;
-            if (!before || !count || *count == 0 || *count > *before || (last && *before <= *last)) {
-                return bad("a gap that cannot be one");
+            if (!before || !count || *count == 0 || *count > *before || afterAGap || *before - *count != expected) {
+                return bad("a gap that is not of the events missing there");
             }
             read.lost += *count;
+            expected = *before;
+            afterAGap = true;
             break;
         }
         case 'e': {
@@ -232,10 +246,11 @@ struct EventsRead {
             if (!sequence || !at || !kind || !executor || !what || !domain || !bytes || !count || !took) {
                 return bad("an event with a field that is not what it should be");
             }
-            if (last && *sequence <= *last) {
-                return bad("an event that is not after the one before it");
+            if (*sequence != expected) {
+                return bad("an event that does not follow the one before it, with no gap that says so");
             }
-            last = *sequence;
+            ++expected;
+            afterAGap = false;
             read.events.push_back({.sequence = *sequence,
                                    .at = *at,
                                    .kind = *kind,
@@ -252,6 +267,9 @@ struct EventsRead {
     }
     if (number == 0) {
         return fail(ErrorCode::Format, std::format("'{}' is not an events file of WorldBolt", path.string()));
+    }
+    if (afterAGap) {
+        return bad("a gap with no event after it");
     }
     return read;
 }
