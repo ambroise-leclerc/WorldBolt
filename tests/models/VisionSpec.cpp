@@ -14,6 +14,8 @@ import worldbolt.compute.tensor;
 import worldbolt.compute.backend;
 import worldbolt.compute.avx2;
 import worldbolt.compute.host;
+import worldbolt.compute.vulkan;
+import worldbolt.compute.vulkan.backend;
 import worldbolt.compute.safetensors;
 import worldbolt.models.vision;
 
@@ -227,6 +229,87 @@ std::vector<double> byDefinition(const Tensors& tensors, const Sizes& sizes, std
     return flat;
 }
 
+/// A backend that computes what the engine had before the operations of a transformer, as the
+/// reference does, and none of them.
+class WithoutTransformers final : public compute::Backend {
+public:
+    [[nodiscard]] std::string_view name() const noexcept override { return "the plain backend"; }
+    [[nodiscard]] compute::ElementType precision() const noexcept override { return compute::ElementType::Float32; }
+    [[nodiscard]] compute::DomainId domain() const noexcept override { return compute::hostDomain; }
+    [[nodiscard]] Result<compute::Tensor> linear(const compute::Tensor& input, const compute::Tensor& weight, const compute::Tensor& bias) const override {
+        return reference_.linear(input, weight, bias);
+    }
+    [[nodiscard]] Result<compute::Tensor> gelu(const compute::Tensor& input) const override { return reference_.gelu(input); }
+    [[nodiscard]] Result<compute::Tensor> add(const compute::Tensor& first, const compute::Tensor& second) const override { return reference_.add(first, second); }
+    [[nodiscard]] Result<compute::Tensor> concatenateColumns(std::span<const compute::Tensor* const> parts) const override {
+        return reference_.concatenateColumns(parts);
+    }
+    [[nodiscard]] Result<compute::Tensor> meanOfRows(const compute::Tensor& input) const override { return reference_.meanOfRows(input); }
+    [[nodiscard]] Result<compute::Tensor> repeatRow(const compute::Tensor& row, std::size_t rows) const override { return reference_.repeatRow(row, rows); }
+    [[nodiscard]] Result<compute::Tensor> clamp(const compute::Tensor& input, float low, float high) const override { return reference_.clamp(input, low, high); }
+
+private:
+    compute::ReferenceBackend reference_;
+};
+
+/// The tolerance of the image encoder on a backend other than the reference: a number of a token
+/// may differ from the reference's by this much, for tokens whose numbers are of the order of 1.
+/// The differences of each operation add up through the blocks.
+constexpr double encoderTolerance = 5e-5;
+
+const speclab::Register encodesOnEveryBackend{"The image encoder gives the same tokens on every backend, within a tolerance", "models,integration", [] {
+    return speclab::Test("MOD-VISION-003")
+        .Then("on the AVX2 backend and on every adapter, an encoder of four blocks whose heads have 16 columns gives, for an image of 70 patches, the tokens of the reference within the tolerance", [] {
+            const Sizes sizes{.width = 48, .heads = 3, .patch = 4, .across = 10, .down = 7, .hidden = 96, .blocks = 4};
+            const Tensors tensors = smallEncoder(sizes);
+            const VisionEncoderConfig config{.heads = sizes.heads, .epsilon = 1e-6F};
+            const std::size_t width = sizes.across * sizes.patch;
+            const std::size_t height = sizes.down * sizes.patch;
+            std::vector<float> pixels(3 * width * height);
+            for (std::size_t i = 0; i < pixels.size(); ++i) {
+                pixels[i] = static_cast<float>(1.5 * patterned(i, 77));
+            }
+            auto reference = VisionEncoder::create(asFile(tensors), config, std::make_shared<const compute::ReferenceBackend>());
+            Assertions::require(reference.has_value(), "the encoder must be assembled on the reference");
+            const auto expected = (*reference)->encode(pixels, width, height);
+            Assertions::require(expected.has_value(), "the reference must encode: {}", expected ? "" : expected.error().message);
+            const auto wanted = *expected->tokens.floats();
+            double spread = 0.0;
+            for (const float value : wanted) {
+                spread = std::max(spread, std::abs(static_cast<double>(value)));
+            }
+            Assertions::assertTrue(spread > 0.5 && spread < 50.0, std::format("the tokens are of the order of 1: up to {}", spread));
+
+            std::vector<std::shared_ptr<const compute::Backend>> backends;
+            if (const auto avx2 = compute::Avx2Backend::create(compute::probeProcessor().vectorUnits); avx2) {
+                backends.push_back(*avx2);
+            }
+            if (const auto adapters = compute::enumerateVulkanAdapters(); adapters) {
+                for (std::size_t adapter = 0; adapter < adapters->size(); ++adapter) {
+                    if (const auto backend = compute::VulkanBackend::create(adapter, compute::hostDomain); backend) {
+                        backends.push_back(*backend);
+                    }
+                }
+            }
+            for (const auto& backend : backends) {
+                auto encoder = VisionEncoder::create(asFile(tensors), config, backend);
+                Assertions::require(encoder.has_value(), "the encoder must be assembled on {}: {}", backend->name(), encoder ? "" : encoder.error().message);
+                const auto encoded = (*encoder)->encode(pixels, width, height);
+                Assertions::require(encoded.has_value(), "{} must encode: {}", backend->name(), encoded ? "" : encoded.error().message);
+                const auto computed = *encoded->tokens.floats();
+                Assertions::require(computed.size() == wanted.size(), "{} gives as many numbers as the reference", backend->name());
+                double largest = 0.0;
+                for (std::size_t i = 0; i < wanted.size(); ++i) {
+                    largest = std::max(largest, std::abs(static_cast<double>(computed[i]) - static_cast<double>(wanted[i])));
+                }
+                std::println("an encoder of four blocks on {}: the largest difference of a number of a token from the reference is {:.2e}, among numbers up to {:.2f}",
+                             backend->name(), largest, spread);
+                Assertions::require(largest <= encoderTolerance, "{}: the largest difference is {}, above the tolerance of {}", backend->name(), largest, encoderTolerance);
+            }
+        })
+        .Execute();
+}};
+
 const speclab::Register encodesAsDefined{"The image encoder gives what its definition gives", "models,integration", [] {
     return speclab::Test("MOD-VISION-001")
         .Then("on a small encoder of two blocks, the first with its scales and the second without, every number of every token is the one the definition gives, written out without the engine", [] {
@@ -292,7 +375,7 @@ const speclab::Register encodesAsDefined{"The image encoder gives what its defin
 
 const speclab::Register refusesWhatDoesNotFit{"The image encoder refuses what it cannot encode", "models,unit", [] {
     return speclab::Test("MOD-VISION-002")
-        .Then("an image with other patches than the weights hold positions for, weights with a tensor missing or misshapen, heads that do not divide a token, and a backend that does not compute attention are each refused with the reason", [] {
+        .Then("an image with other patches than the weights hold positions for, weights with a tensor missing or misshapen, heads that do not divide a token, and a backend that computes none of the operations of a transformer are each refused with the reason", [] {
             const Sizes sizes;
             const Tensors tensors = smallEncoder(sizes);
             const VisionEncoderConfig config{.heads = sizes.heads};
@@ -342,14 +425,18 @@ const speclab::Register refusesWhatDoesNotFit{"The image encoder refuses what it
                                    "tokens of 8 numbers are not shared out to 3 heads, nor to none");
             Assertions::assertTrue(!VisionEncoder::create(asFile(tensors), config, nullptr).has_value(), "no backend");
 
-            // A backend that does not compute the operations of a transformer yet says so, by its name.
-            if (const auto avx2 = compute::Avx2Backend::create(compute::probeProcessor().vectorUnits); avx2) {
-                auto onAvx2 = VisionEncoder::create(asFile(tensors), config, *avx2);
-                Assertions::require(onAvx2.has_value(), "the weights are placed on any backend");
-                const auto refused = (*onAvx2)->encode(image, 4, 6);
-                Assertions::require(!refused.has_value() && refused.error().code == ErrorCode::Unsupported && refused.error().message.contains("AVX2"),
-                                    "the AVX2 backend does not normalise rows yet, and says so: {}", refused ? "" : refused.error().message);
-            }
+            // A backend that does not compute the operations of a transformer says so, by its name.
+            auto onPlain = VisionEncoder::create(asFile(tensors), config, std::make_shared<const WithoutTransformers>());
+            Assertions::require(onPlain.has_value(), "the weights are placed on any backend");
+            const auto refused = (*onPlain)->encode(image, 4, 6);
+            Assertions::require(!refused.has_value() && refused.error().code == ErrorCode::Unsupported && refused.error().message.contains("the plain backend"),
+                                "a backend that does not normalise rows says so: {}", refused ? "" : refused.error().message);
+            const WithoutTransformers plainBackend;
+            const auto some = compute::Tensor::fromFloats({1, 2}, std::vector<float>{1.0F, 2.0F});
+            Assertions::require(some.has_value(), "a matrix must be creatable");
+            const auto unattended = plainBackend.attention(*some, *some, *some, 1);
+            Assertions::assertTrue(!unattended.has_value() && unattended.error().code == ErrorCode::Unsupported && unattended.error().message.contains("the plain backend"),
+                                   "nor attention");
         })
         .Execute();
 }};

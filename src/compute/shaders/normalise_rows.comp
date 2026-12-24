@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: EUPL-1.2
+// Author: Ambroise Leclerc
+//
+// WorldBolt - a kernel of the Vulkan backend (ADR-006)
+// Role: the normalisation of the rows of a matrix of `a` columns: from each element the mean of
+//       its row is taken, the result is divided by the root of the variance of the row plus
+//       `low`, multiplied by the weight of its column and added to its bias. The elements of a
+//       row are added in four partial sums.
+//
+// Every kernel has the same parameters and the same way of numbering its invocations, so that one
+// pipeline layout serves them all. An invocation computes one row of the result: the mean and the
+// variance of a row are computed once for all its elements.
+
+#version 450
+
+layout(local_size_x = 64) in;
+
+layout(push_constant) uniform Parameters {
+    uint count;  // rows to compute
+    uint stride; // invocations in one row of the dispatch
+    uint a;
+    uint b;
+    uint c;
+    float low;
+    float high;
+} p;
+
+layout(std430, set = 0, binding = 0) readonly buffer Input { float x[]; };
+layout(std430, set = 0, binding = 1) readonly buffer Weight { float w[]; };
+layout(std430, set = 0, binding = 2) readonly buffer Bias { float b[]; };
+layout(std430, set = 0, binding = 3) writeonly buffer Output { float y[]; };
+
+void main() {
+    const uint row = gl_GlobalInvocationID.x + gl_GlobalInvocationID.y * p.stride;
+    if (row >= p.count) {
+        return;
+    }
+    const uint columns = p.a;
+    const uint first = row * columns;
+    vec4 partial = vec4(0.0);
+    uint k = 0;
+    for (; k + 4 <= columns; k += 4) {
+        partial += vec4(x[first + k], x[first + k + 1], x[first + k + 2], x[first + k + 3]);
+    }
+    float sum = (partial.x + partial.y) + (partial.z + partial.w);
+    for (; k < columns; ++k) {
+        sum += x[first + k];
+    }
+    const float mean = sum / float(columns);
+    partial = vec4(0.0);
+    k = 0;
+    for (; k + 4 <= columns; k += 4) {
+        const vec4 apart = vec4(x[first + k], x[first + k + 1], x[first + k + 2], x[first + k + 3]) - vec4(mean);
+        partial += apart * apart;
+    }
+    float squares = (partial.x + partial.y) + (partial.z + partial.w);
+    for (; k < columns; ++k) {
+        const float apart = x[first + k] - mean;
+        squares += apart * apart;
+    }
+    const float deviation = sqrt(squares / float(columns) + p.low);
+    for (k = 0; k < columns; ++k) {
+        y[first + k] = (x[first + k] - mean) / deviation * w[k] + b[k];
+    }
+}

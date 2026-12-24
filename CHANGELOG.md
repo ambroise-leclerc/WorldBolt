@@ -39,8 +39,9 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
-- The first operations of a transformer in the engine, on the reference backend: the normalisation
-  of the rows of a matrix and attention with several heads; and the model they enter for, an image
+- The first operations of a transformer in the engine, on the reference, AVX2 and Vulkan backends:
+  the normalisation of the rows of a matrix and attention with several heads, each backend within a
+  stated tolerance of the reference; and the model they enter for, an image
   encoder made of blocks of attention and perceptrons (`worldbolt.models.vision`), read under the
   names its publisher gave its tensors and checked against its definition written out without the
   engine.

@@ -648,4 +648,79 @@ const speclab::Register drawsShapes{"The Vulkan backend draws boxes and lines ov
         .Execute();
 }};
 
+const speclab::Register computesATransformer{"The Vulkan backend normalises rows and computes attention within its stated tolerances", "compute,integration", [] {
+    return speclab::Test("CMP-VKB-007")
+        .Then("on every adapter, for sizes around the edges of the kernels, each output is within its tolerance of the reference; what stays on the adapter between the kernels of an attention never comes back; what does not fit is refused", [] {
+            const ReferenceBackend reference;
+            for (const auto& created : everyAdapter()) {
+                const VulkanBackend& vulkan = *created;
+                double largestNormalised = 0.0;
+                for (const std::size_t columns : {2U, 3U, 4U, 5U, 63U, 64U, 65U, 257U}) {
+                    for (const std::size_t rows : {1U, 3U, 70U, 130U}) {
+                        const Tensor input = patternedTensor({rows, columns}, 31);
+                        const Tensor weight = patternedTensor({columns}, 32);
+                        const Tensor bias = patternedTensor({columns}, 33);
+                        const auto expected = elements(reference.normaliseRows(input, weight, bias, 1e-6F));
+                        const auto computed = fetched(vulkan, vulkan.normaliseRows(placed(vulkan, input), placed(vulkan, weight), placed(vulkan, bias), 1e-6F));
+                        Assertions::require(computed.size() == expected.size(), "a normalisation gives {} outputs", expected.size());
+                        for (std::size_t i = 0; i < expected.size(); ++i) {
+                            const double difference = std::abs(static_cast<double>(computed[i]) - static_cast<double>(expected[i]));
+                            const double magnitude = std::max(1.0, std::abs(static_cast<double>(expected[i])));
+                            Assertions::require(difference <= VulkanBackend::normaliseTolerance * magnitude, "{}: {} rows of {}: an output differs by {} from {}",
+                                                vulkan.device(), rows, columns, difference, expected[i]);
+                            largestNormalised = std::max(largestNormalised, difference / magnitude);
+                        }
+                    }
+                }
+                double largestAttended = 0.0;
+                for (const std::size_t width : {1U, 3U, 4U, 5U, 64U, 65U}) {
+                    for (const std::size_t heads : {1U, 2U, 6U}) {
+                        for (const auto& [asking, asked] : {std::pair{1U, 1U}, std::pair{3U, 5U}, std::pair{70U, 67U}}) {
+                            const std::size_t n = width * heads;
+                            const Tensor queries = patternedTensor({asking, n}, 41);
+                            const Tensor keys = patternedTensor({asked, n}, 42);
+                            const Tensor values = patternedTensor({asked, n}, 43);
+                            const auto expected = elements(reference.attention(queries, keys, values, heads));
+                            const auto computed = fetched(vulkan, vulkan.attention(placed(vulkan, queries), placed(vulkan, keys), placed(vulkan, values), heads));
+                            Assertions::require(computed.size() == expected.size(), "an attention gives {} outputs", expected.size());
+                            const auto v = *values.floats();
+                            for (std::size_t c = 0; c < n; ++c) {
+                                double magnitude = 0.0;
+                                for (std::size_t s = 0; s < asked; ++s) {
+                                    magnitude = std::max(magnitude, std::abs(static_cast<double>(v[s * n + c])));
+                                }
+                                for (std::size_t t = 0; t < asking; ++t) {
+                                    const double difference = std::abs(static_cast<double>(computed[t * n + c]) - static_cast<double>(expected[t * n + c]));
+                                    Assertions::require(difference <= VulkanBackend::attentionTolerance * magnitude,
+                                                        "{}: {} heads of {} columns, {} queries and {} keys: an output differs by {} for values up to {}", vulkan.device(),
+                                                        heads, width, asking, asked, difference, magnitude);
+                                    largestAttended = std::max(largestAttended, magnitude > 0.0 ? difference / magnitude : 0.0);
+                                }
+                            }
+                        }
+                    }
+                }
+                std::println("{}: normalisation of rows within {:.2e} of the reference (tolerance {:.0e}); attention within {:.2e} of the largest value weighed "
+                             "(tolerance {:.0e})",
+                             vulkan.device(), largestNormalised, VulkanBackend::normaliseTolerance, largestAttended, VulkanBackend::attentionTolerance);
+                // A product too large for an exponential takes all the weight, on the adapter too.
+                const auto sharp = fetched(vulkan, vulkan.attention(placed(vulkan, patternedTensor({3, 1}, 1, 0.0F)), placed(vulkan, patternedTensor({2, 1}, 1, 0.0F)),
+                                                                   placed(vulkan, patternedTensor({2, 1}, 44)), 1));
+                Assertions::assertNear(static_cast<double>(sharp[0]), static_cast<double>(sharp[2]), 1e-7, "queries of nothing weigh every value the same");
+
+                // What does not fit is refused before anything is asked of the adapter.
+                const Tensor some = placed(vulkan, patternedTensor({3, 6}, 51));
+                requireError(vulkan.attention(some, some, some, 0), ErrorCode::InvalidArgument, "no head");
+                requireError(vulkan.attention(some, some, some, 4), ErrorCode::InvalidArgument, "6 columns for 4 heads");
+                requireError(vulkan.attention(some, placed(vulkan, patternedTensor({3, 5}, 52)), some, 1), ErrorCode::ShapeMismatch, "keys of another width");
+                requireError(vulkan.attention(some, some, placed(vulkan, patternedTensor({4, 6}, 53)), 1), ErrorCode::ShapeMismatch, "values that are not as many as the keys");
+                requireError(vulkan.normaliseRows(some, placed(vulkan, patternedTensor({5}, 54)), placed(vulkan, patternedTensor({6}, 55)), 0.0F), ErrorCode::ShapeMismatch,
+                             "a weight of another size");
+                requireError(vulkan.normaliseRows(some, placed(vulkan, patternedTensor({6}, 54)), placed(vulkan, patternedTensor({6}, 55)), -1.0F),
+                             ErrorCode::InvalidArgument, "something negative added to the variance");
+            }
+        })
+        .Execute();
+}};
+
 } // namespace

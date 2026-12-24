@@ -65,6 +65,10 @@ enum Kernel : std::size_t {
     TileKernel,
     FillKernel,
     ShapeKernel,
+    NormaliseRowsKernel,
+    AttentionScoresKernel,
+    SoftmaxRowsKernel,
+    AttentionSumKernel,
     kernelCount
 };
 
@@ -99,10 +103,23 @@ const std::uint32_t fillWords[] = {
 const std::uint32_t shapeWords[] = {
 #include "shape.spv.inc"
 };
+const std::uint32_t normaliseRowsWords[] = {
+#include "normalise_rows.spv.inc"
+};
+const std::uint32_t attentionScoresWords[] = {
+#include "attention_scores.spv.inc"
+};
+const std::uint32_t softmaxRowsWords[] = {
+#include "softmax_rows.spv.inc"
+};
+const std::uint32_t attentionSumWords[] = {
+#include "attention_sum.spv.inc"
+};
 
 /// The names the kernels have in what the backend publishes, in the order of `Kernel`.
-constexpr std::array<std::string_view, kernelCount> kernelNames{"linear",     "gelu",  "add",  "copy_columns", "mean_of_rows",
-                                                                "repeat_row", "clamp", "tile", "fill",         "shape"};
+constexpr std::array<std::string_view, kernelCount> kernelNames{"linear",         "gelu",             "add",          "copy_columns", "mean_of_rows",
+                                                                "repeat_row",     "clamp",            "tile",         "fill",         "shape",
+                                                                "normalise_rows", "attention_scores", "softmax_rows", "attention_sum"};
 
 [[nodiscard]] std::span<const std::uint32_t> wordsOf(std::size_t kernel) {
     switch (kernel) {
@@ -115,6 +132,10 @@ constexpr std::array<std::string_view, kernelCount> kernelNames{"linear",     "g
     case TileKernel: return tileWords;
     case FillKernel: return fillWords;
     case ShapeKernel: return shapeWords;
+    case NormaliseRowsKernel: return normaliseRowsWords;
+    case AttentionScoresKernel: return attentionScoresWords;
+    case SoftmaxRowsKernel: return softmaxRowsWords;
+    case AttentionSumKernel: return attentionSumWords;
     default: return clampWords;
     }
 }
@@ -984,6 +1005,90 @@ Result<Tensor> VulkanBackend::meanOfRows(const Tensor& input) const {
                      {.count = static_cast<std::uint32_t>(columns),
                       .a = static_cast<std::uint32_t>(rows),
                       .b = static_cast<std::uint32_t>(columns)});
+}
+
+Result<Tensor> VulkanBackend::normaliseRows(const Tensor& input, const Tensor& weight, const Tensor& bias, float epsilon) const {
+    Device& d = *device_;
+    const std::lock_guard lock{d.mutex};
+    const auto x = d.own(input, "the operand of a normalisation of rows");
+    const auto w = d.own(weight, "the weight of a normalisation of rows");
+    const auto b = d.own(bias, "the bias of a normalisation of rows");
+    if (!x || !w || !b) {
+        return std::unexpected(!x ? x.error() : !w ? w.error() : b.error());
+    }
+    if (input.rank() != 2 || weight.rank() != 1 || bias.rank() != 1) {
+        return fail(ErrorCode::ShapeMismatch, "a normalisation of rows takes a matrix, a vector of weights and a vector of biases");
+    }
+    const std::size_t rows = input.shape()[0];
+    const std::size_t columns = input.shape()[1];
+    if (columns == 0 || weight.shape()[0] != columns || bias.shape()[0] != columns) {
+        return fail(ErrorCode::ShapeMismatch, std::format("a normalisation of weight {} and bias {} cannot take rows of {} elements", weight.shape()[0],
+                                                          bias.shape()[0], columns));
+    }
+    if (!(epsilon >= 0.0F)) {
+        return fail(ErrorCode::InvalidArgument, "what is added to the variance of a row is not negative");
+    }
+    // One invocation for each row: the mean and the variance of a row are computed once.
+    return d.produce(NormaliseRowsKernel, {*x, *w, *b}, {rows, columns},
+                     {.count = static_cast<std::uint32_t>(rows), .a = static_cast<std::uint32_t>(columns), .low = epsilon});
+}
+
+Result<Tensor> VulkanBackend::attention(const Tensor& queries, const Tensor& keys, const Tensor& values, std::size_t heads) const {
+    Device& d = *device_;
+    const std::lock_guard lock{d.mutex};
+    const auto q = d.own(queries, "the queries of an attention");
+    const auto k = d.own(keys, "the keys of an attention");
+    const auto v = d.own(values, "the values of an attention");
+    if (!q || !k || !v) {
+        return std::unexpected(!q ? q.error() : !k ? k.error() : v.error());
+    }
+    if (queries.rank() != 2 || keys.rank() != 2 || values.rank() != 2) {
+        return fail(ErrorCode::ShapeMismatch, "an attention takes three matrices: queries, keys and values");
+    }
+    const std::size_t asking = queries.shape()[0];
+    const std::size_t asked = keys.shape()[0];
+    const std::size_t columns = queries.shape()[1];
+    if (heads == 0 || columns == 0 || columns % heads != 0) {
+        return fail(ErrorCode::InvalidArgument, std::format("{} columns cannot be shared out to {} heads", columns, heads));
+    }
+    if (keys.shape()[1] != columns || values.shape()[1] != columns || values.shape()[0] != asked || asked == 0) {
+        return fail(ErrorCode::ShapeMismatch, std::format("an attention of queries {}x{}, keys {}x{} and values {}x{} cannot be computed", asking, columns, asked,
+                                                          keys.shape()[1], values.shape()[0], values.shape()[1]));
+    }
+    const std::size_t rows = heads * asking;
+    if (rows * asked > std::numeric_limits<std::uint32_t>::max() || asking * columns > std::numeric_limits<std::uint32_t>::max()) {
+        return fail(ErrorCode::Unsupported, std::format("an attention of {} heads, {} queries and {} keys is more than one kernel computes", heads, asking, asked));
+    }
+    // Three kernels, each on what the one before left on the adapter: the products of each head, their softmax row by
+    // row, and the values added with those weights. Nothing comes back to host memory between them.
+    const auto scores = d.produce(AttentionScoresKernel, {*q, *k}, {rows, asked},
+                                  {.count = static_cast<std::uint32_t>(rows * asked),
+                                   .a = static_cast<std::uint32_t>(columns),
+                                   .b = static_cast<std::uint32_t>(asked),
+                                   .c = static_cast<std::uint32_t>(heads),
+                                   .low = static_cast<float>(1.0 / std::sqrt(static_cast<double>(columns / heads))),
+                                   .d = static_cast<std::uint32_t>(asking)});
+    if (!scores) {
+        return scores;
+    }
+    const auto scored = d.own(*scores, "the products of an attention");
+    if (!scored) {
+        return std::unexpected(scored.error());
+    }
+    const auto weights = d.produce(SoftmaxRowsKernel, {*scored}, {rows, asked}, {.count = static_cast<std::uint32_t>(rows), .a = static_cast<std::uint32_t>(asked)});
+    if (!weights) {
+        return weights;
+    }
+    const auto weighted = d.own(*weights, "the weights of an attention");
+    if (!weighted) {
+        return std::unexpected(weighted.error());
+    }
+    return d.produce(AttentionSumKernel, {*weighted, *v}, {asking, columns},
+                     {.count = static_cast<std::uint32_t>(asking * columns),
+                      .a = static_cast<std::uint32_t>(columns),
+                      .b = static_cast<std::uint32_t>(asked),
+                      .c = static_cast<std::uint32_t>(heads),
+                      .d = static_cast<std::uint32_t>(asking)});
 }
 
 Result<Tensor> VulkanBackend::repeatRow(const Tensor& row, std::size_t rows) const {

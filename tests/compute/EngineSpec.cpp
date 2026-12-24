@@ -546,6 +546,61 @@ const speclab::Register avx2AgreesWithReference{"The AVX2 linear layer agrees wi
         .Execute();
 }};
 
+const speclab::Register avx2Attends{"The AVX2 backend computes attention within its stated tolerance, and normalises rows as the reference does", "compute,unit", [] {
+    return speclab::Test("CMP-AVX-003")
+        .Then("for heads whose columns are around every lane boundary, each output of an attention is within the tolerance times the largest value it weighs; rows are normalised bit for bit as the reference normalises them; what the reference refuses is refused", [] {
+            const auto created = Avx2Backend::create(probeProcessor().vectorUnits);
+            if (!created) {
+                return; // this machine cannot run it: CMP-AVX-001 covers the refusal
+            }
+            const Avx2Backend& fast = **created;
+            const ReferenceBackend reference;
+            double largestRatio = 0.0;
+            for (const std::size_t width : {1U, 7U, 8U, 9U, 31U, 32U, 33U, 64U}) {
+                for (const std::size_t heads : {1U, 2U, 6U}) {
+                    for (const auto& [asking, asked] : {std::pair{1U, 1U}, std::pair{3U, 5U}, std::pair{9U, 70U}}) {
+                        const std::size_t n = width * heads;
+                        const Tensor queries = patternedTensor({asking, n}, 11);
+                        const Tensor keys = patternedTensor({asked, n}, 12);
+                        const Tensor values = patternedTensor({asked, n}, 13);
+                        const auto expected = elements(reference.attention(queries, keys, values, heads));
+                        const auto computed = elements(fast.attention(queries, keys, values, heads));
+                        Assertions::require(computed.size() == expected.size(), "an attention gives {} outputs", expected.size());
+                        const auto v = *values.floats();
+                        for (std::size_t c = 0; c < n; ++c) {
+                            double magnitude = 0.0;
+                            for (std::size_t s = 0; s < asked; ++s) {
+                                magnitude = std::max(magnitude, std::abs(static_cast<double>(v[s * n + c])));
+                            }
+                            for (std::size_t t = 0; t < asking; ++t) {
+                                const double difference = std::abs(static_cast<double>(computed[t * n + c]) - static_cast<double>(expected[t * n + c]));
+                                Assertions::require(difference <= Avx2Backend::attentionTolerance * magnitude,
+                                                    "{} heads of {} columns, {} queries and {} keys: an output differs by {} for values up to {}", heads, width,
+                                                    asking, asked, difference, magnitude);
+                                largestRatio = std::max(largestRatio, magnitude > 0.0 ? difference / magnitude : 0.0);
+                            }
+                        }
+                    }
+                }
+            }
+            std::println("attention on AVX2: the largest difference from the reference is {:.2e} of the largest value weighed (tolerance {:.0e})", largestRatio,
+                         Avx2Backend::attentionTolerance);
+            // The products too large for an exponential, as the reference takes them.
+            Assertions::assertTrue(elements(fast.attention(matrix(3, 1, {1000.0F, -1000.0F, 0.0F}), matrix(2, 1, {1.0F, 0.0F}), matrix(2, 1, {4.0F, 8.0F}), 1)) ==
+                                       std::vector<float>{4.0F, 8.0F, 6.0F},
+                                   "a product of 1000 takes all the weight, and overflows nothing");
+            const Tensor rows = patternedTensor({7, 33}, 21);
+            const Tensor weight = patternedTensor({33}, 22);
+            const Tensor bias = patternedTensor({33}, 23);
+            Assertions::assertTrue(elements(fast.normaliseRows(rows, weight, bias, 1e-6F)) == elements(reference.normaliseRows(rows, weight, bias, 1e-6F)),
+                                   "rows are normalised as the reference normalises them, bit for bit");
+            requireError(fast.attention(rows, rows, rows, 2), ErrorCode::InvalidArgument, "33 columns for 2 heads");
+            requireError(fast.attention(rows, patternedTensor({7, 32}, 1), rows, 1), ErrorCode::ShapeMismatch, "keys of another width");
+            requireError(fast.normaliseRows(rows, bias, patternedTensor({3}, 1), 0.0F), ErrorCode::ShapeMismatch, "a bias of another size");
+        })
+        .Execute();
+}};
+
 const speclab::Register bricks{"Bricks read their weights by name and check that they fit", "compute,unit", [] {
     return speclab::Test("CMP-BRICK-001")
         .Then("a two-layer perceptron computes linear, activation, linear; missing or ill-fitting layers are Format errors", [] {

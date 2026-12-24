@@ -93,6 +93,84 @@ public:
     [[nodiscard]] Result<Tensor> clamp(const Tensor& input, float low, float high) const override {
         return reference_.clamp(input, low, high);
     }
+    [[nodiscard]] Result<Tensor> normaliseRows(const Tensor& input, const Tensor& weight, const Tensor& bias, float epsilon) const override {
+        return reference_.normaliseRows(input, weight, bias, epsilon);
+    }
+
+    /// The tolerance of attention against the reference backend: an output may differ from the
+    /// reference's by this fraction of the largest magnitude among the values of its column that
+    /// it weighs. It holds for products of magnitude up to 30 before their softmax.
+    static constexpr double attentionTolerance = 2e-6;
+
+    /// Attention whose products and sums are the kernel of the linear layer: for each head, the
+    /// products of its queries and keys are a linear layer whose weights are the keys, and the
+    /// values added with their weights a linear layer whose weights are the values turned. The
+    /// softmax between them is computed in 64-bit floats, as the reference computes it.
+    [[nodiscard]] Result<Tensor> attention(const Tensor& queries, const Tensor& keys, const Tensor& values, std::size_t heads) const override {
+#if defined(__x86_64__)
+        if (queries.rank() != 2 || keys.rank() != 2 || values.rank() != 2 || heads == 0 || queries.shape()[1] == 0 || queries.shape()[1] % heads != 0 ||
+            keys.shape()[1] != queries.shape()[1] || values.shape()[1] != queries.shape()[1] || values.shape()[0] != keys.shape()[0] || keys.shape()[0] == 0) {
+            return reference_.attention(queries, keys, values, heads); // the reference says what is wrong
+        }
+        const auto q = queries.floats();
+        const auto k = keys.floats();
+        const auto v = values.floats();
+        if (!q || !k || !v) {
+            return std::unexpected(!q ? q.error() : !k ? k.error() : v.error());
+        }
+        const std::size_t asking = queries.shape()[0];
+        const std::size_t asked = keys.shape()[0];
+        const std::size_t n = queries.shape()[1];
+        const std::size_t width = n / heads;
+        auto result = Tensor::create({asking, n});
+        if (!result) {
+            return result;
+        }
+        const auto y = *result->floats();
+        const double scale = 1.0 / std::sqrt(static_cast<double>(width));
+        // The columns of a head, side by side: the kernel takes rows that follow each other.
+        std::vector<float> ofQueries(asking * width);
+        std::vector<float> ofKeys(asked * width);
+        std::vector<float> turned(width * asked); // the values of the head, a row for each column
+        std::vector<float> weights(asking * asked);
+        std::vector<float> added(asking * width);
+        const std::vector<float> nothing(std::max(asked, width), 0.0F);
+        for (std::size_t head = 0; head < heads; ++head) {
+            const std::size_t first = head * width;
+            for (std::size_t t = 0; t < asking; ++t) {
+                std::copy_n(q->data() + t * n + first, width, ofQueries.data() + t * width);
+            }
+            for (std::size_t s = 0; s < asked; ++s) {
+                std::copy_n(k->data() + s * n + first, width, ofKeys.data() + s * width);
+                for (std::size_t c = 0; c < width; ++c) {
+                    turned[c * asked + s] = (*v)[s * n + first + c];
+                }
+            }
+            avx2::linear(ofQueries.data(), ofKeys.data(), nothing.data(), weights.data(), asking, width, asked);
+            for (std::size_t t = 0; t < asking; ++t) {
+                float* const row = weights.data() + t * asked;
+                double largest = -std::numeric_limits<double>::infinity();
+                for (std::size_t s = 0; s < asked; ++s) {
+                    largest = std::max(largest, static_cast<double>(row[s]) * scale);
+                }
+                double sum = 0.0;
+                for (std::size_t s = 0; s < asked; ++s) {
+                    sum += std::exp(static_cast<double>(row[s]) * scale - largest);
+                }
+                for (std::size_t s = 0; s < asked; ++s) {
+                    row[s] = static_cast<float>(std::exp(static_cast<double>(row[s]) * scale - largest) / sum);
+                }
+            }
+            avx2::linear(weights.data(), turned.data(), nothing.data(), added.data(), asking, asked, width);
+            for (std::size_t t = 0; t < asking; ++t) {
+                std::copy_n(added.data() + t * width, width, y.data() + t * n + first);
+            }
+        }
+        return result;
+#else
+        return reference_.attention(queries, keys, values, heads);
+#endif
+    }
 
 private:
     Avx2Backend() = default;

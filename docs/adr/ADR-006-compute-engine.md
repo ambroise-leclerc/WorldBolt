@@ -90,7 +90,12 @@ tolerates.
     token of the image and the positions are one matrix added to the tokens, and the scale of a
     half of a block is folded into the layer before it. An operation of a transformer is defined
     by the reference backend first; a backend that does not compute it refuses it, and computes
-    it once it has its scenario against the reference.
+    it once it has its scenario against the reference. The AVX2 backend computes attention with
+    the kernel of its linear layer, the softmax between its two products in 64-bit floats, and
+    normalises rows as the reference does. The Vulkan backend has four kernels for the two: one
+    normalises a row for each invocation, and attention is three kernels, each on what the one
+    before left on the card. Their tolerances are stated in the backends and held on every
+    adapter of the development machine.
 
 ## Alternatives Considered
 - **ONNX Runtime** (the first text of this record). A model is an opaque graph; two vendor stacks
