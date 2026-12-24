@@ -11,7 +11,7 @@
 | Item | Version | Licence | Pinned in | Used for | With the interface off |
 |---|---|---|---|---|---|
 | C++ standard library (libstdc++) | GCC 16.1.0 | GPL-3.0 with the GCC Runtime Library Exception | compiler | everything | present |
-| [WebFront](https://github.com/BareNative/WebFront) | v1.6.0, commit `72307edb` | Apache-2.0 OR CeCILL-B | `app/CMakeLists.txt` | serving the page and its bridge | absent |
+| [WebFront](https://github.com/BareNative/WebFront) | v1.7.0, commit `2c277b99` | Apache-2.0 OR CeCILL-B | `app/CMakeLists.txt` | serving the page and its bridge | absent |
 | [stdnet](https://github.com/ambroise-leclerc/stdnet) | commit `8005774e` | Apache-2.0 with LLVM Exceptions | WebFront's `cmake/WebFrontDependencies.cmake` | WebFront's networking | absent |
 | [stdexec](https://github.com/NVIDIA/stdexec) | commit `7df6de8e` | Apache-2.0 | stdnet's `CMakeLists.txt` | senders and receivers for stdnet | absent |
 | [MuJoCo](https://github.com/google-deepmind/mujoco) | 4.2.0, the release archive for Linux on x86-64, SHA-256 `dcee29be…3152` | Apache-2.0 | `src/CMakeLists.txt` | simulating the arm that holds the probe (ADR-007) | present unless `WORLDBOLT_MUJOCO=OFF`; absent from the `gcc-headless` preset |
@@ -26,6 +26,12 @@ orientation of one site. Nothing else is asked of it: no contact, no rendering, 
 a shared library with no dependency beyond the C library, and the executable does not start
 without it. It ends the program on an error it holds fatal. Its third-party notices are in its
 archive and were not reviewed here. **Gap.**
+
+WebFront was upgraded from v1.6.0 to v1.7.0 on 2026-12-24. Its release notes were read: they
+announce no breaking change and one change of behaviour, for the page of a secondary window, which
+the workshop does not have. The commits it pins for stdnet and stdexec are the same. After the
+upgrade the suite passed and the page was read from a browser: it connected and ran the stream at
+its rate.
 
 **Known anomalies that matter here (§7.1.3).**
 - stdexec with GCC 16.1: internal compiler error when the including translation unit is compiled

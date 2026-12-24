@@ -34,8 +34,9 @@ command line for both reference predictors.
   The page computes nothing about the experiment (hazard H-04).
 
 ## Decision
-1. The interface is a WebFront application, pinned to the commit of **v1.6.0** and fetched with
-   CPM.
+1. The interface is a WebFront application, pinned to the commit of a release and fetched with
+   CPM: **v1.6.0** when this was decided, **v1.7.0** since 2026-12-24. The pin in force is the one
+   in `app/CMakeLists.txt` and in the SOUP list.
 2. **Only `app/InterfaceServer.cpp` includes WebFront.** It is a target of its own, compiled
    without C++ modules (`CXX_SCAN_FOR_MODULES OFF`), and it imports nothing.
 3. The rest of the application reaches it through **`app/InterfaceBridge.hpp`**, a plain header

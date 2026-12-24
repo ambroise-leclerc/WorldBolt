@@ -64,6 +64,7 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   the files carry (ADR-015).
 
 ### Changed
+- WebFront, which serves the page, is upgraded from v1.6.0 to v1.7.0.
 - Without `--backend`, a learned model is now computed by the backend on which a step was measured
   to be the fastest when the workshop starts, a graphics card included. It was AVX2 when the
   processor had it. Name the backend to fix it.
