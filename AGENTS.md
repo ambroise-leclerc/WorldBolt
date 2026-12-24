@@ -46,12 +46,16 @@ Warnings are errors.
 
 ## Rules that are easy to break
 
-- **Only `app/InterfaceServer.cpp` and `app/NativeTrialWindow.cpp` include WebFront, and they
+- **Only `app/InterfaceServer.cpp` and `app/NativeWindow.cpp` include WebFront, and they
   import no module.** GCC 16.1 fails with an internal error otherwise
   ([ADR-004](docs/adr/ADR-004-webfront-interface.md)).
 - **An image the backend draws to be shown keeps the proportions of what it shows**, and a run of
   `worldbolt-native-trial` is a trial, not a test: say what it measured on which machine
   ([ADR-017](docs/adr/ADR-017-native-application.md)).
+- **The scene draws no text and the page computes nothing.** What a window shows is drawn on a
+  card from tensors held there; every word and figure of its page is written by the C++ side and
+  only placed by the page. What a window shows is compared with the frames of the session in a
+  scenario; the window itself is looked at by hand, and a document says so.
 - **A module imports only the modules below it** ([ADR-005](docs/adr/ADR-005-sources-models-sinks-session.md)).
 - **A session scores a model on a frame before the model observes it.** Do not reorder a step.
 - **The page computes no figure of the experiment.** Figures come from the workbench.

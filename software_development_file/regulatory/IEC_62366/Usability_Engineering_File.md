@@ -72,13 +72,23 @@ are already foreseen and belong to its design: a visualisation made for the eye,
 a latent space above all, taken for a measure; and a diagram of the hardware with moving flows
 taken for more than what the engine reported.
 
-**What exists of it.** A trial (`worldbolt-native-trial`, ADR-017): two windows that show a loop
-of simulated frames, each with the statement of status and the origin of the data in its title
-and in its page, and a panel that lists what the trial measured of its own presentation. It is
-not an interface of the workshop: it runs no session and shows no figure of an experiment. Nobody
-was observed using it; its panel was not moved by a person during a measured run; its contrast was
-not measured. One error of display was found on a capture and corrected: a square frame stretched
-to the shape of the window (H-37).
+**What exists of it.** `worldbolt --view` shows a session in a native window (ADR-017): the
+observed frame, the prediction and their difference side by side, each with its caption, and a
+panel with the frames observed and scored, the error of the last step, the mean error, the time to
+predict and whether the session runs, is over or stopped on an error. What explains rather than
+what is watched, the source, the model and its engine, what the engine moved and computed, is
+folded away when the panel lies over the scene. Every window carries the statement of status and
+the origin of the data in its title and in its page. A second window can show the source alone.
+`worldbolt-native-trial` shows a loop of simulated frames in the same window and measures what
+showing costs.
+
+What it lacks, against the browser page: the user cannot pause, restart or change the model from
+the window; there is no chart of the error over time; the frames are not each labelled with their
+sequence. Known problems: the panel, over the scene, covers part of the images until it is moved;
+a figure can be half a second older than the images beside it (H-40); nobody was observed using
+the window, its panel was not moved by a person during a measured run, and its contrast was not
+measured. One error of display was found on a capture and corrected: a square frame stretched to
+the shape of the window (H-37).
 
 ## 4. Known usability problems
 

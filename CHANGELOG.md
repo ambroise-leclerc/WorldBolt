@@ -34,6 +34,13 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   window imports the card's images, whether the page can lie over the scene, the rate at which
   images are given and what each costs. Run on the development machine; its measures are in the
   record.
+- `worldbolt --view` shows a session in a native window (ADR-017): the observed frame, the
+  prediction and their difference, drawn on a card from tensors kept there, under a translucent
+  panel with the figures of the session; `--detach-source` opens a second window for the source,
+  `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
+  where it was computed.
+- The Vulkan backend draws a scene of several images, held row by row or patch by patch, one of
+  which can be the difference of two; the learned model keeps its prediction where it was computed.
 - The engine tells what it does (ADR-017, point 7): a stream of events (`worldbolt.events`) in which
   a backend on an adapter, a watched backend in host memory and a session publish bytes moved,
   kernels, batches, memory taken and given back, and the time of each part of a step; a replay

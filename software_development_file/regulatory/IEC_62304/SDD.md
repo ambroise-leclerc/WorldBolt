@@ -45,7 +45,10 @@
 | `worldbolt.app.workbench` | `app/Workbench.cppm` | `app_spec` |
 | Interface adapter and server | `app/Interface.cpp`, `app/InterfaceServer.cpp`, `app/InterfaceBridge.hpp` | by hand |
 | Page | `app/ui/workshop.js` | by hand |
-| Trial of the native window | `app/NativeTrial.cpp`, `app/NativeTrialWindow.cpp`, `app/NativeTrial.hpp`, `app/ui/native-trial.js` | by hand: a run prints what it measured (ADR-017) |
+| `worldbolt.app.run` | `app/Run.cppm` | `app_spec`, the `cli.*` tests |
+| `worldbolt.app.shown` | `app/Shown.cppm` | `app_spec` |
+| Native window | `app/NativeWindow.cpp`, `app/NativeWindow.hpp`, `app/SessionWindow.cpp`, `app/ui/window.js` | by hand, in a GNOME Shell without a screen and on a display (ADR-017) |
+| Trial of the native window | `app/NativeTrial.cpp` | by hand: a run prints what it measured (ADR-017) |
 
 ## 2. Design notes
 

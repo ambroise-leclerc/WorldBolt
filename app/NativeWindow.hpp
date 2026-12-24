@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: EUPL-1.2
+// Author: Ambroise Leclerc
+//
+// WorldBolt - the native window (ADR-017)
+// Role: the boundary between a scene, which knows the workshop's modules, and the window, which
+//       includes WebFront and is compiled without C++ modules (ADR-004). A plain header on purpose:
+//       what crosses it is made of standard library types only. A file that also imports modules
+//       includes this header before its imports.
+//
+// Two programs show a scene in the window: the workshop, for a session (`worldbolt --view`), and
+// the trial that measured whether this route holds (`worldbolt-native-trial`).
+
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <string>
+#include <vector>
+
+namespace worldbolt::app::window {
+
+/// A format of image an adapter hands over: a DRM fourcc and its modifier.
+struct Format {
+    std::uint32_t fourcc{0};
+    std::uint64_t modifier{0};
+};
+
+/// An image drawn on the adapter, as a window imports it. The descriptor stays the scene's, and
+/// the image is not drawn again until `Scene::release(ticket)`.
+struct Image {
+    std::uint32_t width{0};
+    std::uint32_t height{0};
+    Format format{};
+    int descriptor{-1};
+    std::uint32_t offset{0};
+    std::uint32_t rowBytes{0};
+    std::uint64_t ticket{0};
+};
+
+/// What a window shows of a scene: all of it, or its source alone, which is a device of the
+/// experiment and can have a window of its own.
+enum class View : std::uint8_t { Whole, Source };
+
+/// A line of a panel: what is told, and its value. Both are written by the scene: a page shows
+/// them and computes nothing.
+struct Row {
+    std::string label;
+    std::string value;
+    /// True for what explains rather than what is watched: a page over the scene folds it away.
+    bool detail{false};
+};
+
+/// What a rectangle of the scene shows, and where it is, in fractions of the width and of the
+/// height of the scene: the scene draws no text, the page writes it.
+struct Caption {
+    std::string text;
+    double x{0.0};
+    double y{0.0};
+    double width{0.0};
+    double height{0.0};
+};
+
+/// What a window shows, held on an adapter and drawn there. Every function can be called from any
+/// thread.
+class Scene {
+public:
+    Scene() = default;
+    Scene(const Scene&) = delete;
+    Scene& operator=(const Scene&) = delete;
+    virtual ~Scene() = default;
+
+    /// The adapter that draws, with its driver.
+    [[nodiscard]] virtual std::string device() const = 0;
+    /// The origin of the data shown: "synthetic", "real" or "simulated", and "replayed" with it
+    /// when it comes from a recording (ADR-010). It is on every window.
+    [[nodiscard]] virtual std::string origin() const = 0;
+    /// What is shown and does not change while it is: the source, the model.
+    [[nodiscard]] virtual std::vector<Row> facts() const = 0;
+    /// What was measured so far. Read again and again.
+    [[nodiscard]] virtual std::vector<Row> figures() const = 0;
+    /// What each image of a view is, for a scene of that size.
+    [[nodiscard]] virtual std::vector<Caption> captions(View view, std::uint32_t width, std::uint32_t height) const = 0;
+
+    /// The formats in which the adapter hands over an image, or why it hands over none.
+    [[nodiscard]] virtual std::expected<std::vector<Format>, std::string> formats() const = 0;
+    /// A small image of one grey, for a window to prove that it reads what the adapter drew.
+    /// `centre` receives its pixel: blue, green, red, alpha in the four bytes of a little-endian word.
+    [[nodiscard]] virtual std::expected<Image, std::string> probe(Format format, std::uint32_t& centre) const = 0;
+    /// The view as it is now, drawn on the adapter at that size, and handed over.
+    [[nodiscard]] virtual std::expected<Image, std::string> draw(View view, std::uint32_t width, std::uint32_t height, Format format) const = 0;
+    /// Says that the window no longer reads an image.
+    virtual void release(std::uint64_t ticket) const = 0;
+    /// The same view as pixels in host memory, four bytes each (blue, green, red, alpha): what a
+    /// window that cannot import is given. It costs a transfer from the adapter.
+    [[nodiscard]] virtual std::expected<std::vector<std::uint8_t>, std::string> drawToHost(View view, std::uint32_t width,
+                                                                                         std::uint32_t height) const = 0;
+    /// Bytes the adapter gave back to host memory to draw, since the scene was made. Handing an
+    /// image over moves none.
+    [[nodiscard]] virtual std::uint64_t bytesBroughtBack() const = 0;
+};
+
+struct Options {
+    /// What the first window is called, before the statement of status the window adds.
+    std::string title{"WorldBolt"};
+    /// What the panel of the first window is headed with, under the name of the workshop.
+    std::string heading{};
+    /// How long the windows stay. 0: until the first one is closed.
+    double seconds{0.0};
+    /// How many images a second each window is given.
+    double rate{60.0};
+    /// The page lies over the scene, where the display qualifies for it; false: beside it.
+    bool overlay{true};
+    /// A second window is opened for the source, this many seconds after the first image.
+    /// Negative: never.
+    double detachAfter{-1.0};
+    /// The images go through host memory even where the window could import them.
+    bool copy{false};
+    /// When the windows are gone, print what giving them images cost: the measures of the trial.
+    bool report{false};
+};
+
+/// What a run of the window ended with.
+inline constexpr int done = 0;
+inline constexpr int failed = 1;
+/// The machine lacks what the window needs (GTK 4, WebKitGTK 6, a display): nothing was shown.
+inline constexpr int notShown = 77;
+
+/// Opens the window, shows the scene under or beside its page, opens the window of the source
+/// when asked, and returns when the first window is closed or the time is over. On the thread of
+/// `main`. Defined in NativeWindow.cpp.
+int run(const Scene& scene, const Options& options);
+
+} // namespace worldbolt::app::window

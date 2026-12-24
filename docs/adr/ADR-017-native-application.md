@@ -100,8 +100,9 @@ What exists that this builds on:
     result is written into this record, which is then accepted for its route, or changed.
 
 ## The trial (2026-12-24)
-**What was built.** A program of its own, `worldbolt-native-trial` (`app/NativeTrial.cpp`,
-`app/NativeTrialWindow.cpp`, `app/ui/native-trial.js`), and what it needed of the engine: the
+**What was built.** A program of its own, `worldbolt-native-trial` (`app/NativeTrial.cpp`, with
+the window and the page that became `app/NativeWindow.cpp` and `app/ui/window.js`), and what it
+needed of the engine: the
 Vulkan backend draws a matrix it holds as an image, on the adapter, with a kernel
 (`src/compute/shaders/present.comp`), and hands that image over as a DMA-BUF
 (`VulkanBackend::exportImage`), or brings its pixels back for a window that cannot import
@@ -158,6 +159,21 @@ screen, so the layout beside the scene is not a rare fallback and has to be as g
 drawn at the size of a window must keep the proportions of what it shows, which the first version
 of the trial's kernel did not (a square image was stretched to the window; the kernel now keeps
 them, and CMP-VKB-004 checks it).
+
+## What is built of the route
+- **The engine tells what it does** (point 7): a stream of events and its replay; `worldbolt
+  --events` reads it, and so does the window.
+- **A session in the window** (points 2 and 3): `worldbolt --view` shows the observed frame, the
+  prediction and their difference, drawn on a card from tensors kept there. A prediction computed
+  on that card is drawn from where it was computed. Measured on the development machine, one run
+  of twelve seconds each, on the session in use: 60 images a second given, 0.53 ms to draw the
+  three images and hand them over, no byte brought back to draw; a step of the model took 1.36 to
+  1.56 ms under the window against 1.37 ms without one, which is within what two runs differ by.
+- **One panel and a window for the source** (points 4 and 5, in part): the panel is moved; the
+  source has a window when the command line asks. Nothing is detached from the interface, and the
+  scene draws no link.
+- Nothing of points 6 and 8 beyond the rows of the panel, which are figures of the session and
+  counts the engine published.
 
 ## Alternatives Considered
 - **An immediate-mode toolkit on a Vulkan swapchain** (Dear ImGui and its docking branch). A
