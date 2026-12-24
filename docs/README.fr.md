@@ -59,7 +59,8 @@ commencé.** `worldbolt --view` montre une session dans une fenêtre native : l'
 prédiction et leur différence, dessinées sur la carte là où elles se trouvent, sous un panneau
 translucide, avec une seconde fenêtre pour la source sur demande. Depuis ses panneaux, on met la
 session en pause, on avance d'un pas, on la relance, on change de modèle, et l'erreur est tracée au
-fil du temps. `worldbolt-native-trial` est l'essai qui a mesuré,
+fil du temps. La fenêtre montre aussi la machine : ses parties, les liens entre elles, larges comme
+ce qui y a été mesuré, l'endroit où le modèle est calculé et ce qui circule. `worldbolt-native-trial` est l'essai qui a mesuré,
 sur la machine de développement, que cette voie tient. La [feuille de route](roadmap.md) donne les épiques qui y mènent, et la page
 [jeux de données](datasets.md) recense des données qui pourraient améliorer l'entraînement. Ces
 deux documents sont en anglais.

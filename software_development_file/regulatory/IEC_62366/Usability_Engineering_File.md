@@ -88,6 +88,14 @@ the session with its controls, the chart, and what is shown with what it cost; e
 resized and folded, and is found where it was left at the next run. What the window lacks, against
 the browser page: the frames are not each labelled with their sequence.
 
+The window also shows the machine, chosen in the panel of the session or asked on the command
+line: the processor, host memory, the storage of the weights and each card as boxes, the links
+between them as wide as what was measured on them, the box where the model is computed marked,
+and dots on a link while bytes move over it. Its words are written by the page where the scene
+says each thing is. Known problems of this view: the default place of the chart covers part of a
+card until it is moved; with several cards or a small window the words of a box are cut at its
+foot; nothing in the window says that the dots are drawn for the eye (H-42).
+
 Known problems: over the scene, the panels cover part of the images until they are moved or
 folded; choosing the learned model for the first time stops the panel from answering while
 the model is prepared, a time that was not measured; a session started again shows the figures of the last

@@ -131,6 +131,37 @@ public:
     [[nodiscard]] Result<std::vector<std::uint8_t>> drawSceneToHost(std::span<const Tile> tiles, std::uint32_t width, std::uint32_t height,
                                                                     std::uint32_t background = black) const;
 
+    /// A shape drawn over the images of a scene: a box, filled or as its outline, or a line.
+    /// Positions are in pixels of the scene and need not be whole: an edge is softened over one
+    /// pixel. `colour` is blue, green, red in its three low bytes and the opacity in the high
+    /// one: a translucent shape lets what is under it show.
+    struct Shape {
+        enum class Kind : std::uint8_t { Box, Line };
+        Kind kind{Kind::Box};
+        float x0{0.0F}; ///< A box: its left. A line: where it starts.
+        float y0{0.0F}; ///< A box: its top.
+        float x1{0.0F}; ///< A box: its right. A line: where it ends.
+        float y1{0.0F}; ///< A box: its bottom.
+        float radius{0.0F};  ///< A box: the radius of its corners. A line: half its width.
+        float outline{0.0F}; ///< A box: the thickness of its outline, inwards from its edge. 0: it is filled.
+        std::uint32_t colour{0xFFFFFFFFU};
+    };
+
+    /// What a scene is made of: its ground, its images, then its shapes over them, each in its order.
+    struct Drawing {
+        std::span<const Tile> tiles{};
+        std::span<const Shape> shapes{};
+        std::uint32_t background{black};
+    };
+
+    /// Draws a scene with its shapes on the adapter and hands it over. The refusals are those of
+    /// `exportScene`, and a shape whose position or size is not a number or is negative. A shape,
+    /// or the part of it, that is outside the scene is not drawn.
+    [[nodiscard]] Result<ExportedImage> exportDrawing(const Drawing& drawing, std::uint32_t width, std::uint32_t height, ImageFormat format) const;
+
+    /// The same scene as pixels in host memory, four bytes each, row by row.
+    [[nodiscard]] Result<std::vector<std::uint8_t>> drawDrawingToHost(const Drawing& drawing, std::uint32_t width, std::uint32_t height) const;
+
     /// Says that whoever imported an image no longer reads it: it may be drawn again.
     void releaseImage(std::uint64_t ticket) const;
 

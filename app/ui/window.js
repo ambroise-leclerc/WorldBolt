@@ -78,6 +78,12 @@
         .chart polyline { fill: none; stroke: var(--accent); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
         .caption { position: fixed; z-index: 0; padding: 3px 9px; border-radius: 0 6px 0 0; background: rgba(var(--panel), 0.72);
                    color: var(--text); pointer-events: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        /* The words of a box of a diagram are inside it, its first line as its title; those of a link are around its middle. */
+        .caption.inside { background: none; border-radius: 0; padding: 12px 14px 0; white-space: pre-line; text-overflow: clip; color: var(--muted); }
+        .caption.inside::first-line { color: var(--text); font-weight: 600; }
+        .caption.middle { background: rgba(14, 17, 22, 0.78); border-radius: 6px; padding: 4px 8px; white-space: pre-line; text-overflow: clip;
+                          text-align: center; font-size: 12px; transform: translate(-50%, -50%); color: var(--muted); }
+        .caption.middle::first-line { color: var(--text); }
     ` }));
 
     // ----- Panels. Each has a name, under which its place is kept.
@@ -177,7 +183,7 @@
         controls, said, changing, inScene);
     const charts = element("div", { className: "chart" });
     if (which === "main") {
-        makePanel("chart", "Over time", "", { left: Math.max(16, innerWidth - 476), top: Math.max(16, innerHeight - 226), width: 460, height: 190 }, charts);
+        makePanel("chart", "Over time", "", { left: Math.max(16, innerWidth - 416), top: Math.max(16, innerHeight - 200), width: 400, height: 160 }, charts);
     }
     makePanel("about", "What is shown", "with what, and what it cost",
         { left: 16, top: Math.max(16, innerHeight - 70), width: Math.min(560, wide), folded: over },
@@ -233,16 +239,32 @@
     const caption = (lines) => {
         const captions = fields(lines);
         if (!over) {
-            rows(inScene, captions.map(([text], index) => [captions.length > 1 ? `Image ${index + 1}` : "Image", text]));
+            // Beside the scene the words cannot be where the things are: they are listed, a caption a row, its first
+            // line as its name.
+            rows(inScene, captions.map(([text], index) => {
+                const [first, ...rest] = text.split("\u001f");
+                return rest.length > 0 ? [first, rest.join("; ")] : [captions.length > 1 ? `Image ${index + 1}` : "Image", first];
+            }));
             return;
         }
         while (labels.length > captions.length) labels.pop().remove();
-        captions.forEach(([text, x, y, width, height], index) => {
-            const label = labels[index] ?? (labels[index] = document.body.insertBefore(element("div", { className: "caption" }), document.body.firstChild));
-            label.textContent = text;
-            label.style.left = `${Number(x) * 100}%`;
-            label.style.bottom = `${(1 - Number(y) - Number(height)) * 100}%`;
-            label.style.maxWidth = `${Number(width) * 100}%`;
+        captions.forEach(([text, x, y, width, height, place], index) => {
+            const label = labels[index] ?? (labels[index] = document.body.insertBefore(element("div", {}), document.body.firstChild));
+            // The lines of a caption come separated by the unit separator.
+            label.textContent = text.split("\u001f").join("\n");
+            const [left, top, wide, high] = [x, y, width, height].map(Number);
+            label.className = `caption${place === "1" ? " inside" : place === "2" ? " middle" : ""}`;
+            if (place === "1") {
+                // The foot of a box is left to what the scene draws there: the bar of what a memory holds.
+                Object.assign(label.style, { left: `${left * 100}%`, top: `${top * 100}%`, bottom: "", width: `${wide * 100}%`,
+                                             maxWidth: "", maxHeight: `calc(${high * 100}% - 30px)` });
+            } else if (place === "2") {
+                Object.assign(label.style, { left: `${(left + wide / 2) * 100}%`, top: `${(top + high / 2) * 100}%`, bottom: "", width: "",
+                                             maxWidth: `${Math.max(wide, 0.16) * 100}%`, maxHeight: "" });
+            } else {
+                Object.assign(label.style, { left: `${left * 100}%`, top: "", bottom: `${(1 - top - high) * 100}%`, width: "",
+                                             maxWidth: `${wide * 100}%`, maxHeight: "" });
+            }
         });
     };
 

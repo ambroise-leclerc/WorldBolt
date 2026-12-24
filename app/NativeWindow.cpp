@@ -67,8 +67,7 @@ struct ServerOnly {
 using App = webfront::WebFrontWithFrontend<ServerOnly>;
 
 /// The order of the fields is the contract with app/ui/window.js. Rows travel as lines: a label,
-/// its value, and 1 when the row is a detail, with a tabulation between them; captions as lines
-/// of a text and four fractions.
+/// its value, and 1 when the row is a detail, with a tabulation between them.
 
 /// origin of the data, "over" or "beside", heading of the panel, a note, the rows that do not change
 using WireDescription = std::tuple<std::string, std::string, std::string, std::string, std::string>;
@@ -127,11 +126,17 @@ std::string lines(const std::vector<Chart>& charts) {
     return text;
 }
 
+/// A caption is a line: its text, the four fractions of its rectangle, and where its words go
+/// (0 at its foot, 1 inside it, 2 around its middle). The lines of its text are separated by the
+/// unit separator, since a line feed ends a caption.
 std::string lines(const std::vector<Caption>& captions) {
     std::string text;
     for (const Caption& caption : captions) {
-        text += plain(caption.text) + '\t' + std::to_string(caption.x) + '\t' + std::to_string(caption.y) + '\t' +
-                std::to_string(caption.width) + '\t' + std::to_string(caption.height) + '\n';
+        std::string words = caption.text;
+        std::ranges::replace(words, '\n', '\x1f');
+        text += plain(std::move(words)) + '\t' + std::to_string(caption.x) + '\t' + std::to_string(caption.y) + '\t' +
+                std::to_string(caption.width) + '\t' + std::to_string(caption.height) + '\t' +
+                std::to_string(static_cast<int>(caption.place)) + '\n';
     }
     return text;
 }

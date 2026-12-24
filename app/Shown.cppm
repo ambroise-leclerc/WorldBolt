@@ -24,14 +24,20 @@ import worldbolt.sinks;
 
 export namespace worldbolt::app {
 
+/// Where the words of a caption go in its rectangle: at its foot, as under an image; inside it
+/// from its top, as in a box of a diagram; or around its middle, as on a link.
+enum class CaptionPlace : std::uint8_t { Foot, Inside, Middle };
+
 /// What a rectangle of a scene shows, and where it is: fractions of the width and of the height
-/// of the scene, so that a page laid over it can write the words where the image is.
+/// of the scene, so that a page laid over it can write the words where the image is. The lines of
+/// a text are separated by a line feed.
 struct Caption {
     std::string text;
     double x{0.0};
     double y{0.0};
     double width{0.0};
     double height{0.0};
+    CaptionPlace place{CaptionPlace::Foot};
 };
 
 /// What is shown: the whole session, or its source alone, which is a device of the experiment
@@ -121,7 +127,8 @@ public:
                               .x = static_cast<double>(placed[i].x) / width,
                               .y = static_cast<double>(placed[i].y) / height,
                               .width = static_cast<double>(placed[i].width) / width,
-                              .height = static_cast<double>(placed[i].height) / height});
+                              .height = static_cast<double>(placed[i].height) / height,
+                              .place = CaptionPlace::Foot});
         }
         return result;
     }

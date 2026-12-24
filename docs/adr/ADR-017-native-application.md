@@ -174,8 +174,13 @@ them, and CMP-VKB-004 checks it).
   started again and given another model from the window, and its error is drawn over time. The
   source has a window when the command line asks. Nothing is detached from the interface, the
   scene draws no link, and the pointer does not go to the scene.
-- Nothing of points 6 and 8 beyond the rows of the panel, which are figures of the session and
-  counts the engine published.
+- **The machine** (points 2 and 6, in part): the window shows the processor, host memory, the
+  storage of the weights and each card, the links between them as wide as the throughput
+  measured on them when the window opened, what the engine holds in each memory, the box where
+  the model is computed, and dots on a link while bytes move over it. Each throughput has its
+  size of transfer, its conditions and its day; a link without a measure says why. On the
+  development machine it is drawn at 60 images a second, 0.56 ms each.
+- Nothing of point 8.
 
 ## Alternatives Considered
 - **An immediate-mode toolkit on a Vulkan swapchain** (Dear ImGui and its docking branch). A

@@ -16,6 +16,7 @@ flowchart TB
         shown["worldbolt.app.shown"]
         conductor["worldbolt.app.conductor"]
         places["worldbolt.app.places"]
+        machineview["worldbolt.app.machineview"]
         sessionwindow["SessionWindow.cpp"]
         trial["worldbolt-native-trial (NativeTrial.cpp)"]
         nativewindow["NativeWindow.cpp - includes WebFront"]
@@ -102,6 +103,7 @@ flowchart TB
 | `worldbolt.app.shown` | What a window shows of a session: a sink that keeps the observed frame and the prediction on the adapter that draws, and the scene of three images drawn from them | core, compute, models.learned, sinks |
 | `worldbolt.app.conductor` | Conducts a session a window shows: its beats, its pause, its single steps, its restarts with the same model or another; keeps what is shown and the errors of the last steps | run, shown, engine |
 | `worldbolt.app.places` | Where the panels of a window were left, kept in a file of the user's configuration | core |
+| `worldbolt.app.machineview` | The machine as a window shows it: its survey, with the links measured at rest when the window opens, and its drawing, boxes, links as wide as their measure, what the engine holds, where the model is computed, what moves | core, events, compute, shown |
 | `SessionWindow.cpp` | `worldbolt --view`: gives a conductor its beats from a thread, at the rate of the source, and tells the window its scene, its rows, its captions, its controls and its chart | conductor, places, `NativeWindow.hpp` |
 | `NativeWindow.cpp` | The native window, of WebFront's GTK adapter, for any scene: validates the import of the adapter's images, qualifies the page over the scene, gives each window images from a thread of its own, opens the window of the source, serves the page its rows; asked to, prints what that cost | WebFront, `NativeWindow.hpp` |
 | `app/ui/window.js` | The page of the window: a panel over the scene or beside it, and the captions of the scene; embedded in the programs | - |
@@ -142,9 +144,11 @@ through a plain header. A conductor (`worldbolt.app.conductor`) runs the session
 pauses it, steps it once and starts it again with the same model or another; the window's page
 shows the controls the scene describes and sends back which was used, and draws the error of the
 last steps from points the scene scaled. Where the panels were left is kept in a file of the
-user's configuration (`worldbolt.app.places`). What does not exist: the views of the hardware and
-of the latents, the graph of an experiment, the pointer going to the scene, anything detached
-from the interface. The window does what the browser page of `--ui` does, except that it does not
+user's configuration (`worldbolt.app.places`). The window also shows the machine
+(`worldbolt.app.machineview`): surveyed and its links measured when the window opens, drawn by
+the same card from boxes and lines (REQ-CMP-34), with what the engine publishes of what it holds,
+moves and computes. What does not exist: the view of the latents, the graph of an experiment, the
+pointer going to the scene, anything detached from the interface. The window does what the browser page of `--ui` does, except that it does not
 write the sequence number of a frame; the page stays until that is decided. The requirements are
 in section 9 of the SRS.
 

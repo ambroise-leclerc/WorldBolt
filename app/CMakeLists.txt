@@ -16,6 +16,7 @@ target_sources(worldbolt_app_support
             Shown.cppm
             Conductor.cppm
             Places.cppm
+            MachineView.cppm
             Workbench.cppm)
 target_link_libraries(worldbolt_app_support PUBLIC WorldBolt::WorldBolt)
 worldbolt_set_warnings(worldbolt_app_support)

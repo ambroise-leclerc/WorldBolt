@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: EUPL-1.2
+// Author: Ambroise Leclerc
+//
+// WorldBolt - a kernel of the Vulkan backend (ADR-017)
+// Role: draws one shape over what a scene already holds: a box, filled or as its outline, with
+//       round corners or not, or a line of a given width with round ends. The edge of a shape is
+//       softened over one pixel, and a shape can be translucent: each pixel is what was there
+//       mixed with the colour of the shape, by how much of the pixel the shape covers times its
+//       opacity. It computes nothing of an experiment: it draws.
+//
+// Parameters: `a` the width of the scene; `b`, `c` the left and top of the rectangle of pixels
+// the shape may touch, `d` its width (its height is count / d); `e` 0 for a box, 1 for a line;
+// `f` the colour, blue, green, red in its three low bytes and the opacity in the high one.
+// A box: `p0`, `p1` its left and top, `p2`, `p3` its right and bottom, `p4` the radius of its
+// corners, `p5` the thickness of its outline, or 0 when it is filled.
+// A line: from (`p0`, `p1`) to (`p2`, `p3`), `p4` half its width.
+// Positions are in pixels of the scene, the centre of the first pixel at (0.5, 0.5).
+//
+// Every kernel has the same parameters and the same way of numbering its invocations, so that one
+// pipeline layout serves them all. An invocation draws one pixel.
+
+#version 450
+
+layout(local_size_x = 64) in;
+
+layout(push_constant) uniform Parameters {
+    uint count;  // pixels of the rectangle
+    uint stride; // invocations in one row of the dispatch
+    uint a;
+    uint b;
+    uint c;
+    float low;
+    float high;
+    uint d;
+    uint e;
+    uint f;
+    uint g;
+    float p0;
+    float p1;
+    float p2;
+    float p3;
+    float p4;
+    float p5;
+} p;
+
+layout(std430, set = 0, binding = 0) buffer Scene { uint y[]; };
+
+void main() {
+    const uint i = gl_GlobalInvocationID.x + gl_GlobalInvocationID.y * p.stride;
+    if (i >= p.count) {
+        return;
+    }
+    const uint column = p.b + i % p.d;
+    const uint row = p.c + i / p.d;
+    const vec2 at = vec2(float(column) + 0.5, float(row) + 0.5);
+    float covered;
+    if (p.e == 0u) {
+        // The distance to the edge of the box, negative inside it.
+        const vec2 centre = 0.5 * vec2(p.p0 + p.p2, p.p1 + p.p3);
+        const vec2 reach = 0.5 * vec2(p.p2 - p.p0, p.p3 - p.p1);
+        const float radius = min(p.p4, min(reach.x, reach.y));
+        const vec2 beyond = abs(at - centre) - reach + radius;
+        const float edge = length(max(beyond, 0.0)) + min(max(beyond.x, beyond.y), 0.0) - radius;
+        covered = p.p5 > 0.0 ? clamp(0.5 - max(edge, -edge - p.p5), 0.0, 1.0) : clamp(0.5 - edge, 0.0, 1.0);
+    } else {
+        const vec2 start = vec2(p.p0, p.p1);
+        const vec2 along = vec2(p.p2, p.p3) - start;
+        const float squared = dot(along, along);
+        const float part = squared > 0.0 ? clamp(dot(at - start, along) / squared, 0.0, 1.0) : 0.0;
+        covered = clamp(p.p4 + 0.5 - distance(at, start + part * along), 0.0, 1.0);
+    }
+    const float opacity = covered * float(p.f >> 24) / 255.0;
+    if (opacity <= 0.0) {
+        return;
+    }
+    const uint index = row * p.a + column;
+    const uint under = y[index];
+    const vec3 below = vec3(float(under & 0xFFu), float((under >> 8) & 0xFFu), float((under >> 16) & 0xFFu));
+    const vec3 colour = vec3(float(p.f & 0xFFu), float((p.f >> 8) & 0xFFu), float((p.f >> 16) & 0xFFu));
+    const vec3 mixed = mix(below, colour, opacity);
+    y[index] = 0xFF000000u | (uint(mixed.z + 0.5) << 16) | (uint(mixed.y + 0.5) << 8) | uint(mixed.x + 0.5);
+}

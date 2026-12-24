@@ -51,14 +51,20 @@ struct Row {
     bool detail{false};
 };
 
+/// Where the words of a caption go in its rectangle: at its foot, as under an image; inside it
+/// from its top, as in a box of a diagram; or around its middle, as on a link.
+enum class CaptionPlace : std::uint8_t { Foot, Inside, Middle };
+
 /// What a rectangle of the scene shows, and where it is, in fractions of the width and of the
-/// height of the scene: the scene draws no text, the page writes it.
+/// height of the scene: the scene draws no text, the page writes it. The lines of a text are
+/// separated by a line feed.
 struct Caption {
     std::string text;
     double x{0.0};
     double y{0.0};
     double width{0.0};
     double height{0.0};
+    CaptionPlace place{CaptionPlace::Foot};
 };
 
 /// One of the answers a choice offers: what is sent back when it is taken, and its words.

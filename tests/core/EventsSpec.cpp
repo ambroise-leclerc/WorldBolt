@@ -73,14 +73,15 @@ const speclab::Register replays{"A sequence of events is replayed into what it a
             stream.publish({.kind = EventKind::Reserved, .executor = card, .domain = 1, .bytes = 1024});
             stream.publish({.kind = EventKind::Released, .executor = card, .domain = 1, .bytes = 4096});
             stream.publish({.kind = EventKind::HandedOver, .executor = card, .domain = 1, .count = 1});
+            stream.publish({.kind = EventKind::Drawn, .executor = card, .count = 64});
             stream.publish({.kind = EventKind::Part, .what = predict, .took = 5ms});
             stream.publish({.kind = EventKind::Part, .what = predict, .took = 7ms});
 
             const auto events = stream.from(0);
             const Totals replayed = replay(events);
             Assertions::assertTrue(replayed == stream.totals(), "the replay of the events is the totals of the stream");
-            Assertions::assertEqual(12U, replayed.events);
-            const ExecutorTotals expectedCard{.bytesPlaced = 1000, .bytesFetched = 600, .kernels = 2, .batches = 1, .imagesHandedOver = 1, .computing = 3ms, .longest = 3ms};
+            Assertions::assertEqual(13U, replayed.events);
+            const ExecutorTotals expectedCard{.bytesPlaced = 1000, .bytesFetched = 600, .kernels = 2, .drawn = 1, .batches = 1, .imagesHandedOver = 1, .computing = 3ms, .longest = 3ms};
             Assertions::assertTrue(replayed.executors.at(card) == expectedCard, "the card's counts are those of its events");
             const ExecutorTotals expectedHost{.kernels = 1, .computing = 2ms, .longest = 2ms};
             Assertions::assertTrue(replayed.executors.at(host) == expectedHost, "the processor's counts are those of its events");
@@ -93,9 +94,9 @@ const speclab::Register replays{"A sequence of events is replayed into what it a
             Assertions::assertTrue(replay(std::span{events}.first(5)) == middle, "a replay up to an event is the state at that event");
 
             const Totals after = since(stream.totals(), middle);
-            Assertions::assertEqual(7U, after.events);
+            Assertions::assertEqual(8U, after.events);
             // The longest wait is the stream's: a peak is not taken apart.
-            const ExecutorTotals laterCard{.bytesFetched = 600, .imagesHandedOver = 1, .longest = 3ms};
+            const ExecutorTotals laterCard{.bytesFetched = 600, .drawn = 1, .imagesHandedOver = 1, .longest = 3ms};
             Assertions::assertTrue(after.executors.at(card) == laterCard, "between the two, the card fetched and handed over");
             Assertions::assertEqual(1024 - 4096, after.held.at(1));
             Assertions::assertEqual(2U, after.parts.at(predict).times);

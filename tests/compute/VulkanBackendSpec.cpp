@@ -551,4 +551,101 @@ const speclab::Register drawsScene{"The Vulkan backend draws a scene of several 
         .Execute();
 }};
 
+const speclab::Register drawsShapes{"The Vulkan backend draws boxes and lines over a scene", "compute,integration", [] {
+    return speclab::Test("CMP-VKB-006")
+        .Then("a box is filled or outlined, a line has its width, an edge is softened over one pixel, a translucent shape lets the ground show, and what is outside the scene is not drawn", [] {
+            using Shape = VulkanBackend::Shape;
+            constexpr std::uint32_t ground = 0xFF102030U; // blue 0x30, green 0x20, red 0x10
+            constexpr std::uint32_t white = 0xFFFFFFFFU;
+            constexpr std::uint32_t width = 16;
+            constexpr std::uint32_t height = 8;
+            for (const auto& created : everyAdapter()) {
+                const VulkanBackend& vulkan = *created;
+                const auto drawn = [&](std::span<const Shape> shapes) {
+                    const auto pixels = vulkan.drawDrawingToHost({.tiles = {}, .shapes = shapes, .background = ground}, width, height);
+                    Assertions::require(pixels.has_value(), "the shapes must be drawn: {}", pixels ? "" : pixels.error().message);
+                    return *pixels;
+                };
+                const auto blue = [&](const std::vector<std::uint8_t>& pixels, std::uint32_t x, std::uint32_t y) {
+                    return static_cast<int>(pixels[(static_cast<std::size_t>(y) * width + x) * 4]);
+                };
+                const auto isGround = [&](const std::vector<std::uint8_t>& pixels, std::uint32_t x, std::uint32_t y) {
+                    const std::size_t at = (static_cast<std::size_t>(y) * width + x) * 4;
+                    return pixels[at] == 0x30 && pixels[at + 1] == 0x20 && pixels[at + 2] == 0x10 && pixels[at + 3] == 0xFF;
+                };
+                const auto isWhite = [&](const std::vector<std::uint8_t>& pixels, std::uint32_t x, std::uint32_t y) {
+                    const std::size_t at = (static_cast<std::size_t>(y) * width + x) * 4;
+                    return pixels[at] == 0xFF && pixels[at + 1] == 0xFF && pixels[at + 2] == 0xFF && pixels[at + 3] == 0xFF;
+                };
+
+                // A filled box on whole pixels: exactly its pixels, and no other.
+                const std::array<Shape, 1> filled{Shape{.x0 = 2, .y0 = 1, .x1 = 6, .y1 = 5, .colour = white}};
+                auto pixels = drawn(filled);
+                for (std::uint32_t y = 0; y < height; ++y) {
+                    for (std::uint32_t x = 0; x < width; ++x) {
+                        const bool inside = x >= 2 && x < 6 && y >= 1 && y < 5;
+                        Assertions::assertTrue(inside ? isWhite(pixels, x, y) : isGround(pixels, x, y),
+                                               std::format("pixel {},{} of the filled box is {}", x, y, inside ? "white" : "the ground"));
+                    }
+                }
+                // An edge in the middle of a pixel covers half of it; a translucent box is half the ground.
+                const std::array<Shape, 2> soft{Shape{.x0 = 2.5F, .y0 = 1, .x1 = 6, .y1 = 5, .colour = white},
+                                                Shape{.x0 = 9, .y0 = 1, .x1 = 12, .y1 = 5, .colour = 0x80FFFFFFU}};
+                pixels = drawn(soft);
+                Assertions::assertTrue(std::abs(blue(pixels, 2, 2) - 152) <= 1, std::format("a pixel half covered is half the colour, not {}", blue(pixels, 2, 2)));
+                Assertions::assertTrue(isWhite(pixels, 3, 2) && isGround(pixels, 1, 2), "beside it the box is whole, and the ground untouched");
+                Assertions::assertTrue(std::abs(blue(pixels, 10, 3) - 152) <= 1, std::format("a translucent box lets half the ground show, not {}", blue(pixels, 10, 3)));
+
+                // An outline, one pixel thick: its edge and not its inside. A line with round ends.
+                const std::array<Shape, 2> lined{Shape{.x0 = 8, .y0 = 1, .x1 = 14, .y1 = 7, .outline = 1, .colour = white},
+                                                 Shape{.kind = Shape::Kind::Line, .x0 = 2, .y0 = 6.5F, .x1 = 6, .y1 = 6.5F, .radius = 0.5F, .colour = white}};
+                pixels = drawn(lined);
+                Assertions::assertTrue(isWhite(pixels, 8, 1) && isWhite(pixels, 11, 1) && isWhite(pixels, 13, 6) && isWhite(pixels, 8, 4),
+                                       "the outline is on the edge of its box");
+                Assertions::assertTrue(isGround(pixels, 9, 2) && isGround(pixels, 11, 4) && isGround(pixels, 12, 5) && isGround(pixels, 14, 4),
+                                       "and neither inside it nor outside");
+                Assertions::assertTrue(isWhite(pixels, 2, 6) && isWhite(pixels, 5, 6), "a line one pixel wide fills the pixels it runs through");
+                Assertions::assertTrue(isGround(pixels, 3, 5) && isGround(pixels, 3, 7), "and none above or below");
+                Assertions::assertTrue(std::abs(blue(pixels, 1, 6) - 152) <= 1 && std::abs(blue(pixels, 6, 6) - 152) <= 1,
+                                       "its round ends cover half a pixel each");
+
+                // Over an image, and partly or wholly outside the scene.
+                const Tensor image = placed(vulkan, *Tensor::fromFloats({1, 1}, std::array{1.0F}));
+                const std::array<VulkanBackend::Tile, 1> tiles{
+                    VulkanBackend::Tile{.shown = &image, .layout = {.columns = 1, .rows = 1}, .x = 0, .y = 0, .width = 4, .height = 4}};
+                const std::array<Shape, 3> over{Shape{.x0 = 1, .y0 = 1, .x1 = 3, .y1 = 3, .colour = 0xFF000000U},
+                                                Shape{.x0 = 14, .y0 = 6, .x1 = 40, .y1 = 30, .colour = white},
+                                                Shape{.x0 = -30, .y0 = -30, .x1 = -10, .y1 = -10, .colour = white}};
+                const VulkanBackend::Activity before = vulkan.activity();
+                const auto composed = vulkan.drawDrawingToHost({.tiles = tiles, .shapes = over, .background = ground}, width, height);
+                Assertions::require(composed.has_value(), "images and shapes must be drawn together: {}", composed ? "" : composed.error().message);
+                Assertions::assertTrue(isWhite(*composed, 0, 0) && blue(*composed, 1, 1) == 0 && blue(*composed, 2, 2) == 0 && isWhite(*composed, 3, 3),
+                                       "a shape is drawn over the image under it");
+                Assertions::assertTrue(isWhite(*composed, 15, 7) && isWhite(*composed, 14, 6) && isGround(*composed, 13, 6),
+                                       "the part of a shape that is in the scene is drawn");
+                // The ground, the image and the two shapes that touch the scene: the third asks nothing of the adapter.
+                Assertions::assertEqual(before.dispatches + 4, vulkan.activity().dispatches);
+
+                const auto refused = [&](Shape shape) {
+                    const auto result = vulkan.drawDrawingToHost({.tiles = {}, .shapes = std::array{shape}, .background = ground}, width, height);
+                    return !result.has_value() && result.error().code == ErrorCode::InvalidArgument && !result.error().message.empty();
+                };
+                Assertions::assertTrue(refused({.x0 = std::numeric_limits<float>::quiet_NaN(), .y0 = 1, .x1 = 2, .y1 = 2}), "a position that is not a number");
+                Assertions::assertTrue(refused({.x0 = 5, .y0 = 1, .x1 = 2, .y1 = 2}), "a box whose right is before its left");
+                Assertions::assertTrue(refused({.x0 = 1, .y0 = 1, .x1 = 2, .y1 = 2, .radius = -1}), "a negative radius");
+                if (const auto formats = vulkan.exportFormats(); formats) {
+                    const auto handed = vulkan.exportDrawing({.tiles = tiles, .shapes = over, .background = ground}, width, height, formats->front());
+                    Assertions::require(handed.has_value(), "the drawing must be handed over: {}", handed ? "" : handed.error().message);
+                    if (formats->front().modifier == 0) {
+                        if (const auto read = mappedPixels(*handed); !read.empty()) {
+                            Assertions::assertTrue(read == *composed, "the drawing read through its descriptor is the one drawn");
+                        }
+                    }
+                    vulkan.releaseImage(handed->ticket);
+                }
+            }
+        })
+        .Execute();
+}};
+
 } // namespace

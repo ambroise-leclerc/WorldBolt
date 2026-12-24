@@ -126,7 +126,7 @@ export namespace worldbolt::app {
     std::string text = std::format("events      {} published by the engine during the run\n", run.events);
     for (const auto& [executor, did] : run.executors) {
         // The longest time is the stream's: an executor that only prepared the run has one and did nothing in it.
-        if (did.kernels == 0 && did.batches == 0 && did.bytesPlaced == 0 && did.bytesFetched == 0 && did.imagesHandedOver == 0) {
+        if (did.kernels == 0 && did.drawn == 0 && did.batches == 0 && did.bytesPlaced == 0 && did.bytesFetched == 0 && did.imagesHandedOver == 0) {
             continue;
         }
         text += std::format("  {}\n", stream.nameOf(executor));
@@ -141,8 +141,8 @@ export namespace worldbolt::app {
                                 milliseconds(std::chrono::duration<double>(did.computing).count()),
                                 milliseconds(std::chrono::duration<double>(did.longest).count()));
         }
-        if (did.imagesHandedOver != 0) {
-            text += std::format("    shown     {} images handed over\n", did.imagesHandedOver);
+        if (did.imagesHandedOver != 0 || did.drawn != 0) {
+            text += std::format("    shown     {} images handed over, made of {} images and shapes drawn\n", did.imagesHandedOver, did.drawn);
         }
     }
     if (!run.parts.empty()) {

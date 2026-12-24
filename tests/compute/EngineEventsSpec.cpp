@@ -87,7 +87,9 @@ const speclab::Register adapterTellsWhatItDoes{"What an adapter publishes agrees
                     const ExecutorTotals& told = totals.executors.at(executor);
                     Assertions::assertEqual(activity.bytesPlaced, told.bytesPlaced);
                     Assertions::assertEqual(activity.bytesFetched, told.bytesFetched);
-                    Assertions::assertEqual(activity.dispatches, told.kernels);
+                    // A dispatch is an operation or a drawing: the linear layer and its activation, then two scenes of a ground and an image.
+                    Assertions::assertEqual(activity.dispatches, told.kernels + told.drawn);
+                    Assertions::assertEqual(2U, told.kernels);
                     Assertions::assertEqual(activity.submissions, told.batches);
                     Assertions::assertEqual(activity.imagesExported, told.imagesHandedOver);
                     Assertions::assertEqual(static_cast<std::uint64_t>(placedBytes), told.bytesPlaced);
@@ -99,13 +101,15 @@ const speclab::Register adapterTellsWhatItDoes{"What an adapter publishes agrees
                     std::uint64_t kernelsInBatches = 0;
                     std::vector<std::string> kernels;
                     for (const Event& event : published) {
-                        if (event.kind == EventKind::Kernel) {
+                        if (event.kind == EventKind::Kernel || event.kind == EventKind::Drawn) {
+                            Assertions::assertTrue((event.kind == EventKind::Drawn) == (events->nameOf(event.what) == "fill" || events->nameOf(event.what) == "tile"),
+                                                   "what draws is told apart from what computes");
                             kernels.push_back(events->nameOf(event.what));
                         } else if (event.kind == EventKind::Batch) {
                             kernelsInBatches += event.count;
                         }
                     }
-                    Assertions::assertEqual(told.kernels, kernelsInBatches);
+                    Assertions::assertEqual(told.kernels + told.drawn, kernelsInBatches);
                     Assertions::assertTrue(kernels.size() >= 3 && kernels[0] == "linear" && kernels[1] == "gelu" && kernels.back() == "tile",
                                            "the kernels are published by name, in the order they were asked");
                 }
