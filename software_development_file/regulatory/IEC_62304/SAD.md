@@ -11,7 +11,9 @@ flowchart TB
         options["worldbolt.app.options"]
         workbench["worldbolt.app.workbench"]
         iface["Interface.cpp"]
-        server["InterfaceServer.cpp - the only file that includes WebFront"]
+        server["InterfaceServer.cpp - includes WebFront"]
+        trial["worldbolt-native-trial (NativeTrial.cpp)"]
+        trialwindow["NativeTrialWindow.cpp - includes WebFront"]
     end
     subgraph lib ["Library (src/)"]
         session["worldbolt.session"]
@@ -88,6 +90,9 @@ flowchart TB
 | `Interface.cpp` | Adapts a workbench to the interface boundary | workbench, `InterfaceBridge.hpp` |
 | `InterfaceServer.cpp` | Serves the page and its three functions | WebFront, `InterfaceBridge.hpp` |
 | `app/ui/workshop.js` | The page, embedded in the executable | - |
+| `NativeTrial.cpp` | The trial of the native window (ADR-017), a program of its own, on Linux: its command line and its scene, frames of the simulated source held on an adapter and drawn there | core, sources, compute, engine, `NativeTrial.hpp` |
+| `NativeTrialWindow.cpp` | The windows of the trial, of WebFront's GTK adapter: validates the import of the adapter's images, qualifies the page over the scene, gives each window images from a thread of its own, opens the second window, prints what was measured | WebFront, `NativeTrial.hpp` |
+| `app/ui/native-trial.js` | The page of the trial: one panel, over the scene or beside it, embedded in the program | - |
 
 Of the compute engine (ADR-006, ADR-012), what exists: the inventory with the adapters the kernel
 and Vulkan drivers show, the links of the host and of each card, the tensor, the operations one
@@ -108,7 +113,12 @@ probe (ADR-007): they share one simulation of the arm. The page does not show th
 Not yet present: the native application that is the workshop's main objective (ADR-017). It will
 add a scene renderer on the engine's device, a stream of events from the engine to the views, and
 a page laid over the scene; the page of today stays until it is replaced. Its planned
-requirements are in section 9 of the SRS.
+requirements are in section 9 of the SRS. What exists of it is a trial, `worldbolt-native-trial`,
+which is not the application and shares nothing with `worldbolt` but the library: it shows a loop
+of simulated frames in a window and measures how. The one part of it that entered the engine is
+that the Vulkan backend draws a matrix it holds and hands the image over (REQ-CMP-30). The two
+files that include WebFront are each a target compiled without modules, and neither knows the
+other.
 
 ## 2. Interfaces (§5.3.2)
 

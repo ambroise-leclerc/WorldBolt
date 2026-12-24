@@ -5,7 +5,10 @@
 // Role: scenarios for the Vulkan backend. It is compared with the reference backend, operation by
 //       operation, within the tolerances it states, on every adapter the drivers of the machine
 //       show. A machine or a build without Vulkan must give a reason, not a failure: there the
-//       scenarios check the refusal and nothing else.
+//       scenarios check the refusal and nothing else. An image the backend hands over is read
+//       here as another program would read it, by mapping its descriptor, where the driver allows.
+
+#include <sys/mman.h>
 
 import std;
 import speclab;
@@ -295,6 +298,141 @@ const speclab::Register handsOverTogether{"The operations between two fetches re
                 const Tensor survivor = quarter;
                 created.reset();
                 Assertions::assertTrue(survivor.heldElements() != nullptr, "the tensor still exists");
+            }
+        })
+        .Execute();
+}};
+
+/// The bytes of an image that was handed over, row by row without the padding of its rows, read
+/// through its descriptor as a program that imports it could. Empty when the driver refuses the map.
+std::vector<std::uint8_t> mappedPixels(const VulkanBackend::ExportedImage& image) {
+    const std::size_t length = image.offset + static_cast<std::size_t>(image.rowBytes) * image.height;
+    void* const mapped = ::mmap(nullptr, length, PROT_READ, MAP_SHARED, image.descriptor, 0);
+    std::vector<std::uint8_t> pixels;
+    if (mapped == MAP_FAILED) {
+        return pixels;
+    }
+    const auto* const bytes = static_cast<const std::uint8_t*>(mapped);
+    for (std::uint32_t row = 0; row < image.height; ++row) {
+        const auto* const start = bytes + image.offset + static_cast<std::size_t>(row) * image.rowBytes;
+        pixels.insert(pixels.end(), start, start + static_cast<std::size_t>(image.width) * 4);
+    }
+    ::munmap(mapped, length);
+    return pixels;
+}
+
+const speclab::Register showsWhatItHolds{"The Vulkan backend draws a matrix it holds and hands the image over", "compute,integration", [] {
+    return speclab::Test("CMP-VKB-004")
+        .Then("the pixels are the grey of the element they fall in, the matrix keeps its proportions, an image is handed over as a DMA-BUF and comes back when it is released", [] {
+            for (const auto& created : everyAdapter()) {
+                const VulkanBackend& vulkan = *created;
+                // Two rows of three: black, mid grey, white; below range, above range, a quarter.
+                const Tensor readable = *Tensor::fromFloats({2, 3}, std::array{0.0F, 0.5F, 1.0F, -1.0F, 2.0F, 0.25F});
+                const Tensor matrix = placed(vulkan, readable);
+                const std::array<std::uint8_t, 6> grey{0, 128, 255, 0, 255, 64};
+                constexpr std::uint32_t width = 6;
+                constexpr std::uint32_t height = 4;
+                const auto pixels = vulkan.drawToHost(matrix, width, height);
+                Assertions::require(pixels.has_value(), "the matrix must be drawn: {}", pixels ? "" : pixels.error().message);
+                Assertions::assertEqual(width * height * 4, pixels->size());
+                for (std::uint32_t y = 0; y < height; ++y) {
+                    for (std::uint32_t x = 0; x < width; ++x) {
+                        const std::uint8_t expected = grey[(y / 2) * 3 + x / 2];
+                        const std::size_t at = (static_cast<std::size_t>(y) * width + x) * 4;
+                        Assertions::assertTrue((*pixels)[at] == expected && (*pixels)[at + 1] == expected && (*pixels)[at + 2] == expected &&
+                                                   (*pixels)[at + 3] == 255,
+                                               std::format("pixel {},{} is opaque grey {}", x, y, expected));
+                    }
+                }
+                // An image of other proportions: the matrix stays whole in the middle, the rest is black.
+                const auto wide = vulkan.drawToHost(matrix, 8, 2);
+                Assertions::require(wide.has_value(), "the matrix must be drawn in a wider image: {}", wide ? "" : wide.error().message);
+                for (std::uint32_t y = 0; y < 2; ++y) {
+                    for (std::uint32_t x = 0; x < 8; ++x) {
+                        const std::uint8_t expected = x >= 2 && x < 5 ? grey[y * 3 + (x - 2)] : std::uint8_t{0};
+                        const std::size_t at = (static_cast<std::size_t>(y) * 8 + x) * 4;
+                        Assertions::assertTrue((*wide)[at] == expected && (*wide)[at + 1] == expected && (*wide)[at + 2] == expected &&
+                                                   (*wide)[at + 3] == 255,
+                                               std::format("pixel {},{} of the wider image is opaque grey {}", x, y, expected));
+                    }
+                }
+                const auto tall = vulkan.drawToHost(matrix, 3, 6);
+                Assertions::require(tall.has_value(), "the matrix must be drawn in a taller image: {}", tall ? "" : tall.error().message);
+                for (std::uint32_t y = 0; y < 6; ++y) {
+                    for (std::uint32_t x = 0; x < 3; ++x) {
+                        const std::uint8_t expected = y >= 2 && y < 4 ? grey[(y - 2) * 3 + x] : std::uint8_t{0};
+                        const std::size_t at = (static_cast<std::size_t>(y) * 3 + x) * 4;
+                        Assertions::assertTrue((*tall)[at] == expected && (*tall)[at + 1] == expected && (*tall)[at + 2] == expected &&
+                                                   (*tall)[at + 3] == 255,
+                                               std::format("pixel {},{} of the taller image is opaque grey {}", x, y, expected));
+                    }
+                }
+                const auto refusedWith = [](const auto& result, ErrorCode expected, std::string_view what) {
+                    Assertions::require(!result.has_value(), "{} must fail", what);
+                    Assertions::require(result.error().code == expected && !result.error().message.empty(), "{} must give '{}', not '{}': {}",
+                                        what, toString(expected), toString(result.error().code), result.error().message);
+                };
+                refusedWith(vulkan.drawToHost(readable, width, height), ErrorCode::InvalidArgument, "drawing a matrix that was not placed");
+                refusedWith(vulkan.drawToHost(placed(vulkan, patternedTensor({4}, 1)), width, height), ErrorCode::ShapeMismatch,
+                            "drawing a vector");
+                refusedWith(vulkan.drawToHost(matrix, 0, height), ErrorCode::InvalidArgument, "drawing an image without a column");
+
+                const auto formats = vulkan.exportFormats();
+                const VulkanBackend::ImageFormat unknown{.fourcc = VulkanBackend::fourccArgb8888, .modifier = 0x00FF'FFFF'FFFF'FFFEULL};
+                if (!formats) {
+                    // A driver that cannot export says so, and the backend still computes and draws.
+                    refusedWith(formats, ErrorCode::Unsupported, "listing the formats of a driver that exports nothing");
+                    refusedWith(vulkan.exportImage(matrix, width, height, unknown), ErrorCode::Unsupported, "exporting without a format");
+                    continue;
+                }
+                Assertions::require(!formats->empty(), "an adapter that exports names a format");
+                refusedWith(vulkan.exportImage(matrix, width, height, unknown), ErrorCode::Unsupported, "a modifier the adapter does not export");
+                refusedWith(vulkan.exportImage(readable, width, height, formats->front()), ErrorCode::InvalidArgument,
+                            "exporting a matrix that was not placed");
+
+                // What another program reads is what was drawn, in every format the driver lets this one map.
+                std::size_t mapped = 0;
+                for (const VulkanBackend::ImageFormat& format : *formats) {
+                    const auto image = vulkan.exportImage(matrix, width, height, format);
+                    Assertions::require(image.has_value(), "format {:#x} must be exported: {}", format.modifier, image ? "" : image.error().message);
+                    Assertions::assertTrue(image->descriptor >= 0 && image->rowBytes >= width * 4 && image->width == width &&
+                                               image->height == height && image->format == format,
+                                           "the image says where its pixels are");
+                    // Only the layout of a linear image is known to whoever maps it.
+                    if (format.modifier == 0) {
+                        if (const auto read = mappedPixels(*image); !read.empty()) {
+                            Assertions::assertTrue(read == *pixels, "the image read through its descriptor is the one drawn");
+                            ++mapped;
+                        }
+                    }
+                    vulkan.releaseImage(image->ticket);
+                }
+                std::println("    {}: {} formats exported, {} read back through their descriptor", vulkan.device(), formats->size(), mapped);
+
+                // As many images out as the backend keeps, and no more until one comes back.
+                const std::uint64_t before = vulkan.activity().imagesExported;
+                std::vector<VulkanBackend::ExportedImage> out;
+                for (std::size_t i = 0; i < VulkanBackend::maxExportedImages; ++i) {
+                    const auto image = vulkan.exportImage(matrix, width, height, formats->front());
+                    Assertions::require(image.has_value(), "image {} must be handed over: {}", i, image ? "" : image.error().message);
+                    Assertions::assertTrue(std::ranges::none_of(out, [&](const auto& other) {
+                                               return other.ticket == image->ticket || other.descriptor == image->descriptor;
+                                           }),
+                                           "an image that is out is not handed over twice");
+                    out.push_back(*image);
+                }
+                refusedWith(vulkan.exportImage(matrix, width, height, formats->front()), ErrorCode::NotReady, "one image more than the backend keeps");
+                vulkan.releaseImage(out[3].ticket);
+                const auto again = vulkan.exportImage(matrix, width, height, formats->front());
+                Assertions::require(again.has_value(), "a released image can be drawn again: {}", again ? "" : again.error().message);
+                Assertions::assertTrue(again->descriptor == out[3].descriptor && again->ticket != out[3].ticket,
+                                       "it is the image that came back, under a new ticket");
+                Assertions::assertEqual(before + VulkanBackend::maxExportedImages + 1, vulkan.activity().imagesExported);
+                // An image of another size takes the place of one that came back.
+                vulkan.releaseImage(out[0].ticket);
+                const auto larger = vulkan.exportImage(matrix, 2 * width, 2 * height, formats->front());
+                Assertions::require(larger.has_value(), "another size must be handed over: {}", larger ? "" : larger.error().message);
+                Assertions::assertTrue(larger->width == 2 * width && larger->height == 2 * height, "the image has the size asked");
             }
         })
         .Execute();

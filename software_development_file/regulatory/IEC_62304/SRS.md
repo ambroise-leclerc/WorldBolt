@@ -147,6 +147,7 @@ requirements on operations, backends, plans and read lanes are REQ-MOD-05 to REQ
 | REQ-CMP-27 | A weights file gives the same tensors, metadata and digest whichever lane brings it. | CMP-LANE-004, APP-ENGINE-007 |
 | REQ-CMP-28 | Tensors stored as 16-bit floats, IEEE half precision or truncated 32-bit floats, are read as 32-bit floats of exactly the same values: each of the 65,536 halves widens to the value its bits define. | CMP-ST-003 |
 | REQ-CMP-29 | A weights file is described from its header alone, read through a lane: every tensor with its name, its element type as the file names it, its shape and its size, whether the engine reads it or not, and the metadata. A header that does not fit the file is refused as when reading. | CMP-ST-004 |
+| REQ-CMP-30 | The Vulkan backend draws a matrix it holds as an opaque grey image of a size asked, on the adapter: a value of 0 or less is black, 1 or more is white, the matrix keeps its proportions in the middle of the image and what it does not cover is black. It gives the image as pixels in host memory, or hands it over as a DMA-BUF in a format the adapter exports, with no byte brought back; an image handed over is not drawn again until it is released, at most eight are out at a time, and a driver that cannot export gives a reason. A matrix that was not placed, a tensor that is not a matrix and an image without pixels are refused. | CMP-VKB-004 |
 
 ## 8. Simulated robot
 

@@ -15,6 +15,7 @@ module;
 
 #include <cstring>
 #include <dlfcn.h>
+#include <unistd.h>
 
 module worldbolt.compute.vulkan.backend;
 
@@ -42,7 +43,9 @@ namespace {
     X(CreateDescriptorPool) X(DestroyDescriptorPool) X(ResetDescriptorPool) X(AllocateDescriptorSets)                  \
     X(UpdateDescriptorSets)                                                                                            \
     X(CmdCopyBuffer) X(CmdBindPipeline) X(CmdBindDescriptorSets) X(CmdPushConstants) X(CmdDispatch)                    \
-    X(CmdPipelineBarrier)
+    X(CmdPipelineBarrier)                                                                                              \
+    X(CreateImage) X(DestroyImage) X(GetImageMemoryRequirements) X(BindImageMemory) X(CmdCopyBufferToImage)            \
+    X(GetImageSubresourceLayout)
 
 struct Api {
 #define X(name) PFN_vk##name name{nullptr};
@@ -50,7 +53,17 @@ struct Api {
 #undef X
 };
 
-enum Kernel : std::size_t { LinearKernel, GeluKernel, AddKernel, CopyColumnsKernel, MeanOfRowsKernel, RepeatRowKernel, ClampKernel, kernelCount };
+enum Kernel : std::size_t {
+    LinearKernel,
+    GeluKernel,
+    AddKernel,
+    CopyColumnsKernel,
+    MeanOfRowsKernel,
+    RepeatRowKernel,
+    ClampKernel,
+    PresentKernel,
+    kernelCount
+};
 
 // The kernels, as the 32-bit words the build compiled from shaders/*.comp.
 const std::uint32_t linearWords[] = {
@@ -74,6 +87,9 @@ const std::uint32_t repeatRowWords[] = {
 const std::uint32_t clampWords[] = {
 #include "clamp.spv.inc"
 };
+const std::uint32_t presentWords[] = {
+#include "present.spv.inc"
+};
 
 [[nodiscard]] std::span<const std::uint32_t> wordsOf(std::size_t kernel) {
     switch (kernel) {
@@ -83,6 +99,7 @@ const std::uint32_t clampWords[] = {
     case CopyColumnsKernel: return copyColumnsWords;
     case MeanOfRowsKernel: return meanOfRowsWords;
     case RepeatRowKernel: return repeatRowWords;
+    case PresentKernel: return presentWords;
     default: return clampWords;
     }
 }
@@ -109,6 +126,20 @@ enum class Memory : std::uint8_t { OnAdapter, Staging, Readback };
 
 class Buffer;
 
+/// An image of the adapter that another program can import, and where it stands.
+struct Target {
+    VkImage image{VK_NULL_HANDLE};
+    VkDeviceMemory backing{VK_NULL_HANDLE};
+    int descriptor{-1};
+    std::uint32_t width{0};
+    std::uint32_t height{0};
+    std::uint64_t modifier{0};
+    std::uint32_t offset{0};
+    std::uint32_t rowBytes{0};
+    std::uint64_t ticket{0};
+    bool out{false}; ///< Handed over and not released: it must not be drawn again.
+};
+
 } // namespace
 
 class VulkanBackend::Device : public std::enable_shared_from_this<VulkanBackend::Device> {
@@ -122,6 +153,17 @@ public:
         }
         if (api.DeviceWaitIdle != nullptr) {
             api.DeviceWaitIdle(device);
+        }
+        for (const Target& target : targets) {
+            if (target.descriptor >= 0) {
+                ::close(target.descriptor);
+            }
+            if (target.image != VK_NULL_HANDLE && api.DestroyImage != nullptr) {
+                api.DestroyImage(device, target.image, nullptr);
+            }
+            if (target.backing != VK_NULL_HANDLE && api.FreeMemory != nullptr) {
+                api.FreeMemory(device, target.backing, nullptr);
+            }
         }
         for (const VkPipeline pipeline : pipelines) {
             if (pipeline != VK_NULL_HANDLE && api.DestroyPipeline != nullptr) {
@@ -157,9 +199,19 @@ public:
     void separate();
     [[nodiscard]] Result<Tensor> produce(Kernel kernel, std::initializer_list<std::shared_ptr<const Buffer>> operands,
                                          std::vector<std::size_t> shape, Parameters parameters);
+    [[nodiscard]] std::vector<std::uint64_t> exportableModifiers() const;
+    [[nodiscard]] Result<std::shared_ptr<Buffer>> draw(const Tensor& matrix, std::uint32_t width, std::uint32_t height);
+    [[nodiscard]] Result<Target*> targetFor(std::uint32_t width, std::uint32_t height, std::uint64_t modifier);
 
     std::unique_ptr<Session> session; ///< The loader and the instance: closed after the device.
     Api api;
+    VkPhysicalDevice physical{VK_NULL_HANDLE};
+    std::uint32_t queueFamily{0};
+    PFN_vkGetMemoryFdKHR getMemoryFd{nullptr}; ///< Of an extension: absent when the driver cannot export.
+    std::string exportRefusal;                  ///< Why images cannot be handed over. Empty: they can.
+    bool foreignQueue{false};                   ///< The driver knows queues that are not Vulkan's.
+    std::vector<Target> targets;                ///< Under the mutex.
+    std::uint64_t nextTicket{1};
     VkDevice device{VK_NULL_HANDLE};
     VkQueue queue{VK_NULL_HANDLE};
     VkCommandPool pool{VK_NULL_HANDLE};
@@ -511,13 +563,34 @@ Result<std::shared_ptr<const VulkanBackend>> VulkanBackend::create(std::size_t a
     queueInfo.queueFamilyIndex = familyIndex;
     queueInfo.queueCount = 1;
     queueInfo.pQueuePriorities = &priority;
+    // Handing an image to another program needs four extensions of the driver. Without them the
+    // backend computes as before and says why it cannot show what it computed without a copy.
+    std::vector<const char*> enabled;
+    for (const char* name : {VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME, VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME,
+                             VK_KHR_IMAGE_FORMAT_LIST_EXTENSION_NAME, VK_EXT_IMAGE_DRM_FORMAT_MODIFIER_EXTENSION_NAME}) {
+        if (has(extensions, name)) {
+            enabled.push_back(name);
+        } else if (d->exportRefusal.empty()) {
+            d->exportRefusal = std::format("the driver of {} lacks {}, which handing over an image needs", d->description, name);
+        }
+    }
+    if (!d->exportRefusal.empty()) {
+        enabled.clear();
+    } else if (has(extensions, VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME)) {
+        enabled.push_back(VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME);
+        d->foreignQueue = true;
+    }
     VkDeviceCreateInfo deviceInfo{};
     deviceInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
     deviceInfo.queueCreateInfoCount = 1;
     deviceInfo.pQueueCreateInfos = &queueInfo;
+    deviceInfo.enabledExtensionCount = static_cast<std::uint32_t>(enabled.size());
+    deviceInfo.ppEnabledExtensionNames = enabled.data();
     if (createDevice(physical, &deviceInfo, nullptr, &d->device) != VK_SUCCESS) {
         return fail(ErrorCode::Unsupported, std::format("{} could not be opened", d->description));
     }
+    d->physical = physical;
+    d->queueFamily = familyIndex;
     bool complete = true;
 #define X(name)                                                                                                        \
     d->api.name = reinterpret_cast<PFN_vk##name>(deviceProc(d->device, "vk" #name));                                   \
@@ -526,6 +599,12 @@ Result<std::shared_ptr<const VulkanBackend>> VulkanBackend::create(std::size_t a
 #undef X
     if (!complete) {
         return fail(ErrorCode::Unsupported, std::format("the driver of {} lacks a function this backend needs", d->description));
+    }
+    if (d->exportRefusal.empty()) {
+        d->getMemoryFd = reinterpret_cast<PFN_vkGetMemoryFdKHR>(deviceProc(d->device, "vkGetMemoryFdKHR"));
+        if (d->getMemoryFd == nullptr) {
+            d->exportRefusal = std::format("the driver of {} does not give the function that exports memory", d->description);
+        }
     }
     const Api& api = d->api;
     api.GetDeviceQueue(d->device, familyIndex, 0, &d->queue);
@@ -863,6 +942,318 @@ Result<Tensor> VulkanBackend::clamp(const Tensor& input, float low, float high) 
     }
     return d.produce(ClampKernel, {*x}, {input.shape().begin(), input.shape().end()},
                      {.count = static_cast<std::uint32_t>(input.elementCount()), .low = low, .high = high});
+}
+
+// ---------------------------------------------------------------------------------------------
+// Showing a tensor (ADR-017)
+// ---------------------------------------------------------------------------------------------
+
+/// The modifiers in which the adapter can hand over an image of four bytes a pixel that it
+/// wrote by a copy: those of one plane that the driver says it exports as a DMA-BUF.
+std::vector<std::uint64_t> VulkanBackend::Device::exportableModifiers() const {
+    const auto formatProperties = session->function<PFN_vkGetPhysicalDeviceFormatProperties2>("vkGetPhysicalDeviceFormatProperties2");
+    const auto imageProperties =
+        session->function<PFN_vkGetPhysicalDeviceImageFormatProperties2>("vkGetPhysicalDeviceImageFormatProperties2");
+    std::vector<std::uint64_t> modifiers;
+    if (formatProperties == nullptr || imageProperties == nullptr || !exportRefusal.empty()) {
+        return modifiers;
+    }
+    VkDrmFormatModifierPropertiesListEXT list{};
+    list.sType = VK_STRUCTURE_TYPE_DRM_FORMAT_MODIFIER_PROPERTIES_LIST_EXT;
+    VkFormatProperties2 properties{};
+    properties.sType = VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_2;
+    properties.pNext = &list;
+    formatProperties(physical, VK_FORMAT_B8G8R8A8_UNORM, &properties);
+    std::vector<VkDrmFormatModifierPropertiesEXT> entries(list.drmFormatModifierCount);
+    list.pDrmFormatModifierProperties = entries.data();
+    formatProperties(physical, VK_FORMAT_B8G8R8A8_UNORM, &properties);
+    for (const VkDrmFormatModifierPropertiesEXT& entry : entries) {
+        if (entry.drmFormatModifierPlaneCount != 1 || (entry.drmFormatModifierTilingFeatures & VK_FORMAT_FEATURE_TRANSFER_DST_BIT) == 0) {
+            continue;
+        }
+        VkPhysicalDeviceImageDrmFormatModifierInfoEXT modifierInfo{};
+        modifierInfo.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_DRM_FORMAT_MODIFIER_INFO_EXT;
+        modifierInfo.drmFormatModifier = entry.drmFormatModifier;
+        modifierInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+        VkPhysicalDeviceExternalImageFormatInfo external{};
+        external.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_IMAGE_FORMAT_INFO;
+        external.pNext = &modifierInfo;
+        external.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;
+        VkPhysicalDeviceImageFormatInfo2 info{};
+        info.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_FORMAT_INFO_2;
+        info.pNext = &external;
+        info.format = VK_FORMAT_B8G8R8A8_UNORM;
+        info.type = VK_IMAGE_TYPE_2D;
+        info.tiling = VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT;
+        info.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        VkExternalImageFormatProperties externalProperties{};
+        externalProperties.sType = VK_STRUCTURE_TYPE_EXTERNAL_IMAGE_FORMAT_PROPERTIES;
+        VkImageFormatProperties2 imageFormat{};
+        imageFormat.sType = VK_STRUCTURE_TYPE_IMAGE_FORMAT_PROPERTIES_2;
+        imageFormat.pNext = &externalProperties;
+        if (imageProperties(physical, &info, &imageFormat) == VK_SUCCESS &&
+            (externalProperties.externalMemoryProperties.externalMemoryFeatures & VK_EXTERNAL_MEMORY_FEATURE_EXPORTABLE_BIT) != 0) {
+            modifiers.push_back(entry.drmFormatModifier);
+        }
+    }
+    return modifiers;
+}
+
+/// Records the kernel that draws `matrix` as `width` x `height` pixels, and gives the buffer the
+/// pixels will be in once the batch is done.
+Result<std::shared_ptr<Buffer>> VulkanBackend::Device::draw(const Tensor& matrix, std::uint32_t width, std::uint32_t height) {
+    const auto source = own(matrix, "the matrix to show");
+    if (!source) {
+        return std::unexpected(source.error());
+    }
+    if (matrix.rank() != 2) {
+        return fail(ErrorCode::ShapeMismatch, "only a matrix can be shown as an image");
+    }
+    // The kernel multiplies a side of the image by a side of the matrix in 32 bits.
+    if (matrix.shape()[0] == 0 || matrix.shape()[1] == 0 || matrix.shape()[0] > 65536 || matrix.shape()[1] > 65536) {
+        return fail(ErrorCode::InvalidArgument, std::format("a matrix of {}x{} cannot be drawn", matrix.shape()[0], matrix.shape()[1]));
+    }
+    if (width == 0 || height == 0 || width > 16384 || height > 16384 ||
+        static_cast<std::uint64_t>(width) * height * 4 > largestBuffer) {
+        return fail(ErrorCode::InvalidArgument, std::format("an image of {}x{} cannot be drawn", width, height));
+    }
+    auto pixels = allocate(static_cast<std::uint64_t>(width) * height * 4, Memory::OnAdapter);
+    if (!pixels) {
+        return pixels;
+    }
+    const auto recorded = run(PresentKernel, {source->get(), pixels->get()},
+                              {.count = width * height,
+                               .a = width,
+                               .b = static_cast<std::uint32_t>(matrix.shape()[1]),
+                               .c = static_cast<std::uint32_t>(matrix.shape()[0])});
+    if (!recorded) {
+        return std::unexpected(recorded.error());
+    }
+    inBatch.push_back(*source);
+    inBatch.push_back(*pixels);
+    return pixels;
+}
+
+/// An image of that size and modifier that is not out: one that came back, or a new one.
+Result<Target*> VulkanBackend::Device::targetFor(std::uint32_t width, std::uint32_t height, std::uint64_t modifier) {
+    for (Target& target : targets) {
+        if (!target.out && target.width == width && target.height == height && target.modifier == modifier) {
+            return &target;
+        }
+    }
+    // An image of another size that came back makes room for one of this size.
+    const auto spare = std::ranges::find_if(targets, [](const Target& target) { return !target.out; });
+    if (spare != targets.end()) {
+        ::close(spare->descriptor);
+        api.DestroyImage(device, spare->image, nullptr);
+        api.FreeMemory(device, spare->backing, nullptr);
+        targets.erase(spare);
+    }
+    if (targets.size() >= maxExportedImages) {
+        return fail(ErrorCode::NotReady, std::format("{} images are out and none was released", targets.size()));
+    }
+    Target target{.width = width, .height = height, .modifier = modifier};
+    VkImageDrmFormatModifierListCreateInfoEXT modifierList{};
+    modifierList.sType = VK_STRUCTURE_TYPE_IMAGE_DRM_FORMAT_MODIFIER_LIST_CREATE_INFO_EXT;
+    modifierList.drmFormatModifierCount = 1;
+    modifierList.pDrmFormatModifiers = &modifier;
+    VkExternalMemoryImageCreateInfo external{};
+    external.sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO;
+    external.pNext = &modifierList;
+    external.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;
+    VkImageCreateInfo imageInfo{};
+    imageInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+    imageInfo.pNext = &external;
+    imageInfo.imageType = VK_IMAGE_TYPE_2D;
+    imageInfo.format = VK_FORMAT_B8G8R8A8_UNORM;
+    imageInfo.extent = {.width = width, .height = height, .depth = 1};
+    imageInfo.mipLevels = 1;
+    imageInfo.arrayLayers = 1;
+    imageInfo.samples = VK_SAMPLE_COUNT_1_BIT;
+    imageInfo.tiling = VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT;
+    imageInfo.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    imageInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    const auto abandon = [&](std::string_view why) -> Result<Target*> {
+        if (target.descriptor >= 0) {
+            ::close(target.descriptor);
+        }
+        if (target.image != VK_NULL_HANDLE) {
+            api.DestroyImage(device, target.image, nullptr);
+        }
+        if (target.backing != VK_NULL_HANDLE) {
+            api.FreeMemory(device, target.backing, nullptr);
+        }
+        return fail(ErrorCode::Io, std::string{why});
+    };
+    if (api.CreateImage(device, &imageInfo, nullptr, &target.image) != VK_SUCCESS) {
+        target.image = VK_NULL_HANDLE;
+        return abandon("the adapter refused an image that can be handed over");
+    }
+    VkMemoryRequirements needed{};
+    api.GetImageMemoryRequirements(device, target.image, &needed);
+    const auto type = memoryType(memory, needed.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)
+                          .or_else([&] { return memoryType(memory, needed.memoryTypeBits, 0); });
+    VkMemoryDedicatedAllocateInfo dedicated{};
+    dedicated.sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO;
+    dedicated.image = target.image;
+    VkExportMemoryAllocateInfo exported{};
+    exported.sType = VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO;
+    exported.pNext = &dedicated;
+    exported.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;
+    VkMemoryAllocateInfo allocation{};
+    allocation.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+    allocation.pNext = &exported;
+    allocation.allocationSize = needed.size;
+    allocation.memoryTypeIndex = type.value_or(0);
+    if (!type || api.AllocateMemory(device, &allocation, nullptr, &target.backing) != VK_SUCCESS) {
+        target.backing = VK_NULL_HANDLE;
+        return abandon("the adapter refused the memory of an image that can be handed over");
+    }
+    VkMemoryGetFdInfoKHR descriptorInfo{};
+    descriptorInfo.sType = VK_STRUCTURE_TYPE_MEMORY_GET_FD_INFO_KHR;
+    descriptorInfo.memory = target.backing;
+    descriptorInfo.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;
+    if (api.BindImageMemory(device, target.image, target.backing, 0) != VK_SUCCESS ||
+        getMemoryFd(device, &descriptorInfo, &target.descriptor) != VK_SUCCESS || target.descriptor < 0) {
+        target.descriptor = -1;
+        return abandon("the image could not be exported as a DMA-BUF");
+    }
+    const VkImageSubresource plane{.aspectMask = VK_IMAGE_ASPECT_MEMORY_PLANE_0_BIT_EXT, .mipLevel = 0, .arrayLayer = 0};
+    VkSubresourceLayout layoutOfPlane{};
+    api.GetImageSubresourceLayout(device, target.image, &plane, &layoutOfPlane);
+    target.offset = static_cast<std::uint32_t>(layoutOfPlane.offset);
+    target.rowBytes = static_cast<std::uint32_t>(layoutOfPlane.rowPitch);
+    targets.push_back(target);
+    return &targets.back();
+}
+
+Result<std::vector<VulkanBackend::ImageFormat>> VulkanBackend::exportFormats() const {
+    const std::lock_guard lock{device_->mutex};
+    if (!device_->exportRefusal.empty()) {
+        return fail(ErrorCode::Unsupported, device_->exportRefusal);
+    }
+    std::vector<ImageFormat> formats;
+    for (const std::uint64_t modifier : device_->exportableModifiers()) {
+        formats.push_back({.fourcc = fourccArgb8888, .modifier = modifier});
+        formats.push_back({.fourcc = fourccXrgb8888, .modifier = modifier});
+    }
+    if (formats.empty()) {
+        return fail(ErrorCode::Unsupported, std::format("{} exports no image of four bytes a pixel", device_->description));
+    }
+    return formats;
+}
+
+Result<VulkanBackend::ExportedImage> VulkanBackend::exportImage(const Tensor& matrix, std::uint32_t width, std::uint32_t height,
+                                                                ImageFormat format) const {
+    Device& d = *device_;
+    const std::lock_guard lock{d.mutex};
+    if (!d.exportRefusal.empty()) {
+        return fail(ErrorCode::Unsupported, d.exportRefusal);
+    }
+    if ((format.fourcc != fourccArgb8888 && format.fourcc != fourccXrgb8888) ||
+        !std::ranges::contains(d.exportableModifiers(), format.modifier)) {
+        return fail(ErrorCode::Unsupported, std::format("{} does not export images of modifier {:#x}", d.description, format.modifier));
+    }
+    if (width == 0 || height == 0 || width > 16384 || height > 16384) {
+        return fail(ErrorCode::InvalidArgument, std::format("an image of {}x{} cannot be drawn", width, height));
+    }
+    if (auto held = d.own(matrix, "the matrix to show"); !held) {
+        return std::unexpected(held.error());
+    }
+    if (matrix.rank() != 2) {
+        return fail(ErrorCode::ShapeMismatch, "only a matrix can be shown as an image");
+    }
+    // The image first: when none is free nothing was asked of the adapter.
+    const auto target = d.targetFor(width, height, format.modifier);
+    if (!target) {
+        return std::unexpected(target.error());
+    }
+    Target& image = **target;
+    const auto pixels = d.draw(matrix, width, height);
+    if (!pixels) {
+        return std::unexpected(pixels.error());
+    }
+    if (auto started = d.begin(); !started) {
+        return std::unexpected(started.error());
+    }
+    // What the image held is not kept: it is written whole. Once written it goes to whoever
+    // imports it, which is not a queue of this device.
+    VkImageMemoryBarrier barrier{};
+    barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+    barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.image = image.image;
+    barrier.subresourceRange = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .baseMipLevel = 0, .levelCount = 1, .baseArrayLayer = 0, .layerCount = 1};
+    d.api.CmdPipelineBarrier(d.commands, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+                             VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+    VkBufferImageCopy region{};
+    region.imageSubresource = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .mipLevel = 0, .baseArrayLayer = 0, .layerCount = 1};
+    region.imageExtent = {.width = width, .height = height, .depth = 1};
+    d.api.CmdCopyBufferToImage(d.commands, (*pixels)->buffer, image.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+    barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    barrier.dstAccessMask = 0;
+    barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    barrier.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+    barrier.srcQueueFamilyIndex = d.foreignQueue ? d.queueFamily : VK_QUEUE_FAMILY_IGNORED;
+    barrier.dstQueueFamilyIndex = d.foreignQueue ? VK_QUEUE_FAMILY_FOREIGN_EXT : VK_QUEUE_FAMILY_IGNORED;
+    d.api.CmdPipelineBarrier(d.commands, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr,
+                             1, &barrier);
+    if (auto handed = d.handOver(); !handed) {
+        return std::unexpected(handed.error());
+    }
+    image.out = true;
+    image.ticket = d.nextTicket++;
+    ++d.activity.imagesExported;
+    return ExportedImage{.width = width,
+                         .height = height,
+                         .format = format,
+                         .descriptor = image.descriptor,
+                         .offset = image.offset,
+                         .rowBytes = image.rowBytes,
+                         .ticket = image.ticket};
+}
+
+void VulkanBackend::releaseImage(std::uint64_t ticket) const {
+    const std::lock_guard lock{device_->mutex};
+    for (Target& target : device_->targets) {
+        if (target.out && target.ticket == ticket) {
+            target.out = false;
+        }
+    }
+}
+
+Result<std::vector<std::uint8_t>> VulkanBackend::drawToHost(const Tensor& matrix, std::uint32_t width, std::uint32_t height) const {
+    Device& d = *device_;
+    const std::lock_guard lock{d.mutex};
+    const auto pixels = d.draw(matrix, width, height);
+    if (!pixels) {
+        return std::unexpected(pixels.error());
+    }
+    auto readback = d.allocate((*pixels)->bytes, Memory::Readback);
+    if (!readback) {
+        return std::unexpected(readback.error());
+    }
+    const VkBufferCopy region{.srcOffset = 0, .dstOffset = 0, .size = (*pixels)->bytes};
+    d.api.CmdCopyBuffer(d.commands, (*pixels)->buffer, (*readback)->buffer, 1, &region);
+    if (auto handed = d.handOver(); !handed) {
+        return std::unexpected(handed.error());
+    }
+    if (!(*readback)->coherent) {
+        VkMappedMemoryRange range{};
+        range.sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE;
+        range.memory = (*readback)->backing;
+        range.size = VK_WHOLE_SIZE;
+        if (d.api.InvalidateMappedMemoryRanges(d.device, 1, &range) != VK_SUCCESS) {
+            return fail(ErrorCode::Io, "what the adapter drew could not be read back");
+        }
+    }
+    std::vector<std::uint8_t> bytes(static_cast<std::size_t>((*pixels)->bytes));
+    std::memcpy(bytes.data(), (*readback)->mapped, bytes.size());
+    d.activity.bytesFetched += bytes.size();
+    return bytes;
 }
 
 } // namespace worldbolt::compute

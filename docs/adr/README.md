@@ -27,7 +27,7 @@ cites them.
 | [ADR-014](ADR-014-real-images-through-nifti.md) | Real images enter through NIfTI first, read by the workshop's own reader | Accepted |
 | [ADR-015](ADR-015-dicom-images.md) | DICOM images, read by the workshop's own reader, the patient's identity left to the user | Accepted |
 | [ADR-016](ADR-016-simulated-ultrasound.md) | A first physical model of ultrasound: point scatterers and a linear pulse-echo model | Proposed |
-| [ADR-017](ADR-017-native-application.md) | The workshop becomes a native application: a scene rendered by Vulkan under a web interface | Accepted for its objective; its route is proposed |
+| [ADR-017](ADR-017-native-application.md) | The workshop becomes a native application: a scene rendered by Vulkan under a web interface | Accepted; nothing of its route is built beyond the trial |
 
 To add a record: copy [`template.md`](template.md), take the next number, add a line to this table,
 and update the documents of the regulatory file that the decision changes in the same commit.

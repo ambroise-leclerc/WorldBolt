@@ -52,7 +52,10 @@ the use, the training and the applications of world models are assembled, and wh
 happens: the processor, the disk and the graphics card with what moves between them, inference
 and its latent space, the simulated outputs. Translucent panels are moved over the scene; a panel
 that stands for a device, a probe or an arm, can be detached into a window of its own
-([ADR-017](docs/adr/ADR-017-native-application.md)). **None of it is built yet.** The
+([ADR-017](docs/adr/ADR-017-native-application.md)). **None of it is built yet.** What exists is
+a trial, `worldbolt-native-trial`: a window that shows simulated frames drawn on the card under a
+translucent panel, and a second window for the source, to measure on a machine whether that route
+holds. It did on the development machine, and the route is accepted. The
 [roadmap](docs/roadmap.md) gives the epics that lead to it, and [datasets](docs/datasets.md) lists
 data that could improve the training.
 
@@ -137,6 +140,12 @@ build-gcc/app/worldbolt --probe
 
 # The same, with the storage of a file read directly (the file is only read)
 build-gcc/app/worldbolt --probe-read path/to/weights.safetensors
+```
+
+```bash
+# The trial of the native window (Linux, with GTK 4 and WebKitGTK 6 installed, and a display):
+# two windows for twelve seconds, then what was measured; --seconds 0 keeps them until closed
+build-gcc/app/worldbolt-native-trial
 ```
 
 `worldbolt --help` lists the options. The page is served on the loopback address of your machine

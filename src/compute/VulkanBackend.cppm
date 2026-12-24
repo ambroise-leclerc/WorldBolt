@@ -43,7 +43,60 @@ public:
         std::uint64_t dispatches{0};   ///< Kernels run.
         std::uint64_t bytesPlaced{0};  ///< Bytes moved from host memory to the adapter.
         std::uint64_t bytesFetched{0}; ///< Bytes moved from the adapter to host memory.
+        std::uint64_t imagesExported{0}; ///< Images drawn on the adapter and handed over without a copy.
     };
+
+    // -----------------------------------------------------------------------------------------
+    // Showing a tensor (ADR-017). A trial: what a window needs to show a matrix that is on the
+    // adapter without bringing it back to host memory.
+    // -----------------------------------------------------------------------------------------
+
+    /// A format of image the adapter can hand to another program: a DRM fourcc and its modifier.
+    struct ImageFormat {
+        std::uint32_t fourcc{0};
+        std::uint64_t modifier{0};
+        bool operator==(const ImageFormat&) const = default;
+    };
+
+    /// An image drawn on the adapter, as another program can import it: a DMA-BUF. The descriptor
+    /// stays this backend's; the image is not drawn again until `releaseImage(ticket)`.
+    struct ExportedImage {
+        std::uint32_t width{0};
+        std::uint32_t height{0};
+        ImageFormat format{};
+        int descriptor{-1};
+        std::uint32_t offset{0};
+        std::uint32_t rowBytes{0};
+        std::uint64_t ticket{0};
+    };
+
+    /// The DRM fourcc of four bytes a pixel in the order blue, green, red, alpha.
+    static constexpr std::uint32_t fourccArgb8888 = 0x34325241;
+    /// The same with the fourth byte ignored.
+    static constexpr std::uint32_t fourccXrgb8888 = 0x34325258;
+    /// The most images that can be handed over and not yet released.
+    static constexpr std::size_t maxExportedImages = 8;
+
+    /// The formats in which this adapter can hand over an image it drew. Fails with Unsupported,
+    /// and the reason, when its driver cannot export images at all.
+    [[nodiscard]] Result<std::vector<ImageFormat>> exportFormats() const;
+
+    /// Draws a matrix of intensities in [0, 1] that this backend holds as a grey image of
+    /// `width` x `height`, on the adapter, and hands it over. The matrix keeps its proportions,
+    /// its elements drawn square, as large as the image lets it be and in the middle of it; what
+    /// it does not cover is black. Every operation asked so far is
+    /// done first, and the image is complete when this returns. Fails with Unsupported when the
+    /// format is not one of `exportFormats()`, and with NotReady when `maxExportedImages` images
+    /// are out and none was released.
+    [[nodiscard]] Result<ExportedImage> exportImage(const Tensor& matrix, std::uint32_t width, std::uint32_t height,
+                                                    ImageFormat format) const;
+
+    /// Says that whoever imported an image no longer reads it: it may be drawn again.
+    void releaseImage(std::uint64_t ticket) const;
+
+    /// The same image as pixels in host memory, four bytes each (blue, green, red, alpha), row by
+    /// row: what is shown when the adapter's images cannot be imported. It costs a transfer.
+    [[nodiscard]] Result<std::vector<std::uint8_t>> drawToHost(const Tensor& matrix, std::uint32_t width, std::uint32_t height) const;
 
     /// Opens the adapter at `adapterIndex` in the order of enumerateVulkanAdapters, which holds
     /// for this run of the program only. `domain` is the memory domain the inventory gives the
