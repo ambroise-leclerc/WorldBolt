@@ -200,8 +200,8 @@ them, and CMP-VKB-004 checks it).
   predicted frame, the tip swings about the cavity from one frame to the next. The view is drawn
   as seen from above: the simulation is not drawn in three dimensions.
 - **The latents** (points 2 and 6, in part): with a learned model, a panel that floats shows the
-  path of the mean latent of a frame over the last 120 steps, along the two directions it varied
-  most along over the first 50, and the patches of the last frame coloured along the first. On
+  path of the mean latent of a frame over the last 120 steps, and of the latents predicted, along
+  the two directions the two together varied most along over the first 50, and the patches of the last frame coloured along the first. On
   the simulated source the first direction held 93 % of that variation and went back and forth
   with the size of the cavity, whose patches stand out on the map. The latents are asked of the
   model only while the panel is open. A patch cannot yet be picked in the image.

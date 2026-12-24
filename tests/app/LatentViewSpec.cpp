@@ -165,7 +165,8 @@ const speclab::Register drawsLatents{"The latents are drawn along their two dire
             Assertions::assertTrue(std::abs(0.5F * (marks[0].x0 + marks[0].x1) - (centreX + 2.0F * unit)) < 0.01F &&
                                        std::abs(0.5F * (marks[1].x0 + marks[1].x1) - (centreX + unit)) < 0.01F,
                                    "at the last point of its path");
-            Assertions::assertEqual("the mean latent of a frame, step after step, along the two directions that hold 93 % and 4 % of what it varies by",
+            Assertions::assertEqual("the mean latents of each step, of the last frame and predicted, along the two directions that hold 93 % and 4 % of what the "
+                                    "two together vary by",
                                     wordsOf(drawing, "the mean latent"));
 
             // The four patches, to the right of the plot: blue, dark, half amber, amber.

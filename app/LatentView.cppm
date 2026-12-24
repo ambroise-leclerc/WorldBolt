@@ -158,7 +158,9 @@ struct LatentsShown {
     std::size_t gathered{0}; ///< Steps whose latents were followed so far.
     std::size_t fitAfter{0}; ///< Steps after which the two directions are fitted, once.
     bool fitted{false};
-    std::array<double, 2> shares{}; ///< What each direction holds of what the mean latents varied by when they were fitted.
+    /// What each direction holds of what the mean latents varied by when they were fitted: those of
+    /// the last frame and those predicted, taken together.
+    std::array<double, 2> shares{};
     /// The mean latent of the last frame, step after step, along the two directions; the oldest first.
     std::vector<std::array<float, 2>> ofLast;
     /// The same for the latents predicted for the frame to come.
@@ -376,7 +378,8 @@ struct LatentColours {
     };
     path(latents.ofLast, LatentColours::ofLast);
     path(latents.predicted, LatentColours::predicted);
-    words(std::format("the mean latent of a frame, step after step, along the two directions that hold {:.0f} % and {:.0f} % of what it varies by",
+    words(std::format("the mean latents of each step, of the last frame and predicted, along the two directions that hold {:.0f} % and {:.0f} % of "
+                      "what the two together vary by",
                       latents.shares[0] * 100.0, latents.shares[1] * 100.0),
           plotLeft, where.y + 4.0F, plotLeft + side, plotTop - 2.0F, CaptionPlace::Foot);
     words("blue: of the last frame · amber: predicted for the next", plotLeft, plotTop + side + 2.0F, plotLeft + side, where.y + where.height - 4.0F,
@@ -406,8 +409,8 @@ struct LatentColours {
               CaptionPlace::Foot);
     }
     drawing.rows.emplace_back("Latents", std::format("{} numbers for each patch of 8 x 8 pixels; what is drawn is their projection on two directions", latents.latent));
-    drawing.rows.emplace_back("Directions", std::format("those along which the mean latent of a frame varied most over the first {} steps, fitted once and kept: "
-                                                        "they hold {:.0f} % and {:.0f} % of that variation",
+    drawing.rows.emplace_back("Directions", std::format("those along which the mean latents of a step, of the last frame and predicted taken together, varied most "
+                                                        "over the first {} steps, fitted once and kept: they hold {:.0f} % and {:.0f} % of that variation",
                                                         latents.fitAfter, latents.shares[0] * 100.0, latents.shares[1] * 100.0));
     drawing.rows.emplace_back("Paths", std::format("the last {} steps, the newest marked: blue, what the encoder gives of the last frame; amber, what the "
                                                    "predictor gives for the frame to come; each the mean over the patches",
