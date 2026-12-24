@@ -310,6 +310,18 @@ struct LoadedStream {
     return predictsBetterThanBothPersistences(measured) && (bestOffsetMetres == nullptr || offsetMetres < *bestOffsetMetres);
 }
 
+/// The seed of the first run the candidates of a training are compared on, given the seed of the
+/// first run the chosen one is judged on and the number of runs of each: a hundred seeds further,
+/// or as many as there are runs when there are more, so that no run serves both. Fails with
+/// InvalidArgument when the seeds would pass the largest there is.
+[[nodiscard]] Result<std::uint64_t> firstComparisonSeed(std::uint64_t judgingSeed, std::size_t runs) {
+    const std::uint64_t apart = std::max<std::uint64_t>(100, runs);
+    if (judgingSeed > std::numeric_limits<std::uint64_t>::max() - apart - runs) {
+        return fail(ErrorCode::InvalidArgument, "--loop-seed is too large for the seeds of the runs that follow it");
+    }
+    return judgingSeed + apart;
+}
+
 /// Judges weights files as guides of the simulated arm, beside the reference predictors, and says
 /// what each did in `out`.
 [[nodiscard]] Result<void> runJudging(const TrainOptions& options, std::ostream& out) {
@@ -419,7 +431,11 @@ struct LoadedStream {
     }
     out << std::format("validation  {}, {} frames\n", validation->described, validation->stream.frames.size());
     // With --loop, the candidates are compared as guides on seeds that are not those the chosen one is judged on.
-    const LoopConditions comparing{.firstSeed = options.loopSeed + 100, .runs = options.loopRuns, .frames = options.loopFrames, .workers = threads};
+    const auto comparisonSeed = firstComparisonSeed(options.loopSeed, options.loopRuns);
+    if (options.loop && !comparisonSeed) {
+        return std::unexpected(comparisonSeed.error());
+    }
+    const LoopConditions comparing{.firstSeed = comparisonSeed.value_or(0), .runs = options.loopRuns, .frames = options.loopFrames, .workers = threads};
     const LoopConditions judging{.firstSeed = options.loopSeed, .runs = options.loopRuns, .frames = options.loopFrames, .workers = threads};
     const ModelMaker persistence = [](double) -> Result<std::unique_ptr<WorldModel>> { return std::make_unique<PersistenceModel>(); };
     std::optional<LoopMeasured> persistenceCompared;

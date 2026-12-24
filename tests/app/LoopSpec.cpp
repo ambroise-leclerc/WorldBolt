@@ -68,6 +68,14 @@ const speclab::Register comparesSeedBySeed{"Two guides are compared seed by seed
             Assertions::assertTrue(!chosenOver(predicts, 0.00020, &best) && !chosenOver(predicts, 0.00021, &best), "one that guides as well or worse is not");
             Assertions::assertTrue(!chosenOver(between, 0.00001, &best) && !chosenOver(between, 0.00001, nullptr),
                                    "and one that does not predict is not chosen, however well it guides");
+            // The candidates are compared on seeds the chosen one is not judged on, however many runs there are.
+            Assertions::assertEqual(201U, firstComparisonSeed(101, 8).value_or(0));
+            Assertions::assertEqual(201U, firstComparisonSeed(101, 100).value_or(0));
+            Assertions::assertEqual(251U, firstComparisonSeed(101, 150).value_or(0));
+            const std::uint64_t last = std::numeric_limits<std::uint64_t>::max();
+            Assertions::assertTrue(!firstComparisonSeed(last - 50, 8).has_value() && !firstComparisonSeed(last - 250, 150).has_value(),
+                                   "seeds that would pass the largest there is are refused");
+            Assertions::assertTrue(firstComparisonSeed(last - 300, 150).has_value(), "and those that fit are not");
         })
         .Execute();
 }};
