@@ -230,7 +230,19 @@ const speclab::Register drawsTheArm{"The simulated arm is drawn from what its si
                                    "an arm that is not guided says so");
             Assertions::assertTrue(rowOf(drawing, "Simulation") == "failed: io: the simulation of the arm became unstable: from then on its figures mean nothing",
                                    "a simulation that failed says that its figures mean nothing");
-            Assertions::assertTrue(drawArm({0.0F, 0.0F, 200.0F, 150.0F}, arm).shapes.empty(), "a view too small is left empty");
+            // A view too small for the arm to be told from its line draws its ground alone, and says why.
+            const DeviceDrawing small = drawArm({0.0F, 0.0F, 200.0F, 150.0F}, arm);
+            Assertions::assertTrue(small.shapes.size() == 1 && small.shapes[0].colour == DeviceColours::backdrop && small.rows.empty(), "a view too small draws no arm");
+            Assertions::assertTrue(small.captions.size() == 1 && small.captions[0].text == "this view is too small for the arm: enlarge it", "and says so");
+            // The smallest view that draws the arm draws all of it: the line, its past and the arm, in the view.
+            const Area least{0.0F, 0.0F, 260.0F, 200.0F};
+            const DeviceDrawing tight = drawArm(least, chosenArm());
+            Assertions::assertTrue(coloured(tight, DeviceColours::pastCavity).size() == 4 && coloured(tight, DeviceColours::cavity).size() == 2, "the smallest view still has the line, its past and the arm");
+            for (const Shape& shape : tight.shapes) {
+                Assertions::assertTrue(std::min(shape.x0, shape.x1) >= -1.0F && std::max(shape.x0, shape.x1) <= least.width + 1.0F &&
+                                           std::min(shape.y0, shape.y1) >= -1.0F && std::max(shape.y0, shape.y1) <= least.height + 1.0F,
+                                       "every shape of the smallest view is in it");
+            }
 
             // In a view that is not wider than high, as the window of the arm can be, the arm is under its line and
             // the past of the line, which have the whole width.

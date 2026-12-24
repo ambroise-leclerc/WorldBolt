@@ -93,10 +93,18 @@ struct DeviceColours {
 [[nodiscard]] DeviceDrawing drawArm(Area where, const ArmShown& arm) {
     using Shape = compute::VulkanBackend::Shape;
     DeviceDrawing drawing;
-    if (where.width < 320.0F || where.height < 220.0F || arm.reachMetres <= 0.0) {
-        return drawing; // too small for the arm to be told from its line
+    if (where.width <= 0.0F || where.height <= 0.0F || arm.reachMetres <= 0.0) {
+        return drawing;
     }
     std::vector<Shape>& shapes = drawing.shapes;
+    if (where.width < 260.0F || where.height < 200.0F) {
+        // Too small for the arm to be told from its line: the view says so, and draws nothing that could be misread.
+        shapes.push_back({.x0 = where.x, .y0 = where.y, .x1 = where.x + where.width, .y1 = where.y + where.height, .radius = 10.0F,
+                          .colour = DeviceColours::backdrop});
+        drawing.captions.push_back({.text = "this view is too small for the arm: enlarge it", .x = 0.04, .y = 0.1, .width = 0.92, .height = 0.8,
+                                    .place = CaptionPlace::Inside});
+        return drawing;
+    }
     const auto box = [&](float left, float top, float right, float bottom, float radius, std::uint32_t colour) {
         shapes.push_back({.x0 = left, .y0 = top, .x1 = right, .y1 = bottom, .radius = radius, .colour = colour});
     };

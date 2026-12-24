@@ -216,7 +216,10 @@ public:
             // The arm is a device: its view floats over the session, or is in a window of its own.
             window::Inset arm{.id = "arm", .title = "Arm", .note = "simulated: nothing real is moved"};
             if (floatingAt("arm").open) {
-                DeviceDrawing drawn = isTakenOut("arm") ? armTakenOut({0.0F, 0.0F, 620.0F, 400.0F}) : drawArm({0.0F, 0.0F, 620.0F, 400.0F}, *state.arm);
+                // The words of the arm depend on the size of its view, which lays itself out by it: they are placed
+                // in the size it was last drawn at.
+                const Area place = armDrawnIn();
+                DeviceDrawing drawn = isTakenOut("arm") ? armTakenOut(place) : drawArm(place, *state.arm);
                 for (Caption& caption : drawn.captions) {
                     arm.captions.push_back(told(std::move(caption)));
                 }
@@ -440,6 +443,12 @@ private:
                                                                  : window::CaptionPlace::Foot};
     }
 
+    /// The size the view of the arm was last drawn at over the session, or a usual one before it was.
+    [[nodiscard]] Area armDrawnIn() const {
+        const std::lock_guard lock{mutex_};
+        return armDrawn_.width > 0.0F ? armDrawn_ : Area{0.0F, 0.0F, 620.0F, 400.0F};
+    }
+
     [[nodiscard]] Floating floatingAt(const std::string& id) const {
         const std::lock_guard lock{mutex_};
         const auto found = floating_.find(id);
@@ -475,6 +484,10 @@ private:
         };
         if (const Floating floating = floatingAt("arm"); state.arm && floating.open) {
             const Area where = placeOf(floating, {8.0F, 0.58F * h - 8.0F, 0.46F * w, 0.42F * h});
+            {
+                const std::lock_guard lock{mutex_};
+                armDrawn_ = {0.0F, 0.0F, where.width, where.height};
+            }
             add(isTakenOut("arm") ? armTakenOut(where).shapes : drawArm(where, *state.arm).shapes);
         }
         if (const Floating floating = floatingAt("machine"); machine_ != nullptr && floating.open) {
@@ -508,6 +521,7 @@ private:
     std::chrono::steady_clock::time_point opened_{std::chrono::steady_clock::now()};
     mutable std::mutex mutex_;
     mutable std::map<std::string, Floating> floating_; ///< Under the mutex.
+    mutable Area armDrawn_{};                          ///< The size the view of the arm was last drawn at. Under the mutex.
     mutable std::set<std::string> takenOut_;           ///< The devices that are in windows of their own. Under the mutex.
     mutable std::map<std::uint64_t, Handed> out_;
     mutable std::uint64_t tickets_{0};
