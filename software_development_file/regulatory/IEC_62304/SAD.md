@@ -58,6 +58,7 @@ flowchart TB
 | `worldbolt.compute.safetensors` | Reading a weights file as untrusted input | core, tensor, sha256 |
 | `worldbolt.compute.backend` | The operations of the engine; the reference backend that defines them | core, inventory, tensor |
 | `worldbolt.compute.bricks` | Linear layer and two-layer perceptron, assembled into models | core, tensor, backend, safetensors |
+| `worldbolt.compute.avx2` | A backend whose linear layer uses 256-bit vector instructions | core, inventory, tensor, backend; `Avx2Kernels.cpp` through a plain header |
 | `worldbolt.recording` | Reading and writing `.wbrec` files (ADR-011) | core |
 | `worldbolt.sources` | `Source`; synthetic ultrasound phantom; replay | core, recording |
 | `worldbolt.models` | `WorldModel`; persistence; linear extrapolation | core |
@@ -66,6 +67,7 @@ flowchart TB
 | `worldbolt.sinks` | `Sink`; recording sink; metrics sink | core, recording |
 | `worldbolt.session` | Runs a source, a model and sinks step by step | core, sources, models, sinks |
 | `worldbolt.app.options` | Command line parsed into a value | core |
+| `worldbolt.app.engine` | Chooses the backend of a learned model and loads it | core, compute, models.learned, options |
 | `worldbolt.app.probe` | The text of `worldbolt --probe` | core, compute |
 | `worldbolt.app.workbench` | A session driven step by step, each step as 8-bit images | library, options |
 | `Interface.cpp` | Adapts a workbench to the interface boundary | workbench, `InterfaceBridge.hpp` |
@@ -74,9 +76,10 @@ flowchart TB
 
 Of the compute engine (ADR-006, ADR-012), what exists: the inventory with the adapters the kernel
 and Vulkan drivers show, the links of the host and of each card, the tensor, the operations one
-model needs on the reference backend, two bricks, and the reading of weights. What does not: any
-other backend, executors, the execution plan and read lanes. The inventory and the links are not
-used to place anything yet: the one learned model runs on the reference backend in host memory.
+model needs on the reference backend and on an AVX2 backend, two bricks, and the reading of
+weights. What does not: a backend on a card, executors, the execution plan and read lanes. The inventory and the links are not
+used to place anything yet: the one learned model runs on one backend, in host memory, chosen from
+the command line or as the fastest the processor allows.
 Not yet present, and where they will fit: a simulated robot is a `Sink` paired with a
 `Source` (ADR-007, proposed); a source of real data is a `Source` (REQ-SRC-08).
 
@@ -112,6 +115,11 @@ library throws on purpose.
 - **Vulkan is confined to one translation unit** (`src/compute/VulkanLoader.cpp`). The rest of
   the engine sees plain values (`VulkanAdapterFacts`, `Link`). A build without the Vulkan headers
   compiles `VulkanAbsent.cpp` in its place, with the same functions.
+- **Code compiled for AVX2 is confined to one translation unit** (`src/compute/Avx2Kernels.cpp`),
+  the only file built with `-mavx2 -mfma`. It uses nothing of the standard library, so that no
+  inline function compiled for AVX2 can be picked by the linker for the rest of the program. It is
+  reached through `Avx2Kernels.hpp`, and only by a backend that `Avx2Backend::create` has agreed
+  to build after reading the inventory.
 - **Tests are segregated from the product**: SpecLab is linked by test executables only.
 - The layering of the library is a rule (ADR-005) visible in each module's imports. Nothing checks
   it mechanically yet beyond the build: a forbidden import that compiles would go unnoticed.

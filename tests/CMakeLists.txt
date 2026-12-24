@@ -79,7 +79,12 @@ if(WORLDBOLT_BUILD_APP)
         COMMAND worldbolt_app --model learned --weights ${PROJECT_SOURCE_DIR}/models/patch-predictor-v1.safetensors
                 --frames 12 --seed 100)
     set_tests_properties(cli.learned PROPERTIES
-        PASS_REGULAR_EXPRESSION "model       patch predictor.*weights sha256 [0-9a-f]+.*engine      reference backend, float32, host memory.*frames      12 observed, 10 scored")
+        PASS_REGULAR_EXPRESSION "model       patch predictor.*weights sha256 [0-9a-f]+.*engine      (reference|AVX2) backend, float32, host memory.*frames      12 observed, 10 scored.*predict     mean [0-9.]+ ms")
+    add_test(NAME cli.learned_reference
+        COMMAND worldbolt_app --model learned --weights ${PROJECT_SOURCE_DIR}/models/patch-predictor-v1.safetensors
+                --backend reference --frames 6 --seed 100)
+    set_tests_properties(cli.learned_reference PROPERTIES
+        PASS_REGULAR_EXPRESSION "engine      reference backend, float32, host memory")
     add_test(NAME cli.unknown_option COMMAND worldbolt_app --bogus)
     set_tests_properties(cli.unknown_option PROPERTIES WILL_FAIL TRUE)
 endif()

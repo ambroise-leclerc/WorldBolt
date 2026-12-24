@@ -38,7 +38,8 @@ as unknown with the reason.
   of their digest, the backend and the precision;
 - three images side by side: observed, predicted, absolute error amplified four times, each with a
   caption that says what it is;
-- four figures: frame number, error of the step, mean error, PSNR of the mean error;
+- five figures: frame number, error of the step, mean error, PSNR of the mean error, mean time
+  the model takes to predict a step;
 - a chart of the error of the last 300 steps;
 - a status line for messages and errors;
 - a footer stating that the workshop is not a medical device.

@@ -211,6 +211,44 @@ const speclab::Register linearBeatsPersistenceOnARamp{"Linear extrapolation is e
         .Execute();
 }};
 
+/// A model that takes a known time to predict.
+class SlowModel final : public WorldModel {
+public:
+    [[nodiscard]] std::string_view name() const noexcept override { return "slow"; }
+    [[nodiscard]] Result<void> observe(const Frame& frame) override { return inner_.observe(frame); }
+    [[nodiscard]] Result<Frame> predict(std::uint32_t horizon) const override {
+        auto prediction = inner_.predict(horizon);
+        if (prediction) {
+            std::this_thread::sleep_for(std::chrono::milliseconds{3});
+        }
+        return prediction;
+    }
+    void reset() noexcept override { inner_.reset(); }
+
+private:
+    PersistenceModel inner_;
+};
+
+const speclab::Register predictionTime{"The time a model takes to predict is measured at each scored step", "session,unit", [] {
+    return speclab::Test("SES-TIME-001")
+        .Then("a model that takes 3 ms is reported at 3 ms or more, mean and worst, and a step without prediction counts for nothing", [] {
+            ScriptedSource source{{0.1F, 0.2F, 0.3F, 0.4F}};
+            SlowModel model;
+            MetricsSink metrics;
+            Session session{source, model};
+            session.attach(metrics);
+            Assertions::require(session.step().has_value(), "the first step must run");
+            Assertions::assertEqual(0.0, metrics.statistics().meanPredictionSeconds);
+            Assertions::require(session.run().has_value(), "the session must run");
+            const PredictionStatistics& statistics = metrics.statistics();
+            Assertions::assertEqual(3, statistics.scoredFrames);
+            Assertions::require(statistics.meanPredictionSeconds >= 0.003, "the mean is {} s", statistics.meanPredictionSeconds);
+            Assertions::require(statistics.worstPredictionSeconds >= statistics.meanPredictionSeconds, "the worst is at least the mean");
+            Assertions::require(statistics.meanPredictionSeconds < 1.0, "and it is the time of one step, not of the session");
+        })
+        .Execute();
+}};
+
 const speclab::Register recordThenReplay{"A recorded session replays to the same figures", "session,integration", [] {
     return speclab::Test("SES-REPLAY-001")
         .Then("persistence scores the same on the synthetic stream and on its recording", [] {

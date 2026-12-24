@@ -36,6 +36,7 @@ struct StepReply {
     double stepError{0.0};
     double meanError{0.0};
     double scored{0.0};
+    double meanPredictionSeconds{0.0}; ///< Mean time the model took to predict a step.
     std::vector<std::uint8_t> observed;
     std::vector<std::uint8_t> predicted;
     std::vector<std::uint8_t> errorImage;

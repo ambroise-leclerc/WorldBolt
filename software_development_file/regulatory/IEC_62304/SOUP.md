@@ -64,6 +64,8 @@ Not part of the delivered software. A tool that can alter the result is assessed
 
 **Known anomalies of the tools that matter here.**
 - GCC 16.1: internal compiler error on stdexec when C++ module support is on (ADR-004).
+- GCC 16.1: the `target` attribute is refused in a module ("currently unsupported in modules"). The
+  AVX2 kernels are therefore a translation unit of their own, compiled with `-mavx2 -mfma`.
 - GCC 16.1: internal compiler error (`module_state::mangle`) in files importing a module whose
   interface declares comparison operators as defaulted friends, met in
   `worldbolt.compute.inventory`. Worked around by declaring them as members. The same form

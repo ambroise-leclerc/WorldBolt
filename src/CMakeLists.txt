@@ -23,6 +23,7 @@ target_sources(worldbolt
             compute/Safetensors.cppm
             compute/Backend.cppm
             compute/Bricks.cppm
+            compute/Avx2.cppm
             recording/Recording.cppm
             sources/Sources.cppm
             models/Models.cppm
@@ -62,4 +63,13 @@ if(worldbolt_has_vulkan)
 else()
     message(STATUS "Vulkan: no support in this build")
     target_sources(worldbolt PRIVATE compute/VulkanAbsent.cpp)
+endif()
+
+# The AVX2 kernels (ADR-006) are a translation unit of their own, compiled for AVX2 with fused
+# multiply-add: GCC 16.1 does not accept the `target` attribute in a module. The rest of the
+# library is compiled for the baseline processor, and Avx2Backend::create checks at run time that
+# the machine can run them.
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$")
+    target_sources(worldbolt PRIVATE compute/Avx2Kernels.cpp)
+    set_source_files_properties(compute/Avx2Kernels.cpp PROPERTIES COMPILE_OPTIONS "-mavx2;-mfma")
 endif()

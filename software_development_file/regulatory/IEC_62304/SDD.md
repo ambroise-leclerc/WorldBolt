@@ -20,6 +20,7 @@
 | `worldbolt.compute.safetensors` | `src/compute/Safetensors.cppm` | `compute_spec` |
 | `worldbolt.compute.backend` | `src/compute/Backend.cppm` | `compute_spec` |
 | `worldbolt.compute.bricks` | `src/compute/Bricks.cppm` | `compute_spec` |
+| `worldbolt.compute.avx2` | `src/compute/Avx2.cppm`, `Avx2Kernels.cpp`, `Avx2Kernels.hpp` | `compute_spec`, `models_spec` |
 | `worldbolt.recording` | `src/recording/Recording.cppm` | `recording_spec` |
 | `worldbolt.sources` | `src/sources/Sources.cppm` | `sources_spec` |
 | `worldbolt.models` | `src/models/Models.cppm` | `models_spec` |
@@ -28,6 +29,7 @@
 | `worldbolt.sinks` | `src/sinks/Sinks.cppm` | `session_spec` |
 | `worldbolt.session` | `src/session/Session.cppm` | `session_spec` |
 | `worldbolt.app.options` | `app/Options.cppm` | `app_spec` |
+| `worldbolt.app.engine` | `app/Engine.cppm` | `app_spec`, `cli.learned`, `cli.learned_reference` |
 | `worldbolt.app.probe` | `app/Probe.cppm` | `app_spec`, `cli.probe`, `cli.probe_read` |
 | `worldbolt.app.workbench` | `app/Workbench.cppm` | `app_spec` |
 | Interface adapter and server | `app/Interface.cpp`, `app/InterfaceServer.cpp`, `app/InterfaceBridge.hpp` | by hand |
@@ -123,8 +125,23 @@ are accumulated in 64-bit floats in the order of the indices and rounded once to
 result is the nearest a 32-bit float can be to the exact value, which makes it a fair point of
 comparison for backends that will sum in another order. Every operation returns a new tensor; none
 modifies an operand. Nothing is optimised: one step of the patch predictor on a 128 x 128 frame
-took about 25 ms on the development machine, which is slower than a source at 30 frames per
-second delivers them.
+took about 24 ms on the development machine, with no margin for a source at 30 frames per
+second.
+
+**AVX2 backend.** Its linear layer computes each output as a dot product in four lanes of eight
+32-bit floats with fused multiply-add, then adds the bias. The order of the sum and its precision
+both differ from the reference, so the two are compared, not equated: an output may differ by
+1e-6 of the sum of the magnitudes of its terms, and the largest fraction measured was 8.7e-8. The
+other six operations are forwarded to the reference and are identical bit for bit. On the patch
+predictor the two backends differ by at most 4.8e-7 on a pixel over five steps, and give the same
+mean squared error to six digits over 200 frames. On the development machine a step took a mean of
+6.9 ms on the AVX2 backend against 23.8 ms on the reference (one run each, machine not idle).
+What remains is not the linear layer any more: the activation, the copies between frames and
+patches, and an allocation per operation.
+
+**Time to predict.** The session times each call to the model's `predict` with the steady clock and
+hands the duration to the sinks with the step. The metrics sink keeps the mean and the worst over
+scored steps. The time is that of the prediction alone: not the source, not the sinks.
 
 **Weights reader.** The whole file is read in memory, its digest computed, and its header parsed
 by a JSON reader written for it: objects, arrays, strings and non-negative whole numbers, with a
