@@ -9,6 +9,9 @@ import std;
 import speclab;
 import worldbolt.core;
 import worldbolt.events;
+import worldbolt.events.file;
+
+#include "../TempFile.hpp"
 
 namespace {
 
@@ -100,6 +103,127 @@ const speclab::Register replays{"A sequence of events is replayed into what it a
             Assertions::assertTrue(after.executors.at(card) == laterCard, "between the two, the card fetched and handed over");
             Assertions::assertEqual(1024 - 4096, after.held.at(1));
             Assertions::assertEqual(2U, after.parts.at(predict).times);
+        })
+        .Execute();
+}};
+
+using worldbolt::test::TempFile;
+
+std::string readText(const std::filesystem::path& path) {
+    std::ifstream file{path, std::ios::binary};
+    return {std::istreambuf_iterator<char>{file}, std::istreambuf_iterator<char>{}};
+}
+
+void writeText(const std::filesystem::path& path, std::string_view text) {
+    std::ofstream file{path, std::ios::binary | std::ios::trunc};
+    file.write(text.data(), static_cast<std::streamsize>(text.size()));
+}
+
+const speclab::Register writtenAndReadBack{"The events of a stream are written to a file and read back as they were", "core,unit", [] {
+    return speclab::Test("CORE-EVT-003")
+        .Then("written a part at a time, every event is read back with its numbers and their names, and replays to the totals of the stream", [] {
+            const TempFile file{"events.wbevents"};
+            EventStream stream;
+            const std::uint32_t card = stream.name("a card\twith a tab in its name");
+            const std::uint32_t linear = stream.name("linear");
+            const std::uint32_t predict = stream.name("predict");
+            stream.describeDomain(3, "the memory of a card");
+            auto writer = EventsWriter::create(file.path());
+            Assertions::require(writer.has_value(), "the file must be creatable");
+            Assertions::require(writer->drain(stream).has_value() && writer->written() == 0, "a stream with no event writes none");
+            stream.publish({.kind = EventKind::Reserved, .executor = card, .domain = 3, .bytes = 4096});
+            stream.publish({.kind = EventKind::Placed, .executor = card, .domain = 3, .bytes = 4096});
+            Assertions::require(writer->drain(stream).has_value(), "the first part must be written");
+            Assertions::assertEqual(2U, writer->written());
+            stream.publish({.kind = EventKind::Kernel, .executor = card, .what = linear, .count = 1024});
+            stream.publish({.kind = EventKind::Batch, .executor = card, .count = 1, .took = 1500us});
+            stream.publish({.kind = EventKind::Fetched, .executor = card, .domain = 3, .bytes = 512});
+            stream.publish({.kind = EventKind::Part, .what = predict, .took = 2ms});
+            stream.publish({.kind = EventKind::Released, .executor = card, .domain = 3, .bytes = 4096});
+            Assertions::require(writer->drain(stream).has_value() && writer->drain(stream).has_value(), "the rest must be written, and nothing twice");
+            Assertions::assertTrue(writer->written() == 7 && writer->lost() == 0, "seven events, none lost");
+            Assertions::require(writer->close().has_value(), "the file must close");
+
+            const auto read = readEvents(file.path());
+            Assertions::require(read.has_value(), "the file must be read: {}", read ? "" : read.error().message);
+            const std::vector<Event> published = stream.from(0);
+            Assertions::assertTrue(read->events == published, "every event is read back as it was published: its sequence, its time and its fields");
+            Assertions::assertTrue(read->lost == 0, "nothing is said to be lost");
+            Assertions::assertTrue(replay(read->events) == stream.totals(), "replayed, the file gives the totals of the stream");
+            Assertions::assertEqual("a card with a tab in its name", read->names.at(card));
+            Assertions::assertTrue(read->names.at(linear) == "linear" && read->names.at(predict) == "predict" && read->names.size() == 3, "the names the numbers stand for");
+            Assertions::assertTrue(read->domains.size() == 1 && read->domains.at(3) == "the memory of a card", "and what the memory domain is");
+
+            // The documented layout: the signature, then a name or a domain before the first event that carries it.
+            const std::string text = readText(file.path());
+            Assertions::assertTrue(text.starts_with("WBEVENTS 1\nn\t1\ta card with a tab in its name\nd\t3\tthe memory of a card\ne\t0\t"), std::format("the first lines: {}", text.substr(0, 90)));
+            Assertions::assertTrue(text.contains("\treserved\t1\t0\t3\t4096\t0\t0\n") && text.contains("\tbatch\t1\t0\t0\t0\t1\t1500000\n") &&
+                                       text.contains("\tpart\t0\t3\t0\t0\t0\t2000000\n"),
+                                   "an event is its nine fields, its kind as a word and its times in nanoseconds");
+            Assertions::assertEqual(1 + 3 + 1 + 7, std::ranges::count(text, '\n'));
+            for (const EventKind kind : {EventKind::Placed, EventKind::Fetched, EventKind::Kernel, EventKind::Drawn, EventKind::Batch, EventKind::Reserved,
+                                         EventKind::Released, EventKind::HandedOver, EventKind::Part}) {
+                Assertions::assertTrue(eventKindOf(toString(kind)) == kind, "every kind has a word that reads back as it");
+            }
+            Assertions::assertTrue(!eventKindOf("moved").has_value(), "and a word that is none reads as none");
+        })
+        .Execute();
+}};
+
+const speclab::Register saysWhatItLost{"A file of events says what the stream no longer kept", "core,unit", [] {
+    return speclab::Test("CORE-EVT-004")
+        .Then("events dropped by the stream before they were written are a gap in the file, counted by the writer and by the reader", [] {
+            const TempFile file{"gap.wbevents"};
+            EventStream stream{4}; // keeps the last four
+            const std::uint32_t kernel = stream.name("k");
+            auto writer = EventsWriter::create(file.path());
+            Assertions::require(writer.has_value(), "the file must be creatable");
+            stream.publish({.kind = EventKind::Kernel, .what = kernel, .count = 1});
+            Assertions::require(writer->drain(stream).has_value(), "the first event must be written");
+            for (std::uint64_t count = 2; count <= 10; ++count) {
+                stream.publish({.kind = EventKind::Kernel, .what = kernel, .count = count});
+            }
+            Assertions::require(writer->drain(stream).has_value() && writer->close().has_value(), "what is left must be written");
+            // Ten were published; the first was written, then the stream kept only the last four of the nine others.
+            Assertions::assertTrue(writer->written() == 5 && writer->lost() == 5, std::format("five written and five lost, not {} and {}", writer->written(), writer->lost()));
+            const auto read = readEvents(file.path());
+            Assertions::require(read.has_value(), "the file must be read");
+            Assertions::assertTrue(read->events.size() == 5 && read->lost == 5, "the reader counts the same");
+            Assertions::assertTrue(read->events[0].sequence == 0 && read->events[1].sequence == 6 && read->events[4].count == 10, "what is there is what was kept");
+            Assertions::assertTrue(readText(file.path()).contains("\nl\t6\t5\n"), "the gap is a line of its own: five events before the seventh");
+            // The totals of such a file are of what it holds: fewer kernels than the stream counted.
+            Assertions::assertTrue(replay(read->events).events == 5 && stream.totals().events == 10, "the file does not pass for the whole stream");
+        })
+        .Execute();
+}};
+
+const speclab::Register refusesBadEvents{"A file that is not a sound events file is refused", "core,robustness", [] {
+    return speclab::Test("CORE-EVT-005")
+        .Then("another signature, a line that says nothing, a field that is not what it should be, events out of order and a line too long are Format errors", [] {
+            const TempFile file{"bad.wbevents"};
+            const std::string sound = "WBEVENTS 1\nn\t1\tcard\nd\t0\thost memory\ne\t0\t10\tplaced\t1\t0\t0\t64\t0\t0\ne\t1\t20\tkernel\t1\t0\t0\t0\t8\t5\n";
+            writeText(file.path(), sound);
+            const auto read = readEvents(file.path());
+            Assertions::require(read.has_value() && read->events.size() == 2, "the sound file must be read");
+            const auto refused = [&](std::string text, std::string_view what) {
+                writeText(file.path(), text);
+                const auto bad = readEvents(file.path());
+                Assertions::require(!bad.has_value() && bad.error().code == ErrorCode::Format, "{} must be a Format error", what);
+            };
+            refused("", "an empty file");
+            refused("WBEVENTS 2\n", "another version");
+            refused("WBREC002\n", "another kind of file");
+            refused(sound + "x\t1\t2\n", "a line of a kind the file does not have");
+            refused(sound + "e\t2\t30\tkernel\t1\t0\t0\t0\t8\n", "an event with a field missing");
+            refused(sound + "e\t2\t30\tmoved\t1\t0\t0\t0\t8\t5\n", "a kind that is none");
+            refused(sound + "e\t2\t30\tkernel\t1\t0\t0\t-4\t8\t5\n", "a negative number of bytes");
+            refused(sound + "e\t2\t30\tkernel\t99999999999\t0\t0\t0\t8\t5\n", "an executor past the largest number of a name");
+            refused(sound + "e\t1\t30\tkernel\t1\t0\t0\t0\t8\t5\n", "an event with the sequence of the one before");
+            refused(sound + "n\tcard\n", "a name without its number");
+            refused(sound + "l\t5\t0\n", "a gap of no event");
+            refused(sound + "l\t1\t1\n", "a gap before an event already read");
+            refused(sound + "n\t2\t" + std::string(5000, 'x') + "\n", "a line longer than an events file has");
+            Assertions::assertTrue(readEvents("/nonexistent/events").error().code == ErrorCode::Io, "a file that cannot be opened is an Io error");
         })
         .Execute();
 }};

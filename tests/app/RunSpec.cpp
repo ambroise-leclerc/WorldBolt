@@ -3,11 +3,14 @@
 //
 // WorldBolt - tests/app
 // Role: scenarios for a whole run as the command line asks for it: a run that is told how its
-//       probe moves records it, and the replay of that recording tells it again.
+//       probe moves records it, and the replay of that recording tells it again; and a run asked
+//       for a file of its events writes what the engine published, as it was published.
 
 import std;
 import speclab;
 import worldbolt.core;
+import worldbolt.events;
+import worldbolt.events.file;
 import worldbolt.sources;
 import worldbolt.models;
 import worldbolt.sinks;
@@ -95,6 +98,55 @@ const speclab::Register replayTellsItsActions{"A replayed recording tells again 
             Assertions::require(reader.has_value(), "the recording must open");
             Assertions::assertTrue(!(*reader)->carriesActions(), "its recording carries none");
             Assertions::assertNear(0.040 / 64.0, (*reader)->description().metresPerColumn, 1e-15, "but still says what a column covers");
+        })
+        .Execute();
+}};
+
+const speclab::Register writesItsEvents{"A run writes the events of the engine to a file", "app,integration", [] {
+    return speclab::Test("APP-EVENTS-001")
+        .Then("every event the stream published up to the end of the session is in the file, in its order, and replays to the same totals; and what the run prints says how many", [] {
+            const TempFile file{"run.wbevents"};
+            Options options;
+            options.frames = 12;
+            options.geometry = {32, 32};
+            options.model = ModelKind::Learned;
+            options.weights = std::filesystem::path{WORLDBOLT_MODELS_DIR} / "patch-predictor-v3.safetensors";
+            options.backend = BackendKind::Reference;
+            options.eventsFile = file.path();
+            auto run = prepareRun(options, nullptr);
+            Assertions::require(run.has_value(), "the run must be preparable: {}", run ? "" : run.error().message);
+            Assertions::require((*run)->events != nullptr && (*run)->eventsWritten != nullptr, "a file of events gives the run a stream, asked for otherwise or not");
+            Session& session = *(*run)->session;
+            Assertions::require(session.run(options.frames).has_value() && session.finish().has_value(), "the session must run and finish");
+
+            const auto read = readEvents(file.path());
+            Assertions::require(read.has_value(), "the file must be read: {}", read ? "" : read.error().message);
+            const EventsWriter& writer = (*run)->eventsWritten->writer();
+            Assertions::assertTrue(read->lost == 0 && writer.lost() == 0 && read->events.size() == writer.written() && !read->events.empty(), "nothing was lost");
+            // The file holds the stream up to the end of the session: the first events of the stream, in their order.
+            std::vector<Event> published = (*run)->events->from(0);
+            Assertions::require(published.size() >= read->events.size(), "the stream published at least what was written");
+            published.resize(read->events.size());
+            Assertions::assertTrue(read->events == published, "the events are those the stream published, as it published them");
+            const Totals totals = replay(read->events);
+            // Twelve steps: each has its source, its sinks and its observation; the model predicts from its third frame on.
+            const auto part = [&](std::string_view name) {
+                const auto found = std::ranges::find_if(read->names, [&](const auto& entry) { return entry.second == name; });
+                Assertions::require(found != read->names.end(), "the part '{}' has its name in the file", name);
+                return totals.parts.at(found->first).times;
+            };
+            Assertions::assertTrue(part("source") == 12 && part("predict") == 10 && part("observe") == 12, "the parts of the twelve steps are there");
+            // The last of the sinks writes the file: the time of the sinks of the last step is published after it wrote, and comes at the finish.
+            Assertions::assertEqual(12U, part("sinks"));
+            std::uint64_t kernels = 0;
+            for (const auto& [executor, done] : totals.executors) {
+                kernels += done.kernels;
+                Assertions::assertTrue(executor == 0 || read->names.contains(executor), "every executor has its name in the file");
+            }
+            Assertions::assertTrue(kernels >= 10 * 15, std::format("the kernels of ten predictions are there: {}", kernels));
+            const std::string text = summary(**run, options);
+            Assertions::assertTrue(text.contains(std::format("events      {} written to {}\n", writer.written(), file.path().string())), "the summary says how many events were written, and where");
+            Assertions::assertTrue(!text.contains("published"), "and does not print the report of the events, which was not asked for");
         })
         .Execute();
 }};

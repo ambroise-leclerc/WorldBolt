@@ -161,6 +161,9 @@ of the trial's kernel did not (a square image was stretched to the window; the k
 them, and CMP-VKB-004 checks it).
 
 ## What is built of the route
+- **The events in a file** (point 7): `--events-file` writes every event of a run to a text file,
+  read from the stream after each step as a view would read it; a reader gives them back to be
+  replayed into the same totals. Not written from a window.
 - **The engine tells what it does** (point 7): a stream of events and its replay; `worldbolt
   --events` reads it, and so does the window.
 - **A session in the window** (points 2 and 3): `worldbolt --view` shows the observed frame, the

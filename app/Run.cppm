@@ -11,6 +11,7 @@ export module worldbolt.app.run;
 import std;
 import worldbolt.core;
 import worldbolt.events;
+import worldbolt.events.file;
 import worldbolt.sources;
 import worldbolt.models;
 import worldbolt.models.learned;
@@ -25,6 +26,41 @@ import worldbolt.app.options;
 import worldbolt.app.engine;
 
 export namespace worldbolt::app {
+
+/// Writes the events of a run to a file as the run goes: after each step, what the stream
+/// published since the step before. It reads the stream, as a view does: the engine and the
+/// session do not know they are written down.
+class EventsFileSink final : public Sink {
+public:
+    [[nodiscard]] static Result<std::unique_ptr<EventsFileSink>> create(const std::filesystem::path& path, std::shared_ptr<const EventStream> events) {
+        auto writer = EventsWriter::create(path);
+        if (!writer) {
+            return std::unexpected(writer.error());
+        }
+        return std::unique_ptr<EventsFileSink>{new EventsFileSink{std::move(*writer), std::move(events)}};
+    }
+
+    [[nodiscard]] Result<void> consume(const Step& step) override {
+        static_cast<void>(step);
+        return writer_.drain(*events_);
+    }
+
+    [[nodiscard]] Result<void> finish() override {
+        if (const auto drained = writer_.drain(*events_); !drained) {
+            return drained;
+        }
+        return writer_.close();
+    }
+
+    [[nodiscard]] const EventsWriter& writer() const noexcept { return writer_; }
+
+private:
+    EventsFileSink(EventsWriter writer, std::shared_ptr<const EventStream> events) : writer_{std::move(writer)}, events_{std::move(events)} {}
+
+    EventsWriter writer_;
+    std::shared_ptr<const EventStream> events_;
+};
+
 
 /// A learned model once prepared: what another model of the same weights is made from, without
 /// reading the weights or choosing a backend again.
@@ -110,6 +146,7 @@ struct Run {
     MetricsSink metrics;
     std::unique_ptr<GuidanceSink> guidance;
     std::unique_ptr<RecordingSink> recording;
+    std::unique_ptr<EventsFileSink> eventsWritten; ///< What writes the events to a file, when one was asked for.
     std::shared_ptr<EventStream> events; ///< Where the engine tells what it does. Null: nowhere.
     Totals beforeRun;                    ///< What the stream counted when the run was ready to start.
 };
@@ -125,7 +162,8 @@ struct Run {
         return std::unexpected(scene.error());
     }
     run->scene = std::move(*scene);
-    run->events = std::move(events);
+    // A file of events needs a stream for the engine to tell what it does in, asked for otherwise or not.
+    run->events = !events && !options.eventsFile.empty() ? std::make_shared<EventStream>() : std::move(events);
     if (options.model == ModelKind::Shift && options.source == SourceKind::Replay && run->scene.actions() == nullptr) {
         // Told nothing, shifted persistence is persistence: on a recording it would be measured under a name it does not earn.
         return fail(ErrorCode::Unsupported, "this recording does not tell how the probe moved: --model shift would be persistence");
@@ -158,6 +196,15 @@ struct Run {
         }
         run->recording = std::move(*created);
         session.attach(*run->recording);
+    }
+    if (!options.eventsFile.empty()) {
+        // The last of the sinks: what the others did at a step is published when it reads.
+        auto created = EventsFileSink::create(options.eventsFile, run->events);
+        if (!created) {
+            return std::unexpected(created.error());
+        }
+        run->eventsWritten = std::move(*created);
+        session.attach(*run->eventsWritten);
     }
     run->beforeRun = run->events ? run->events->totals() : Totals{};
     return run;
@@ -214,7 +261,12 @@ struct Run {
         text += std::format("recording   {} frames in {}{}\n", run.recording->frameCount(), options.record.string(),
                             run.scene.actions() != nullptr ? ", each with the action that led to it" : ", without actions: nothing told how the probe moved");
     }
-    if (run.events) {
+    if (run.eventsWritten) {
+        const EventsWriter& writer = run.eventsWritten->writer();
+        text += std::format("events      {} written to {}{}\n", writer.written(), options.eventsFile.string(),
+                            writer.lost() != 0 ? std::format("; {} lost: the stream no longer kept them when they were to be written", writer.lost()) : std::string{});
+    }
+    if (run.events && options.events) {
         text += eventsReport(*run.events, run.beforeRun, run.events->totals());
     }
     return text;

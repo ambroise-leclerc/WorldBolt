@@ -161,6 +161,11 @@ if(Python3_Interpreter_FOUND)
 endif()
 
 if(WORLDBOLT_BUILD_APP)
+    # The events of a run written to a file: the summary says how many, and the file is one.
+    set(worldbolt_cli_events "${CMAKE_CURRENT_BINARY_DIR}/cli.wbevents")
+    add_test(NAME cli.events_file COMMAND worldbolt_app --frames 6 --size 32x32 --events-file ${worldbolt_cli_events})
+    set_tests_properties(cli.events_file PROPERTIES PASS_REGULAR_EXPRESSION "events      [0-9]+ written to ")
+
     # The trainer from its command line: what it is asked without recordings is refused with its usage.
     add_test(NAME cli.train_help COMMAND worldbolt_train --help)
     set_tests_properties(cli.train_help PROPERTIES PASS_REGULAR_EXPRESSION "Usage: worldbolt-train RECORDING")

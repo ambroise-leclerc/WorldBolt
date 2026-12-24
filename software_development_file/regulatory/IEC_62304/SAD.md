@@ -81,6 +81,7 @@ flowchart TB
 | `worldbolt.compute.avx2` | A backend whose linear layer uses 256-bit vector instructions | core, inventory, tensor, backend; `Avx2Kernels.cpp` through a plain header |
 | `worldbolt.compute.vulkan.backend` | A backend that computes on an adapter a Vulkan driver shows; draws a matrix it holds and hands the image over; publishes what it does when given a stream | core, events, inventory, tensor, backend; the Vulkan loader, opened at run time |
 | `src/compute/shaders/*.comp` | The seven kernels of the Vulkan backend, compiled to SPIR-V when the project is built | - |
+| `worldbolt.events.file` | The events of a stream kept in a file: a writer that reads the stream a part at a time, as a view does, and a reader that gives the events back to be replayed | core, events |
 | `worldbolt.recording` | Reading and writing `.wbrec` files (ADR-011) | core |
 | `worldbolt.sources` | `Source`; synthetic ultrasound phantom; replay | core, recording |
 | `worldbolt.sources.nifti` | A NIfTI-1 volume as a stream of its slices (ADR-014) | core, sources |
@@ -171,6 +172,7 @@ in section 9 of the SRS.
 | `WorldModel::observe` / `predict` | A frame in; a predicted frame out | `NotReady` until enough frames were observed; a prediction carries the sequence number and time of the frame it predicts |
 | `Sink::consume` / `finish` | The observed frame and the prediction made for it, or none | References valid during the call only; `finish` once |
 | `Session::step` | - | Predict, then consume, then observe (ADR-005) |
+| Events file | The events the engine and a session published during a run, one a line, as text, with the names their numbers stand for | Layout at the top of `src/core/EventsFile.cppm`; written by `--events-file`; treated as untrusted on reading |
 | `.wbrec` file | A stream description and its frames, each with the action that led to it when the session was told one | ADR-011; version 2 is written, versions 1 and 2 are read; treated as untrusted on reading |
 | NIfTI-1 volume (`.nii`) | Voxels and their geometry; nothing of the file's text | ADR-014; treated as untrusted on reading; real data unless stated otherwise |
 | DICOM image, or folder of one series | Pixels, and the few elements that describe them; nothing about the patient | ADR-015; treated as untrusted on reading; real data unless stated otherwise; the identity the file carries is the user's responsibility |

@@ -107,6 +107,8 @@ const speclab::Register everyOption{"Every option is read", "app,unit", [] {
             Assertions::assertEqual(0.2, parse({"--source", "simulated"})->pulsation);
             const auto inPlace = parse({"--source", "simulated", "--pulsation", "0", "--probe-sweep", "5:4"});
             Assertions::require(inPlace.has_value() && inPlace->pulsation == 0.0, "tissue that stays in place under a swept probe is valid");
+            const auto written = parse({"--events-file", "events.txt"});
+            Assertions::require(written.has_value() && written->eventsFile == "events.txt" && !written->events, "a file of events is asked for by its own option");
             const auto shiftOnReplay = parse({"--source", "replay", "--input", "in.wbrec", "--model", "shift"});
             Assertions::require(shiftOnReplay.has_value() && shiftOnReplay->model == ModelKind::Shift, "shifted persistence is accepted on a recording");
 
@@ -175,6 +177,8 @@ const speclab::Register refusals{"A command line that cannot be honoured is refu
                 {"--source", "simulated", "--model", "shift", "--ui"},
                 {"--source", "nifti", "--input", "volume.nii", "--model", "shift"},
                 {"--pulsation", "0"},
+                {"--view", "--events-file", "events.txt"},
+                {"--events-file"},
                 {"--source", "simulated", "--pulsation", "0.6"},
                 {"--source", "simulated", "--pulsation", "-0.1"},
                 {"--source", "simulated", "--pulsation", "still"},
