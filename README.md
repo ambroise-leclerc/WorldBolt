@@ -59,7 +59,9 @@ asked. From its panels the session is paused, stepped, started again and given a
 its error is drawn over time. A small view of the machine floats over the session when its panel is
 unfolded: a picture for the source, the processor, host memory, the card and the window, the links
 between them as wide as what was measured on them, where the model is computed, what moves, and
-what takes the time of a step. The source and the simulated arm are devices of the experiment:
+what takes the time of a step. With a learned model, another panel shows its latents: the path of the mean latent of a frame
+along the two directions it varies most along, and the patches of the last frame along the first.
+The source and the simulated arm are devices of the experiment:
 each can be taken out into a window of its own and brought back, the session running. The view of
 the arm puts the truth of the simulation beside what the guidance estimated: where the cavity is
 and where it was seen, now and over the last four seconds.
@@ -69,6 +71,12 @@ and where it was seen, now and over the last four seconds.
 <sub>A session on the simulated source with the simulated arm, the patch predictor computed on the
 card: `worldbolt --view --source simulated --robot --model learned --weights ... --frames 0`, the
 source and the arm taken out from the first window.</sub>
+
+![The window with the panel of the latents of a learned model: the path of the mean latent of a frame, and the patches of the last frame](docs/images/latent-view.png)
+
+<sub>The latents of version 4 of the patch predictor on the simulated source, computed on the card:
+`worldbolt --view --source simulated --model learned --weights models/patch-predictor-v4.safetensors --frames 0`,
+the panel of the latents unfolded. Simulated data.</sub>
 
 ![The view of the simulated arm: the line of its tip with the cavity and where the guidance saw it, their past under it, and the arm seen from above](docs/images/arm-view.png)
 

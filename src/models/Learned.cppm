@@ -280,6 +280,15 @@ public:
         return StepLatents{.before = std::move(*before), .ofLast = std::move(*ofLast), .predicted = std::move(*predicted)};
     }
 
+    /// The latents of the step the model predicts from now: of the two frames it last observed and
+    /// of what it was told since. NotReady until it has observed two frames.
+    [[nodiscard]] Result<StepLatents> latentsOfPrediction() const {
+        if (!last_ || !previous_) {
+            return fail(ErrorCode::NotReady, "the patch predictor needs two observed frames");
+        }
+        return latents(*previous_, *last_, {.toLast = columnsOf(ledToLast_), .toNext = columnsOf(told_)});
+    }
+
     /// The size of a latent: what the encoder gives of one patch.
     [[nodiscard]] std::size_t latentSize() const noexcept { return encoder_.outputs(); }
 

@@ -39,6 +39,10 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- The window shows the latents of a learned model, in a panel that floats: the path of the mean
+  latent of a frame over the last steps, along the two directions it varies most along, and each
+  patch of the last frame coloured along the first. They are asked of the model only while the
+  panel is open.
 - The patch predictor gives the latents of a step to whoever asks, and `worldbolt-train
   --latents` asks them one question: can the phase of the cavity's cycle be told from them? From
   two frames it can, to about 5 degrees; from one it cannot; the latent the model predicts holds
