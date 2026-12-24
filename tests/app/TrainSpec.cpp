@@ -29,8 +29,8 @@ using worldbolt::test::TempFile;
 
 /// A recording of 16 frames of the synthetic source at 32 x 32. With `told`, it says that a column
 /// covers a millimetre and that the probe moved a quarter of a column more at each frame.
-void record(const std::filesystem::path& path, std::uint64_t seed, bool told, double metresPerColumn = 0.001) {
-    auto source = SyntheticUltrasoundSource::create({.geometry = {32, 32}, .frameCount = 16, .seed = seed});
+void record(const std::filesystem::path& path, std::uint64_t seed, bool told, double metresPerColumn = 0.001, FrameGeometry geometry = {32, 32}) {
+    auto source = SyntheticUltrasoundSource::create({.geometry = geometry, .frameCount = 16, .seed = seed});
     Assertions::require(source.has_value(), "the synthetic source must be creatable");
     StreamDescription description = (*source)->description();
     description.metresPerColumn = metresPerColumn;
@@ -187,6 +187,27 @@ const speclab::Register trainsFromTheCommandLine{"The trainer writes a weights f
             Assertions::assertTrue(without->stream.columns.empty() && without->stream.frames.size() == 16, "nothing told, nothing read");
             Assertions::assertTrue(withMotion->stream.columns.size() == 16 && withMotion->stream.columns[4] == 1.0, "a millimetre is a column of this recording");
             Assertions::assertTrue(withMotion->sha256.size() == 64 && withMotion->sha256 != without->sha256, "each has the digest of its file");
+            // A recording kept apart that the model cannot take is refused before anything is trained or written.
+            const TempFile odd{"odd.wbrec"};
+            const TempFile never{"never.safetensors"};
+            record(odd.path(), 5, true, 0.001, {36, 36});
+            TrainOptions misfit;
+            misfit.recordings = {told.path()};
+            misfit.validation = odd.path();
+            misfit.output = never.path();
+            misfit.steps = 2;
+            std::ostringstream unsaid;
+            const auto unfit = runTraining(misfit, unsaid);
+            Assertions::require(!unfit.has_value() && unfit.error().code == ErrorCode::InvalidArgument && unfit.error().message.contains("multiples of 8"),
+                                "a validation recording whose sides are not multiples of the patch is refused");
+            Assertions::assertTrue(!unsaid.str().contains("step") && !std::filesystem::exists(never.path()), "nothing was trained and nothing written");
+            // Recordings of two sizes are refused too.
+            const TempFile small{"small.wbrec"};
+            record(small.path(), 6, true, 0.001, {16, 16});
+            misfit.recordings = {told.path(), small.path()};
+            misfit.validation = told.path();
+            const auto mixed = runTraining(misfit, unsaid);
+            Assertions::require(!mixed.has_value() && mixed.error().message.contains("one geometry"), "recordings of two geometries are refused");
             TrainOptions missing;
             missing.recordings = {told.path()};
             missing.validation = "/nonexistent/validation.wbrec";

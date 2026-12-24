@@ -736,31 +736,47 @@ template <std::floating_point Real>
     return measured;
 }
 
+/// Whether a model of this shape can be trained or measured on a stream: three frames at least,
+/// all of one geometry whose sides are multiples of the patch, and a displacement for each frame
+/// or for none. Fails with InvalidArgument and the reason.
+[[nodiscard]] Result<void> fits(const Shape& shape, const Stream& stream) {
+    if (stream.frames.size() < 3) {
+        return fail(ErrorCode::InvalidArgument, "a stream to learn from or to measure on has three frames at least");
+    }
+    const FrameGeometry geometry = stream.frames.front().geometry();
+    if (shape.patch == 0 || geometry.width % shape.patch != 0 || geometry.height % shape.patch != 0) {
+        return fail(ErrorCode::InvalidArgument,
+                    std::format("the patch predictor needs sides that are multiples of {}, not {}x{}", shape.patch, geometry.width, geometry.height));
+    }
+    if (std::ranges::any_of(stream.frames, [&](const Frame& frame) { return frame.geometry() != geometry; })) {
+        return fail(ErrorCode::InvalidArgument, "the frames of a stream do not all have the same geometry");
+    }
+    if (!stream.columns.empty() && stream.columns.size() != stream.frames.size()) {
+        return fail(ErrorCode::InvalidArgument, "a stream that tells how the probe moved tells it for each of its frames");
+    }
+    return {};
+}
+
 /// A training in progress: `step` after `step`, the same for a seed on any machine and any number
 /// of threads.
 class Training {
 public:
-    /// `streams` must outlive the training. Fails with InvalidArgument when a stream is too short,
-    /// when its frames do not have sides that are multiples of the patch, or when streams of a
-    /// model told the motion do not all have a displacement for each frame or none.
+    /// `streams` must outlive the training. Fails with InvalidArgument when a stream does not fit
+    /// the model (`fits`), or when the streams do not all have the same geometry: the samples of
+    /// a batch are drawn from all of them and have to be of one size.
     [[nodiscard]] static Result<Training> create(const Config& config, std::span<const Stream> streams) {
         if (streams.empty() || config.batch == 0 || config.steps == 0) {
             return fail(ErrorCode::InvalidArgument, "a training needs a stream, a batch and a number of steps");
         }
         for (const Stream& stream : streams) {
-            if (stream.frames.size() < 3) {
-                return fail(ErrorCode::InvalidArgument, "a stream to learn from has three frames at least");
+            if (const auto fit = fits(config.shape, stream); !fit) {
+                return std::unexpected(fit.error());
             }
-            const FrameGeometry geometry = stream.frames.front().geometry();
-            if (geometry.width % config.shape.patch != 0 || geometry.height % config.shape.patch != 0) {
-                return fail(ErrorCode::InvalidArgument, std::format("the patch predictor needs sides that are multiples of {}, not {}x{}",
-                                                                    config.shape.patch, geometry.width, geometry.height));
-            }
-            if (std::ranges::any_of(stream.frames, [&](const Frame& frame) { return frame.geometry() != geometry; })) {
-                return fail(ErrorCode::InvalidArgument, "the frames of a stream do not all have the same geometry");
-            }
-            if (!stream.columns.empty() && stream.columns.size() != stream.frames.size()) {
-                return fail(ErrorCode::InvalidArgument, "a stream that tells how the probe moved tells it for each of its frames");
+            if (stream.frames.front().geometry() != streams.front().frames.front().geometry()) {
+                return fail(ErrorCode::InvalidArgument, std::format("the streams of a training have one geometry: {}x{} and {}x{} cannot be learned from together",
+                                                                    streams.front().frames.front().geometry().width,
+                                                                    streams.front().frames.front().geometry().height,
+                                                                    stream.frames.front().geometry().width, stream.frames.front().geometry().height));
             }
         }
         return Training{config, streams};

@@ -223,6 +223,10 @@ struct LoadedStream {
     if (!validation) {
         return std::unexpected(validation.error());
     }
+    // The recording kept apart is measured on and gives the example of the file: it has to fit the model too.
+    if (const auto fit = training::fits({.actions = options.actions}, validation->stream); !fit) {
+        return fail(fit.error().code, std::format("'{}': {}", options.validation.string(), fit.error().message));
+    }
     const unsigned threads = options.threads != 0 ? options.threads : std::max(1U, std::thread::hardware_concurrency());
     const training::Config config{.shape = {.actions = options.actions},
                                   .steps = options.steps,

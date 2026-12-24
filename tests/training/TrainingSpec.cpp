@@ -195,6 +195,16 @@ const speclab::Register sameOnAnyThreads{"A training is the same for a seed, on 
             std::vector<Stream> untold{{.frames = streams[0].frames, .columns = {0.0, 1.0}}};
             Assertions::assertTrue(!Training::create({}, untold).has_value(), "a motion told for some frames only");
             Assertions::assertTrue(!Training::create({.shape = {.patch = 5}}, streams).has_value(), "sides that are not multiples of the patch");
+            // Streams of two sizes cannot share a batch: they are refused, not mixed.
+            std::vector<Stream> mixed{streams[0], Stream{}};
+            Random drawing{4};
+            for (std::uint64_t frame = 0; frame < 4; ++frame) {
+                mixed[1].frames.push_back(drawnFrame({16, 24}, drawing, frame));
+            }
+            Assertions::require(fits({}, mixed[1]).has_value(), "alone, the smaller stream fits the model");
+            const auto refused = Training::create({}, mixed);
+            Assertions::require(!refused.has_value() && refused.error().code == ErrorCode::InvalidArgument && refused.error().message.contains("one geometry"),
+                                "streams of two geometries are refused");
         })
         .Execute();
 }};
