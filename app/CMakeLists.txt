@@ -22,11 +22,11 @@ target_link_libraries(worldbolt_app PRIVATE WorldBolt::WorldBolt worldbolt_app_s
 worldbolt_set_warnings(worldbolt_app)
 
 if(WORLDBOLT_BUILD_UI)
-    # WebFront (ADR-004), pinned to the commit of v1.6.0 for the reason given in tests/CMakeLists.txt.
+    # WebFront (ADR-004), pinned to the commit of v1.7.0 for the reason given in tests/CMakeLists.txt.
     CPMAddPackage(
         NAME WebFront
         GIT_REPOSITORY https://github.com/BareNative/WebFront.git
-        GIT_TAG 72307edb105d738b7b140540cc377a91ad8122a4 # v1.6.0
+        GIT_TAG 2c277b99124fae93f6c849b3d1ad6c471fbd8bb2 # v1.7.0
         OPTIONS "WEBFRONT_BUILD_EXAMPLES OFF" "WEBFRONT_AUTODETECT_NATIVE OFF" "WEBFRONT_INSTALL OFF"
         EXCLUDE_FROM_ALL YES
         SYSTEM YES)
