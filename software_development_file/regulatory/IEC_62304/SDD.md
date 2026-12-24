@@ -29,6 +29,7 @@
 | `worldbolt.sources` | `src/sources/Sources.cppm` | `sources_spec` |
 | `worldbolt.sources.nifti` | `src/sources/Nifti.cppm` | `sources_spec` |
 | `worldbolt.sources.dicom` | `src/sources/Dicom.cppm` | `sources_spec` |
+| `worldbolt.sources.simulated` | `src/sources/Simulated.cppm` | `sources_spec`, `cli.simulated` |
 | `worldbolt.models` | `src/models/Models.cppm` | `models_spec` |
 | `worldbolt.models.learned` | `src/models/Learned.cppm` | `models_spec`, `cli.learned` |
 | Training tool | `tools/train/train_patch_predictor.py` | by its golden example, reproduced by `MOD-LEARNED-001` |
@@ -85,6 +86,27 @@ the user or from the file, the stream is read once at opening to find its range.
 The one real-world file at hand is compressed with lossless JPEG and is refused. With its header
 kept, its transfer syntax declared uncompressed and synthetic pixels in place of its own, it was
 read as four frames of 512 x 512, which is what an independent reading of the same bytes gives.
+
+**Simulated source.** `renderEnvelope(config, index, pose)` is a pure function. It builds the pulse
+on a grid as fine across as the image and finer in depth, with at least four samples in each
+period of the echo of the carrier (five per row at 2.5 MHz for 128 rows of 4 cm). It asks the
+tissue for every scatterer in reach and shares each one between the four samples around it; that
+is the same as meeting each scatterer with the pulse joined by straight lines between its samples,
+which is how the variance of the echo is computed to normalise it. It then filters across by the
+beam and in depth by the pulse taken in phase and in quadrature, applies the loss there and back,
+adds the receiver's noise, applies the depth gain, takes the envelope and averages it over the
+samples of each row. `render` compresses the envelope over the dynamic range, with white 12 dB
+above the mean of tissue. Randomness comes from an integer mixing function of the seed, the cell
+and the frame, as for the synthetic source. A margin of one more column and one more sample is
+kept around what the pulse reaches: without it, the scatterers just outside gave no share to the
+samples inside, and the edge of the image depended on where the probe was by a thousandth.
+
+The tissue fills the plane, above the first row too: with a free surface, tissue drawn towards
+the cavity left a dark strip under the probe. The scenarios found a larger defect in the first
+version, where scatterers were a field interpolated on the grid: see ADR-016.
+
+Measured on the development machine, one core: 10 ms a frame at 128 x 128, 26 ms at 256 x 256,
+72 ms at 512 x 512.
 
 **Reference predictors.** Persistence keeps the last frame. Linear extrapolation keeps the last
 two and predicts `last + (last - previous) * horizon`, clamped to [0, 1]. Both give the predicted

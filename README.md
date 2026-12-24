@@ -23,7 +23,7 @@ second, as shown by `worldbolt --ui`.</sub>
 
 | | Available | Planned |
 |---|---|---|
-| **Sources** | A synthetic ultrasound phantom with known dynamics; the replay of a recording; a NIfTI-1 volume read slice by slice ([ADR-014](docs/adr/ADR-014-real-images-through-nifti.md)); uncompressed monochrome DICOM images, a multi-frame image or a folder of one series ([ADR-015](docs/adr/ADR-015-dicom-images.md)) | Compressed and colour DICOM; physical simulation of the imaging chain |
+| **Sources** | A synthetic ultrasound phantom with known dynamics; ultrasound simulated from a physical model, seen from a probe that can move ([ADR-016](docs/adr/ADR-016-simulated-ultrasound.md)); the replay of a recording; a NIfTI-1 volume read slice by slice ([ADR-014](docs/adr/ADR-014-real-images-through-nifti.md)); uncompressed monochrome DICOM images, a multi-frame image or a folder of one series ([ADR-015](docs/adr/ADR-015-dicom-images.md)) | Compressed and colour DICOM; a richer physical model; anatomy |
 | **Models** | Two reference predictors that learn nothing: persistence and linear extrapolation. One learned predictor, the [patch predictor](models/README.md), assembled from bricks of WorldBolt's own compute engine ([ADR-006](docs/adr/ADR-006-compute-engine.md)) | Other learned models; faster backends |
 | **Outputs** | Measures (mean squared error, PSNR); recordings; a browser page | A simulated robot holding the probe ([ADR-007](docs/adr/ADR-007-robotic-simulation-output.md), proposed) |
 | **Compute engine** | The inventory of the machine, with the cards the kernel and Vulkan drivers show, and the links measured on it: memory, storage, and host to card and back (`worldbolt --probe`); a tensor that knows its memory domain; the operations one model needs, on a scalar reference backend, and on an AVX2 backend and a Vulkan backend for graphics cards, each compared with it; an execution plan for each learned model, refused when it does not fit a memory or relies on a link that was not measured, and chosen by measuring a step; weights read through a lane, the mapping of the file or parallel direct reads | Plans across several executors, weights read straight into a card's memory ([ADR-012](docs/adr/ADR-012-placement-by-measurement.md)) |
@@ -87,6 +87,9 @@ build-gcc/app/worldbolt --frames 120 --model learned --weights models/patch-pred
 # The weights by direct reads past the page cache, and what each way of reading a file measures
 build-gcc/app/worldbolt --frames 120 --model learned --weights models/patch-predictor-v1.safetensors --lane direct
 build-gcc/app/worldbolt --probe-read models/patch-predictor-v1.safetensors
+
+# Ultrasound from a physical model, the probe sweeping 5 mm to each side in 4 seconds
+build-gcc/app/worldbolt --frames 120 --source simulated --probe-sweep 5:4
 
 # Record a session, then replay the recording
 build-gcc/app/worldbolt --frames 120 --record session.wbrec

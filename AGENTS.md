@@ -76,6 +76,9 @@ Warnings are errors.
   destination valid until that completion is handed out. A reader that meets an error still waits
   for everything it asked before it returns. A new lane is compared with the mapping, and adopted
   on a measurement.
+- **A simulated source is tested against what its physics predicts**, not against its own output
+  ([ADR-016](docs/adr/ADR-016-simulated-ultrasound.md)): an image that looks right proved wrong by
+  a factor of 1.85 once. Its data is `Simulated`, never `Synthetic` and never `Real`.
 - Dependencies are pinned by commit and listed in the SOUP list.
 - In a module interface, write a defaulted comparison as a member, not as a friend: GCC 16.1 has
   failed with an internal error on the friend form (SOUP list, tools).
