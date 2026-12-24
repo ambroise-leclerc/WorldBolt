@@ -89,7 +89,8 @@ std::string plain(std::string text) {
 std::string lines(const std::vector<Row>& rows) {
     std::string text;
     for (const Row& row : rows) {
-        text += plain(row.label) + '\t' + plain(row.value) + '\t' + (row.detail ? '1' : '0') + '\t' + plain(row.from) + '\n';
+        text += plain(row.label) + '\t' + plain(row.value) + '\t' + (row.detail ? '1' : '0') + '\t' + plain(row.from) + '\t' +
+                plain(row.id.empty() ? row.label : row.id) + '\n';
     }
     return text;
 }

@@ -176,6 +176,28 @@ const speclab::Register figuresAreTheSessions{"Every line of a session says wher
             for (const Explained& line : published) {
                 Assertions::assertTrue(!line.from.empty(), std::format("the line '{}' says where it comes from", line.label));
             }
+            // Two executors, two memories and two lines of one label: their lines bear the same labels, and each is told
+            // from the others, so that a page that shows the words of one does not show those of another.
+            const std::uint32_t card = events.name("a card");
+            events.publish({.kind = EventKind::Kernel, .executor = card, .what = kernel, .count = 8, .took = std::chrono::microseconds{50}});
+            events.publish({.kind = EventKind::Reserved, .domain = 0, .bytes = 4096});
+            events.publish({.kind = EventKind::Reserved, .domain = 1, .bytes = 8192});
+            with.engine = "plan  the first\nplan  the second";
+            const std::vector<Explained> several = explainedFigures(state, with, &events, events.totals(), "");
+            Assertions::assertTrue(std::ranges::count_if(several, [](const Explained& line) { return line.label == "Engine"; }) == 2 &&
+                                       std::ranges::count_if(several, [](const Explained& line) { return line.label == "Held"; }) == 2 &&
+                                       std::ranges::count_if(several, [](const Explained& line) { return line.label == "plan"; }) == 2,
+                                   "two executors, two memories and two lines of a plan are listed");
+            std::set<std::string> told;
+            for (const Explained& line : several) {
+                Assertions::assertTrue(told.insert(line.id.empty() ? line.label : line.id).second, std::format("the line '{}' ({}) is told from every other", line.label, line.id));
+            }
+            const auto engineOf = [&](std::string_view who) {
+                return std::ranges::find_if(several, [&](const Explained& line) { return line.label == "Engine" && line.value == who; });
+            };
+            Assertions::assertTrue(engineOf("a card") != several.end() && engineOf("a card")->id == "engine: a card" &&
+                                       engineOf("processor (reference backend)")->id == "engine: processor (reference backend)",
+                                   "an executor's lines are told by its name, which does not change when another appears");
         })
         .Execute();
 }};

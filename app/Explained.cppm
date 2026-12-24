@@ -31,6 +31,9 @@ struct Explained {
     std::string value;
     bool detail{false};
     std::string from;
+    /// What tells this line from every other of its list, when its label does not: the lines of
+    /// two executors, or of two memories, bear the same labels. Empty: its label does.
+    std::string id{};
 };
 
 /// Where the figures the engine published come from, for every line made of them.
@@ -108,6 +111,7 @@ constexpr std::string_view fromTheEvents =
 
     // What explains: the engine of a learned model, then what the engine published since the
     // session was last started.
+    std::size_t said = 0;
     for (const auto part : std::views::split(std::string_view{with.engine}, '\n')) {
         const std::string_view line{part};
         const std::size_t space = line.find(' ');
@@ -115,9 +119,11 @@ constexpr std::string_view fromTheEvents =
             continue; // the lines of a whole plan are for the terminal
         }
         const std::size_t value = line.find_first_not_of(' ', space);
+        // Two lines of what the engine said may bear one label: each is told from the others by its place among them.
         rows.push_back({std::string{line.substr(0, space)}, value == std::string_view::npos ? std::string{} : std::string{line.substr(value)}, true,
                         "what the engine said when the model was assembled: the file of its weights, what computes it, and the plan it was given, "
-                        "preferred on the measured time of a whole step (ADR-012)"});
+                        "preferred on the measured time of a whole step (ADR-012)",
+                        std::format("said {}: {}", said++, line.substr(0, space))});
     }
     if (!with.robot.empty()) {
         rows.push_back({"Robot", std::format("{} (simulated: nothing real is moved)", with.robot), true,
@@ -131,27 +137,30 @@ constexpr std::string_view fromTheEvents =
             if (did.kernels == 0 && did.drawn == 0 && did.bytesPlaced == 0 && did.imagesHandedOver == 0) {
                 continue;
             }
-            rows.push_back({"Engine", events->nameOf(executor), true, std::format("who computed, as it names itself in the stream of the engine; {}", fromTheEvents)});
+            const std::string who{events->nameOf(executor)};
+            rows.push_back({"Engine", who, true, std::format("who computed, as it names itself in the stream of the engine; {}", fromTheEvents), "engine: " + who});
             rows.push_back({"  computed",
                             did.batches != 0 ? std::format("{} kernels in {} batches", did.kernels, did.batches) : std::format("{} kernels", did.kernels), true,
-                            std::string{fromTheEvents}});
+                            std::string{fromTheEvents}, "computed: " + who});
             rows.push_back({"  longest", std::format("{} for one kernel or one batch, since the engine started", milliseconds(std::chrono::duration<double>(did.longest).count())),
-                            true, std::format("the longest time one event of this executor says it took; {}", fromTheEvents)});
+                            true, std::format("the longest time one event of this executor says it took; {}", fromTheEvents), "longest: " + who});
             if (did.bytesPlaced != 0 || did.bytesFetched != 0) {
                 rows.push_back({"  moved",
                                 std::format("{} placed, {} brought back", byteCount(static_cast<std::int64_t>(did.bytesPlaced)),
                                             byteCount(static_cast<std::int64_t>(did.bytesFetched))),
-                                true, std::format("the bytes of the operands placed where this executor computes and of the results fetched back; {}", fromTheEvents)});
+                                true, std::format("the bytes of the operands placed where this executor computes and of the results fetched back; {}", fromTheEvents),
+                                "moved: " + who});
             }
             if (did.imagesHandedOver != 0) {
                 rows.push_back({"  shown", std::format("{} images handed over, no byte moved, made of {} images and shapes drawn", did.imagesHandedOver, did.drawn), true,
-                                std::format("the images this executor drew and gave to a window as they were, with no copy; {}", fromTheEvents)});
+                                std::format("the images this executor drew and gave to a window as they were, with no copy; {}", fromTheEvents), "shown: " + who});
             }
         }
         for (const auto& [domain, held] : events->totals().held) {
             rows.push_back({"Held", std::format("{} in {}", byteCount(held), events->domainName(domain)), true,
                             "the bytes the engine holds in this memory now: what it said it took less what it said it gave back, since it started. It is "
-                            "the engine's own count, not a reading of the card"});
+                            "the engine's own count, not a reading of the card",
+                            std::format("held: {}", events->domainName(domain))});
         }
     }
     return rows;

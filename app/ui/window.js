@@ -189,19 +189,23 @@
 
     // A row is a label and its value; its third field says whether it is a detail, and its fourth, when it has one,
     // where its value comes from: words the program wrote, shown under the row when the row is pressed, and
-    // kept shown while the rows are read again.
-    const asked = new Set();
+    // kept shown while the rows are read again. Its fifth field is what the program tells it from the other rows
+    // of its list by: two rows may bear one label. What was asked is kept for each list apart.
+    const askedOf = new WeakMap();
     const rows = (list, given) => {
-        list.replaceChildren(...given.map(([label, value, , from]) => {
+        if (!askedOf.has(list)) askedOf.set(list, new Set());
+        const asked = askedOf.get(list);
+        list.replaceChildren(...given.map(([label, value, , from, id]) => {
             const row = element("div", {}, element("dt", { textContent: label }), element("dd", { textContent: value ?? "" }));
             if (!from) return row;
-            const origin = element("p", { className: "from", textContent: from, hidden: !asked.has(label) });
+            const which = id || label;
+            const origin = element("p", { className: "from", textContent: from, hidden: !asked.has(which) });
             row.classList.add("explains");
             row.title = "Press to see where this comes from";
             row.append(origin);
             row.addEventListener("click", () => {
-                if (!asked.delete(label)) asked.add(label);
-                origin.hidden = !asked.has(label);
+                if (!asked.delete(which)) asked.add(which);
+                origin.hidden = !asked.has(which);
             });
             return row;
         }));

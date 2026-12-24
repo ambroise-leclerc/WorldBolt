@@ -449,7 +449,7 @@ private:
         std::vector<window::Row> rows;
         rows.reserve(lines.size());
         for (Explained& line : lines) {
-            rows.push_back({std::move(line.label), std::move(line.value), line.detail, std::move(line.from)});
+            rows.push_back({std::move(line.label), std::move(line.value), line.detail, std::move(line.from), std::move(line.id)});
         }
         return rows;
     }
