@@ -18,7 +18,8 @@ target_sources(worldbolt_app_support
             Conductor.cppm
             Places.cppm
             MachineView.cppm
-            Workbench.cppm)
+            Workbench.cppm
+            Train.cppm)
 target_link_libraries(worldbolt_app_support PUBLIC WorldBolt::WorldBolt)
 worldbolt_set_warnings(worldbolt_app_support)
 
@@ -26,6 +27,12 @@ add_executable(worldbolt_app Main.cpp)
 set_target_properties(worldbolt_app PROPERTIES OUTPUT_NAME worldbolt)
 target_link_libraries(worldbolt_app PRIVATE WorldBolt::WorldBolt worldbolt_app_support)
 worldbolt_set_warnings(worldbolt_app)
+
+# The workshop's own trainer (ADR-018): it needs neither the interface nor a card.
+add_executable(worldbolt_train TrainMain.cpp)
+set_target_properties(worldbolt_train PROPERTIES OUTPUT_NAME worldbolt-train)
+target_link_libraries(worldbolt_train PRIVATE WorldBolt::WorldBolt worldbolt_app_support)
+worldbolt_set_warnings(worldbolt_train)
 
 if(WORLDBOLT_BUILD_UI)
     # WebFront (ADR-004), pinned to the commit of v1.7.0 for the reason given in tests/CMakeLists.txt.

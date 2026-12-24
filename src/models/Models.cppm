@@ -59,6 +59,29 @@ public:
     virtual void reset() noexcept = 0;
 };
 
+/// A frame as a probe moved `columns` columns to the right would see the same scene: what is at
+/// column x was at column x + columns. Between two columns the frame is joined by straight lines;
+/// a column that comes into view from outside the frame is given the value of the column at its
+/// edge. A displacement of zero, or one that is not a number, leaves the frame as it is.
+[[nodiscard]] Frame shiftedAcross(const Frame& frame, double columns) {
+    Frame moved = frame;
+    if (columns == 0.0 || !std::isfinite(columns)) {
+        return moved;
+    }
+    const std::uint32_t width = frame.geometry().width;
+    const std::uint32_t height = frame.geometry().height;
+    for (std::uint32_t x = 0; x < width; ++x) {
+        const double from = std::clamp(static_cast<double>(x) + columns, 0.0, static_cast<double>(width - 1));
+        const auto left = static_cast<std::uint32_t>(std::floor(from));
+        const std::uint32_t right = std::min(left + 1, width - 1);
+        const auto weight = static_cast<float>(from - std::floor(from));
+        for (std::uint32_t y = 0; y < height; ++y) {
+            moved.at(x, y) = (1.0F - weight) * frame.at(left, y) + weight * frame.at(right, y);
+        }
+    }
+    return moved;
+}
+
 /// Predicts that nothing changes. Needs one observation.
 class PersistenceModel final : public WorldModel {
 public:
@@ -102,9 +125,8 @@ private:
 /// frame, displaced across by the action it was told. It is persistence for a probe that knows its
 /// own motion, and the simplest model conditioned on an action (ADR-007). Needs one observation.
 ///
-/// A probe moved to the right sees the scene further to the left. Between two columns the frame is
-/// joined by straight lines; a column that comes into view from outside the last frame is given
-/// the value of the column at its edge. Without an action it is persistence.
+/// A probe moved to the right sees the scene further to the left: the frame is displaced as
+/// `shiftedAcross` says. Without an action it is persistence.
 class ProbeShiftModel final : public WorldModel {
 public:
     /// `metresPerColumn` is what one column of the image covers across: what turns a displacement
@@ -139,26 +161,11 @@ public:
         if (!last_) {
             return fail(ErrorCode::NotReady, "shifted persistence needs one observed frame");
         }
-        Frame prediction = *last_;
+        // What is at column x after the probe moved was at column x + columns before.
+        Frame prediction = shiftedAcross(*last_, action_.probeLateralMetres / metresPerColumn_ * static_cast<double>(horizon));
         prediction.setSequence(last_->sequence() + horizon);
         if (previousTime_) {
             prediction.setTime(last_->time() + (last_->time() - *previousTime_) * horizon);
-        }
-        const double columns = action_.probeLateralMetres / metresPerColumn_ * static_cast<double>(horizon);
-        if (columns == 0.0 || !std::isfinite(columns)) {
-            return prediction;
-        }
-        const std::uint32_t width = last_->geometry().width;
-        const std::uint32_t height = last_->geometry().height;
-        for (std::uint32_t x = 0; x < width; ++x) {
-            // What is at column x after the probe moved was at column x + columns before.
-            const double from = std::clamp(static_cast<double>(x) + columns, 0.0, static_cast<double>(width - 1));
-            const auto left = static_cast<std::uint32_t>(std::floor(from));
-            const std::uint32_t right = std::min(left + 1, width - 1);
-            const auto weight = static_cast<float>(from - std::floor(from));
-            for (std::uint32_t y = 0; y < height; ++y) {
-                prediction.at(x, y) = (1.0F - weight) * last_->at(left, y) + weight * last_->at(right, y);
-            }
         }
         return prediction;
     }

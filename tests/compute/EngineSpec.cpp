@@ -101,6 +101,49 @@ const speclab::Register readsWeights{"A weights file gives its tensors, its meta
         .Execute();
 }};
 
+const speclab::Register writesWeights{"What the workshop writes as a weights file it reads back", "compute,unit", [] {
+    return speclab::Test("CMP-ST-005")
+        .Then("the tensors and the metadata are read back as they were written, the same content gives the same bytes, and the layout is the documented one", [] {
+            std::map<std::string, Tensor, std::less<>> tensors;
+            const std::array<float, 6> matrix{1.0F, -2.5F, 0.07F, 3e-12F, -0.0F, 1e30F};
+            const std::array<float, 2> vector{0.5F, 0.25F};
+            tensors.emplace("layer.weight", *Tensor::fromFloats({2, 3}, matrix));
+            tensors.emplace("a \"quoted\" name", *Tensor::fromFloats({2}, vector));
+            const std::map<std::string, std::string, std::less<>> metadata{
+                {"format", "a test"}, {"told", "two lines\nand a \\ and a \"quote\" and a tab\t"}};
+            const auto file = encodeSafetensors(tensors, metadata);
+            Assertions::require(file.has_value(), "the file must be written");
+            // Eight bytes of length, a header of JSON padded to a multiple of eight bytes, then the 32 bytes of the two tensors.
+            std::uint64_t headerLength = 0;
+            for (int byte = 7; byte >= 0; --byte) {
+                headerLength = (headerLength << 8) | (*file)[static_cast<std::size_t>(byte)];
+            }
+            Assertions::assertTrue(headerLength % 8 == 0 && file->size() == 8 + headerLength + 32, "the header is padded, and the data follows it");
+            Assertions::assertTrue((*file)[8] == '{', "the header starts as JSON does");
+
+            const auto read = parseSafetensors(*file);
+            Assertions::require(read.has_value(), "what was written must be read: {}", read ? "" : read.error().message);
+            Assertions::assertTrue(read->metadata == metadata, "the metadata are read back, with what JSON has to escape");
+            Assertions::assertEqual(2U, read->tensors.size());
+            const Tensor* weight = read->find("layer.weight");
+            const Tensor* named = read->find("a \"quoted\" name");
+            Assertions::require(weight != nullptr && named != nullptr, "both tensors are found by their names");
+            Assertions::assertTrue(std::ranges::equal(weight->shape(), std::vector<std::size_t>{2, 3}) && std::ranges::equal(named->shape(), std::vector<std::size_t>{2}), "their shapes are kept");
+            for (std::size_t i = 0; i < matrix.size(); ++i) {
+                Assertions::assertEqual(std::bit_cast<std::uint32_t>(matrix[i]), std::bit_cast<std::uint32_t>((*weight->floats())[i]));
+            }
+            Assertions::assertTrue(std::ranges::equal(*named->floats(), vector), "the values are read back bit for bit");
+
+            const auto again = encodeSafetensors(tensors, metadata);
+            Assertions::assertTrue(again.has_value() && *again == *file, "the same content gives the same bytes");
+            std::map<std::string, Tensor, std::less<>> misnamed;
+            misnamed.emplace("__metadata__", *Tensor::fromFloats({2}, vector));
+            const auto refused = encodeSafetensors(misnamed, {});
+            Assertions::require(!refused.has_value() && refused.error().code == ErrorCode::InvalidArgument, "a tensor named as the metadata are is refused");
+        })
+        .Execute();
+}};
+
 const speclab::Register refusesBadWeights{"A weights file that does not respect its layout is refused", "compute,robustness", [] {
     return speclab::Test("CMP-ST-002")
         .Then("lengths, offsets, sizes, names and values the reader cannot honour are Format errors, and an element type it does not read is Unsupported", [] {

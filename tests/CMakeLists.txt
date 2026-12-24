@@ -51,10 +51,11 @@ worldbolt_add_spec(sources_spec sources/SourcesSpec.cpp sources/NiftiSpec.cpp so
 worldbolt_add_spec(models_spec models/ModelsSpec.cpp models/LearnedSpec.cpp)
 target_compile_definitions(models_spec PRIVATE WORLDBOLT_MODELS_DIR="${PROJECT_SOURCE_DIR}/models")
 worldbolt_add_spec(session_spec session/SessionSpec.cpp)
+worldbolt_add_spec(training_spec training/TrainingSpec.cpp)
 worldbolt_add_spec(robot_spec robot/RobotSpec.cpp)
 
 if(WORLDBOLT_BUILD_APP)
-    worldbolt_add_spec(app_spec app/OptionsSpec.cpp app/ProbeSpec.cpp app/WorkbenchSpec.cpp app/ShownSpec.cpp app/ConductorSpec.cpp app/PlacesSpec.cpp app/MachineViewSpec.cpp app/DevicesSpec.cpp app/RunSpec.cpp)
+    worldbolt_add_spec(app_spec app/OptionsSpec.cpp app/ProbeSpec.cpp app/WorkbenchSpec.cpp app/ShownSpec.cpp app/ConductorSpec.cpp app/PlacesSpec.cpp app/MachineViewSpec.cpp app/DevicesSpec.cpp app/RunSpec.cpp app/TrainSpec.cpp)
     target_link_libraries(app_spec PRIVATE worldbolt_app_support)
     target_compile_definitions(app_spec PRIVATE WORLDBOLT_MODELS_DIR="${PROJECT_SOURCE_DIR}/models")
 
@@ -157,6 +158,14 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME cli.weights_tool_refusal
         COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/weights/worldbolt_weights.py inspect ${PROJECT_SOURCE_DIR}/README.md)
     set_tests_properties(cli.weights_tool_refusal PROPERTIES WILL_FAIL TRUE)
+endif()
+
+if(WORLDBOLT_BUILD_APP)
+    # The trainer from its command line: what it is asked without recordings is refused with its usage.
+    add_test(NAME cli.train_help COMMAND worldbolt_train --help)
+    set_tests_properties(cli.train_help PROPERTIES PASS_REGULAR_EXPRESSION "Usage: worldbolt-train RECORDING")
+    add_test(NAME cli.train_refusal COMMAND worldbolt_train --steps 10)
+    set_tests_properties(cli.train_refusal PROPERTIES WILL_FAIL TRUE)
 endif()
 
 # The requirements and the scenarios must name each other (software_development_file/README.md).

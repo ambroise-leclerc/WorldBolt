@@ -39,6 +39,16 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- Version 4 of the patch predictor is told how the probe moves: it displaces its frames as the
+  probe moved before it predicts, in another format of weights the same model reads. On tissue
+  that stays in place under a swept probe it is below shifted persistence, and a third below it
+  under a probe swept over a pulsating cavity. As a guide for the arm it does not beat
+  persistence.
+- New weights are trained by the workshop's own trainer, `worldbolt-train`, in C++ with no
+  framework (ADR-018): the same recordings, options and seed give the same file on any number of
+  threads. The Python script stays as the record of versions 1 to 3.
+- `--pulsation` sets how much the cavity of the simulated source pulsates, down to tissue that
+  stays in place; `--model shift` is accepted on a recording that tells its actions.
 - Recordings are of version 2: a recording says what a column of its frames covers and, when the
   session was told how its probe moved, keeps with each frame the action that led to it. A
   replayed recording tells those actions again, so that a model told the motion of the probe

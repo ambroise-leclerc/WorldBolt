@@ -28,6 +28,7 @@ cites them.
 | [ADR-015](ADR-015-dicom-images.md) | DICOM images, read by the workshop's own reader, the patient's identity left to the user | Accepted |
 | [ADR-016](ADR-016-simulated-ultrasound.md) | A first physical model of ultrasound: point scatterers and a linear pulse-echo model | Proposed |
 | [ADR-017](ADR-017-native-application.md) | The workshop becomes a native application: a scene rendered by Vulkan under a web interface | Accepted; nothing of its route is built beyond the trial |
+| [ADR-018](ADR-018-training-in-the-workshops-own-code.md) | New weights are trained by the workshop's own code, in C++, with no framework; the engine still computes inference only | Accepted |
 
 To add a record: copy [`template.md`](template.md), take the next number, add a line to this table,
 and update the documents of the regulatory file that the decision changes in the same commit.
