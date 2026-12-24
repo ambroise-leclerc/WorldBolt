@@ -2,13 +2,14 @@
 // Author: Ambroise Leclerc
 //
 // WorldBolt - tests/app
-// Role: scenarios for the text of `worldbolt --probe`.
+// Role: scenarios for the text of `worldbolt --probe` and for the choice of what computes a model.
 
 import std;
 import speclab;
 import worldbolt.core;
 import worldbolt.compute.inventory;
 import worldbolt.compute.links;
+import worldbolt.compute.machine;
 import worldbolt.app.probe;
 import worldbolt.app.options;
 import worldbolt.app.engine;
@@ -75,6 +76,63 @@ const speclab::Register backendChoice{"The backend asked for is the one that com
                 Assertions::require(avx2.error().code == ErrorCode::Unsupported && !avx2.error().message.empty(),
                                     "a machine without AVX2 says why");
                 Assertions::assertEqual("reference", (*fastest)->name());
+            }
+        })
+        .Execute();
+}};
+
+const speclab::Register cardChoice{"The Vulkan backend computes on the accelerator named, or on the first card a driver shows", "app,unit", [] {
+    return speclab::Test("APP-ENGINE-003")
+        .Then("a machine without Vulkan, an accelerator that does not exist and one no Vulkan driver shows are refused with the reason", [] {
+            using namespace worldbolt::compute;
+            // A recorded machine: a card two drivers show, the processor's own adapter, and a card only the kernel shows.
+            Machine machine;
+            const AdapterView software{.source = ViewSource::Vulkan, .driver = "llvmpipe", .name = "llvmpipe", .kind = AdapterKind::Software};
+            const AdapterView card{.source = ViewSource::Vulkan, .driver = "radv", .name = "Recorded card", .kind = AdapterKind::Discrete,
+                                   .address = PciAddress{.bus = 0x0b}};
+            const AdapterView cardByKernel{.source = ViewSource::OperatingSystem, .driver = "amdgpu", .name = "0b:00.0", .kind = AdapterKind::Discrete,
+                                           .address = PciAddress{.bus = 0x0b}};
+            const AdapterView otherCard{.source = ViewSource::OperatingSystem, .driver = "nouveau", .name = "0c:00.0", .kind = AdapterKind::Discrete,
+                                        .address = PciAddress{.bus = 0x0c}};
+            machine.views = {software, card, cardByKernel, otherCard};
+            machine.vulkanAdapters = 2;
+            machine.inventory = catalogue({}, {}, machine.views);
+            Assertions::require(machine.inventory.accelerators.size() == 3, "three accelerators");
+            Assertions::assertTrue(machine.vulkanAdapterOf(0) == std::size_t{0} && machine.vulkanAdapterOf(1) == std::size_t{1},
+                                   "each accelerator a Vulkan driver shows knows its adapter");
+            Assertions::assertTrue(!machine.vulkanAdapterOf(2) && !machine.vulkanAdapterOf(9), "the others have none");
+            Assertions::assertTrue(machine.firstVulkanAccelerator() == std::size_t{1}, "the card comes before the processor's own adapter");
+
+            const auto absent = makeVulkanBackend(machine, 9);
+            Assertions::require(!absent.has_value() && absent.error().code == ErrorCode::InvalidArgument, "there is no accelerator 9");
+            const auto unseen = makeVulkanBackend(machine, 2);
+            Assertions::require(!unseen.has_value() && unseen.error().code == ErrorCode::Unsupported && unseen.error().message.contains("2"),
+                                "a card no Vulkan driver shows cannot compute: {}", unseen.error().message);
+
+            Machine softwareOnly;
+            softwareOnly.views = {software};
+            softwareOnly.vulkanAdapters = 1;
+            softwareOnly.inventory = catalogue({}, {}, softwareOnly.views);
+            Assertions::assertTrue(softwareOnly.firstVulkanAccelerator() == std::size_t{0}, "without a card, the processor's own adapter");
+
+            Machine without;
+            without.vulkanNote = "recorded reason";
+            const auto refused = makeVulkanBackend(without, {});
+            Assertions::require(!refused.has_value() && refused.error().code == ErrorCode::Unsupported, "no Vulkan, no Vulkan backend");
+            Assertions::assertEqual("recorded reason", refused.error().message);
+            Assertions::assertTrue(!Machine{}.firstVulkanAccelerator(), "a machine with no accelerator has no first one");
+
+            // On this machine: the backend, or the reason. A card computes in its own memory.
+            const auto here = makeBackend(BackendKind::Vulkan);
+            if (here) {
+                Assertions::assertEqual("Vulkan", (*here)->name());
+                const std::string described = describeEngine(**here);
+                Assertions::require(described.starts_with("Vulkan backend on ") &&
+                                        (described.ends_with(", float32, card memory") || described.ends_with(", float32, host memory")),
+                                    "the engine names its adapter, its precision and its memory: {}", described);
+            } else {
+                Assertions::require(here.error().code == ErrorCode::Unsupported && !here.error().message.empty(),
+                                    "a machine that cannot compute with Vulkan says why");
             }
         })
         .Execute();

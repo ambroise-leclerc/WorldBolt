@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: EUPL-1.2
+// Author: Ambroise Leclerc
+//
+// WorldBolt - a kernel of the Vulkan backend (ADR-006)
+// Role: the mean of the rows of a matrix of a rows and b columns: one invocation per column.
+//       The rows are added in four partial sums.
+//
+// Every kernel has the same parameters and the same way of numbering its invocations, so that one
+// pipeline layout serves them all. An invocation computes one element of the result.
+
+#version 450
+
+layout(local_size_x = 64) in;
+
+layout(push_constant) uniform Parameters {
+    uint count;  // elements to compute
+    uint stride; // invocations in one row of the dispatch
+    uint a;
+    uint b;
+    uint c;
+    float low;
+    float high;
+} p;
+
+layout(std430, set = 0, binding = 0) readonly buffer Input { float x[]; };
+layout(std430, set = 0, binding = 1) writeonly buffer Output { float y[]; };
+
+void main() {
+    const uint i = gl_GlobalInvocationID.x + gl_GlobalInvocationID.y * p.stride;
+    if (i >= p.count) {
+        return;
+    }
+    const uint rows = p.a;
+    const uint columns = p.b;
+    vec4 partial = vec4(0.0);
+    uint r = 0;
+    for (; r + 4 <= rows; r += 4) {
+        partial += vec4(x[r * columns + i], x[(r + 1) * columns + i], x[(r + 2) * columns + i], x[(r + 3) * columns + i]);
+    }
+    float sum = (partial.x + partial.y) + (partial.z + partial.w);
+    for (; r < rows; ++r) {
+        sum += x[r * columns + i];
+    }
+    y[i] = sum / float(rows);
+}

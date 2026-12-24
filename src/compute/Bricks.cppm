@@ -3,7 +3,8 @@
 //
 // WorldBolt - worldbolt.compute.bricks
 // Role: the reusable parts models are assembled from (ADR-006). A brick owns its weights, checks
-//       their shapes when it is loaded, and computes through whatever backend it is given.
+//       their shapes when it is loaded, and computes through the backend its weights were placed
+//       on.
 
 export module worldbolt.compute.bricks;
 
@@ -34,6 +35,17 @@ struct Linear {
         return Linear{*weight, *bias};
     }
 
+    /// The same layer with its weights where `backend` computes: they are moved there once, not
+    /// at every use.
+    [[nodiscard]] Result<Linear> placedOn(const Backend& backend) && {
+        auto placedWeight = backend.place(std::move(weight));
+        auto placedBias = backend.place(std::move(bias));
+        if (!placedWeight || !placedBias) {
+            return std::unexpected(!placedWeight ? placedWeight.error() : placedBias.error());
+        }
+        return Linear{std::move(*placedWeight), std::move(*placedBias)};
+    }
+
     [[nodiscard]] std::size_t inputs() const noexcept { return weight.shape()[1]; }
     [[nodiscard]] std::size_t outputs() const noexcept { return weight.shape()[0]; }
 
@@ -59,6 +71,16 @@ struct Mlp {
             return fail(ErrorCode::Format, std::format("the two layers of '{}' do not fit each other", prefix));
         }
         return Mlp{std::move(*first), std::move(*second)};
+    }
+
+    /// The same perceptron with its weights where `backend` computes.
+    [[nodiscard]] Result<Mlp> placedOn(const Backend& backend) && {
+        auto placedFirst = std::move(first).placedOn(backend);
+        auto placedSecond = std::move(second).placedOn(backend);
+        if (!placedFirst || !placedSecond) {
+            return std::unexpected(!placedFirst ? placedFirst.error() : placedSecond.error());
+        }
+        return Mlp{std::move(*placedFirst), std::move(*placedSecond)};
     }
 
     [[nodiscard]] std::size_t inputs() const noexcept { return first.inputs(); }

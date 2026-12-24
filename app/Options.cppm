@@ -13,8 +13,9 @@ export namespace worldbolt::app {
 
 enum class SourceKind : std::uint8_t { Synthetic, Replay, Nifti };
 enum class ModelKind : std::uint8_t { Persistence, Linear, Learned };
-/// Which backend computes a learned model. Fastest: the fastest this machine has.
-enum class BackendKind : std::uint8_t { Fastest, Reference, Avx2 };
+/// Which backend computes a learned model. Fastest: the fastest this machine has among those that
+/// compute in host memory; a card computes only when Vulkan is asked for.
+enum class BackendKind : std::uint8_t { Fastest, Reference, Avx2, Vulkan };
 
 struct Options {
     SourceKind source{SourceKind::Synthetic};
@@ -26,6 +27,7 @@ struct Options {
     std::filesystem::path record; ///< Recording to write; empty: none.
     std::filesystem::path weights; ///< Weights of the learned model (--model learned), or of the one the interface offers.
     BackendKind backend{BackendKind::Fastest};
+    std::optional<std::size_t> adapter{}; ///< With the Vulkan backend: the accelerator, as --probe numbers it.
     FrameGeometry geometry{128, 128};
     std::uint64_t frames{300};    ///< Steps to run; 0: until the source ends.
     std::uint64_t seed{1};
@@ -50,8 +52,11 @@ constexpr std::string_view usage =
     "  --model persistence|linear|learned\n"
     "                              the predictor (default: persistence)\n"
     "  --weights FILE              weights of the learned predictor (safetensors)\n"
-    "  --backend fastest|reference|avx2\n"
-    "                              what computes the learned predictor (default: fastest)\n"
+    "  --backend fastest|reference|avx2|vulkan\n"
+    "                              what computes the learned predictor (default: fastest, which is the\n"
+    "                              fastest in host memory: a card is used only when vulkan is asked)\n"
+    "  --adapter N                 with --backend vulkan, the accelerator numbered N by --probe\n"
+    "                              (default: the first one a Vulkan driver shows that is a card)\n"
     "  --frames N                  steps to run, 0 until the source ends (default: 300)\n"
     "  --size WIDTHxHEIGHT         geometry of the synthetic source (default: 128x128)\n"
     "  --seed N                    seed of the synthetic source (default: 1)\n"
@@ -176,9 +181,19 @@ template <typename Integer>
                 options.backend = BackendKind::Reference;
             } else if (*text == "avx2") {
                 options.backend = BackendKind::Avx2;
+            } else if (*text == "vulkan") {
+                options.backend = BackendKind::Vulkan;
             } else {
                 return fail(ErrorCode::InvalidArgument, std::format("unknown backend '{}'", *text));
             }
+        } else if (argument == "--adapter") {
+            const auto text = value();
+            if (!text) { return std::unexpected(text.error()); }
+            const auto adapter = parseInteger<std::size_t>(*text);
+            if (!adapter) {
+                return fail(ErrorCode::InvalidArgument, std::format("'{}' is not the number of an accelerator", *text));
+            }
+            options.adapter = *adapter;
         } else if (argument == "--weights") {
             const auto text = value();
             if (!text) { return std::unexpected(text.error()); }
@@ -238,6 +253,9 @@ template <typename Integer>
     }
     if (options.backend != BackendKind::Fastest && options.weights.empty()) {
         return fail(ErrorCode::InvalidArgument, "--backend is only used with a learned model");
+    }
+    if (options.adapter && options.backend != BackendKind::Vulkan) {
+        return fail(ErrorCode::InvalidArgument, "--adapter is only used with --backend vulkan");
     }
     if (options.probe && options.ui) {
         return fail(ErrorCode::InvalidArgument, "--probe and --ui cannot be used together");

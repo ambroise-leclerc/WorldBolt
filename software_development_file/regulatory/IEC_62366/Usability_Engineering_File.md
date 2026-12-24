@@ -35,7 +35,8 @@ as unknown with the reason.
   real data;
 - controls: run or pause, single step, restart, choice of the predictor. The learned predictor is
   offered only when the workshop was given its weights, under a label that names the first digits
-  of their digest, the backend and the precision;
+  of their digest, the backend and the precision. The adapter of a Vulkan backend is named in the
+  command line's summary, not in the page: **gap**;
 - three images side by side: observed, predicted, absolute error amplified four times, each with a
   caption that says what it is;
 - five figures: frame number, error of the step, mean error, PSNR of the mean error, mean time

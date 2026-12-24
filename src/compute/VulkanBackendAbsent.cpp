@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: EUPL-1.2
+// Author: Ambroise Leclerc
+//
+// WorldBolt - worldbolt.compute.vulkan.backend
+// Role: the Vulkan backend of a build that cannot have one: it cannot be created, and says why.
+
+module worldbolt.compute.vulkan.backend;
+
+import std;
+import worldbolt.core;
+import worldbolt.compute.inventory;
+import worldbolt.compute.tensor;
+
+namespace worldbolt::compute {
+
+namespace {
+
+[[nodiscard]] Error absent() {
+    return Error{ErrorCode::Unsupported, WORLDBOLT_VULKAN_BACKEND_ABSENT};
+}
+
+} // namespace
+
+class VulkanBackend::Device {};
+
+Result<std::shared_ptr<const VulkanBackend>> VulkanBackend::create(std::size_t, DomainId) { return std::unexpected(absent()); }
+
+VulkanBackend::VulkanBackend(std::shared_ptr<Device> device) : device_{std::move(device)} {}
+VulkanBackend::~VulkanBackend() = default;
+
+DomainId VulkanBackend::domain() const noexcept { return hostDomain; }
+std::string VulkanBackend::device() const { return {}; }
+Result<Tensor> VulkanBackend::place(Tensor) const { return std::unexpected(absent()); }
+Result<Tensor> VulkanBackend::fetch(Tensor) const { return std::unexpected(absent()); }
+Result<Tensor> VulkanBackend::linear(const Tensor&, const Tensor&, const Tensor&) const { return std::unexpected(absent()); }
+Result<Tensor> VulkanBackend::gelu(const Tensor&) const { return std::unexpected(absent()); }
+Result<Tensor> VulkanBackend::add(const Tensor&, const Tensor&) const { return std::unexpected(absent()); }
+Result<Tensor> VulkanBackend::concatenateColumns(std::span<const Tensor* const>) const { return std::unexpected(absent()); }
+Result<Tensor> VulkanBackend::meanOfRows(const Tensor&) const { return std::unexpected(absent()); }
+Result<Tensor> VulkanBackend::repeatRow(const Tensor&, std::size_t) const { return std::unexpected(absent()); }
+Result<Tensor> VulkanBackend::clamp(const Tensor&, float, float) const { return std::unexpected(absent()); }
+VulkanBackend::Activity VulkanBackend::activity() const { return {}; }
+std::uint64_t VulkanBackend::largestTensorBytes() const noexcept { return 0; }
+
+} // namespace worldbolt::compute

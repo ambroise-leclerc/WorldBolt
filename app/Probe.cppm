@@ -13,6 +13,7 @@ import worldbolt.compute.inventory;
 import worldbolt.compute.links;
 import worldbolt.compute.host;
 import worldbolt.compute.vulkan;
+import worldbolt.compute.machine;
 
 export namespace worldbolt::app {
 
@@ -128,24 +129,13 @@ void describeAccelerators(std::string& out, const compute::Inventory& inventory,
 /// and read directly; it is only read.
 [[nodiscard]] Result<std::string> probeReport(const std::filesystem::path& readFile) {
     using namespace worldbolt::compute;
-    const auto memory = probeMemory();
-    if (!memory) {
-        return std::unexpected(memory.error());
+    const auto machine = surveyMachine();
+    if (!machine) {
+        return std::unexpected(machine.error());
     }
-    // Vulkan's views first: an accelerator takes the name of its first view, and a driver names a
-    // card better than the bus does.
-    std::vector<AdapterView> views;
-    std::string vulkanNote;
-    if (const auto adapters = enumerateVulkanAdapters()) {
-        for (const VulkanAdapterFacts& facts : *adapters) {
-            views.push_back(viewOf(facts));
-        }
-    } else {
-        vulkanNote = adapters.error().message;
-    }
-    const std::size_t vulkanViews = views.size(); // view i < vulkanViews is Vulkan's adapter i
-    std::ranges::move(probeDisplayAdapters(), std::back_inserter(views));
-    const Inventory inventory = catalogue(probeProcessor(), *memory, views);
+    const Inventory& inventory = machine->inventory;
+    const std::vector<AdapterView>& views = machine->views;
+    const std::string& vulkanNote = machine->vulkanNote;
     const Processor& processor = inventory.processor;
 
     std::string out;
@@ -197,7 +187,8 @@ void describeAccelerators(std::string& out, const compute::Inventory& inventory,
 
     out += "links\n";
     HostCopyOptions one;
-    one.memoryBudget = std::min<std::uint64_t>(inventory.memory.availableBytes.value_or(memory->totalBytes) / 8, 1ULL << 30);
+    one.memoryBudget =
+        std::min<std::uint64_t>(inventory.memory.availableBytes.value_or(inventory.memory.totalBytes) / 8, 1ULL << 30);
     const auto single = measureHostCopy(one);
     if (!single) {
         return std::unexpected(single.error());
@@ -217,11 +208,11 @@ void describeAccelerators(std::string& out, const compute::Inventory& inventory,
     // memory: there is no link to measure.
     for (std::size_t i = 0; i < inventory.accelerators.size(); ++i) {
         const Accelerator& accelerator = inventory.accelerators[i];
-        const auto vulkanView = std::ranges::find_if(accelerator.views, [&](std::size_t v) { return v < vulkanViews; });
+        const auto vulkanView = machine->vulkanAdapterOf(i);
         if (accelerator.kind == AdapterKind::Software) {
             continue;
         }
-        if (vulkanView == accelerator.views.end()) {
+        if (!vulkanView) {
             out += std::format("  host <-> accelerator {}: unknown (no Vulkan driver shows this card)\n", i);
             continue;
         }

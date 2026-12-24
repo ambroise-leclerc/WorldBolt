@@ -59,6 +59,12 @@ Warnings are errors.
 - **Only `src/compute/Avx2Kernels.cpp` is compiled for AVX2, and it uses nothing of the standard
   library.** A backend other than the reference states its tolerance and is tested against the
   reference.
+- **Only `src/compute/VulkanLoader.cpp` and `src/compute/VulkanBackendDriver.cpp` include Vulkan**,
+  and its types do not leave them. A kernel of the Vulkan backend is a shader under
+  `src/compute/shaders`, compiled when the project is built: never commit a compiled kernel.
+- **An operand is placed on a backend before it computes on it, and fetched to be read**
+  (`Backend::place`, `Backend::fetch`). Do not make a backend move an operand silently: a transfer
+  is something a plan has to count ([ADR-012](docs/adr/ADR-012-placement-by-measurement.md)).
 - Dependencies are pinned by commit and listed in the SOUP list.
 - In a module interface, write a defaulted comparison as a member, not as a friend: GCC 16.1 has
   failed with an internal error on the friend form (SOUP list, tools).

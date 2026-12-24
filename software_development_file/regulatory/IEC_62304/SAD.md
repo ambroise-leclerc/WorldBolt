@@ -20,7 +20,7 @@ flowchart TB
         sources["worldbolt.sources"]
         recording["worldbolt.recording"]
         learned["worldbolt.models.learned"]
-        compute["worldbolt.compute.* (inventory, links, host, vulkan; tensor, backend, bricks, safetensors, sha256)"]
+        compute["worldbolt.compute.* (inventory, links, host, vulkan, machine; tensor, backend, avx2, vulkan.backend, bricks, safetensors, sha256)"]
         core["worldbolt.core"]
     end
     probe["worldbolt.app.probe"]
@@ -52,13 +52,16 @@ flowchart TB
 | `worldbolt.compute.inventory` | Processor, memory domains, accelerators; grouping of adapter views (ADR-012) | standard library |
 | `worldbolt.compute.links` | Description and statistics of a measured link; probes of host copies and of direct reads | core |
 | `worldbolt.compute.host` | What Linux and the processor say of the host and of the storage of a file | core, inventory |
-| `worldbolt.compute.tensor` | The engine's operand, with its memory domain (ADR-006) | core, inventory |
+| `worldbolt.compute.tensor` | The engine's operand, with its memory domain; its elements in host memory or held by an executor (ADR-006) | core, inventory |
 | `worldbolt.compute.vulkan` | The views Vulkan drivers give of adapters; transfers between host memory and an adapter | core, inventory, links; the Vulkan loader, opened at run time |
+| `worldbolt.compute.machine` | The inventory of the machine the program runs on, from the views of the system and of Vulkan | core, inventory, host, vulkan |
 | `worldbolt.compute.sha256` | The digest that identifies a weights file | standard library |
 | `worldbolt.compute.safetensors` | Reading a weights file as untrusted input | core, tensor, sha256 |
 | `worldbolt.compute.backend` | The operations of the engine; the reference backend that defines them | core, inventory, tensor |
 | `worldbolt.compute.bricks` | Linear layer and two-layer perceptron, assembled into models | core, tensor, backend, safetensors |
 | `worldbolt.compute.avx2` | A backend whose linear layer uses 256-bit vector instructions | core, inventory, tensor, backend; `Avx2Kernels.cpp` through a plain header |
+| `worldbolt.compute.vulkan.backend` | A backend that computes on an adapter a Vulkan driver shows | core, inventory, tensor, backend; the Vulkan loader, opened at run time |
+| `src/compute/shaders/*.comp` | The seven kernels of the Vulkan backend, compiled to SPIR-V when the project is built | - |
 | `worldbolt.recording` | Reading and writing `.wbrec` files (ADR-011) | core |
 | `worldbolt.sources` | `Source`; synthetic ultrasound phantom; replay | core, recording |
 | `worldbolt.sources.nifti` | A NIfTI-1 volume as a stream of its slices (ADR-014) | core, sources |
@@ -68,7 +71,7 @@ flowchart TB
 | `worldbolt.sinks` | `Sink`; recording sink; metrics sink | core, recording |
 | `worldbolt.session` | Runs a source, a model and sinks step by step | core, sources, models, sinks |
 | `worldbolt.app.options` | Command line parsed into a value | core |
-| `worldbolt.app.engine` | Chooses the backend of a learned model and loads it | core, compute, models.learned, options |
+| `worldbolt.app.engine` | Chooses the backend of a learned model, and the adapter of a Vulkan backend, and loads the model | core, compute, models.learned, options |
 | `worldbolt.app.probe` | The text of `worldbolt --probe` | core, compute |
 | `worldbolt.app.workbench` | A session driven step by step, each step as 8-bit images | library, options |
 | `Interface.cpp` | Adapts a workbench to the interface boundary | workbench, `InterfaceBridge.hpp` |
@@ -77,10 +80,12 @@ flowchart TB
 
 Of the compute engine (ADR-006, ADR-012), what exists: the inventory with the adapters the kernel
 and Vulkan drivers show, the links of the host and of each card, the tensor, the operations one
-model needs on the reference backend and on an AVX2 backend, two bricks, and the reading of
-weights. What does not: a backend on a card, executors, the execution plan and read lanes. The inventory and the links are not
-used to place anything yet: the one learned model runs on one backend, in host memory, chosen from
-the command line or as the fastest the processor allows.
+model needs on the reference backend, on an AVX2 backend and on a Vulkan backend that computes on
+a card, two bricks, and the reading of weights. What does not: executors that announce what they
+accept, the execution plan and read lanes. The inventory is used to find the adapter of a Vulkan
+backend and its memory domain; the links are not used to place anything yet: the one learned model
+runs on one backend, in host memory or on one adapter, chosen from the command line. Without a
+choice it is the fastest backend the processor allows, never a card.
 Not yet present, and where they will fit: a simulated robot is a `Sink` paired with a
 `Source` (ADR-007, proposed); a DICOM source is a `Source` (REQ-SRC-12).
 
@@ -95,13 +100,13 @@ Not yet present, and where they will fit: a simulated robot is a `Sink` paired w
 | `.wbrec` file | A stream description and its frames | ADR-011; treated as untrusted on reading |
 | NIfTI-1 volume (`.nii`) | Voxels and their geometry; nothing of the file's text | ADR-014; treated as untrusted on reading; real data unless stated otherwise |
 | Weights file (safetensors) | Named tensors of 32-bit floats and text metadata | ADR-013; treated as untrusted on reading; identified by its SHA-256 |
-| `Backend` | Tensors in, a tensor out, for each operation | Operands in the backend's memory domain and of its element type; shapes checked; no operand is modified |
+| `Backend` | Tensors in, a tensor out, for each operation; `place` and `fetch` between host memory and where the backend computes | Operands placed on the backend or produced by it, and of its element type; shapes checked; no operand is modified |
 | `bridge::Backend` | Description, step reply, outcome, as standard types | One call at a time; the server serialises calls |
 | Bridge to the page | Three functions: `workshop.describe`, `workshop.step`, `workshop.restart` | Field order documented in `InterfaceServer.cpp` and `workshop.js` |
 | Command line | Options as text | `worldbolt --help`; anything else is refused with exit status 2 |
 | Linux and the processor | CPUID, `/proc/meminfo`, `/sys/devices/system`, `/sys/dev/block`, `statfs` | Read only; a value that is absent or unreadable is left absent |
 | File given to `--probe-read` | Bytes read directly, bypassing the page cache | Only read, with the user's rights |
-| Vulkan loader and drivers | Adapter properties; buffers and copy commands for the transfer probe | Opened at run time by name; absent or refusing, they give a reason. Their types stay in `VulkanLoader.cpp` |
+| Vulkan loader and drivers | Adapter properties; buffers and copy commands for the transfer probe; for the backend, buffers, compute pipelines built from the kernels, and batches of commands | Opened at run time by name; absent or refusing, they give a reason. Their types stay in `VulkanLoader.cpp` and `VulkanBackendDriver.cpp` |
 | `/sys/bus/pci/devices` | Class, vendor, device, driver and memory of display adapters | Read only |
 
 Errors cross every C++ interface as `Result<T>` (`std::expected<T, Error>`). No interface of the
@@ -114,9 +119,13 @@ library throws on purpose.
   (ADR-004). What it shows comes through `bridge::Backend`. The experiment builds, runs and is
   tested with the interface switched off (`WORLDBOLT_BUILD_UI=OFF`).
 - **The page computes no figure of the experiment** (ADR-004, hazard H-04).
-- **Vulkan is confined to one translation unit** (`src/compute/VulkanLoader.cpp`). The rest of
-  the engine sees plain values (`VulkanAdapterFacts`, `Link`). A build without the Vulkan headers
-  compiles `VulkanAbsent.cpp` in its place, with the same functions.
+- **Vulkan is confined to two translation units**: `src/compute/VulkanLoader.cpp` for the views
+  and the transfer probe, `src/compute/VulkanBackendDriver.cpp` for the backend. They share
+  `VulkanSession.hpp`, which opens the loader and is included by nothing else. The rest of the
+  engine sees plain values (`VulkanAdapterFacts`, `Link`) and tensors whose elements it cannot
+  read. A build without the Vulkan headers compiles `VulkanAbsent.cpp` and
+  `VulkanBackendAbsent.cpp` in their place, with the same functions; a build with the headers and
+  without a shader compiler has the views and the probe, and a backend that says why it is absent.
 - **Code compiled for AVX2 is confined to one translation unit** (`src/compute/Avx2Kernels.cpp`),
   the only file built with `-mavx2 -mfma`. It uses nothing of the standard library, so that no
   inline function compiled for AVX2 can be picked by the linker for the rest of the program. It is
@@ -133,7 +142,9 @@ No segregation is required for risk control at Class A; these are kept because t
 
 See [`SOUP.md`](SOUP.md) for what is asked of each item and what it needs. In the delivered executable: the C++ standard library, WebFront, stdnet
 and stdexec. The last three are absent from a build without the interface. The Vulkan loader and
-the graphics drivers are not in the executable: they are opened when the probe asks for them.
+the graphics drivers are not in the executable: they are opened when the probe or a Vulkan backend
+asks for them. The kernels of the Vulkan backend are in the executable, as the SPIR-V words the
+shader compiler produced from the project's own sources.
 
 ## 5. Verification of the architecture (§5.3.6)
 
