@@ -211,6 +211,16 @@ const speclab::Register actionsReachTheSinks{"The action that led to a frame goe
             const auto refused = missing.run();
             Assertions::require(!refused.has_value() && refused.error().code == ErrorCode::InvalidArgument,
                                 "a recording with actions refuses a step that has none");
+            // And a recording created without actions does not drop those of a session that has them.
+            ScriptedSource fourth{{0.1F}};
+            auto dropping = RecordingSink::create(file.path(), fourth.description());
+            Assertions::require(dropping.has_value(), "the recording must be creatable");
+            Session told{fourth, model};
+            told.attach(**dropping);
+            told.setActions(actions);
+            const auto lost = told.run();
+            Assertions::require(!lost.has_value() && lost.error().code == ErrorCode::InvalidArgument,
+                                "a recording without actions refuses to lose those of a session that has them");
         })
         .Execute();
 }};

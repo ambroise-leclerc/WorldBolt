@@ -52,7 +52,7 @@
 | REQ-REC-03 | A file that is not a recording, or is of a version that does not exist, is refused with a format error. | REC-REFUSE-001 |
 | REQ-REC-04 | A header that declares an out-of-range size, an unknown modality, an invalid origin, a flag the version does not know, an invalid frame rate, a width of a column that is not a finite non-negative number or an oversized name is refused before any allocation that depends on it. | REC-REFUSE-002 |
 | REQ-REC-05 | A recording cut in the middle of a frame is reported as a format error, not as the end of the stream. | REC-REFUSE-003 |
-| REQ-REC-06 | The writer refuses an origin of `Replayed`, a name longer than 256 bytes, a width of a column that is not a finite non-negative number, a frame of another geometry, an action given to a recording created without actions and an action that is not a finite number. | REC-WRITE-001 |
+| REQ-REC-06 | The writer refuses an origin of `Replayed`, a name longer than 256 bytes, a width of a column that is not a finite non-negative number, a frame of another geometry, an action given to a recording created without actions, a frame without its action given to a recording created with them, and an action that is not a finite number. | REC-WRITE-001 |
 | REQ-REC-07 | A recording created with actions keeps, with each frame, the action that led to it, and gives it back bit for bit with that frame; before the first frame it gives none. An action read that is not a finite number is a format error. | REC-ACTION-001 |
 | REQ-REC-08 | A recording of version 1 is still read: its description and its frames as they were written. It says neither what a column covers nor what was done, and its reserved bytes are not looked at. | REC-V1-001 |
 
@@ -93,7 +93,7 @@
 | REQ-SES-05 | A recorded session replays to the same figures. | SES-REPLAY-001 |
 | REQ-SES-06 | The time a model takes to predict is measured at each scored step; its mean and its worst are kept. | SES-TIME-001 |
 | REQ-SES-08 | A session given a stream publishes what each part of a step took, in the order of the step: the source, the prediction when the model gave one, the sinks, the observation. It measures the same figures with a stream as without. | SES-EVT-001 |
-| REQ-SES-09 | In a session that has actions, each step goes to the sinks with the action that led to its frame, and a recording created with actions keeps it; in a session without, a step carries none, and a recording created with actions refuses it instead of inventing one. | SES-ACT-002 |
+| REQ-SES-09 | In a session that has actions, each step goes to the sinks with the action that led to its frame, and a recording created with actions keeps it; in a session without, a step carries none, and a recording created with actions refuses it instead of inventing one. A recording created without actions refuses the step of a session that has them instead of losing its action. | SES-ACT-002 |
 
 ## 6. Application
 

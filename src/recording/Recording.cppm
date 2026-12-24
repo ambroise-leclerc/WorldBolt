@@ -118,12 +118,17 @@ public:
 
     /// Writes a frame, with the action that led to it when the recording carries actions. An
     /// action given to a recording that carries none is refused: it would be lost without a word.
+    /// So is a frame without its action in a recording that carries them: a zero written in its
+    /// place would say that the probe stayed still.
     [[nodiscard]] Result<void> write(const Frame& frame, const Action* action = nullptr) {
         if (frame.geometry() != geometry_) {
             return fail(ErrorCode::ShapeMismatch, "the frame does not have the geometry of the recording");
         }
         if (action != nullptr && !withActions_) {
-            return fail(ErrorCode::InvalidArgument, "this recording was created without actions");
+            return fail(ErrorCode::InvalidArgument, "this recording was created without actions: the action of a frame would be lost");
+        }
+        if (action == nullptr && withActions_) {
+            return fail(ErrorCode::InvalidArgument, "this recording was created with actions: a frame needs the one that led to it");
         }
         if (action != nullptr && !std::isfinite(action->probeLateralMetres)) {
             return fail(ErrorCode::InvalidArgument, "an action is a finite number of metres");

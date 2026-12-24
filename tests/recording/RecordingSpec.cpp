@@ -339,6 +339,9 @@ const speclab::Register refusesWrongInput{"The writer refuses what a recording c
             Assertions::require(telling.has_value() && telling->carriesActions(), "a recording with actions must be creatable");
             const Action notANumber{.probeLateralMetres = std::numeric_limits<double>::quiet_NaN()};
             Assertions::assertTrue(!telling->write(patternFrame({2, 2}, 0), &notANumber).has_value(), "an action that is not a number is refused");
+            // A frame without its action would be written as a probe that stayed still: it is refused too.
+            const auto invented = telling->write(patternFrame({2, 2}, 0));
+            Assertions::require(!invented.has_value() && invented.error().code == ErrorCode::InvalidArgument, "a frame without its action is refused by a recording with actions");
             Assertions::assertEqual(0, telling->frameCount());
         })
         .Execute();

@@ -42,8 +42,9 @@ public:
 /// Writes the observed frames to a recording that a ReplaySource can read back.
 class RecordingSink final : public Sink {
 public:
-    /// With `withActions`, the recording keeps the action of each step; a step that then comes
-    /// without one is an error, since a recording that says it carries actions must hold them all.
+    /// With `withActions`, the recording keeps the action of each step. A step without an action
+    /// for a recording that keeps them, and a step with one for a recording that does not, are
+    /// errors: a recording neither invents an action nor loses one without a word.
     [[nodiscard]] static Result<std::unique_ptr<RecordingSink>> create(const std::filesystem::path& path,
                                                                        const StreamDescription& description, bool withActions = false) {
         auto writer = RecordingWriter::create(path, description, withActions);
@@ -53,15 +54,7 @@ public:
         return std::unique_ptr<RecordingSink>{new RecordingSink{std::move(*writer)}};
     }
 
-    [[nodiscard]] Result<void> consume(const Step& step) override {
-        if (!writer_.carriesActions()) {
-            return writer_.write(step.observed);
-        }
-        if (step.action == nullptr) {
-            return fail(ErrorCode::InvalidArgument, "a recording with actions was given a step without one");
-        }
-        return writer_.write(step.observed, step.action);
-    }
+    [[nodiscard]] Result<void> consume(const Step& step) override { return writer_.write(step.observed, step.action); }
     [[nodiscard]] Result<void> finish() override { return writer_.close(); }
     [[nodiscard]] std::uint64_t frameCount() const noexcept { return writer_.frameCount(); }
 
