@@ -125,18 +125,21 @@ export namespace worldbolt::app {
     const Totals run = since(after, before);
     std::string text = std::format("events      {} published by the engine during the run\n", run.events);
     for (const auto& [executor, did] : run.executors) {
-        if (did == ExecutorTotals{}) {
+        // The longest time is the stream's: an executor that only prepared the run has one and did nothing in it.
+        if (did.kernels == 0 && did.batches == 0 && did.bytesPlaced == 0 && did.bytesFetched == 0 && did.imagesHandedOver == 0) {
             continue;
         }
         text += std::format("  {}\n", stream.nameOf(executor));
         if (did.bytesPlaced != 0 || did.bytesFetched != 0 || did.batches != 0) {
             text += std::format("    moved     {} placed, {} fetched\n", byteCount(static_cast<std::int64_t>(did.bytesPlaced)),
                                 byteCount(static_cast<std::int64_t>(did.bytesFetched)));
-            text += std::format("    computed  {} kernels in {} batches, {} waiting for them\n", did.kernels, did.batches,
-                                milliseconds(std::chrono::duration<double>(did.computing).count()));
+            text += std::format("    computed  {} kernels in {} batches, {} waiting for them, {} for the longest since the engine started\n",
+                                did.kernels, did.batches, milliseconds(std::chrono::duration<double>(did.computing).count()),
+                                milliseconds(std::chrono::duration<double>(did.longest).count()));
         } else {
-            text += std::format("    computed  {} kernels in {}\n", did.kernels,
-                                milliseconds(std::chrono::duration<double>(did.computing).count()));
+            text += std::format("    computed  {} kernels in {}, {} for the longest since the engine started\n", did.kernels,
+                                milliseconds(std::chrono::duration<double>(did.computing).count()),
+                                milliseconds(std::chrono::duration<double>(did.longest).count()));
         }
         if (did.imagesHandedOver != 0) {
             text += std::format("    shown     {} images handed over\n", did.imagesHandedOver);

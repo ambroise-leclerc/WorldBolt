@@ -72,8 +72,10 @@ using App = webfront::WebFrontWithFrontend<ServerOnly>;
 
 /// origin of the data, "over" or "beside", heading of the panel, a note, the rows that do not change
 using WireDescription = std::tuple<std::string, std::string, std::string, std::string, std::string>;
-/// the rows that change, the captions of the scene
-using WireFigures = std::tuple<std::string, std::string>;
+/// the rows that change, the captions of the scene, the controls, the charts
+using WireFigures = std::tuple<std::string, std::string, std::string, std::string>;
+/// done, and the reason when it was not
+using WireOutcome = std::tuple<bool, std::string>;
 
 /// A text on one line, without the character that separates the fields.
 std::string plain(std::string text) {
@@ -86,6 +88,41 @@ std::string lines(const std::vector<Row>& rows) {
     std::string text;
     for (const Row& row : rows) {
         text += plain(row.label) + '\t' + plain(row.value) + '\t' + (row.detail ? '1' : '0') + '\n';
+    }
+    return text;
+}
+
+/// A control is a line: its name, its words, the answer in force, 1 when it can be used, and its
+/// choices, each a value and its words joined by '=', with '|' between them.
+std::string lines(const std::vector<Control>& controls) {
+    const auto word = [](std::string text) {
+        text = plain(std::move(text));
+        std::ranges::replace(text, '|', ' ');
+        std::ranges::replace(text, '=', ' ');
+        return text;
+    };
+    std::string text;
+    for (const Control& control : controls) {
+        text += word(control.id) + '\t' + plain(control.label) + '\t' + word(control.value) + '\t' + (control.enabled ? '1' : '0') + '\t';
+        for (std::size_t i = 0; i < control.choices.size(); ++i) {
+            text += (i == 0 ? "" : "|") + word(control.choices[i].value) + '=' + word(control.choices[i].label);
+        }
+        text += '\n';
+    }
+    return text;
+}
+
+/// A chart is a line: its title, what its top, its bottom and its width are worth, and its points.
+std::string lines(const std::vector<Chart>& charts) {
+    std::string text;
+    for (const Chart& chart : charts) {
+        text += plain(chart.title) + '\t' + plain(chart.top) + '\t' + plain(chart.bottom) + '\t' + plain(chart.span) + '\t';
+        char point[16];
+        for (std::size_t i = 0; i < chart.points.size(); ++i) {
+            std::snprintf(point, sizeof point, "%s%.4f", i == 0 ? "" : " ", static_cast<double>(std::clamp(chart.points[i], 0.0F, 1.0F)));
+            text += point;
+        }
+        text += '\n';
     }
     return text;
 }
@@ -527,7 +564,21 @@ int run(const Scene& scene, const Options& options) {
             }
         }
         const View view = source ? View::Source : View::Whole;
-        return {lines(rows), width != 0 && height != 0 ? lines(scene.captions(view, width, height)) : std::string{}};
+        // The controls and the charts are the session's: they are in the first window.
+        return {lines(rows), width != 0 && height != 0 ? lines(scene.captions(view, width, height)) : std::string{},
+                source ? std::string{} : lines(scene.controls()), source ? std::string{} : lines(scene.charts())};
+    });
+    // Only the view this program mounted acts: not a browser that reaches the server.
+    app.cppFunction("window.act", [&](App::UI ui, std::string id, std::string value) -> WireOutcome {
+        if (!ui.isEmbeddedView()) {
+            return {false, "only the window of the workshop can do this"};
+        }
+        const auto done = scene.act(id, value);
+        return {done.has_value(), done ? std::string{} : done.error()};
+    });
+    app.cppFunction("window.places", [&](std::string which) -> std::string { return scene.places(which == "source" ? "source" : "main"); });
+    app.cppFunction("window.keepPlaces", [&](App::UI ui, std::string which, std::string text) -> bool {
+        return ui.isEmbeddedView() && scene.keepPlaces(which == "source" ? "source" : "main", text);
     });
     app.onUIStarted([](App::UI ui) { ui.addScript(windowPage); });
     app.start(); // the server only: the windows are the trial's

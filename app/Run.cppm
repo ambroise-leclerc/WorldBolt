@@ -17,6 +17,7 @@ import worldbolt.models.learned;
 import worldbolt.compute.backend;
 import worldbolt.compute.tensor;
 import worldbolt.compute.plan;
+import worldbolt.compute.safetensors;
 import worldbolt.sinks;
 import worldbolt.session;
 import worldbolt.robot;
@@ -25,21 +26,42 @@ import worldbolt.app.engine;
 
 export namespace worldbolt::app {
 
+/// A learned model once prepared: what another model of the same weights is made from, without
+/// reading the weights or choosing a backend again.
+struct LearnedKept {
+    std::shared_ptr<const compute::Backend> backend;
+    std::shared_ptr<const compute::WeightsFile> weights;
+    FrameGeometry geometry{}; ///< What the plan was made for.
+    std::string engine;       ///< The lines that say what it is computed with.
+};
+
 /// The model, and for a learned one the lines that say what it was computed with.
 struct ChosenModel {
     std::unique_ptr<WorldModel> model;
     std::string engine;
     PatchPredictor* learned{nullptr}; ///< `model`, when it is the learned one.
+    std::optional<LearnedKept> kept{}; ///< Of a learned model: what the next one of the same weights can be made from.
 };
 
+/// The model the options ask for. `kept`, when given and made for this geometry, is what a
+/// learned model is made from; otherwise the learned model is prepared, which reads the weights
+/// and, left to choose, measures a step on each backend.
 [[nodiscard]] Result<ChosenModel> makeModel(const Options& options, FrameGeometry geometry, double metresPerColumn,
-                              const std::shared_ptr<EventStream>& events) {
+                                            const std::shared_ptr<EventStream>& events, const LearnedKept* kept = nullptr) {
     if (options.model == ModelKind::Shift) {
         auto shifted = ProbeShiftModel::create(metresPerColumn);
         if (!shifted) {
             return std::unexpected(shifted.error());
         }
-        return ChosenModel{std::move(*shifted), {}, nullptr};
+        return ChosenModel{std::move(*shifted), {}, nullptr, std::nullopt};
+    }
+    if (options.model == ModelKind::Learned && kept != nullptr && kept->geometry == geometry) {
+        auto again = PatchPredictor::create(*kept->weights, kept->backend);
+        if (!again) {
+            return std::unexpected(again.error());
+        }
+        PatchPredictor* const learned = again->get();
+        return ChosenModel{std::move(*again), kept->engine, learned, *kept};
     }
     if (options.model == ModelKind::Learned) {
         auto prepared = prepareLearnedModel(options, geometry, events);
@@ -62,12 +84,13 @@ struct ChosenModel {
             }
         }
         PatchPredictor* const learned = prepared->model.get();
-        return ChosenModel{std::move(prepared->model), std::move(engine), learned};
+        LearnedKept keep{.backend = prepared->backend, .weights = prepared->weights, .geometry = geometry, .engine = engine};
+        return ChosenModel{std::move(prepared->model), std::move(engine), learned, std::move(keep)};
     }
     if (options.model == ModelKind::Linear) {
-        return ChosenModel{std::make_unique<LinearExtrapolationModel>(), {}, nullptr};
+        return ChosenModel{std::make_unique<LinearExtrapolationModel>(), {}, nullptr, std::nullopt};
     }
-    return ChosenModel{std::make_unique<PersistenceModel>(), {}, nullptr};
+    return ChosenModel{std::make_unique<PersistenceModel>(), {}, nullptr, std::nullopt};
 }
 
 /// A run: built once, and not moved, since the session keeps the addresses of its parts.
@@ -87,8 +110,10 @@ struct Run {
 };
 
 /// The run the command line asks for, ready for its first step. With `events`, the engine and the
-/// session tell there what they do.
-[[nodiscard]] Result<std::unique_ptr<Run>> prepareRun(const Options& options, std::shared_ptr<EventStream> events) {
+/// session tell there what they do. With `kept`, a learned model is made from what an earlier run
+/// prepared.
+[[nodiscard]] Result<std::unique_ptr<Run>> prepareRun(const Options& options, std::shared_ptr<EventStream> events,
+                                                      const LearnedKept* kept = nullptr) {
     auto run = std::make_unique<Run>();
     auto scene = makeScene(options);
     if (!scene) {
@@ -97,7 +122,7 @@ struct Run {
     run->scene = std::move(*scene);
     run->events = std::move(events);
     const StreamDescription& stream = run->scene.source->description();
-    auto chosen = makeModel(options, stream.geometry, run->scene.metresPerColumn, run->events);
+    auto chosen = makeModel(options, stream.geometry, run->scene.metresPerColumn, run->events, kept);
     if (!chosen) {
         return std::unexpected(chosen.error());
     }

@@ -80,9 +80,9 @@ const speclab::Register replays{"A sequence of events is replayed into what it a
             const Totals replayed = replay(events);
             Assertions::assertTrue(replayed == stream.totals(), "the replay of the events is the totals of the stream");
             Assertions::assertEqual(12U, replayed.events);
-            const ExecutorTotals expectedCard{.bytesPlaced = 1000, .bytesFetched = 600, .kernels = 2, .batches = 1, .imagesHandedOver = 1, .computing = 3ms};
+            const ExecutorTotals expectedCard{.bytesPlaced = 1000, .bytesFetched = 600, .kernels = 2, .batches = 1, .imagesHandedOver = 1, .computing = 3ms, .longest = 3ms};
             Assertions::assertTrue(replayed.executors.at(card) == expectedCard, "the card's counts are those of its events");
-            const ExecutorTotals expectedHost{.kernels = 1, .computing = 2ms};
+            const ExecutorTotals expectedHost{.kernels = 1, .computing = 2ms, .longest = 2ms};
             Assertions::assertTrue(replayed.executors.at(host) == expectedHost, "the processor's counts are those of its events");
             Assertions::assertEqual(1024, replayed.held.at(1));
             Assertions::assertEqual(4096 + 1024, replayed.mostHeld.at(1));
@@ -94,7 +94,8 @@ const speclab::Register replays{"A sequence of events is replayed into what it a
 
             const Totals after = since(stream.totals(), middle);
             Assertions::assertEqual(7U, after.events);
-            const ExecutorTotals laterCard{.bytesFetched = 600, .imagesHandedOver = 1};
+            // The longest wait is the stream's: a peak is not taken apart.
+            const ExecutorTotals laterCard{.bytesFetched = 600, .imagesHandedOver = 1, .longest = 3ms};
             Assertions::assertTrue(after.executors.at(card) == laterCard, "between the two, the card fetched and handed over");
             Assertions::assertEqual(1024 - 4096, after.held.at(1));
             Assertions::assertEqual(2U, after.parts.at(predict).times);

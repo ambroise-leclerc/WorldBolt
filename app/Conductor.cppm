@@ -1,0 +1,354 @@
+// SPDX-License-Identifier: EUPL-1.2
+// Author: Ambroise Leclerc
+//
+// WorldBolt - the workshop application
+// Role: conducts a session that a window shows (ADR-017): runs it beat by beat, pauses it, runs
+//       one step when asked, and starts it again from its first frame with the same model or
+//       another. It keeps the frames of the last step on the adapter that draws, the figures of
+//       the session and the errors of its last steps, for whoever shows them. Commands and
+//       questions come from any thread; the beats come from one.
+//
+// A session that is started again is a new session on the same stream: its figures start again
+// too. A learned model is prepared once: started again, it is made from the same weights on the
+// same backend.
+
+export module worldbolt.app.conductor;
+
+import std;
+import worldbolt.core;
+import worldbolt.events;
+import worldbolt.sources;
+import worldbolt.models;
+import worldbolt.models.learned;
+import worldbolt.sinks;
+import worldbolt.session;
+import worldbolt.robot;
+import worldbolt.compute.tensor;
+import worldbolt.compute.backend;
+import worldbolt.compute.machine;
+import worldbolt.compute.vulkan.backend;
+import worldbolt.app.options;
+import worldbolt.app.engine;
+import worldbolt.app.run;
+import worldbolt.app.shown;
+
+export namespace worldbolt::app {
+
+/// The name a model kind has on the command line and in a window.
+[[nodiscard]] constexpr std::string_view toString(ModelKind kind) noexcept {
+    switch (kind) {
+    case ModelKind::Persistence: return "persistence";
+    case ModelKind::Linear: return "linear";
+    case ModelKind::Learned: return "learned";
+    case ModelKind::Shift: return "shift";
+    }
+    return "unknown";
+}
+
+/// Where a conducted session stands.
+struct Conducted {
+    ModelKind kind{ModelKind::Persistence};
+    std::string model;            ///< The name the model gives itself.
+    bool paused{false};
+    bool over{false};             ///< Its frames are run, its source ended, or a step failed.
+    std::string stopped;          ///< The error of the step that failed. Empty: none did.
+    std::uint64_t steps{0};       ///< Since it was last started.
+    std::uint64_t starts{1};      ///< How many times it was started, the first included.
+    PredictionStatistics statistics{};
+    /// The mean squared error of each of the last steps that were scored, oldest first.
+    std::vector<float> errors;
+    /// Whether the prediction now shown is drawn from where the model computed it.
+    bool predictionOnAdapter{false};
+};
+
+/// What a conducted session is made of, in words.
+struct ConductedWith {
+    StreamDescription stream;
+    std::string engine; ///< The lines that say what a learned model is computed with. Empty for the others.
+    std::string robot;  ///< The simulated arm, when the session has one.
+};
+
+/// An image handed over, and the backend that must be told when it is no longer read.
+struct Handed {
+    compute::VulkanBackend::ExportedImage image;
+    std::shared_ptr<const compute::VulkanBackend> by;
+};
+
+class Conductor {
+public:
+    /// How many errors of the last steps are kept.
+    static constexpr std::size_t errorsKept = 300;
+
+    /// The session the options ask for, ready for its first beat, with the adapter that draws it:
+    /// the card its model is computed on when there is one, the first card otherwise, or the one
+    /// the options name. Fails with the reason when no card can draw.
+    [[nodiscard]] static Result<std::unique_ptr<Conductor>> create(const Options& options, std::shared_ptr<EventStream> events) {
+        std::unique_ptr<Conductor> conductor{new Conductor{options, std::move(events)}};
+        if (auto started = conductor->start(options.model); !started) {
+            return std::unexpected(started.error());
+        }
+        return conductor;
+    }
+
+    /// One beat, on the thread that gives them: a step of the session when it runs, or when one
+    /// was asked while it is paused. False when nothing was done. A step that fails ends the
+    /// session and is told once.
+    [[nodiscard]] Result<bool> tick() {
+        const std::lock_guard session{session_};
+        {
+            const std::lock_guard lock{mutex_};
+            if (state_.over || (state_.paused && !single_)) {
+                return false;
+            }
+            single_ = false;
+        }
+        const auto more = run_->session->step();
+        const std::lock_guard lock{mutex_};
+        if (!more) {
+            state_.stopped = std::format("{}: {}", toString(more.error().code), more.error().message);
+            state_.over = true;
+            return std::unexpected(more.error());
+        }
+        if (!*more) {
+            state_.over = true;
+            return false;
+        }
+        ++state_.steps;
+        const PredictionStatistics& statistics = run_->metrics.statistics();
+        if (statistics.scoredFrames > state_.statistics.scoredFrames) {
+            if (state_.errors.size() == errorsKept) {
+                state_.errors.erase(state_.errors.begin());
+            }
+            state_.errors.push_back(static_cast<float>(statistics.lastSquaredError));
+        }
+        state_.statistics = statistics;
+        state_.predictionOnAdapter = shown_->predictionWasOnTheAdapter();
+        state_.over = options_.frames != 0 && state_.steps >= options_.frames;
+        return true;
+    }
+
+    /// Stops the beats from running steps, or lets them again.
+    void pause(bool paused) {
+        const std::lock_guard lock{mutex_};
+        state_.paused = paused;
+        single_ = false;
+    }
+
+    /// Asks for one step at the next beat, of a session that is paused.
+    void stepOnce() {
+        const std::lock_guard lock{mutex_};
+        single_ = state_.paused;
+    }
+
+    /// Starts the stream again from its first frame, with the same model or with another. The
+    /// session that was running goes on when the new one cannot be made, and the reason is given.
+    /// A session that is being recorded is not started again: its recording would be replaced.
+    [[nodiscard]] Result<void> restart(std::optional<ModelKind> kind = std::nullopt) {
+        if (!options_.record.empty()) {
+            return fail(ErrorCode::Unsupported, "a session that is being recorded is not started again: its recording would be replaced");
+        }
+        ModelKind wanted{};
+        {
+            const std::lock_guard lock{mutex_};
+            wanted = kind.value_or(state_.kind);
+        }
+        if (!std::ranges::contains(offered(), wanted)) {
+            return fail(ErrorCode::InvalidArgument, std::format("the model '{}' cannot be chosen for this session", toString(wanted)));
+        }
+        return start(wanted);
+    }
+
+    /// The models a restart can choose: the reference predictors, the learned one when weights
+    /// were given, and shifted persistence when the source says how far a pixel is.
+    [[nodiscard]] std::vector<ModelKind> offered() const {
+        std::vector<ModelKind> kinds{ModelKind::Persistence, ModelKind::Linear};
+        if (!options_.weights.empty()) {
+            kinds.push_back(ModelKind::Learned);
+        }
+        const std::lock_guard lock{mutex_};
+        if (shiftOffered_) {
+            kinds.push_back(ModelKind::Shift);
+        }
+        return kinds;
+    }
+
+    [[nodiscard]] Conducted state() const {
+        const std::lock_guard lock{mutex_};
+        return state_;
+    }
+
+    [[nodiscard]] ConductedWith with() const {
+        const std::lock_guard lock{mutex_};
+        return with_;
+    }
+
+    /// What the engine published since the session was last started.
+    [[nodiscard]] Totals publishedSinceStart() const {
+        const std::lock_guard lock{mutex_};
+        return events_ ? since(events_->totals(), beforeStart_) : Totals{};
+    }
+    [[nodiscard]] const std::shared_ptr<EventStream>& events() const noexcept { return events_; }
+
+    // ----- What is shown. From any thread.
+
+    /// The adapter that draws now.
+    [[nodiscard]] std::shared_ptr<const compute::VulkanBackend> card() const {
+        const std::lock_guard lock{mutex_};
+        return card_;
+    }
+
+    [[nodiscard]] Result<Handed> handOver(View view, std::uint32_t width, std::uint32_t height, compute::VulkanBackend::ImageFormat format) const {
+        const auto [shown, card] = showing();
+        auto image = shown->handOver(view, width, height, format);
+        if (!image) {
+            return std::unexpected(image.error());
+        }
+        return Handed{.image = *image, .by = card};
+    }
+
+    [[nodiscard]] Result<std::vector<std::uint8_t>> pixels(View view, std::uint32_t width, std::uint32_t height) const {
+        auto drawn = showing().first->pixels(view, width, height);
+        if (drawn) {
+            broughtBack_ += drawn->size();
+        }
+        return drawn;
+    }
+
+    [[nodiscard]] std::vector<Caption> captions(View view, std::uint32_t width, std::uint32_t height) const {
+        return showing().first->captions(view, width, height);
+    }
+
+    /// A small image of one grey (what the kernel draws for one half), for a window to prove
+    /// that it reads what the adapter drew.
+    [[nodiscard]] Result<Handed> probe(compute::VulkanBackend::ImageFormat format) const {
+        const auto drawing = card();
+        const auto half = compute::Tensor::fromFloats({1, 1}, std::array{0.5F});
+        if (!half) {
+            return std::unexpected(half.error());
+        }
+        const auto flat = drawing->place(*half);
+        if (!flat) {
+            return std::unexpected(flat.error());
+        }
+        auto image = drawing->exportImage(*flat, 64, 64, format);
+        if (!image) {
+            return std::unexpected(image.error());
+        }
+        return Handed{.image = *image, .by = drawing};
+    }
+
+    /// Bytes brought back from the adapter to draw, by `pixels`, since the conductor was made.
+    [[nodiscard]] std::uint64_t bytesBroughtBackToDraw() const noexcept { return broughtBack_.load(); }
+
+    /// Ends the session, and gives the lines of its summary, with what the engine published of it.
+    [[nodiscard]] Result<std::string> finish() {
+        const std::lock_guard session{session_};
+        if (auto finished = run_->session->finish(); !finished) {
+            return std::unexpected(finished.error());
+        }
+        return summary(*run_, options_);
+    }
+
+private:
+    Conductor(const Options& options, std::shared_ptr<EventStream> events) : options_{options}, events_{std::move(events)} {}
+
+    /// Makes a session with a model of `kind` and puts it in the place of the one that runs.
+    [[nodiscard]] Result<void> start(ModelKind kind) {
+        const std::lock_guard session{session_};
+        Options options = options_;
+        options.model = kind;
+        auto prepared = prepareRun(options, events_, kept_ ? &*kept_ : nullptr);
+        if (!prepared) {
+            return std::unexpected(prepared.error());
+        }
+        std::unique_ptr<Run> run = std::move(*prepared);
+        auto drawing = cardFor(*run);
+        if (!drawing) {
+            return std::unexpected(drawing.error());
+        }
+        if (run->chosen.kept) {
+            kept_ = run->chosen.kept;
+        }
+        auto shown = std::make_shared<ShownSession>(*drawing, run->chosen.learned, std::string{run->chosen.model->name()});
+        run->session->attach(*shown);
+        // What was done to prepare the session is not the session's.
+        run->beforeRun = events_ ? events_->totals() : Totals{};
+
+        const std::lock_guard lock{mutex_};
+        const bool first = run_ == nullptr;
+        with_ = {.stream = run->scene.source->description(),
+                 .engine = run->chosen.engine,
+                 .robot = run->guidance ? std::string{run->scene.held->holder().description()} : std::string{}};
+        shiftOffered_ = run->scene.metresPerColumn > 0.0;
+        beforeStart_ = run->beforeRun;
+        const bool paused = state_.paused;
+        const std::uint64_t starts = first ? 1 : state_.starts + 1;
+        state_ = Conducted{};
+        state_.kind = kind;
+        state_.model = std::string{run->chosen.model->name()};
+        state_.paused = paused;
+        state_.starts = starts;
+        single_ = false;
+        options_.model = kind;
+        // The session that ran goes first: its sinks point to what is replaced next.
+        run_ = std::move(run);
+        shown_ = std::move(shown);
+        card_ = std::move(*drawing);
+        return {};
+    }
+
+    /// The adapter that draws a run: the one its model is computed on, so that its prediction is
+    /// drawn from where it is, when that is the adapter already drawing or when none draws yet;
+    /// otherwise the adapter already drawing, or the first card.
+    [[nodiscard]] Result<std::shared_ptr<const compute::VulkanBackend>> cardFor(const Run& run) const {
+        std::shared_ptr<const compute::VulkanBackend> current;
+        {
+            const std::lock_guard lock{mutex_};
+            current = card_;
+        }
+        if (run.chosen.learned != nullptr) {
+            const auto models = std::dynamic_pointer_cast<const compute::VulkanBackend>(run.chosen.learned->sharedBackend());
+            if (models && (!current || current->device() == models->device())) {
+                return models;
+            }
+        }
+        if (current) {
+            return current;
+        }
+        const auto machine = compute::surveyMachine();
+        if (!machine) {
+            return std::unexpected(machine.error());
+        }
+        const auto made = makeVulkanBackend(*machine, options_.adapter, events_);
+        if (!made) {
+            return fail(made.error().code, std::format("the window draws on a card, and none can be used: {}", made.error().message));
+        }
+        auto card = std::dynamic_pointer_cast<const compute::VulkanBackend>(*made);
+        if (!card) {
+            return fail(ErrorCode::Unsupported, "the backend of the card is not the Vulkan backend");
+        }
+        return card;
+    }
+
+    [[nodiscard]] std::pair<std::shared_ptr<const ShownSession>, std::shared_ptr<const compute::VulkanBackend>> showing() const {
+        const std::lock_guard lock{mutex_};
+        return {shown_, card_};
+    }
+
+    Options options_;
+    std::shared_ptr<EventStream> events_;
+    std::mutex session_;       ///< Held for a step, and while a session takes the place of another.
+    mutable std::mutex mutex_; ///< What the other threads read. Taken after `session_`, never before.
+    std::optional<LearnedKept> kept_;
+    std::shared_ptr<const compute::VulkanBackend> card_;
+    std::shared_ptr<ShownSession> shown_; ///< Declared before the run, whose session points to it: destroyed after.
+    std::unique_ptr<Run> run_;
+    Conducted state_;
+    ConductedWith with_;
+    Totals beforeStart_;
+    bool shiftOffered_{false};
+    bool single_{false}; ///< One step was asked of a paused session.
+    mutable std::atomic<std::uint64_t> broughtBack_{0};
+};
+
+} // namespace worldbolt::app

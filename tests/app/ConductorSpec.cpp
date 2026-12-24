@@ -1,0 +1,209 @@
+// SPDX-License-Identifier: EUPL-1.2
+// Author: Ambroise Leclerc
+//
+// WorldBolt - tests/app
+// Role: scenarios for the conductor of a session a window shows: its beats, its pause, its single
+//       steps and its restarts, with what it keeps for whoever shows it. A conductor draws on a
+//       card: on a machine or in a build without one it is refused, and the scenarios check that.
+
+import std;
+import speclab;
+import worldbolt.core;
+import worldbolt.events;
+import worldbolt.compute.vulkan.backend;
+import worldbolt.app.options;
+import worldbolt.app.shown;
+import worldbolt.app.conductor;
+
+#include "../TempFile.hpp"
+
+namespace {
+
+using namespace worldbolt;
+using namespace worldbolt::app;
+using speclab::core::Assertions;
+using worldbolt::test::TempFile;
+
+const std::filesystem::path weights = std::filesystem::path{WORLDBOLT_MODELS_DIR} / "patch-predictor-v3.safetensors";
+
+/// The conductor of `options`, or nothing where no card can draw: the refusal was then checked.
+std::unique_ptr<Conductor> conducting(const Options& options) {
+    auto conductor = Conductor::create(options, std::make_shared<EventStream>());
+    if (!conductor) {
+        Assertions::require(conductor.error().code == ErrorCode::Unsupported && !conductor.error().message.empty(),
+                            "only a machine without a card refuses, with its reason: {}", conductor.error().message);
+        return nullptr;
+    }
+    return std::move(*conductor);
+}
+
+bool beat(Conductor& conductor) {
+    const auto done = conductor.tick();
+    Assertions::require(done.has_value(), "a beat must not fail: {}", done ? "" : done.error().message);
+    return *done;
+}
+
+const speclab::Register beats{"A conducted session runs beat by beat, pauses, and steps once when asked", "app,integration", [] {
+    return speclab::Test("APP-COND-001")
+        .Then("a beat is a step while it runs, nothing while it is paused unless one step was asked, and nothing once its frames are run", [] {
+            Options options;
+            options.frames = 8;
+            const auto conductor = conducting(options);
+            if (!conductor) {
+                return;
+            }
+            Conducted state = conductor->state();
+            Assertions::assertTrue(state.kind == ModelKind::Persistence && state.steps == 0 && !state.paused && !state.over && state.starts == 1 &&
+                                       state.errors.empty(),
+                                   "a session that was just made has run nothing");
+            Assertions::assertTrue(beat(*conductor) && beat(*conductor) && beat(*conductor), "three beats are three steps");
+            state = conductor->state();
+            Assertions::assertEqual(3U, state.steps);
+            // Persistence predicts from the second frame on.
+            Assertions::assertEqual(2U, state.statistics.scoredFrames);
+            Assertions::assertEqual(2U, state.errors.size());
+            Assertions::assertTrue(static_cast<double>(state.errors.back()) == static_cast<double>(static_cast<float>(state.statistics.lastSquaredError)),
+                                   "the last error kept is the error of the last step");
+
+            conductor->pause(true);
+            Assertions::assertTrue(!beat(*conductor) && !beat(*conductor), "a paused session does nothing at a beat");
+            Assertions::assertEqual(3U, conductor->state().steps);
+            conductor->stepOnce();
+            Assertions::assertTrue(beat(*conductor), "one step was asked: the next beat runs it");
+            Assertions::assertTrue(!beat(*conductor), "and only it");
+            Assertions::assertEqual(4U, conductor->state().steps);
+            conductor->stepOnce();
+            conductor->pause(false);
+            Assertions::assertTrue(beat(*conductor), "a session that runs again runs");
+            Assertions::assertEqual(5U, conductor->state().steps);
+            conductor->stepOnce(); // of a session that is not paused: nothing to ask
+            int ran = 0;
+            while (beat(*conductor)) {
+                ++ran;
+            }
+            state = conductor->state();
+            Assertions::assertEqual(3, ran);
+            Assertions::assertTrue(state.over && state.stopped.empty() && state.steps == 8, "its eight frames are run, and nothing failed");
+            Assertions::assertEqual(7U, state.errors.size());
+            Assertions::assertTrue(!beat(*conductor), "a session that is over does nothing");
+
+            // What it shows is drawn by the card it names.
+            const auto pixels = conductor->pixels(View::Session, 3 * 128 + 4 * ShownSession::gap, 128 + 2 * ShownSession::gap);
+            Assertions::require(pixels.has_value(), "the scene must be drawn: {}", pixels ? "" : pixels.error().message);
+            Assertions::assertEqual(pixels->size(), conductor->bytesBroughtBackToDraw());
+            Assertions::assertEqual(3U, conductor->captions(View::Session, 800, 300).size());
+            if (const auto formats = conductor->card()->exportFormats(); formats) {
+                const auto probe = conductor->probe(formats->front());
+                Assertions::require(probe.has_value(), "the probe must be handed over: {}", probe ? "" : probe.error().message);
+                Assertions::assertTrue(probe->by == conductor->card() && probe->image.width == 64, "the probe says who drew it");
+                probe->by->releaseImage(probe->image.ticket);
+            }
+            const auto summary = conductor->finish();
+            Assertions::require(summary.has_value() && summary->contains("frames      8 observed, 7 scored"), "the summary is the session's: {}",
+                                summary ? *summary : summary.error().message);
+        })
+        .Execute();
+}};
+
+const speclab::Register restarts{"A conducted session is started again, with the same model or another", "app,integration", [] {
+    return speclab::Test("APP-COND-002")
+        .Then("it starts from its first frame with its figures at nothing, a learned model is made from what was prepared, and a restart that cannot be made leaves the session as it was", [] {
+            Options options;
+            options.weights = weights;
+            options.backend = BackendKind::Vulkan;
+            options.frames = 0;
+            const auto conductor = conducting(options);
+            if (!conductor) {
+                return;
+            }
+            Assertions::assertTrue(conductor->offered() == std::vector{ModelKind::Persistence, ModelKind::Linear, ModelKind::Learned},
+                                   "with weights the learned model can be chosen; shifted persistence needs a source that says how far a pixel is");
+            Assertions::assertTrue(beat(*conductor), "the first frame");
+            const auto firstFrame = conductor->pixels(View::Source, 128 + 2 * ShownSession::gap, 128 + 2 * ShownSession::gap);
+            Assertions::require(firstFrame.has_value(), "the first frame must be drawn");
+            for (int i = 0; i < 4; ++i) {
+                Assertions::assertTrue(beat(*conductor), "the session runs");
+            }
+            const std::string persistence = conductor->state().model;
+            const auto later = conductor->pixels(View::Source, 128 + 2 * ShownSession::gap, 128 + 2 * ShownSession::gap);
+            Assertions::assertTrue(later.has_value() && *later != *firstFrame, "the stream moved on");
+
+            // Again, with the same model: a new session on the same stream.
+            conductor->pause(true);
+            Assertions::require(conductor->restart().has_value(), "the session must start again");
+            Conducted state = conductor->state();
+            Assertions::assertTrue(state.kind == ModelKind::Persistence && state.model == persistence && state.steps == 0 && state.errors.empty() &&
+                                       state.statistics.frames == 0 && state.starts == 2 && !state.over,
+                                   "its figures are at nothing");
+            Assertions::assertTrue(state.paused, "and it stays paused, as it was");
+            conductor->stepOnce();
+            Assertions::assertTrue(beat(*conductor), "one step of the new session");
+            const auto again = conductor->pixels(View::Source, 128 + 2 * ShownSession::gap, 128 + 2 * ShownSession::gap);
+            Assertions::assertTrue(again.has_value() && *again == *firstFrame, "the stream starts again from its first frame");
+            conductor->pause(false);
+
+            // With another model.
+            Assertions::require(conductor->restart(ModelKind::Linear).has_value(), "the linear model must be chosen");
+            Assertions::assertTrue(conductor->state().kind == ModelKind::Linear && conductor->state().model != persistence && conductor->state().starts == 3,
+                                   "the model is the one chosen");
+            Assertions::assertTrue(conductor->with().engine.empty(), "a reference predictor has no engine to tell of");
+
+            // The learned model, on the card that draws: its prediction is drawn from where it is computed.
+            const auto learned = conductor->restart(ModelKind::Learned);
+            Assertions::require(learned.has_value(), "the learned model must be chosen: {}", learned ? "" : learned.error().message);
+            for (int i = 0; i < 4; ++i) {
+                Assertions::assertTrue(beat(*conductor), "the learned session runs");
+            }
+            state = conductor->state();
+            Assertions::assertTrue(state.kind == ModelKind::Learned && state.statistics.scoredFrames == 2, "it predicts from the third frame on");
+            Assertions::assertTrue(state.predictionOnAdapter, "its prediction is drawn from the card");
+            const std::string engine = conductor->with().engine;
+            Assertions::assertTrue(engine.contains("weights sha256 ") && engine.contains("engine      Vulkan backend on "), "the engine is told of");
+            const auto card = conductor->card();
+            if (const auto formats = card->exportFormats(); formats) {
+                const auto handed = conductor->handOver(View::Session, 400, 200, formats->front());
+                Assertions::require(handed.has_value(), "the scene must be handed over: {}", handed ? "" : handed.error().message);
+                Assertions::assertTrue(handed->by == card, "an image says which backend must be told when it is no longer read");
+                handed->by->releaseImage(handed->image.ticket);
+            }
+            // Again: made from what was prepared, on the same backend, with nothing read again.
+            const std::uint64_t placedBefore = card->activity().bytesPlaced;
+            Assertions::require(conductor->restart().has_value(), "the learned session must start again");
+            Assertions::assertTrue(conductor->card() == card && conductor->with().engine == engine, "the same backend computes and draws");
+            // The weights are placed again for the new model, and nothing else: no other backend was tried.
+            Assertions::assertTrue(card->activity().bytesPlaced > placedBefore, "the new model has its weights on the card");
+            Assertions::assertEqual(0U, conductor->state().steps);
+
+            // A restart that cannot be made leaves the session as it is.
+            Assertions::assertTrue(beat(*conductor), "a step of the session that runs");
+            const auto refused = conductor->restart(ModelKind::Shift);
+            Assertions::assertTrue(!refused.has_value() && refused.error().code == ErrorCode::InvalidArgument, "a model that is not offered is refused");
+            Assertions::assertTrue(conductor->state().kind == ModelKind::Learned && conductor->state().steps == 1, "and the session goes on");
+        })
+        .Then("the simulated source offers shifted persistence, a session without weights does not offer the learned model, and a recorded session is not started again", [] {
+            Options simulated;
+            simulated.source = SourceKind::Simulated;
+            if (const auto conductor = conducting(simulated)) {
+                Assertions::assertTrue(conductor->offered() == std::vector{ModelKind::Persistence, ModelKind::Linear, ModelKind::Shift},
+                                       "the simulated source says how far a pixel is");
+                Assertions::assertTrue(conductor->restart(ModelKind::Shift).has_value() && conductor->state().kind == ModelKind::Shift,
+                                       "shifted persistence is chosen");
+                const auto refused = conductor->restart(ModelKind::Learned);
+                Assertions::assertTrue(!refused.has_value() && refused.error().code == ErrorCode::InvalidArgument, "no weights, no learned model");
+            }
+            const TempFile recording{"conducted.wbrec"};
+            Options recorded;
+            recorded.record = recording.path();
+            if (const auto conductor = conducting(recorded)) {
+                Assertions::assertTrue(beat(*conductor), "a recorded session runs");
+                const auto refused = conductor->restart();
+                Assertions::assertTrue(!refused.has_value() && refused.error().code == ErrorCode::Unsupported,
+                                       "a recorded session is not started again");
+                Assertions::assertEqual(1U, conductor->state().steps);
+                Assertions::assertTrue(conductor->finish().has_value(), "and it ends with its recording");
+            }
+        })
+        .Execute();
+}};
+
+} // namespace

@@ -169,9 +169,11 @@ them, and CMP-VKB-004 checks it).
   of twelve seconds each, on the session in use: 60 images a second given, 0.53 ms to draw the
   three images and hand them over, no byte brought back to draw; a step of the model took 1.36 to
   1.56 ms under the window against 1.37 ms without one, which is within what two runs differ by.
-- **One panel and a window for the source** (points 4 and 5, in part): the panel is moved; the
-  source has a window when the command line asks. Nothing is detached from the interface, and the
-  scene draws no link.
+- **Panels, controls and a window for the source** (points 4 and 5, in part): three panels are
+  moved, resized and folded, and found where they were left; the session is paused, stepped,
+  started again and given another model from the window, and its error is drawn over time. The
+  source has a window when the command line asks. Nothing is detached from the interface, the
+  scene draws no link, and the pointer does not go to the scene.
 - Nothing of points 6 and 8 beyond the rows of the panel, which are figures of the session and
   counts the engine published.
 

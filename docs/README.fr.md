@@ -57,8 +57,9 @@ déplacent au-dessus de la scène ; un panneau qui représente un appareil, une 
 détache dans sa propre fenêtre ([ADR-017](adr/ADR-017-native-application.md)). **C'est
 commencé.** `worldbolt --view` montre une session dans une fenêtre native : l'image observée, la
 prédiction et leur différence, dessinées sur la carte là où elles se trouvent, sous un panneau
-translucide, avec une seconde fenêtre pour la source sur demande. Il n'y a pas encore de commande :
-la session est celle de la ligne de commande. `worldbolt-native-trial` est l'essai qui a mesuré,
+translucide, avec une seconde fenêtre pour la source sur demande. Depuis ses panneaux, on met la
+session en pause, on avance d'un pas, on la relance, on change de modèle, et l'erreur est tracée au
+fil du temps. `worldbolt-native-trial` est l'essai qui a mesuré,
 sur la machine de développement, que cette voie tient. La [feuille de route](roadmap.md) donne les épiques qui y mènent, et la page
 [jeux de données](datasets.md) recense des données qui pourraient améliorer l'entraînement. Ces
 deux documents sont en anglais.

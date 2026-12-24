@@ -2,11 +2,14 @@
 // Author: Ambroise Leclerc
 //
 // WorldBolt - the page of the native window (ADR-017).
-// One panel: over the scene, translucent and movable, where the display qualified for it; beside
-// the scene otherwise. Over the scene, the page also writes what each image of the scene is,
-// where the image is: the scene draws no text. The page computes nothing: every word and every
-// figure it shows was written by the C++ side (app/NativeWindow.cpp and the scene it shows), and
-// it only places them.
+// Panels: over the scene, translucent, moved by their heading, resized by their corner and folded,
+// where the display qualified for it; in a column beside the scene otherwise. Where they were left
+// is kept from one run to the next. Over the scene, the page also writes what each image of the
+// scene is, where the image is: the scene draws no text.
+//
+// The page computes nothing: every word, every figure and every point of a chart was written by
+// the C++ side (app/NativeWindow.cpp and the scene it shows). The page places them, and sends back
+// which control was used.
 (async () => {
     const call = (name, ...args) => webFront.cppFunction(name)(...args);
     const element = (tag, properties = {}, ...children) => {
@@ -14,13 +17,15 @@
         node.append(...children);
         return node;
     };
-    // Rows and captions come as lines whose fields a tabulation separates.
+    // Rows, captions, controls and charts come as lines whose fields a tabulation separates.
     const fields = (text) => text.split("\n").filter((line) => line !== "").map((line) => line.split("\t"));
     // The address tells which window this page is in: the first one, or the detached source.
     const which = location.hash === "#source" ? "source" : "main";
 
     const [origin, layout, heading, note, facts] = await call("window.describe", which);
     const over = layout === "over";
+    let kept = {};
+    try { kept = JSON.parse(await call("window.places", which) || "{}") ?? {}; } catch { kept = {}; }
 
     // The page starts as WebFront's default one: nothing of it stays.
     for (const child of [...document.body.children]) {
@@ -30,81 +35,200 @@
     document.documentElement.style.colorScheme = "normal";
     document.head.append(element("style", { textContent: `
         :root { --panel: 22, 27, 34; --line: rgba(255, 255, 255, 0.14); --text: #e6edf3; --muted: #9aa4af;
-                --accent: #58a6ff; --warn: #f2cc60; }
+                --accent: #58a6ff; --warn: #f2cc60; --alert: #ff7b72; }
         * { box-sizing: border-box; }
         html, body { margin: 0; padding: 0; min-height: 0; display: block; text-align: start; height: 100%;
                      background: ${over ? "transparent" : "rgb(14, 17, 22)"}; color: var(--text);
-                     font: 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; overflow: hidden; }
-        /* Over the scene the panel is a band across the top, where the images, which keep their
-           proportions, leave room; its rows are side by side. Beside the scene it is a column. */
-        .panel { ${over
-            ? "position: fixed; left: 16px; top: 16px; width: calc(100% - 32px); max-height: calc(100% - 32px); overflow-y: auto; border-radius: 12px; background: rgba(var(--panel), 0.72); box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);"
-            : "position: absolute; inset: 0; overflow-y: auto; background: rgb(var(--panel));"}
-            border: 1px solid var(--line); user-select: none; }
-        .panel header { padding: 10px 14px; border-bottom: 1px solid var(--line); font-weight: 600; letter-spacing: 0.02em;
-                        cursor: ${over ? "grab" : "default"}; touch-action: none; }
-        .panel header small { display: block; font-weight: 400; color: var(--muted); }
-        .status { padding: 6px 14px; background: rgba(242, 204, 96, 0.16); color: var(--warn); font-weight: 600; }
-        .rows { margin: 0; padding: 10px 14px; display: grid; gap: 4px 28px;
-                grid-template-columns: ${over ? "repeat(auto-fill, minmax(330px, 1fr))" : "1fr"}; }
-        .rows + .rows, details + .rows, .rows + details { border-top: 1px solid var(--line); }
+                     font: 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; overflow: ${over ? "hidden" : "auto"}; }
+        .panel { border: 1px solid var(--line); user-select: none; -webkit-user-select: none; display: flex; flex-direction: column;
+                 ${over ? "position: fixed; min-width: 220px; min-height: 34px; max-width: 100%; max-height: 100%; border-radius: 12px; background: rgba(var(--panel), 0.74); box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45); resize: both; overflow: hidden;"
+                        : "background: rgb(var(--panel)); border-width: 0 0 1px 0;"} }
+        .panel.folded { resize: none; height: auto !important; }
+        .panel.folded > .body { display: none; }
+        .panel > header { display: flex; align-items: baseline; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--line);
+                          font-weight: 600; letter-spacing: 0.02em; cursor: ${over ? "grab" : "default"}; touch-action: none; flex: none; }
+        .panel.folded > header { border-bottom: 0; }
+        .panel > header small { font-weight: 400; color: var(--muted); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .panel > header button { margin-left: auto; }
+        .panel > .body { overflow: auto; flex: 1; min-height: 0; }
+        /* The toolkit would draw a choice with its own colours: it is drawn as the buttons are. */
+        button, select { font: inherit; color: var(--text); background-color: rgb(48, 56, 68); border: 1px solid var(--line);
+                         border-radius: 6px; padding: 3px 10px; cursor: pointer; appearance: none; -webkit-appearance: none; }
+        select { padding-right: 26px; background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+                 background-position: calc(100% - 14px) 55%, calc(100% - 9px) 55%; background-size: 5px 5px, 5px 5px; background-repeat: no-repeat; }
+        button:hover:not(:disabled), select:hover { background-color: rgb(64, 74, 90); }
+        button:disabled { color: var(--muted); cursor: default; }
+        select option { background: rgb(var(--panel)); }
+        .status { padding: 6px 12px; background: rgba(242, 204, 96, 0.16); color: var(--warn); font-weight: 600; }
+        .rows { margin: 0; padding: 8px 12px; display: grid; gap: 4px 28px;
+                grid-template-columns: ${over ? "repeat(auto-fill, minmax(300px, 1fr))" : "1fr"}; }
+        .rows:empty { display: none; }
+        .rows + .rows, .controls + .rows, .rows + .controls { border-top: 1px solid var(--line); }
         .rows > div { display: grid; grid-template-columns: minmax(96px, auto) 1fr; gap: 12px; }
         dt { color: var(--muted); white-space: pre; }
         dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
-        summary { padding: 6px 14px; color: var(--muted); cursor: pointer; }
-        .note { padding: 8px 14px 12px; border-top: 1px solid var(--line); color: var(--muted); }
-        .caption { position: fixed; padding: 3px 9px; border-radius: 0 6px 0 0; background: rgba(var(--panel), 0.72);
+        .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; }
+        .controls:empty { display: none; }
+        .controls label { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+        .said { padding: 0 12px 8px; color: var(--alert); }
+        .said:empty { display: none; }
+        .note { padding: 8px 12px 10px; border-top: 1px solid var(--line); color: var(--muted); }
+        .chart { display: flex; flex-direction: column; height: 100%; min-height: 90px; padding: 6px 12px 8px; gap: 2px; color: var(--muted); }
+        .chart svg { flex: 1; min-height: 40px; width: 100%; border-left: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+        .chart polyline { fill: none; stroke: var(--accent); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+        .caption { position: fixed; z-index: 0; padding: 3px 9px; border-radius: 0 6px 0 0; background: rgba(var(--panel), 0.72);
                    color: var(--text); pointer-events: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     ` }));
+
+    // ----- Panels. Each has a name, under which its place is kept.
+    const panels = new Map();
+    let above = 1;
+    let keeping = null;
+    const keep = () => {
+        clearTimeout(keeping);
+        keeping = setTimeout(() => {
+            const places = {};
+            for (const [name, panel] of panels) {
+                const box = panel.getBoundingClientRect();
+                places[name] = { folded: panel.classList.contains("folded") };
+                if (over) {
+                    Object.assign(places[name], { left: Math.round(box.left), top: Math.round(box.top), width: Math.round(box.width) });
+                    // A height is kept only when the panel was given one: otherwise it is as high as what it holds.
+                    if (panel.style.height) places[name].height = Math.round(parseFloat(panel.style.height));
+                }
+            }
+            call("window.keepPlaces", which, JSON.stringify(places)).catch(() => {});
+        }, 400);
+    };
+    const number = (value, fallback) => (Number.isFinite(value) ? value : fallback);
+    // A panel named `name`, titled, at the place it was left or at `place`: left, top, width in pixels, a height when
+    // it has one of its own, folded or not.
+    const makePanel = (name, title, small, place, ...body) => {
+        const fold = element("button", { type: "button", title: "Fold or unfold this panel" });
+        const head = element("header", {}, title, element("small", { textContent: small }), fold);
+        const panel = element("section", { className: "panel" }, head, element("div", { className: "body" }, ...body));
+        const was = (typeof kept[name] === "object" && kept[name]) || {};
+        const folded = typeof was.folded === "boolean" ? was.folded : Boolean(place.folded);
+        // A panel that is unfolded near the foot of the window is brought up so that it is whole in it.
+        const inside = () => {
+            if (!over) return;
+            const box = panel.getBoundingClientRect();
+            if (box.bottom > innerHeight) panel.style.top = `${Math.max(0, innerHeight - box.height)}px`;
+        };
+        const setFolded = (value) => {
+            panel.classList.toggle("folded", value);
+            fold.textContent = value ? "+" : "\u2013";
+            if (!value) requestAnimationFrame(inside);
+        };
+        if (over) {
+            // A place kept for another size of window is brought back inside this one.
+            const width = Math.min(number(was.width, place.width), innerWidth);
+            const height = number(was.height, place.height);
+            panel.style.width = `${width}px`;
+            if (Number.isFinite(height) && height > 0) panel.style.height = `${Math.min(height, innerHeight)}px`;
+            panel.style.left = `${Math.min(Math.max(0, number(was.left, place.left)), Math.max(0, innerWidth - 80))}px`;
+            panel.style.top = `${Math.min(Math.max(0, number(was.top, place.top)), Math.max(0, innerHeight - 34))}px`;
+            let grip = null;
+            head.addEventListener("pointerdown", (event) => {
+                if (event.target === fold) return;
+                event.preventDefault(); // moving a panel selects no text
+                const box = panel.getBoundingClientRect();
+                grip = { x: event.clientX - box.left, y: event.clientY - box.top };
+                // The panel that is moved comes above the others. It is not moved in the page for that:
+                // an element taken out and put back loses the pointer it captured.
+                panel.style.zIndex = String(++above);
+                head.style.cursor = "grabbing";
+                head.setPointerCapture(event.pointerId);
+            });
+            head.addEventListener("pointermove", (event) => {
+                if (!grip) return;
+                panel.style.left = `${Math.min(Math.max(0, event.clientX - grip.x), innerWidth - 80)}px`;
+                panel.style.top = `${Math.min(Math.max(0, event.clientY - grip.y), innerHeight - head.offsetHeight)}px`;
+            });
+            const drop = () => { if (grip) { grip = null; head.style.cursor = "grab"; keep(); } };
+            head.addEventListener("pointerup", drop);
+            head.addEventListener("pointercancel", drop);
+            new ResizeObserver(() => { if (panels.has(name)) keep(); }).observe(panel);
+        }
+        setFolded(folded);
+        fold.addEventListener("click", () => { setFolded(!panel.classList.contains("folded")); keep(); });
+        document.body.append(panel);
+        panels.set(name, panel);
+        return panel;
+    };
 
     // A row is a label and its value; its third field says whether it is a detail.
     const rows = (list, given) => {
         list.replaceChildren(...given.map(([label, value]) =>
             element("div", {}, element("dt", { textContent: label }), element("dd", { textContent: value ?? "" }))));
     };
-    const watched = (given) => given.filter(([, , detail]) => detail !== "1");
-    const details = (given) => given.filter(([, , detail]) => detail === "1");
     const changing = element("dl", { className: "rows" });
     const inScene = element("dl", { className: "rows" });
     const fixed = element("dl", { className: "rows" });
     const explained = element("dl", { className: "rows" });
+    const controls = element("div", { className: "controls" });
+    const said = element("div", { className: "said" });
     rows(fixed, fields(facts));
-    // What explains rather than what is watched is folded away over the scene, where room is what matters.
-    const about = element("details", { open: !over },
-        element("summary", { textContent: "What is shown, with what, and what it cost" }), fixed, explained,
-        element("div", { className: "note", textContent: note }));
-    const head = element("header", {},
-        which === "source" ? "Source, detached" : "WorldBolt",
-        element("small", { textContent: heading }));
-    const panel = element("section", { className: "panel" },
-        head,
+
+    const wide = Math.max(260, innerWidth - 32);
+    makePanel("session", which === "source" ? "Source, detached" : "WorldBolt", heading,
+        { left: 16, top: 16, width: wide },
         element("div", { className: "status", textContent: `Research workshop, not a medical device. Data: ${origin}.` }),
-        changing, inScene, about);
-    document.body.append(panel);
-
-    // A panel over the scene is moved by its heading.
-    if (over) {
-        let grip = null;
-        head.addEventListener("pointerdown", (event) => {
-            const box = panel.getBoundingClientRect();
-            grip = { x: event.clientX - box.left, y: event.clientY - box.top };
-            head.setPointerCapture(event.pointerId);
-            head.style.cursor = "grabbing";
-        });
-        head.addEventListener("pointermove", (event) => {
-            if (!grip) return;
-            const left = Math.min(Math.max(0, event.clientX - grip.x), innerWidth - panel.offsetWidth);
-            const top = Math.min(Math.max(0, event.clientY - grip.y), innerHeight - head.offsetHeight);
-            panel.style.left = `${left}px`;
-            panel.style.top = `${top}px`;
-        });
-        const drop = () => { grip = null; head.style.cursor = "grab"; };
-        head.addEventListener("pointerup", drop);
-        head.addEventListener("pointercancel", drop);
+        controls, said, changing, inScene);
+    const charts = element("div", { className: "chart" });
+    if (which === "main") {
+        makePanel("chart", "Over time", "", { left: Math.max(16, innerWidth - 476), top: Math.max(16, innerHeight - 226), width: 460, height: 190 }, charts);
     }
+    makePanel("about", "What is shown", "with what, and what it cost",
+        { left: 16, top: Math.max(16, innerHeight - 70), width: Math.min(560, wide), folded: over },
+        fixed, explained, element("div", { className: "note", textContent: note }));
 
-    // What each image of the scene is. Over the scene, the words are written at the foot of the
-    // image, at the place the scene gives; beside it, they are listed in the order of the images.
+    // ----- Controls: buttons and choices as the scene describes them. Using one tells the scene, and nothing else.
+    let controlsShown = "";
+    const act = async (id, value) => {
+        try {
+            const [done, why] = await call("window.act", id, value);
+            said.textContent = done ? "" : why;
+        } catch (error) {
+            said.textContent = String((error && error.message) || error);
+        }
+        read(true);
+    };
+    const showControls = (text) => {
+        if (text === controlsShown) return; // a choice that is open is not replaced under the pointer
+        controlsShown = text;
+        controls.replaceChildren(...fields(text).map(([id, label, value, enabled, choices]) => {
+            if (!choices) {
+                const button = element("button", { type: "button", textContent: label, disabled: enabled !== "1" });
+                button.addEventListener("click", () => act(id, ""));
+                return button;
+            }
+            const select = element("select", { disabled: enabled !== "1" }, ...choices.split("|").map((choice) => {
+                const [answer, words] = choice.split("=");
+                return element("option", { value: answer, textContent: words, selected: answer === value });
+            }));
+            select.addEventListener("change", () => act(id, select.value));
+            return element("label", {}, label, select);
+        }));
+    };
+
+    // ----- Charts: the points are between 0 and 1 already; the page joins them across the width.
+    const showCharts = (text) => {
+        charts.replaceChildren(...fields(text).flatMap(([title, top, bottom, span, points]) => {
+            const values = (points ?? "").split(" ").filter((point) => point !== "").map(Number);
+            const line = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
+            line.setAttribute("points", values.map((value, index) =>
+                `${values.length > 1 ? (index * 100) / (values.length - 1) : 50},${(1 - value) * 100}`).join(" "));
+            const drawing = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+            drawing.setAttribute("viewBox", "0 -2 100 104");
+            drawing.setAttribute("preserveAspectRatio", "none");
+            drawing.append(line);
+            return [element("div", { textContent: `${title}. Top: ${top}` }), drawing, element("div", { textContent: `Bottom: ${bottom}. Width: ${span}` })];
+        }));
+    };
+
+    // ----- What each image of the scene is. Over the scene, the words are written at the foot of
+    // the image, at the place the scene gives; beside it, they are listed in the order of the images.
     const labels = [];
     const caption = (lines) => {
         const captions = fields(lines);
@@ -114,7 +238,7 @@
         }
         while (labels.length > captions.length) labels.pop().remove();
         captions.forEach(([text, x, y, width, height], index) => {
-            const label = labels[index] ?? (labels[index] = document.body.insertBefore(element("div", { className: "caption" }), panel));
+            const label = labels[index] ?? (labels[index] = document.body.insertBefore(element("div", { className: "caption" }), document.body.firstChild));
             label.textContent = text;
             label.style.left = `${Number(x) * 100}%`;
             label.style.bottom = `${(1 - Number(y) - Number(height)) * 100}%`;
@@ -122,18 +246,24 @@
         });
     };
 
-    // The figures are read twice a second. A call that fails ends the reading: the window is closing.
-    const read = async () => {
+    // ----- Everything that changes is read twice a second, and at once after a control was used.
+    // A call that fails ends the reading: the window is closing.
+    let again = null;
+    async function read(now) {
+        if (now) clearTimeout(again);
         try {
-            const [figures, captions] = await call("window.figures", which);
+            const [figures, captions, controlLines, chartLines] = await call("window.figures", which);
             const given = fields(figures);
-            rows(changing, watched(given));
-            rows(explained, details(given));
+            rows(changing, given.filter(([, , detail]) => detail !== "1"));
+            rows(explained, given.filter(([, , detail]) => detail === "1"));
             caption(captions);
-            setTimeout(read, 500);
+            showControls(controlLines);
+            showCharts(chartLines);
+            clearTimeout(again);
+            again = setTimeout(read, 500);
         } catch {
             rows(changing, [["State", "the program no longer answers"]]);
         }
-    };
+    }
     read();
 })();

@@ -61,6 +61,31 @@ struct Caption {
     double height{0.0};
 };
 
+/// One of the answers a choice offers: what is sent back when it is taken, and its words.
+struct Choice {
+    std::string value;
+    std::string label;
+};
+
+/// Something the user can do to what is shown: a button, or, with `choices`, a choice among them.
+struct Control {
+    std::string id;
+    std::string label;
+    std::vector<Choice> choices{}; ///< Empty: a button.
+    std::string value{};           ///< Of a choice: the answer in force.
+    bool enabled{true};
+};
+
+/// Values over time, already brought to the height of a drawing: the scene scales them, the page
+/// only joins them. `points` are between 0 and 1, oldest first.
+struct Chart {
+    std::string title;
+    std::string top;    ///< What the top of the drawing is worth, in words.
+    std::string bottom; ///< And its bottom.
+    std::string span;   ///< What its width covers.
+    std::vector<float> points{};
+};
+
 /// What a window shows, held on an adapter and drawn there. Every function can be called from any
 /// thread.
 class Scene {
@@ -81,6 +106,18 @@ public:
     [[nodiscard]] virtual std::vector<Row> figures() const = 0;
     /// What each image of a view is, for a scene of that size.
     [[nodiscard]] virtual std::vector<Caption> captions(View view, std::uint32_t width, std::uint32_t height) const = 0;
+    /// What the user can do now. Read again and again: a control changes with what is shown.
+    [[nodiscard]] virtual std::vector<Control> controls() const = 0;
+    /// Does what a control stands for: `value` is the answer taken, for a choice. The reason when
+    /// it cannot be done.
+    [[nodiscard]] virtual std::expected<void, std::string> act(const std::string& id, const std::string& value) const = 0;
+    /// What is drawn over time.
+    [[nodiscard]] virtual std::vector<Chart> charts() const = 0;
+    /// Where the panels of a window were left, as the page said it: `window` is "main" or
+    /// "source". Empty when nothing was kept.
+    [[nodiscard]] virtual std::string places(const std::string& window) const = 0;
+    /// Keeps where the panels of a window are. False when it is not kept.
+    [[nodiscard]] virtual bool keepPlaces(const std::string& window, const std::string& text) const = 0;
 
     /// The formats in which the adapter hands over an image, or why it hands over none.
     [[nodiscard]] virtual std::expected<std::vector<Format>, std::string> formats() const = 0;
