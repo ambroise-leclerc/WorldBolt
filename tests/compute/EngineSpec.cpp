@@ -17,7 +17,9 @@ import worldbolt.compute.backend;
 import worldbolt.compute.bricks;
 import worldbolt.compute.avx2;
 import worldbolt.compute.host;
+import worldbolt.compute.lanes;
 
+#include "../TempFile.hpp"
 #include "SafetensorsBytes.hpp"
 
 namespace {
@@ -101,7 +103,7 @@ const speclab::Register readsWeights{"A weights file gives its tensors, its meta
 
 const speclab::Register refusesBadWeights{"A weights file that does not respect its layout is refused", "compute,robustness", [] {
     return speclab::Test("CMP-ST-002")
-        .Then("lengths, offsets, sizes, names and values the reader cannot honour are Format errors, and another element type is Unsupported", [] {
+        .Then("lengths, offsets, sizes, names and values the reader cannot honour are Format errors, and an element type it does not read is Unsupported", [] {
             const std::array<float, 2> data{1.0F, 2.0F};
             const auto check = [&](std::string_view header, ErrorCode expected, std::string_view what) {
                 const auto weights = parseSafetensors(safetensorsBytes(header, data));
@@ -119,7 +121,8 @@ const speclab::Register refusesBadWeights{"A weights file that does not respect 
             check(R"({"t":{"dtype":"F32","shape":[2.0],"data_offsets":[0,8]}})", ErrorCode::Format, "a shape that is not whole numbers");
             check(R"({"t":{"dtype":"F32","shape":[2],"data_offsets":[0]}})", ErrorCode::Format, "one offset");
             check(R"({"t":{"dtype":"F32","data_offsets":[0,8]}})", ErrorCode::Format, "no shape");
-            check(R"({"t":{"dtype":"F16","shape":[4],"data_offsets":[0,8]}})", ErrorCode::Unsupported, "16-bit floats");
+            check(R"({"t":{"dtype":"I32","shape":[2],"data_offsets":[0,8]}})", ErrorCode::Unsupported, "32-bit integers");
+            check(R"({"t":{"dtype":"F64","shape":[1],"data_offsets":[0,8]}})", ErrorCode::Unsupported, "64-bit floats, which would lose digits");
             check(R"({"t":{"dtype":"F32","shape":[2],"data_offsets":[0,8]},"t":{"dtype":"F32","shape":[2],"data_offsets":[0,8]}})",
                   ErrorCode::Format, "a name given twice");
             check(R"({"__metadata__":{"steps":6000}})", ErrorCode::Format, "metadata that is not text");
@@ -138,6 +141,126 @@ const speclab::Register refusesBadWeights{"A weights file that does not respect 
             Assertions::require(!refused.has_value() && refused.error().code == ErrorCode::Format,
                                 "a header longer than the file is refused before it is read");
             Assertions::assertTrue(!readSafetensors("/nonexistent/worldbolt/weights.safetensors").has_value(), "a missing file is an error");
+        })
+        .Execute();
+}};
+
+/// The bytes of a safetensors file whose data is given byte by byte.
+std::vector<std::uint8_t> rawSafetensors(std::string_view header, std::span<const std::uint8_t> data) {
+    std::vector<std::uint8_t> bytes;
+    for (std::size_t i = 0; i < 8; ++i) {
+        bytes.push_back(static_cast<std::uint8_t>((static_cast<std::uint64_t>(header.size()) >> (8 * i)) & 0xFF));
+    }
+    bytes.insert(bytes.end(), header.begin(), header.end());
+    bytes.insert(bytes.end(), data.begin(), data.end());
+    return bytes;
+}
+
+const speclab::Register widensHalves{"Weights stored as 16-bit floats are read as the same values", "compute,unit", [] {
+    return speclab::Test("CMP-ST-003")
+        .Then("halves and truncated floats are widened exactly, and a tensor of another type refuses the file unless the reader is told to leave it out", [] {
+            // IEEE halves, little endian: 1, -2.5, the largest (65504), the smallest normal (2^-14), the
+            // smallest subnormal (2^-24), minus zero and infinity. Then two truncated 32-bit floats: 1 and -0.15625.
+            const std::array<std::uint8_t, 14> halves{0x00, 0x3C, 0x00, 0xC1, 0xFF, 0x7B, 0x00, 0x04, 0x01, 0x00, 0x00, 0x80, 0x00, 0x7C};
+            const std::array<std::uint8_t, 4> truncated{0x80, 0x3F, 0x20, 0xBE};
+            const std::array<std::uint8_t, 8> integers{7, 0, 0, 0, 0, 0, 0, 0};
+            std::vector<std::uint8_t> data{halves.begin(), halves.end()};
+            data.insert(data.end(), truncated.begin(), truncated.end());
+            const std::string floats = R"({"h":{"dtype":"F16","shape":[7],"data_offsets":[0,14]},"b":{"dtype":"BF16","shape":[2],"data_offsets":[14,18]}})";
+            const auto weights = parseSafetensors(rawSafetensors(floats, data));
+            Assertions::require(weights.has_value(), "16-bit floats must be read: {}", weights ? "" : weights.error().message);
+            const auto h = *weights->find("h")->floats();
+            Assertions::assertTrue(weights->find("h")->elementType() == ElementType::Float32, "in the engine they are 32-bit floats");
+            Assertions::assertEqual(1.0F, h[0]);
+            Assertions::assertEqual(-2.5F, h[1]);
+            Assertions::assertEqual(65504.0F, h[2]);
+            Assertions::assertEqual(6.103515625e-05F, h[3]);
+            Assertions::assertEqual(5.9604644775390625e-08F, h[4]);
+            Assertions::assertTrue(h[5] == 0.0F && std::signbit(h[5]), "minus zero keeps its sign");
+            Assertions::assertTrue(std::isinf(h[6]) && h[6] > 0.0F, "infinity stays infinity");
+            const auto b = *weights->find("b")->floats();
+            Assertions::assertEqual(1.0F, b[0]);
+            Assertions::assertEqual(-0.15625F, b[1]);
+            // Every half is a 32-bit float: widening the 65536 of them never gives another value than its definition.
+            for (std::uint32_t bits = 0; bits < 65536; ++bits) {
+                const std::uint32_t exponent = (bits >> 10) & 0x1F;
+                const double magnitude = exponent == 0 ? std::ldexp(static_cast<double>(bits & 0x3FF), -24)
+                                                       : std::ldexp(1.0 + static_cast<double>(bits & 0x3FF) / 1024.0, static_cast<int>(exponent) - 15);
+                const float widened = widenHalf(static_cast<std::uint16_t>(bits));
+                if (exponent == 0x1F) {
+                    Assertions::require((bits & 0x3FF) == 0 ? std::isinf(widened) : std::isnan(widened), "half {:#06x} is not finite", bits);
+                } else {
+                    Assertions::require(static_cast<double>(widened) == ((bits >> 15) != 0 ? -magnitude : magnitude), "half {:#06x} widened to {}", bits, widened);
+                }
+            }
+
+            // A file published by others often carries a tensor of integers beside its weights.
+            data.insert(data.end(), integers.begin(), integers.end());
+            const std::string mixed = R"({"h":{"dtype":"F16","shape":[7],"data_offsets":[0,14]},"ids":{"dtype":"I64","shape":[1],"data_offsets":[18,26]}})";
+            const auto strict = parseSafetensors(rawSafetensors(mixed, data));
+            Assertions::require(!strict.has_value() && strict.error().code == ErrorCode::Unsupported, "a tensor of integers refuses the file");
+            const auto lenient = parseSafetensors(rawSafetensors(mixed, data), {.skipUnreadable = true});
+            Assertions::require(lenient.has_value(), "unless the reader is told to leave it out");
+            Assertions::assertTrue(lenient->tensors.size() == 1 && lenient->find("ids") == nullptr, "the tensor of integers is not read");
+            Assertions::assertEqual("I64", lenient->skipped.at("ids"));
+            Assertions::assertTrue(weights->skipped.empty(), "and a file read whole leaves nothing out");
+            const std::string wrongSize = R"({"h":{"dtype":"F16","shape":[7],"data_offsets":[0,28]}})";
+            std::vector<std::uint8_t> twice{data.begin(), data.end()};
+            twice.resize(28);
+            Assertions::assertTrue(parseSafetensors(rawSafetensors(wrongSize, twice)).error().code == ErrorCode::Format,
+                                   "seven halves are 14 bytes, not 28");
+        })
+        .Execute();
+}};
+
+const speclab::Register describesWithoutReading{"A weights file is described from its header alone", "compute,integration", [] {
+    return speclab::Test("CMP-ST-004")
+        .Then("every tensor is listed with its type, its shape and its size, readable or not, and a header that does not fit the file is refused", [] {
+            const std::string header = R"({"__metadata__":{"format":"pt"},"w":{"dtype":"BF16","shape":[2,3],"data_offsets":[0,12]},)"
+                                       R"("ids":{"dtype":"I64","shape":[2],"data_offsets":[12,28]},"b":{"dtype":"F32","shape":[3],"data_offsets":[28,40]},)"
+                                       R"("odd":{"dtype":"C64","shape":[1],"data_offsets":[40,48]}})";
+            const std::vector<std::uint8_t> data(48, 0);
+            const auto describe = [](std::span<const std::uint8_t> bytes) {
+                const worldbolt::test::TempFile file{"described.safetensors"};
+                {
+                    std::ofstream out{file.path(), std::ios::binary};
+                    out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+                }
+                auto lane = MappedLane::open(file.path());
+                Assertions::require(lane.has_value(), "the file must be mappable");
+                return describeSafetensors(**lane);
+            };
+            const auto bytes = rawSafetensors(header, data);
+            const auto description = describe(bytes);
+            Assertions::require(description.has_value(), "the file must be describable: {}", description ? "" : description.error().message);
+            Assertions::assertEqual(bytes.size(), description->fileBytes);
+            Assertions::assertEqual(header.size(), description->headerBytes);
+            Assertions::assertEqual("pt", description->metadata.at("format"));
+            Assertions::require(description->tensors.size() == 4, "four tensors, by name");
+            const TensorDescription& b = description->tensors[0];
+            const TensorDescription& ids = description->tensors[1];
+            const TensorDescription& odd = description->tensors[2];
+            const TensorDescription& w = description->tensors[3];
+            Assertions::assertTrue(b.name == "b" && b.elementType == "F32" && b.elements == 3 && b.bytes == 12 && b.readable, "three floats, readable");
+            Assertions::assertTrue(ids.name == "ids" && ids.elementType == "I64" && ids.elements == 2 && ids.bytes == 16 && !ids.readable,
+                                   "two integers, listed and not readable");
+            Assertions::assertTrue(odd.elementType == "C64" && odd.bytes == 8 && !odd.readable, "a type the reader does not know is listed too");
+            Assertions::assertTrue(w.name == "w" && w.shape == std::vector<std::uint64_t>{2, 3} && w.elements == 6 && w.bytes == 12 && w.readable,
+                                   "six truncated floats, readable");
+
+            const auto refused = [&](std::string_view broken, std::size_t dataBytes, std::string_view what) {
+                const auto result = describe(rawSafetensors(broken, std::vector<std::uint8_t>(dataBytes, 0)));
+                Assertions::require(!result.has_value() && result.error().code == ErrorCode::Format, "{} must be refused", what);
+            };
+            refused(R"({"w":{"dtype":"F32","shape":[2],"data_offsets":[0,16]}})", 8, "an end beyond the data");
+            refused(R"({"w":{"dtype":"F32","shape":[3],"data_offsets":[0,8]}})", 8, "a shape of 12 bytes for 8 bytes of data");
+            refused(R"({"w":{"dtype":"F32","shape":[2]}})", 8, "no offsets");
+            refused(R"([1,2])", 8, "a header that is not an object");
+            auto lying = rawSafetensors(R"({})", data);
+            lying[3] = 0x7F;
+            Assertions::assertTrue(describe(lying).error().code == ErrorCode::Format, "a header longer than the file");
+            const std::array<std::uint8_t, 4> tooShort{1, 2, 3, 4};
+            Assertions::assertTrue(describe(tooShort).error().code == ErrorCode::Format, "four bytes are not a file");
         })
         .Execute();
 }};

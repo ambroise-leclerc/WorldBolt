@@ -84,6 +84,9 @@ Warnings are errors.
   what a run prints ([ADR-007](docs/adr/ADR-007-robotic-simulation-output.md)).
 - **An action says what was done, never what was seen.** A model is told it before it predicts,
   and is still scored on a frame before it observes it.
+- **Weights published by others are fetched, never committed**, and only safetensors files are
+  loaded: a serialised object of a training framework can run code. A licence in the catalogue is
+  what its repository stated on the day it was read: quote it, do not interpret it.
 - Dependencies are pinned by commit, or for a released binary by version and digest, and listed in
   the SOUP list.
 - In a module interface, write a defaulted comparison as a member, not as a friend: GCC 16.1 has

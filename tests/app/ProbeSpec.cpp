@@ -392,6 +392,29 @@ const speclab::Register sceneOfTheSession{"A scene is a source with what moves i
         .Execute();
 }};
 
+const speclab::Register weightsAreDescribed{"A weights file is described from the command line without being loaded", "app,integration", [] {
+    return speclab::Test("APP-PROBE-006")
+        .Then("the text gives its size, its tensors by element type, what the engine reads of them, its metadata and its first tensors", [] {
+            const auto report = weightsReport(committedWeights, 3);
+            Assertions::require(report.has_value(), "the committed weights must be describable");
+            for (const std::string_view expected :
+                 {"size        565 KiB, of which ", "tensors     15, holding 144000 numbers",
+                  "  F32       15 tensors          144000 numbers    562 KiB  read by the engine as they are",
+                  "engine      reads 15 of 15 tensors, 144000 numbers: 562 KiB once in memory as 32-bit floats",
+                  "  format: worldbolt.patch-predictor.v1", "first 3 tensors, by name", "  decoder.0.weight", "[128, 64]"}) {
+                Assertions::require(report->contains(expected), "the text must contain '{}':\n{}", expected, *report);
+            }
+            Assertions::assertTrue(!report->contains("encoder.2.weight"), "and no more tensors than asked");
+            Assertions::assertTrue(weightsReport(committedWeights)->contains("tensors, by name\n  decoder.0.bias"), "all of them when they are few");
+            const auto missing = weightsReport("/nonexistent/worldbolt/weights.safetensors");
+            Assertions::require(!missing.has_value() && missing.error().code == ErrorCode::Io, "a missing file is an input/output error");
+            const auto notWeights = weightsReport(std::filesystem::path{WORLDBOLT_MODELS_DIR} / "README.md");
+            Assertions::require(!notWeights.has_value() && notWeights.error().code == ErrorCode::Format && notWeights.error().message.contains("README.md"),
+                                "a file that is not weights is a format error that names it");
+        })
+        .Execute();
+}};
+
 const speclab::Register sourceChoice{"The source asked for is the one that is opened", "app,integration", [] {
     return speclab::Test("APP-ENGINE-002")
         .Then("the synthetic source is described as synthetic, and a volume or a recording that cannot be opened gives its error", [] {

@@ -15,6 +15,7 @@ import worldbolt.compute.host;
 import worldbolt.compute.vulkan;
 import worldbolt.compute.machine;
 import worldbolt.compute.lanes;
+import worldbolt.compute.safetensors;
 
 export namespace worldbolt::app {
 
@@ -180,6 +181,68 @@ void describeLanes(std::string& out, const std::filesystem::path& file, std::uin
              std::ranges::equal(reading->bytes.bytes(), reference->bytes.bytes()) ? "the bytes of the mapping lane"
                                                                                   : "BYTES DIFFER from the mapping lane's: do not trust this lane");
     }
+}
+
+/// The text `worldbolt --weights-info FILE` prints: what a safetensors file says of itself, read
+/// from its header alone through the mapping of the file, however large the file is. It says what
+/// the engine reads of it; it does not say that a model of the workshop can be assembled from it.
+[[nodiscard]] Result<std::string> weightsReport(const std::filesystem::path& file, std::size_t tensorsShown = 24) {
+    using namespace worldbolt::compute;
+    const auto lane = MappedLane::open(file);
+    if (!lane) {
+        return std::unexpected(lane.error());
+    }
+    const auto description = describeSafetensors(**lane);
+    if (!description) {
+        return fail(description.error().code, std::format("'{}': {}", file.string(), description.error().message));
+    }
+    struct Total {
+        std::uint64_t tensors{0};
+        std::uint64_t elements{0};
+        std::uint64_t bytes{0};
+        bool readable{false};
+    };
+    std::map<std::string, Total> byType;
+    Total readable;
+    Total all;
+    for (const TensorDescription& tensor : description->tensors) {
+        Total& total = byType[tensor.elementType];
+        total.readable = tensor.readable;
+        for (Total* sum : {&total, &all, tensor.readable ? &readable : nullptr}) {
+            if (sum != nullptr) {
+                ++sum->tensors;
+                sum->elements += tensor.elements;
+                sum->bytes += tensor.bytes;
+            }
+        }
+    }
+    std::string out = std::format("file        {}\n", file.string());
+    out += std::format("size        {}, of which {} of header\n", formatBytes(static_cast<double>(description->fileBytes)),
+                       formatBytes(static_cast<double>(description->headerBytes)));
+    out += std::format("tensors     {}, holding {} numbers\n", all.tensors, all.elements);
+    for (const auto& [type, total] : byType) {
+        out += std::format("  {:<5} {:>6} tensors  {:>14} numbers  {:>9}  {}\n", type, total.tensors, total.elements,
+                           formatBytes(static_cast<double>(total.bytes)),
+                           !total.readable ? "not read by the engine"
+                           : type == "F32" ? "read by the engine as they are"
+                                           : "read by the engine, widened to 32-bit floats");
+    }
+    out += std::format("engine      reads {} of {} tensors, {} numbers: {} once in memory as 32-bit floats\n", readable.tensors, all.tensors,
+                       readable.elements, formatBytes(static_cast<double>(readable.elements) * 4.0));
+    if (!description->metadata.empty()) {
+        out += "metadata\n";
+        for (const auto& [key, text] : description->metadata) {
+            out += std::format("  {}: {}\n", key, text.size() <= 100 ? text : text.substr(0, 97) + "...");
+        }
+    }
+    const std::size_t shown = std::min(tensorsShown, description->tensors.size());
+    out += shown < description->tensors.size() ? std::format("first {} tensors, by name\n", shown) : std::string{"tensors, by name\n"};
+    for (std::size_t i = 0; i < shown; ++i) {
+        const TensorDescription& tensor = description->tensors[i];
+        out += std::format("  {:<56} {:<5} {:<22} {:>9}\n", tensor.name, tensor.elementType, std::format("{}", tensor.shape),
+                           formatBytes(static_cast<double>(tensor.bytes)));
+    }
+    return out;
 }
 
 /// The text `worldbolt --probe` prints. `readFile`, when given, is a file whose storage is described

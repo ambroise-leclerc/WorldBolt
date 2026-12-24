@@ -83,3 +83,23 @@ What was observed while making this first model:
 `MOD-LEARNED-001` reproduces the golden example. `MOD-LEARNED-004` compares the model with both
 reference predictors on a seed kept out of training. `cli.learned` checks that a summary names the
 weights. `models/README.md` lists each committed file with its digest.
+
+## Addendum (2026-12-24): weights published by others
+
+The decision above speaks of weights the project trains. Weights published by others are now
+reachable with a tool (`tools/weights/`), under these rules, which complete point "weights from
+elsewhere" of the decision:
+
+1. **They are fetched, never committed.** They go to a folder Git ignores. What the repository
+   holds is a catalogue: where each model's weights are, at which revision, under which stated
+   licence, read on which day.
+2. **A fetched file is pinned and checked**: the revision its repository was at, and a SHA-256
+   digest equal to the one its publisher gives. A record of both, with the stated licence, is
+   written beside it.
+3. **Only safetensors files are read by the engine**, and only they are fetched unless asked
+   otherwise: a serialised object of a training framework can run code.
+4. **The licence a repository states is reported, not interpreted.** Where the catalogue found two
+   statements that disagree, it gives both.
+5. **A result computed with such weights names them by their digest**, as for the project's own.
+   Committing weights derived from them (fine-tuned, converted) needs the record this ADR asks:
+   their licence, and that of what they were trained on.

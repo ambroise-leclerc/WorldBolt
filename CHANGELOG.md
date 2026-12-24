@@ -48,6 +48,12 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
 - A source that reads a NIfTI-1 volume as the stream of its slices, the first way real images
   enter the workshop: `--source nifti --input FILE`, with `--modality`, `--origin` and `--window`.
 
+- Weights published by others: a tool that searches the Hugging Face Hub, fetches a file pinned to
+  a revision and checked against its publisher's digest, records where it came from, and lists a
+  catalogue of where the weights of the bibliography's models are published and under which
+  stated licence (`tools/weights/`). Nothing fetched is committed.
+- The engine reads weights stored as 16-bit floats, widened without changing a value, and
+  `worldbolt --weights-info FILE` describes a safetensors file from its header alone.
 - Versions 2 and 3 of the patch predictor's weights: version 2 trained on the simulated source,
   version 3 on the simulated and the synthetic source together. Version 3 is the first that does
   better than persistence on both. The training tool records which streams it was given.

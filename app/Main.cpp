@@ -170,6 +170,15 @@ int main(int argc, char** argv) {
         std::print("{}", worldbolt::app::usage);
         return 0;
     }
+    if (!options->weightsInfo.empty()) {
+        const auto report = worldbolt::app::weightsReport(options->weightsInfo);
+        if (!report) {
+            std::println(std::cerr, "worldbolt: {}: {}", worldbolt::toString(report.error().code), report.error().message);
+            return 1;
+        }
+        std::print("{}", *report);
+        return 0;
+    }
     if (options->probe) {
         const auto report = worldbolt::app::probeReport(options->probeRead);
         if (!report) {

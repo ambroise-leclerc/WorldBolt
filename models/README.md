@@ -14,6 +14,10 @@ in its metadata and carries a golden example that the engine must reproduce.
 both sources of the workshop. Version 2 is better by a little on the simulated source and fails on
 the synthetic one; version 1 the other way round. None was trained on an acquired image.
 
+**Weights published by others** are not here and are never committed: `tools/weights/` finds and
+fetches them into a folder Git ignores, with a record of where each came from
+([its guide](../tools/weights/README.md)).
+
 ## The three versions side by side
 
 Mean squared error over 200 frames that no training used, at 128 x 128, on the reference backend;

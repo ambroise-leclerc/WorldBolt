@@ -77,6 +77,7 @@ flowchart TB
 | `worldbolt.models` | `WorldModel`; persistence; linear extrapolation; what a model may be told of an action, and shifted persistence, which uses one | core |
 | `worldbolt.models.learned` | The patch predictor: a learned model assembled from bricks | core, models, compute |
 | `models/patch-predictor-v1.safetensors` | The weights of the patch predictor: a configuration item (ADR-013) | - |
+| `tools/weights/worldbolt_weights.py`, `tools/weights/catalogue.json` | A tool, outside the executable: finds, fetches and inspects weights published by others, with the catalogue of where the weights of the bibliography's models are (ADR-013) | Python's standard library; the Hugging Face Hub over HTTPS |
 | `worldbolt.sinks` | `Sink`; recording sink; metrics sink | core, recording |
 | `worldbolt.robot` | The simulated arm that holds the probe, the probe as it holds it, and the guidance by the frames (ADR-007) | core, sources, sources.simulated, models, sinks; MuJoCo, linked |
 | `worldbolt.session` | Runs a source, a model and sinks step by step | core, sources, models, sinks |
@@ -119,6 +120,7 @@ probe (ADR-007): they share one simulation of the arm. The page does not show th
 | `ActionSource`, `WorldModel::act` | What was done to the scene between two frames: how far the probe was moved | Told to the model before each prediction, after the source gave the frame; a model may ignore it (ADR-007) |
 | MuJoCo | The model of the arm as text, commands, time steps; the place of the tip | Linked; confined to `RobotMujoco.cpp`; its version is named with every result of the arm |
 | Weights file (safetensors) | Named tensors of 32-bit floats and text metadata | ADR-013; treated as untrusted on reading; identified by its SHA-256 |
+| The Hugging Face Hub | Lists of repositories, their files and digests, their stated licences; the files themselves | Reached by the weights tool only, never by the executable; over HTTPS, with no account unless the user sets a token; a file is kept only when its digest is the one the Hub gives |
 | Execution plan | A text, and an identity of 12 hexadecimal digits | The same for the same program on the same executor; printed with every result of a learned model (ADR-012) |
 | `Backend` | Tensors in, a tensor out, for each operation; `place` and `fetch` between host memory and where the backend computes | Operands placed on the backend or produced by it, and of its element type; shapes checked; no operand is modified |
 | `bridge::Backend` | Description, step reply, outcome, as standard types | One call at a time; the server serialises calls |
