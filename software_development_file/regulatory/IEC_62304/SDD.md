@@ -18,6 +18,7 @@
 | `worldbolt.compute.vulkan` | `src/compute/Vulkan.cppm`, `VulkanLoader.cpp` or `VulkanAbsent.cpp` | `compute_spec` |
 | `worldbolt.compute.machine` | `src/compute/Machine.cppm` | `app_spec`, `cli.probe` |
 | `worldbolt.compute.sha256` | `src/compute/Sha256.cppm` | `compute_spec` |
+| `worldbolt.compute.lanes` | `src/compute/Lanes.cppm` | `compute_spec`, `app_spec`, `cli.learned_direct`, `cli.probe_read` |
 | `worldbolt.compute.safetensors` | `src/compute/Safetensors.cppm` | `compute_spec` |
 | `worldbolt.compute.backend` | `src/compute/Backend.cppm` | `compute_spec` |
 | `worldbolt.compute.bricks` | `src/compute/Bricks.cppm` | `compute_spec` |
@@ -282,7 +283,43 @@ printed, not read back: a past plan is replayed by naming its backend and its ad
 hands the duration to the sinks with the step. The metrics sink keeps the mean and the worst over
 scored steps. The time is that of the prediction alone: not the source, not the sinks.
 
-**Weights reader.** The whole file is read in memory, its digest computed, and its header parsed
+**Read lanes.** A lane takes requests, each a range of the file, a destination and a ticket, and
+hands out completions. The *mapping lane* is the reference: the file is mapped and a read is a
+copy out of the mapping, done when the request is accepted. The *direct lane* opens the file with
+`O_DIRECT` and has a pool of threads, four unless told otherwise, each taking one request and
+reading its range straight into the destination; its ranges are whole blocks of 4096 bytes at
+aligned addresses. A range that crosses the end of the file arrives short and says how many bytes
+came. A lane that is destroyed lets the reads it has started finish and starts no other, so no
+destination is written after it is gone. `readThrough` brings the start of a file, or all of it,
+as one contiguous range in aligned memory: requests of one chunk, 8 MiB unless told otherwise, at
+most four pending. It checks each completion against what the file holds in its range; on a
+failure, a short read or a refusal it asks for nothing more, waits for what it asked, and returns
+the first error. The memory it reads into is not touched first: zeroing 256 MiB before reading
+them halved the throughput it measured.
+
+Measured on the development machine (2026-12-24), on the first 256 MiB of a file of 3.7 GiB, on
+XFS over two NVMe disks assembled by the kernel, three runs, machine not idle:
+
+| Lane | Throughput |
+|---|---|
+| Mapping, the file being in the page cache | 1.7 to 1.9 GiB/s |
+| Direct, one read of 8 MiB at a time | 1.6 to 1.7 GiB/s |
+| Direct, four reads of 8 MiB at a time | 5.3 to 5.7 GiB/s |
+
+These figures include the first touch of the memory read into. The mapping was measured with the
+file already in the page cache: it is a copy from memory, not a read of the disk, and nothing here
+measures the mapping of a file that is not cached. The committed weights, 565 KiB, came in 0.35 ms
+through the mapping and 16.5 ms through the direct lane, one run each: for a small file the
+threads and the direct opening cost more than the read.
+
+**What the lanes do not do.** No lane uses a fast path of a particular system (`io_uring`, or what
+other systems offer): the interface is there for them, and each would be adopted on a measure like
+the ones above. No lane is chosen by measurement: the mapping is used unless the command line says
+otherwise. The whole file is brought into host memory and then parsed; nothing reads only the
+tensors a plan needs, and nothing reads into the memory of a card. A file that is shortened while
+it is mapped stops the program (hazard H-27).
+
+**Weights reader.** The whole file is brought into memory through a read lane, its digest computed, and its header parsed
 by a JSON reader written for it: objects, arrays, strings and non-negative whole numbers, with a
 bound on nesting. A header longer than 16 MiB or than the file, a name given twice, an offset
 outside the data, a size that does not match the shape and an element type other than 32-bit

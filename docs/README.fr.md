@@ -27,7 +27,7 @@ images que n'importe quel autre. L'atelier est écrit en C++23 avec des modules 
 | **Sources** | Un fantôme échographique synthétique à dynamique connue ; la relecture d'un enregistrement ; un volume NIfTI-1 lu coupe par coupe ([ADR-014](adr/ADR-014-real-images-through-nifti.md)) | DICOM ; simulation physique de la chaîne d'imagerie |
 | **Modèles** | Deux prédicteurs de référence qui n'apprennent rien : persistance et extrapolation linéaire. Un prédicteur appris, le [prédicteur par patchs](../models/README.md), assemblé à partir de briques du moteur de calcul propre à WorldBolt ([ADR-006](adr/ADR-006-compute-engine.md)) | D'autres modèles appris ; des backends plus rapides |
 | **Sorties** | Mesures (erreur quadratique moyenne, PSNR) ; enregistrements ; une page dans le navigateur | Un robot simulé tenant la sonde ([ADR-007](adr/ADR-007-robotic-simulation-output.md), proposé) |
-| **Moteur de calcul** | L'inventaire de la machine, avec les cartes que montrent le noyau et les pilotes Vulkan, et les liens mesurés sur elle : mémoire, stockage, hôte vers carte et retour (`worldbolt --probe`) ; un tenseur qui connaît son domaine mémoire ; les opérations dont un modèle a besoin, sur un backend scalaire de référence, et sur un backend AVX2 et un backend Vulkan pour les cartes graphiques, chacun comparé à lui ; un plan d'exécution pour chaque modèle appris, refusé s'il dépasse une mémoire ou s'appuie sur un lien non mesuré, et choisi en mesurant un pas | Plans sur plusieurs exécuteurs, lecture des poids en flux ([ADR-012](adr/ADR-012-placement-by-measurement.md)) |
+| **Moteur de calcul** | L'inventaire de la machine, avec les cartes que montrent le noyau et les pilotes Vulkan, et les liens mesurés sur elle : mémoire, stockage, hôte vers carte et retour (`worldbolt --probe`) ; un tenseur qui connaît son domaine mémoire ; les opérations dont un modèle a besoin, sur un backend scalaire de référence, et sur un backend AVX2 et un backend Vulkan pour les cartes graphiques, chacun comparé à lui ; un plan d'exécution pour chaque modèle appris, refusé s'il dépasse une mémoire ou s'appuie sur un lien non mesuré, et choisi en mesurant un pas ; les poids lus par une voie, le mapping du fichier ou des lectures directes en parallèle | Plans sur plusieurs exécuteurs, poids lus directement dans la mémoire d'une carte ([ADR-012](adr/ADR-012-placement-by-measurement.md)) |
 
 Les deux prédicteurs de référence sont là à dessein. Les chiffres d'un modèle appris n'ont de sens
 qu'à côté de ceux d'un prédicteur qui n'apprend rien, sur les mêmes images ; et l'atelier note un
@@ -86,6 +86,10 @@ build-gcc/app/worldbolt --frames 120 --model learned --weights models/patch-pred
 # Sans --backend, un pas est mesuré sur chaque backend que la machine peut exécuter et le plus rapide est pris.
 # --plan affiche le plan entier : ce que chaque mémoire garde et ce qui circule à chaque pas
 build-gcc/app/worldbolt --frames 120 --model learned --weights models/patch-predictor-v1.safetensors --plan
+
+# Les poids par lectures directes, sans le cache de pages, et ce que mesure chaque façon de lire un fichier
+build-gcc/app/worldbolt --frames 120 --model learned --weights models/patch-predictor-v1.safetensors --lane direct
+build-gcc/app/worldbolt --probe-read models/patch-predictor-v1.safetensors
 
 # Enregistrer une session, puis rejouer l'enregistrement
 build-gcc/app/worldbolt --frames 120 --record session.wbrec

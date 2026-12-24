@@ -67,6 +67,9 @@ const speclab::Register everyOption{"Every option is read", "app,unit", [] {
             Assertions::require(vulkan.has_value() && second.has_value(), "--backend vulkan, with or without --adapter, is valid");
             Assertions::assertTrue(vulkan->backend == BackendKind::Vulkan && !vulkan->adapter, "the first card unless told otherwise");
             Assertions::assertTrue(second->adapter == std::size_t{1}, "the accelerator named");
+            const auto direct = parse({"--model", "learned", "--weights", "w.safetensors", "--lane", "direct"});
+            Assertions::require(direct.has_value() && direct->lane == LaneKind::Direct && learned->lane == LaneKind::Mapping,
+                                "--lane names the read lane, the mapping unless told otherwise");
             const auto planned = parse({"--model", "learned", "--weights", "w.safetensors", "--plan"});
             Assertions::require(planned.has_value() && planned->plan && !learned->plan, "--plan asks for the whole plan");
 
@@ -116,6 +119,8 @@ const speclab::Register refusals{"A command line that cannot be honoured is refu
                 {"--source", "nifti"},
                 {"--model", "learned", "--weights", "w.safetensors", "--adapter", "0"},
                 {"--plan"},
+                {"--lane", "direct"},
+                {"--model", "learned", "--weights", "w.safetensors", "--lane", "tape"},
                 {"--ui", "--weights", "w.safetensors", "--plan"},
                 {"--model", "learned", "--weights", "w.safetensors", "--backend", "vulkan", "--adapter", "first"},
                 {"--model", "learned", "--weights", "w.safetensors", "--backend", "metal"},

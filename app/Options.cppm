@@ -16,6 +16,8 @@ enum class ModelKind : std::uint8_t { Persistence, Linear, Learned };
 /// Which backend computes a learned model. Fastest: the one on which a step of the model was
 /// measured to be the fastest, among all those this machine can run.
 enum class BackendKind : std::uint8_t { Fastest, Reference, Avx2, Vulkan };
+/// How the bytes of a weights file reach memory. Mapping: the reference lane.
+enum class LaneKind : std::uint8_t { Mapping, Direct };
 
 struct Options {
     SourceKind source{SourceKind::Synthetic};
@@ -28,6 +30,7 @@ struct Options {
     std::filesystem::path weights; ///< Weights of the learned model (--model learned), or of the one the interface offers.
     BackendKind backend{BackendKind::Fastest};
     std::optional<std::size_t> adapter{}; ///< With the Vulkan backend: the accelerator, as --probe numbers it.
+    LaneKind lane{LaneKind::Mapping};     ///< The read lane the weights come through.
     FrameGeometry geometry{128, 128};
     std::uint64_t frames{300};    ///< Steps to run; 0: until the source ends.
     std::uint64_t seed{1};
@@ -58,6 +61,8 @@ constexpr std::string_view usage =
     "                              which a step is measured to be the fastest when the workshop starts)\n"
     "  --adapter N                 with --backend vulkan, the accelerator numbered N by --probe\n"
     "                              (default: the first one a Vulkan driver shows that is a card)\n"
+    "  --lane mapping|direct       how the weights are read: through the mapping of the file, or by\n"
+    "                              direct reads past the page cache (default: mapping)\n"
     "  --plan                      with a learned predictor, print the whole plan it is computed with\n"
     "  --frames N                  steps to run, 0 until the source ends (default: 300)\n"
     "  --size WIDTHxHEIGHT         geometry of the synthetic source (default: 128x128)\n"
@@ -83,6 +88,7 @@ template <typename Integer>
     Options options;
     bool modalityGiven = false;
     bool originGiven = false;
+    bool laneGiven = false;
     for (std::size_t i = 0; i < arguments.size(); ++i) {
         const std::string_view argument = arguments[i];
         const auto value = [&]() -> Result<std::string_view> {
@@ -190,6 +196,17 @@ template <typename Integer>
             } else {
                 return fail(ErrorCode::InvalidArgument, std::format("unknown backend '{}'", *text));
             }
+        } else if (argument == "--lane") {
+            const auto text = value();
+            if (!text) { return std::unexpected(text.error()); }
+            if (*text == "mapping") {
+                options.lane = LaneKind::Mapping;
+            } else if (*text == "direct") {
+                options.lane = LaneKind::Direct;
+            } else {
+                return fail(ErrorCode::InvalidArgument, std::format("unknown lane '{}'", *text));
+            }
+            laneGiven = true;
         } else if (argument == "--adapter") {
             const auto text = value();
             if (!text) { return std::unexpected(text.error()); }
@@ -257,6 +274,9 @@ template <typename Integer>
     }
     if (options.backend != BackendKind::Fastest && options.weights.empty()) {
         return fail(ErrorCode::InvalidArgument, "--backend is only used with a learned model");
+    }
+    if (laneGiven && options.weights.empty()) {
+        return fail(ErrorCode::InvalidArgument, "--lane is only used with a learned model");
     }
     if (options.plan && (options.model != ModelKind::Learned || options.ui)) {
         return fail(ErrorCode::InvalidArgument, "--plan is only used with --model learned, without --ui");

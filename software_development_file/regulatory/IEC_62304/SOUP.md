@@ -97,7 +97,8 @@ software trusts.
 | CPUID and the extended control register | `worldbolt.compute.host` | Processor name, vector features, what the system saves |
 | `/proc/meminfo`, `/sys/devices/system/cpu`, `/sys/devices/system/node` | `worldbolt.compute.host` | Memory, cores, caches, memory nodes |
 | `stat`, `statfs`, `/sys/dev/block` | `worldbolt.compute.host` | The file system and the block device of a file |
-| `open` with `O_DIRECT`, `pread` | `worldbolt.compute.links` | Reads that bypass the page cache |
+| `open` with `O_DIRECT`, `pread` | `worldbolt.compute.links`, `worldbolt.compute.lanes` | Reads that bypass the page cache |
+| `mmap` | `worldbolt.compute.lanes` | The mapping of a weights file, read only |
 | `/sys/bus/pci/devices` | `worldbolt.compute.host` | The display adapters the kernel shows |
 | `dlopen` | `worldbolt.compute.vulkan`, `worldbolt.compute.vulkan.backend` | Opening the Vulkan loader |
 

@@ -14,6 +14,7 @@ import worldbolt.compute.links;
 import worldbolt.compute.host;
 import worldbolt.compute.vulkan;
 import worldbolt.compute.machine;
+import worldbolt.compute.lanes;
 
 export namespace worldbolt::app {
 
@@ -125,6 +126,62 @@ void describeAccelerators(std::string& out, const compute::Inventory& inventory,
     return {};
 }
 
+/// The lines that compare the read lanes on one file (ADR-012): the start of the file is read once
+/// through each, timed, and what the direct lane brings is compared with what the mapping brings.
+/// The file is only read. One reading is one moment: the figures are not a property of the disk.
+void describeLanes(std::string& out, const std::filesystem::path& file, std::uint64_t limitBytes = 256ULL << 20) {
+    using namespace worldbolt::compute;
+    struct Reading {
+        AlignedBytes bytes;
+        double seconds{0.0};
+    };
+    const auto read = [&](ReadLane& lane, std::size_t inFlight) -> Result<Reading> {
+        const auto before = std::chrono::steady_clock::now();
+        auto bytes = readThrough(lane, {.chunkBytes = 8ULL << 20, .inFlight = inFlight, .limitBytes = limitBytes});
+        if (!bytes) {
+            return std::unexpected(bytes.error());
+        }
+        const std::chrono::duration<double> elapsed = std::chrono::steady_clock::now() - before;
+        return Reading{.bytes = std::move(*bytes), .seconds = elapsed.count()};
+    };
+    const auto line = [&](std::string_view label, const Reading& reading, std::string_view note) {
+        out += std::format("  {:<44} {:>10}/s   {}\n", label,
+                           reading.seconds > 0.0 ? formatBytes(static_cast<double>(reading.bytes.size()) / reading.seconds) : "unknown", note);
+    };
+    auto mapping = MappedLane::open(file);
+    if (!mapping) {
+        out += std::format("lanes: unknown ({})\n", mapping.error().message);
+        return;
+    }
+    const std::uint64_t portion = std::min((*mapping)->fileBytes(), limitBytes);
+    out += std::format("lanes, each reading {} of the file once\n", (*mapping)->fileBytes() <= limitBytes
+                                                                         ? std::string{"the whole"}
+                                                                         : "the first " + formatBytes(static_cast<double>(portion)));
+    const auto reference = read(**mapping, 1);
+    if (!reference) {
+        out += std::format("  mapping lane: unknown ({})\n", reference.error().message);
+        return;
+    }
+    line("mapping lane", *reference, "through the page cache: what was read before comes from memory");
+    for (const std::uint32_t threads : {1U, 4U}) {
+        const std::string label = threads == 1 ? std::string{"direct lane, one read of 8 MiB at a time"}
+                                               : std::format("direct lane, {} reads of 8 MiB at a time", threads);
+        auto direct = DirectLane::open(file, threads);
+        if (!direct) {
+            out += std::format("  {}: unknown ({})\n", label, direct.error().message);
+            continue;
+        }
+        const auto reading = read(**direct, threads);
+        if (!reading) {
+            out += std::format("  {}: unknown ({})\n", label, reading.error().message);
+            continue;
+        }
+        line(label, *reading,
+             std::ranges::equal(reading->bytes.bytes(), reference->bytes.bytes()) ? "the bytes of the mapping lane"
+                                                                                  : "BYTES DIFFER from the mapping lane's: do not trust this lane");
+    }
+}
+
 /// The text `worldbolt --probe` prints. `readFile`, when given, is a file whose storage is described
 /// and read directly; it is only read.
 [[nodiscard]] Result<std::string> probeReport(const std::filesystem::path& readFile) {
@@ -231,6 +288,7 @@ void describeAccelerators(std::string& out, const compute::Inventory& inventory,
         if (const auto described = describeStorage(out, readFile); !described) {
             return std::unexpected(described.error());
         }
+        describeLanes(out, readFile);
     }
     return out;
 }

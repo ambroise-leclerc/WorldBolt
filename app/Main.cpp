@@ -44,9 +44,10 @@ Result<ChosenModel> makeModel(const app::Options& options, FrameGeometry geometr
         if (!prepared) {
             return std::unexpected(prepared.error());
         }
-        std::string engine = std::format("weights sha256 {}\nengine      {}\nplan        {}\nchosen      {}",
-                                         prepared->model->weightsDigest(), app::describeEngine(*prepared->backend),
-                                         compute::summarise(prepared->plan), prepared->choice);
+        std::string engine = std::format("weights sha256 {}\nread        {}\nengine      {}\nplan        {}\nchosen      {}",
+                                         prepared->model->weightsDigest(), prepared->weightsRead,
+                                         app::describeEngine(*prepared->backend), compute::summarise(prepared->plan),
+                                         prepared->choice);
         if (options.plan) {
             // The whole plan, and what its links say of the time of its transfers.
             std::string text = compute::describe(prepared->plan);

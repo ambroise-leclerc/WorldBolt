@@ -20,6 +20,7 @@ import std;
 import worldbolt.core;
 import worldbolt.compute.tensor;
 import worldbolt.compute.sha256;
+import worldbolt.compute.lanes;
 
 namespace worldbolt::compute {
 
@@ -330,15 +331,27 @@ constexpr std::uint64_t maxSafetensorsHeader = 16ULL << 20;
     return weights;
 }
 
-/// Reads a safetensors file whole. Fails with Io when it cannot be read.
-[[nodiscard]] Result<WeightsFile> readSafetensors(const std::filesystem::path& path) {
-    std::ifstream file{path, std::ios::binary};
+/// Reads a safetensors file whole through a read lane (ADR-012): its bytes arrive as one contiguous
+/// range, by several requests at a time, and are then read as `parseSafetensors` reads them.
+[[nodiscard]] Result<WeightsFile> readSafetensors(ReadLane& lane, const ReadThroughOptions& options = {}) {
+    ReadThroughOptions whole = options;
+    whole.limitBytes = std::numeric_limits<std::uint64_t>::max();
+    const auto file = readThrough(lane, whole);
     if (!file) {
-        return fail(ErrorCode::Io, std::format("cannot open '{}'", path.string()));
+        return std::unexpected(file.error());
     }
-    const std::vector<char> raw{std::istreambuf_iterator<char>{file}, std::istreambuf_iterator<char>{}};
-    auto weights =
-        parseSafetensors(std::span<const std::uint8_t>{reinterpret_cast<const std::uint8_t*>(raw.data()), raw.size()});
+    const std::span<const std::byte> bytes = file->bytes();
+    return parseSafetensors(std::span<const std::uint8_t>{reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size()});
+}
+
+/// Reads a safetensors file whole through the reference lane, the mapping of the file. Fails with
+/// Io when it cannot be read.
+[[nodiscard]] Result<WeightsFile> readSafetensors(const std::filesystem::path& path) {
+    const auto lane = MappedLane::open(path);
+    if (!lane) {
+        return std::unexpected(lane.error());
+    }
+    auto weights = readSafetensors(**lane);
     if (!weights) {
         return fail(weights.error().code, std::format("'{}': {}", path.string(), weights.error().message));
     }
