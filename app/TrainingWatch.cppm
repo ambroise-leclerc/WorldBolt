@@ -46,6 +46,9 @@ struct TrainingWatched {
     };
     State state{State::Waiting};
     std::string said; ///< Why it failed.
+    /// It was asked to stop and has not yet: it stops after the step, the reading or the measure
+    /// it is in.
+    bool stopAsked{false};
     std::uint64_t step{0};
     std::uint64_t steps{0};
     std::size_t latentSteps{1};
@@ -148,6 +151,11 @@ public:
         running_ = std::jthread{[this] { run(); }};
     }
 
+    /// Asks the training to stop, and does not wait: it stops after the step it is in, and a
+    /// training that reads its recordings or measures a candidate finishes that first. For
+    /// whoever must not wait, a window among them.
+    void askToStop() { asked_.store(true); }
+
     /// Asks the training to stop after its step, and waits for it. Nothing is written, unless the
     /// training had already ended and begun to write its file: its state says which.
     void stop() {
@@ -168,7 +176,9 @@ public:
 
     [[nodiscard]] TrainingWatched watched() const {
         const std::lock_guard lock{mutex_};
-        return watched_;
+        TrainingWatched now = watched_;
+        now.stopAsked = asked_.load() && (now.state == TrainingWatched::State::Reading || now.state == TrainingWatched::State::Training);
+        return now;
     }
 
     /// What the trainer said, as `worldbolt-train` would have printed it.
@@ -299,7 +309,9 @@ struct TrainingColours {
 
     // The lines that say more are the same whatever is drawn.
     const double stepSeconds = watched.step != 0 ? watched.seconds / static_cast<double>(watched.step) : 0.0;
-    drawing.rows.emplace_back("Training", watched.state == TrainingWatched::State::Failed ? std::format("failed: {}", watched.said) : std::string{toString(watched.state)});
+    drawing.rows.emplace_back("Training", watched.state == TrainingWatched::State::Failed ? std::format("failed: {}", watched.said)
+                                          : watched.stopAsked ? std::format("{}; asked to stop, which it does after what it is doing", toString(watched.state))
+                                                              : std::string{toString(watched.state)});
     if (watched.recordings != 0) {
         drawing.rows.emplace_back("Learns from", std::format("{} recordings, {} frames; measured on a recording kept apart, {} frames", watched.recordings,
                                                              stepsSaid(watched.frames), stepsSaid(watched.validationFrames)));

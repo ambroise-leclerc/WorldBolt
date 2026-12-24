@@ -314,9 +314,15 @@ public:
             result.push_back({.id = "takeout:arm", .label = isTakenOut("arm") ? "Bring the arm back" : "Take the arm out"});
         }
         if (training_ != nullptr) {
-            const TrainingWatched::State training = training_->watched().state;
+            const TrainingWatched watched = training_->watched();
+            const TrainingWatched::State training = watched.state;
             const bool runs = training == TrainingWatched::State::Reading || training == TrainingWatched::State::Training;
-            result.push_back({.id = "training", .label = runs ? "Stop the training" : training == TrainingWatched::State::Waiting ? "Start the training" : "Train again"});
+            // A training asked to stop does so after what it is doing: until then the button says so and does nothing.
+            result.push_back({.id = "training",
+                              .label = watched.stopAsked ? "Stopping the training"
+                                       : runs            ? "Stop the training"
+                                                         : training == TrainingWatched::State::Waiting ? "Start the training" : "Train again",
+                              .enabled = !watched.stopAsked});
         }
         return result;
     }
@@ -350,7 +356,8 @@ public:
         if (id == "training" && training_ != nullptr) {
             const TrainingWatched::State training = training_->watched().state;
             if (training == TrainingWatched::State::Reading || training == TrainingWatched::State::Training) {
-                training_->stop();
+                // The window does not wait for it: a training that reads or measures finishes that first.
+                training_->askToStop();
             } else {
                 training_->start();
             }

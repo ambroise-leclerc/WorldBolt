@@ -146,8 +146,14 @@ const speclab::Register watchingChangesNothing{"A training that is watched write
             for (int waited = 0; waited < 2000 && longOne.watched().step < 3; ++waited) {
                 std::this_thread::sleep_for(std::chrono::milliseconds{5});
             }
+            // Asked to stop without waiting, it says it was asked until it has stopped.
+            Assertions::assertTrue(!longOne.watched().stopAsked, "nothing asked it to stop yet");
+            longOne.askToStop();
+            const TrainingWatched asked = longOne.watched();
+            Assertions::assertTrue(asked.stopAsked || asked.state == TrainingWatched::State::Stopped, "asked to stop, it says so until it has");
             longOne.stop();
             const TrainingWatched stopped = longOne.watched();
+            Assertions::assertTrue(!stopped.stopAsked, "once stopped, nothing is pending");
             Assertions::assertTrue(stopped.state == TrainingWatched::State::Stopped && stopped.step >= 3 && stopped.step < stopped.steps, "it stops after a step");
             Assertions::assertTrue(!std::filesystem::exists(neverWritten.path()), "and writes nothing");
             Assertions::assertTrue(longOne.report().contains("stopped     at step"), "which the trainer says");
@@ -314,6 +320,10 @@ const speclab::Register drawsATraining{"The view of a training draws its loss, i
                 const auto found = std::ranges::find_if(drawing.rows, [&](const auto& line) { return line.first == label; });
                 return found != drawing.rows.end() ? found->second : std::string{};
             };
+            TrainingWatched pending = watched;
+            pending.stopAsked = true;
+            Assertions::assertTrue(drawTraining(where, pending).rows.front().second == "training; asked to stop, which it does after what it is doing",
+                                   "a training asked to stop says so until it has");
             Assertions::assertTrue(row("Training") == "training" && row("Learns from").contains("3 recordings, 600 frames") && row("Steps").contains("50 of 100") &&
                                        row("Steps").contains("40.0 ms a step on 8 threads"),
                                    std::format("the state, the data and the pace are said: {}", row("Steps")));
