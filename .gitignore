@@ -24,3 +24,7 @@ CMakeUserPresets.json
 *.nii
 *.nii.gz
 *.dcm
+
+# Python bytecode left by the tools
+__pycache__/
+*.pyc

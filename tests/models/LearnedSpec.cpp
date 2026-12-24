@@ -10,6 +10,7 @@ import std;
 import speclab;
 import worldbolt.core;
 import worldbolt.sources;
+import worldbolt.sources.simulated;
 import worldbolt.models;
 import worldbolt.models.learned;
 import worldbolt.sinks;
@@ -227,6 +228,98 @@ const speclab::Register cardAgrees{"The patch predictor gives the same frames on
                 Assertions::require(largest <= goldenTolerance, "{}: the largest difference is {}, above the tolerance of {}",
                                     (*backend)->device(), largest, goldenTolerance);
             }
+        })
+        .Execute();
+}};
+
+/// The committed weights of a later version.
+std::unique_ptr<PatchPredictor> loadVersion(std::string_view version) {
+    const auto path = std::filesystem::path{WORLDBOLT_MODELS_DIR} / std::format("patch-predictor-{}.safetensors", version);
+    auto model = PatchPredictor::load(path, std::make_shared<compute::ReferenceBackend>());
+    Assertions::require(model.has_value(), "the committed weights of {} must give a model: {}", version, model ? "" : model.error().message);
+    return std::move(*model);
+}
+
+/// The mean squared error of a model over 60 frames of seed 100, which no training used.
+double errorOn(WorldModel& model, bool simulated) {
+    std::unique_ptr<Source> source;
+    if (simulated) {
+        auto created = SimulatedUltrasoundSource::create({.geometry = {128, 128}, .frameCount = 60, .seed = 100});
+        Assertions::require(created.has_value(), "the simulated source must be creatable");
+        source = std::move(*created);
+    } else {
+        auto created = SyntheticUltrasoundSource::create({.geometry = {128, 128}, .frameCount = 60, .seed = 100});
+        Assertions::require(created.has_value(), "the synthetic source must be creatable");
+        source = std::move(*created);
+    }
+    MetricsSink metrics;
+    Session session{*source, model};
+    session.attach(metrics);
+    Assertions::require(session.run().has_value(), "the session must run");
+    return metrics.statistics().meanSquaredError;
+}
+
+const speclab::Register laterVersionsReproduceTraining{"Every committed version gives the output of the framework that trained it", "models,integration", [] {
+    return speclab::Test("MOD-LEARNED-007")
+        .Then("on the example each file carries, no pixel differs by more than the stated tolerance, and each model names its own file", [] {
+            std::set<std::string> digests;
+            for (const std::string_view version : {"v1", "v2", "v3"}) {
+                const auto path = std::filesystem::path{WORLDBOLT_MODELS_DIR} / std::format("patch-predictor-{}.safetensors", version);
+                const auto weights = compute::readSafetensors(path);
+                Assertions::require(weights.has_value(), "the weights of {} must be readable", version);
+                const compute::Tensor* previous = weights->find("golden.previous");
+                const compute::Tensor* last = weights->find("golden.last");
+                const compute::Tensor* expected = weights->find("golden.output");
+                Assertions::require(previous != nullptr && last != nullptr && expected != nullptr, "{} carries a golden example", version);
+                const auto model = loadVersion(version);
+                Assertions::assertEqual(weights->sha256, model->weightsDigest());
+                digests.insert(model->weightsDigest());
+                const auto output = model->step(frameOf(*previous, 0), frameOf(*last, 1));
+                Assertions::require(output.has_value(), "{} must compute its example", version);
+                float largest = 0.0F;
+                for (std::size_t i = 0; i < output->pixels().size(); ++i) {
+                    largest = std::max(largest, std::abs(output->pixels()[i] - (*expected->floats())[i]));
+                }
+                std::println("{}: largest difference from the framework {:.3g}", version, largest);
+                Assertions::require(largest <= goldenTolerance, "{}: the largest difference is {}, above the tolerance of {}", version, largest,
+                                    goldenTolerance);
+            }
+            Assertions::assertEqual(3, digests.size());
+        })
+        .Execute();
+}};
+
+const speclab::Register trainedOnTheSimulatedSource{"Trained on the simulated source, the patch predictor does better than both references on it", "models,integration", [] {
+    return speclab::Test("MOD-LEARNED-008")
+        .Then("on a simulated stream kept out of training, versions 2 and 3 are below 0.8 times persistence, itself below linear extrapolation; version 1 is not", [] {
+            PersistenceModel persistence;
+            LinearExtrapolationModel linear;
+            const double still = errorOn(persistence, true);
+            const double extrapolated = errorOn(linear, true);
+            const double first = errorOn(*loadVersion("v1"), true);
+            const double second = errorOn(*loadVersion("v2"), true);
+            const double third = errorOn(*loadVersion("v3"), true);
+            std::println("simulated source: persistence {:.6f}, linear {:.6f}, v1 {:.6f}, v2 {:.6f}, v3 {:.6f}", still, extrapolated, first, second, third);
+            Assertions::require(still < extrapolated, "persistence {} against linear extrapolation {}", still, extrapolated);
+            Assertions::require(second < 0.8 * still, "version 2 {} against persistence {}", second, still);
+            Assertions::require(third < 0.8 * still, "version 3 {} against persistence {}", third, still);
+            // What version 1 never saw: it does worse than repeating the last frame.
+            Assertions::require(first > still, "version 1 {} against persistence {}", first, still);
+        })
+        .Execute();
+}};
+
+const speclab::Register oneSourceIsNotTheOther{"A model trained on one source alone fails on the other, and one trained on both does not", "models,integration", [] {
+    return speclab::Test("MOD-LEARNED-009")
+        .Then("on the synthetic stream, version 3 is below 0.8 times persistence, and version 2, trained on simulated frames only, is more than five times above it", [] {
+            PersistenceModel persistence;
+            const double still = errorOn(persistence, false);
+            const double second = errorOn(*loadVersion("v2"), false);
+            const double third = errorOn(*loadVersion("v3"), false);
+            std::println("synthetic source: persistence {:.6f}, v2 {:.6f}, v3 {:.6f}", still, second, third);
+            Assertions::require(third < 0.8 * still, "version 3 {} against persistence {}", third, still);
+            // A limit recorded as it was measured: if it changes, the documents that state it must too.
+            Assertions::require(second > 5.0 * still, "version 2 {} against persistence {}", second, still);
         })
         .Execute();
 }};

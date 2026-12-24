@@ -48,6 +48,9 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
 - A source that reads a NIfTI-1 volume as the stream of its slices, the first way real images
   enter the workshop: `--source nifti --input FILE`, with `--modality`, `--origin` and `--window`.
 
+- Versions 2 and 3 of the patch predictor's weights: version 2 trained on the simulated source,
+  version 3 on the simulated and the synthetic source together. Version 3 is the first that does
+  better than persistence on both. The training tool records which streams it was given.
 - A simulated robot (ADR-007, accepted with MuJoCo): an arm of two links and a wrist holds the
   probe of the simulated source over tissue that drifts, and is guided by the frame the model
   predicts, by the frame just acquired, or by nothing (`--robot`, `--guide`, `--drift`). A run

@@ -16,7 +16,10 @@ The predicted frame is the last frame plus the decoded change, clamped to [0, 1]
 change and not the patch matters: a first version that decoded the whole patch had to carry its
 texture through the latent and scored worse than repeating the last frame.
 
-It is trained on recordings made by `worldbolt --record`, with two losses: the decoded prediction
+It is trained on recordings made by `worldbolt --record`, of any source of the workshop: what the
+recordings say of their streams, their names and the origin of their data, is written with the
+weights. A recording of real data is data about a person: weights trained on one are not to be
+committed without what ADR-013 asks. It has two losses: the decoded prediction
 against the next frame, and the predicted latent against the latent a slowly updated copy of the
 encoder gives of the next frame.
 
@@ -57,6 +60,20 @@ def read_recording(path):
         start = offset + index * frame_bytes + 16
         frames[index] = np.frombuffer(data, dtype="<f4", count=width * height, offset=start).reshape(height, width)
     return frames
+
+
+ORIGINS = {0: "synthetic", 1: "real", 2: "simulated", 3: "replayed"}
+
+
+def describe_recording(path):
+    """What a .wbrec file says of its stream: its name and the origin of its data (ADR-010, ADR-011)."""
+    with open(path, "rb") as file:
+        data = file.read(32 + 256)
+    if data[:8] != b"WBREC001":
+        raise ValueError(f"{path} is not a WorldBolt recording")
+    (name_length,) = struct.unpack_from("<I", data, 28)
+    name = data[32:32 + name_length].decode("utf-8", errors="replace")
+    return f"{name} ({ORIGINS.get(data[17], 'unknown origin')})"
 
 
 def patchify(frames):
@@ -207,6 +224,8 @@ def main():
         "steps": str(arguments.steps),
         "batch": str(arguments.batch),
         "seed": str(arguments.seed),
+        "training_streams": "; ".join(sorted({describe_recording(path) for path in arguments.recordings})),
+        "validation_stream": describe_recording(arguments.validation),
         "training_recordings_sha256": ",".join(digest(path) for path in arguments.recordings),
         "validation_recording_sha256": digest(arguments.validation),
         "validation_mse": f"{learned:.8f}",
