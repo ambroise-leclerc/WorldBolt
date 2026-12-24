@@ -23,6 +23,8 @@ import worldbolt.robot;
 import worldbolt.training;
 import worldbolt.app.loop;
 import worldbolt.app.latents;
+import worldbolt.app.options;
+import worldbolt.app.run;
 
 export namespace worldbolt::app {
 
@@ -45,6 +47,10 @@ struct TrainOptions {
     std::size_t loopRuns{8};        ///< Runs of the arm a model is judged on, one a seed.
     std::uint64_t loopSeed{101};    ///< The seed of the first of them.
     std::uint64_t loopFrames{240};  ///< Frames in a run.
+    /// Weights files to score on recordings none of them learned from, instead of training, and
+    /// those recordings.
+    std::vector<std::filesystem::path> score;
+    std::vector<std::filesystem::path> scoreOn;
     /// Weights files whose latents are asked what they hold, instead of training.
     std::vector<std::filesystem::path> latents;
     bool help{false};
@@ -84,6 +90,12 @@ constexpr std::string_view trainUsage =
     "  --loop-seed N       the seed of the first run (default: 101)\n"
     "  --loop-frames N     frames in a run (default: 240)\n"
     "\n"
+    "       worldbolt-train --score WEIGHTS... --on RECORDING...\n"
+    "\n"
+    "Scores weights on recordings: the mean squared error of each on each recording, replayed with\n"
+    "the actions it carries, beside those of persistence and of shifted persistence, and on how\n"
+    "many recordings each is below both. The recordings are to be ones no training used.\n"
+    "\n"
     "       worldbolt-train --latents WEIGHTS...\n"
     "\n"
     "Says what the latents of weights hold: whether the phase of the cavity's cycle can be told\n"
@@ -94,6 +106,8 @@ constexpr std::string_view trainUsage =
     TrainOptions options;
     bool judging = false;
     bool asking = false;
+    bool scoring = false;
+    bool scoringOn = false;
     const auto number = [](std::string_view name, std::string_view text, std::uint64_t least) -> Result<std::uint64_t> {
         std::uint64_t value = 0;
         const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
@@ -120,6 +134,11 @@ constexpr std::string_view trainUsage =
             judging = true;
         } else if (argument == "--latents") {
             asking = true;
+        } else if (argument == "--score") {
+            scoring = true;
+            scoringOn = false;
+        } else if (argument == "--on") {
+            scoringOn = true;
         } else if (argument == "--validation" || argument == "--output") {
             const auto text = value();
             if (!text) {
@@ -156,10 +175,17 @@ constexpr std::string_view trainUsage =
         } else if (argument.starts_with("--")) {
             return fail(ErrorCode::InvalidArgument, std::format("unknown option '{}'", argument));
         } else {
-            (asking ? options.latents : judging ? options.judge : options.recordings).emplace_back(argument);
+            (scoringOn ? options.scoreOn : scoring ? options.score : asking ? options.latents : judging ? options.judge : options.recordings).emplace_back(argument);
         }
     }
     if (options.help) {
+        return options;
+    }
+    if (scoring || scoringOn) {
+        if (options.score.empty() || options.scoreOn.empty() || asking || judging || !options.recordings.empty() || !options.validation.empty() ||
+            !options.output.empty()) {
+            return fail(ErrorCode::InvalidArgument, "--score takes weights files, then --on and recordings, and nothing of a training, a judging or the latents");
+        }
         return options;
     }
     if (asking) {
@@ -392,6 +418,136 @@ struct LoadedStream {
         }
         out << describeGuide(name, *measured, &*reference) << std::flush;
     }
+    return {};
+}
+
+/// What weights scored on recordings, beside the reference predictors.
+struct Scored {
+    /// For each recording: the error of persistence, of shifted persistence (nothing when the
+    /// recording tells no motion), and of each weights file, in their order.
+    struct OnOne {
+        std::string recording;
+        double persistence{0.0};
+        std::optional<double> shifted;
+        std::vector<double> learned;
+    };
+    std::vector<OnOne> recordings;
+    /// For each weights file: on how many recordings it is below persistence and below shifted
+    /// persistence where there is one.
+    std::vector<std::size_t> belowBoth;
+};
+
+/// Scores weights files on recordings: each recording is replayed, with the actions it carries,
+/// to persistence, to shifted persistence when it tells the motion of the probe, and to each
+/// weights file computed by the reference backend. The recordings are scored on several threads;
+/// the result does not depend on how many.
+[[nodiscard]] Result<Scored> score(std::span<const std::filesystem::path> weights, std::span<const std::filesystem::path> recordings, unsigned workers) {
+    if (weights.empty() || recordings.empty()) {
+        return fail(ErrorCode::InvalidArgument, "weights are scored on one recording at least");
+    }
+    Scored scored;
+    scored.recordings.resize(recordings.size());
+    std::vector<std::optional<Error>> errors(recordings.size());
+    const auto errorOf = [](const Options& options) -> Result<double> {
+        auto run = prepareRun(options, nullptr);
+        if (!run) {
+            return std::unexpected(run.error());
+        }
+        if (const auto driven = drive(**run, 0); !driven) {
+            return std::unexpected(driven.error());
+        }
+        return (*run)->metrics.statistics().meanSquaredError;
+    };
+    const auto one = [&](std::size_t index) {
+        Scored::OnOne& on = scored.recordings[index];
+        on.recording = recordings[index].filename().string();
+        Options options;
+        options.source = SourceKind::Replay;
+        options.input = recordings[index];
+        options.frames = 0;
+        const auto persistence = errorOf(options);
+        if (!persistence) {
+            errors[index] = persistence.error();
+            return;
+        }
+        on.persistence = *persistence;
+        options.model = ModelKind::Shift;
+        if (const auto shifted = errorOf(options); shifted) {
+            on.shifted = *shifted;
+        } else if (shifted.error().code != ErrorCode::Unsupported) {
+            errors[index] = shifted.error();
+            return;
+        }
+        options.model = ModelKind::Learned;
+        options.backend = BackendKind::Reference;
+        for (const std::filesystem::path& file : weights) {
+            options.weights = file;
+            const auto learned = errorOf(options);
+            if (!learned) {
+                errors[index] = learned.error();
+                return;
+            }
+            on.learned.push_back(*learned);
+        }
+    };
+    {
+        const unsigned threads = std::max(1U, std::min(workers, static_cast<unsigned>(recordings.size())));
+        std::atomic<std::size_t> next{0};
+        std::vector<std::jthread> running;
+        for (unsigned thread = 0; thread < threads; ++thread) {
+            running.emplace_back([&] {
+                for (std::size_t index = next.fetch_add(1); index < recordings.size(); index = next.fetch_add(1)) {
+                    one(index);
+                }
+            });
+        }
+    }
+    for (std::size_t index = 0; index < recordings.size(); ++index) {
+        if (errors[index]) {
+            return fail(errors[index]->code, std::format("'{}': {}", recordings[index].string(), errors[index]->message));
+        }
+    }
+    scored.belowBoth.assign(weights.size(), 0);
+    for (const Scored::OnOne& on : scored.recordings) {
+        for (std::size_t file = 0; file < weights.size(); ++file) {
+            scored.belowBoth[file] += on.learned[file] < on.persistence && (!on.shifted || on.learned[file] < *on.shifted) ? 1U : 0U;
+        }
+    }
+    return scored;
+}
+
+/// Scores weights files on recordings and says it in `out`.
+[[nodiscard]] Result<void> runScoring(const TrainOptions& options, std::ostream& out) {
+    const unsigned threads = options.threads != 0 ? options.threads : std::max(1U, std::thread::hardware_concurrency());
+    const auto scored = score(options.score, options.scoreOn, threads);
+    if (!scored) {
+        return std::unexpected(scored.error());
+    }
+    out << std::format("scored      on {} recordings, replayed with the actions they carry; mean squared error, the reference backend\n", scored->recordings.size());
+    std::string heading = std::format("  {:<26} {:>12} {:>12}", "recording", "persistence", "shifted");
+    for (const std::filesystem::path& file : options.score) {
+        heading += std::format(" {:>30}", file.filename().string());
+    }
+    out << heading << '\n';
+    std::vector<double> sums(options.score.size(), 0.0);
+    double persistence = 0.0;
+    for (const Scored::OnOne& on : scored->recordings) {
+        std::string line = std::format("  {:<26} {:>12.6f} {:>12}", on.recording, on.persistence, on.shifted ? std::format("{:.6f}", *on.shifted) : std::string{"the same"});
+        for (std::size_t file = 0; file < on.learned.size(); ++file) {
+            line += std::format(" {:>30.6f}", on.learned[file]);
+            sums[file] += on.learned[file];
+        }
+        persistence += on.persistence;
+        out << line << '\n';
+    }
+    const auto count = static_cast<double>(scored->recordings.size());
+    std::string mean = std::format("  {:<26} {:>12.6f} {:>12}", "mean", persistence / count, "");
+    std::string below = std::format("  {:<26} {:>12} {:>12}", "below both, of " + std::to_string(scored->recordings.size()), "", "");
+    for (std::size_t file = 0; file < sums.size(); ++file) {
+        mean += std::format(" {:>30.6f}", sums[file] / count);
+        below += std::format(" {:>30}", scored->belowBoth[file]);
+    }
+    out << mean << '\n' << below << '\n';
     return {};
 }
 

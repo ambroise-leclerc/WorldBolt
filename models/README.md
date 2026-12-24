@@ -11,17 +11,19 @@ in its metadata and carries a golden example that the engine must reproduce.
 | `patch-predictor-v3.safetensors` | `f52e18f148cc626f468d4651cd5576570cdc2209958603f8defafd7d290e70cc` | Patch predictor, same architecture | The recordings of version 2 and those of version 1 together | EUPL-1.2 |
 | `patch-predictor-v4.safetensors` | `97ae5020598942ec1f7e55642fc2ced3f1e64bb7fe450e62c52eef9c943cdd5c` | Patch predictor told the motion of the probe: another format of weights | 40 recordings of 200 frames, 128 x 128: the simulated source with the probe still, swept at three paces, swept over tissue that stays in place, and held by the simulated arm; and the synthetic source | EUPL-1.2 |
 | `patch-predictor-v5.safetensors` | `7bf5f2d69b92ff773b757815542d8fecf2a81832a857c2d7687f68862789ee98` | Patch predictor told the motion of the probe, chosen as a guide of the simulated arm | The recordings of version 4 and 12 more: the tissue drifting under an arm that is left where it is, and the arm guided by the frame just acquired | EUPL-1.2 |
+| `patch-predictor-v6.safetensors` | `c037b6995d08a90d4221724d1d82eb8abe8e292a875aa5f363fe38c637c75edf` | Patch predictor told the motion of the probe, trained on many scenes | The recordings of version 4 and 48 more, each of another scene of the simulated source: 32 with the probe still, 16 with it swept | EUPL-1.2 |
 
-**Which one to use.** To guide the simulated arm, version 5: it is the only one that guides it
-better than persistence, by little, and it predicts images worse than version 4. To predict
-images under a probe that moves, with something that tells how, a swept probe or a recording that
-kept its actions, version 4: it is the best of the two that are told that motion, and the only
-one below shifted persistence on every stream. With a probe that stays still, version 3 and version 4
-are close on both sources, and version 2 is a little better on the simulated one and fails on the
-synthetic one. None was trained on an acquired image.
+**Which one to use.** To predict images of the simulated source, version 6: it is the only one
+below both persistences on every scene it was scored on that no training used, and it is a
+little below version 4, by 2 % at most, on the scene version 4 was trained on. To guide the simulated
+arm, version 5: it is the only one that guides it better than persistence, by little, and it
+predicts images worse than versions 4 and 6. On the synthetic source, version 3 or version 4:
+version 6 is 11 to 15 % above them there. With a probe that stays still over the scene of ADR-016,
+version 2 is a little better than all of them, and fails on the synthetic source. None was
+trained on an acquired image.
 
 **How they were trained.** Versions 1 to 3 by a Python script with PyTorch, kept in `tools/train/`
-as their record. Version 4 by `worldbolt-train`, the workshop's own trainer, in C++ with no
+as their record. Versions 4 to 6 by `worldbolt-train`, the workshop's own trainer, in C++ with no
 framework ([ADR-018](../docs/adr/ADR-018-training-in-the-workshops-own-code.md)): new weights are
 trained that way.
 
@@ -29,22 +31,22 @@ trained that way.
 fetches them into a folder Git ignores, with a record of where each came from
 ([its guide](../tools/weights/README.md)).
 
-## The five versions side by side
+## The six versions side by side
 
 Mean squared error over 200 frames that no training used, at 128 x 128, on the reference backend,
 each stream recorded once and replayed to every model; and, with the simulated arm guided by what
 each predicts, how far the cavity was from the centre of the frames, on average over 16 runs of
 240 frames, seeds 101 to 116 (ADR-007; `worldbolt-train --judge`). Measured on 2026-12-24.
 
-| Stream | Persistence | Shifted persistence | Linear extrapolation | v1 | v2 | v3 | v4 | v5 |
-|---|---|---|---|---|---|---|---|---|
-| Simulated, probe still, seed 100 | 0.004008 | the same: nothing moves the probe | 0.005966 | 0.007727 | **0.002549** | 0.002752 | 0.002709 | 0.003226 |
-| Simulated, probe swept 5 mm in 4 s, seed 101 | 0.005395 | 0.003833 | 0.008235 | 0.008964 | 0.003404 | 0.003663 | **0.002568** | 0.003071 |
-| Simulated, probe swept 8 mm in 3 s, seed 100 | 0.008693 | 0.003826 | 0.015635 | 0.012064 | 0.006206 | 0.006259 | **0.002601** | 0.003108 |
-| Simulated, tissue that stays in place, probe swept 5 mm in 4 s, seed 100 | 0.002776 | 0.001025 | 0.004226 | 0.006768 | 0.001990 | 0.002129 | **0.000949** | 0.001095 |
-| Synthetic, seed 100 | 0.002837 | the same | 0.004073 | 0.001818 | 0.086531 | **0.001781** | 0.001837 | 0.002546 |
-| Simulated arm, 16 seeds: cavity off centre, mean | 0.208 mm | 0.324 mm | 0.518 mm | 0.609 mm | 0.212 mm | 0.251 mm | 0.211 mm | **0.201 mm** |
-| The same, against persistence seed by seed | | +0.116 ± 0.001 | +0.310 ± 0.005 | +0.401 ± 0.024 | +0.004 ± 0.004 | +0.043 ± 0.009 | +0.003 ± 0.002 | **-0.007 ± 0.002** |
+| Stream | Persistence | Shifted persistence | Linear extrapolation | v1 | v2 | v3 | v4 | v5 | v6 |
+|---|---|---|---|---|---|---|---|---|---|
+| Simulated, probe still, seed 100 | 0.004008 | the same: nothing moves the probe | 0.005966 | 0.007727 | **0.002549** | 0.002752 | 0.002709 | 0.003226 | 0.002689 |
+| Simulated, probe swept 5 mm in 4 s, seed 101 | 0.005395 | 0.003833 | 0.008235 | 0.008964 | 0.003404 | 0.003663 | 0.002568 | 0.003071 | **0.002557** |
+| Simulated, probe swept 8 mm in 3 s, seed 100 | 0.008693 | 0.003826 | 0.015635 | 0.012064 | 0.006206 | 0.006259 | 0.002601 | 0.003108 | **0.002583** |
+| Simulated, tissue that stays in place, probe swept 5 mm in 4 s, seed 100 | 0.002776 | 0.001025 | 0.004226 | 0.006768 | 0.001990 | 0.002129 | 0.000949 | 0.001095 | **0.000929** |
+| Synthetic, seed 100 | 0.002837 | the same | 0.004073 | 0.001818 | 0.086531 | **0.001781** | 0.001837 | 0.002546 | 0.002043 |
+| Simulated arm, 16 seeds: cavity off centre, mean | 0.208 mm | 0.324 mm | 0.518 mm | 0.609 mm | 0.212 mm | 0.251 mm | 0.211 mm | **0.201 mm** | 0.216 mm |
+| The same, against persistence seed by seed | | +0.116 ± 0.001 | +0.310 ± 0.005 | +0.401 ± 0.024 | +0.004 ± 0.004 | +0.043 ± 0.009 | +0.003 ± 0.002 | **-0.007 ± 0.002** | +0.008 ± 0.001 |
 
 Guided by the frame just acquired, with no delay, which no model can do better than by predicting
 that frame: 0.195 mm, -0.013 ± 0.001 against persistence. What follows a ± is the standard error
@@ -77,8 +79,69 @@ What these figures say and do not say:
 - A lower mean squared error on the simulated source is partly a smoother image: what cannot be
   predicted, the speckle of what fills the cavity and the receiver's noise, is best answered by
   its mean. How much of the gain is that and how much is motion was not measured.
-- The simulated source is one scene, a cavity, from a first-order model (ADR-016). Nothing here is
-  a statement about ultrasound images of a patient.
+- **On the scene they share, versions 4 and 6 are within 2 % of each other.** What version 6
+  learned from other scenes cost it nothing there, and it is 11 % above version 4 on the
+  synthetic source, whose recordings are 8 of its 88 where they were 8 of 40. As a guide of the
+  arm it is worse than persistence, by 0.008 ± 0.001 mm: it was not chosen in the loop.
+- The simulated streams of this table are one scene, the cavity of ADR-016, from a first-order
+  model. Scenes no training used are in the next table. Nothing here is a statement about
+  ultrasound images of a patient.
+
+## On scenes no training used
+
+Eight scenes of the simulated source, numbers 101 to 108 (`--scene N`, ADR-016), each with the
+seed of its number, recorded once with the probe still and once with it swept 5 mm in 4 s: 16
+recordings of 200 frames, 128 x 128, replayed with the actions they carry to every model, on the
+reference backend (`worldbolt-train --score`). No training learned from them. Scene 101 swept is
+the recording the training of version 6 was watched on; nothing was chosen on it, the weights are
+those of the last step. Mean squared error; measured on 2026-12-24.
+
+| Scene | Probe | Persistence | Shifted persistence | v1 | v2 | v3 | v4 | v5 | v6 | Control |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 101 | still | 0.003596 | the same | 0.007323 | 0.002764 | 0.002847 | 0.002802 | 0.003154 | 0.002707 | **0.002702** |
+| 102 | still | 0.003608 | the same | 0.007591 | 0.002545 | 0.002691 | 0.002602 | 0.003063 | 0.002535 | **0.002513** |
+| 103 | still | 0.001327 | the same | 0.005627 | 0.001550 | 0.001473 | 0.001343 | 0.001397 | **0.001207** | 0.001362 |
+| 104 | still | 0.005877 | the same | 0.009218 | **0.004037** | 0.004171 | 0.004214 | 0.004751 | 0.004086 | 0.004129 |
+| 105 | still | 0.003197 | the same | 0.007015 | 0.002236 | 0.002362 | 0.002316 | 0.002642 | 0.002242 | **0.002227** |
+| 106 | still | 0.001684 | the same | 0.006013 | 0.001868 | 0.001794 | 0.001711 | 0.001757 | **0.001539** | 0.001741 |
+| 107 | still | 0.001913 | the same | 0.006135 | 0.001647 | 0.001620 | 0.001539 | 0.001666 | **0.001432** | 0.001523 |
+| 108 | still | 0.004695 | the same | 0.008378 | **0.003365** | 0.003457 | 0.003474 | 0.003877 | 0.003368 | 0.003379 |
+| 101 | swept | 0.005091 | 0.003428 | 0.008702 | 0.003695 | 0.003859 | 0.002689 | 0.003035 | **0.002605** | 0.002613 |
+| 102 | swept | 0.004651 | 0.003470 | 0.008521 | 0.003085 | 0.003300 | 0.002513 | 0.002956 | 0.002451 | **0.002433** |
+| 103 | swept | 0.003301 | 0.001387 | 0.007424 | 0.002599 | 0.002717 | 0.001443 | 0.001496 | **0.001317** | 0.001470 |
+| 104 | swept | 0.006527 | 0.005650 | 0.009779 | 0.004494 | 0.004635 | 0.004037 | 0.004563 | **0.003904** | 0.003970 |
+| 105 | swept | 0.004158 | 0.003096 | 0.007878 | 0.002792 | 0.002968 | 0.002253 | 0.002576 | 0.002186 | **0.002179** |
+| 106 | swept | 0.002664 | 0.001625 | 0.006885 | 0.002281 | 0.002316 | 0.001663 | 0.001715 | **0.001512** | 0.001692 |
+| 107 | swept | 0.003747 | 0.001938 | 0.007858 | 0.002727 | 0.002857 | 0.001610 | 0.001735 | **0.001515** | 0.001601 |
+| 108 | swept | 0.005576 | 0.004471 | 0.009190 | 0.003923 | 0.004065 | 0.003308 | 0.003699 | **0.003210** | 0.003231 |
+| Mean | | 0.003851 | | 0.007721 | 0.002851 | 0.002946 | 0.002470 | 0.002755 | **0.002363** | 0.002423 |
+| Below both persistences, of 16 | | | | 0 | 10 | 10 | 12 | 12 | **16** | 12 |
+
+The control is not a version and is not kept: the training of version 6 with, in place of its 48
+scenes, 48 recordings of the one scene of ADR-016 under other seeds, 201 to 248, 32 with the probe
+still and 16 with it swept. It says what more recordings give without other scenes.
+
+What these figures say and do not say:
+- **Version 6 is below both persistences on every one of the 16; no other is.** Version 4,
+  trained on one scene, is on 12, and so is the control.
+- **What the scenes gave, more recordings of one scene did not.** Versions 4 and 5 and the
+  control fail on the same two scenes, 103 and 106, with the probe still and with it swept: they
+  are 1 to 8 % above the better persistence there, and version 6 is 5 to 9 % below it. These are
+  the two scenes whose cavity changes least, by a tenth of its radius, and the two of the eight
+  whose error under persistence is the smallest. Why these two was not measured.
+- **On average the gain is small**: 4 % under version 4, of which the control has 2. On five of
+  the 16 the control, which saw one scene only, is a little below version 6, by under 1 %. A
+  model trained on one scene was already below both persistences on six scenes of eight it had
+  never seen. It predicts patch by patch; where a cavity is changes which patches it is in, not
+  what a patch looks like. That may be why one scene taught most of it: this was not measured.
+- **The control is better on its own scene**: 0.002580, 0.002458 and 0.002500 on the first three
+  streams of the table above, 3 to 4 % under version 6, and 0.001008 on the fourth, tissue that
+  stays in place, 8 % above it. Scenes were paid for on the scene of ADR-016, by little.
+- Version 2, told nothing and trained on one scene, is a little below version 6 on three scenes
+  with the probe still, by 1.2 % at most, and far above it with the probe swept.
+- **The unseen scenes are drawn from the same ranges as the scenes of the training**, by the same
+  hand: one cavity each, the same first-order model. Nothing was measured outside those ranges,
+  and how many scenes are needed was not measured either.
 
 ## What the latents hold
 
@@ -91,11 +154,11 @@ runs of 100 frames, seeds 1 to 6, and tried on 4 others, seeds 101 to 104. What 
 what the line tells is from the phase, on average; a line that tells nothing is 90 degrees away.
 Measured on 2026-12-24.
 
-| From | Pixels | v1 | v2 | v3 | v4 | v5 |
-|---|---|---|---|---|---|---|
-| One frame: its mean latent, or its mean patch | 50.1 | 46.1 | 47.9 | 47.9 | 48.8 | 47.7 |
-| Two frames that follow each other | 6.0 | 4.8 | 4.4 | 3.7 | 4.5 | 5.0 |
-| The latent predicted for the next frame, alone, for the phase of that frame | | 6.7 | 4.5 | 5.8 | 4.8 | 5.0 |
+| From | Pixels | v1 | v2 | v3 | v4 | v5 | v6 |
+|---|---|---|---|---|---|---|---|
+| One frame: its mean latent, or its mean patch | 50.1 | 46.1 | 47.9 | 47.9 | 48.8 | 47.7 | 46.9 |
+| Two frames that follow each other | 6.0 | 4.8 | 4.4 | 3.7 | 4.5 | 5.0 | 4.0 |
+| The latent predicted for the next frame, alone, for the phase of that frame | | 6.7 | 4.5 | 5.8 | 4.8 | 5.0 | 6.0 |
 
 What these figures say and do not say:
 - **The phase can be told from the latents of two frames, to about 5 degrees, and not from those
@@ -107,8 +170,56 @@ What these figures say and do not say:
 - **The latents add little over the pixels.** The mean patch of two frames tells the phase to 6
   degrees. What the encoder adds is a degree or two.
 - A straight line is all that was fitted, to the mean over the patches of a frame. What it does
-  not read is not shown to be absent. One scene, one pace of the cavity.
+  not read is not shown to be absent. One scene, that of ADR-016, and one pace of the cavity, for
+  every version: version 6, which learned from cavities at other paces, was asked no more.
 - Latents are for inspection: they are never what two models are compared on (ADR-006, point 9).
+
+## Patch predictor, version 6: trained on many scenes
+
+The model, the format and the training of version 4: 24,000 steps of 16 samples, seed 1, the
+weights of the last step. What differs is what it learned from (roadmap, T2): the 40 recordings of
+version 4 and 48 more, each of another scene of the simulated source and with the seed of its
+number (`--scene N`, ADR-016). Scenes 1 to 32 with the probe still, scenes 33 to 48 with the probe
+swept 5 mm in 4 s; 200 frames each, 128 x 128. A scene is where its cavity is, its size and its
+cycle, the frequency and the beam of the probe, and what tissue takes from the wave; every scene
+is one cavity.
+
+Trained in 757 s on the 24 threads of the development machine, 31.6 ms a step. Trained a second
+time, on 12 threads, it wrote a file with the same SHA-256.
+
+It is scored on scenes no training used: the 16 recordings of the table above, on each of which
+it is below both persistences; and, in a scenario that is run with the others, on six more scenes,
+301 to 306, a second each with the probe still and swept, where it is below both on the twelve
+runs, with a mean error of 0.003955 against 0.004074 for version 4 and 0.006242 for persistence.
+On those six, version 4 is below both too.
+
+Where it is worse than another version is said with the tables: on the synthetic source, and as a
+guide of the simulated arm (0.216 mm off centre against 0.208 mm with persistence). It was not
+chosen in the loop, as version 5 was: a version that is both was not trained.
+
+The recordings it adds to those of version 4, its command, and how it was scored:
+
+```bash
+# after the recordings of version 4, below
+for n in $(seq 1 32); do
+    build-gcc/app/worldbolt --source simulated --scene $n --seed $n --frames 200 --record scene$n.wbrec > /dev/null
+done
+for n in $(seq 33 48); do
+    build-gcc/app/worldbolt --source simulated --scene $n --seed $n --frames 200 --probe-sweep 5:4 --record scenesweep$n.wbrec > /dev/null
+done
+# scenes no training uses
+for n in $(seq 101 108); do
+    build-gcc/app/worldbolt --source simulated --scene $n --seed $n --frames 200 --record held$n.wbrec > /dev/null
+    build-gcc/app/worldbolt --source simulated --scene $n --seed $n --frames 200 --probe-sweep 5:4 --record heldsweep$n.wbrec > /dev/null
+done
+build-gcc/app/worldbolt-train still[1-8].wbrec sweep[1-8].wbrec fast[1-4].wbrec slow[5-8].wbrec \
+    inplace[1-4].wbrec arm[1-4].wbrec synthetic[1-8].wbrec scene[0-9]*.wbrec scenesweep*.wbrec \
+    --validation heldsweep101.wbrec --actions --steps 24000 --report 2000 --output models/patch-predictor-v7.safetensors
+
+# Any weights on recordings no training used, beside the two persistences
+build-gcc/app/worldbolt-train --score models/patch-predictor-v4.safetensors models/patch-predictor-v6.safetensors \
+    --on held10[1-8].wbrec heldsweep10[1-8].wbrec
+```
 
 ## Patch predictor, version 5: chosen in the loop
 
@@ -159,7 +270,7 @@ for seed in 5 6 7 8; do
 done
 build-gcc/app/worldbolt-train still[1-8].wbrec sweep[1-8].wbrec fast[1-4].wbrec slow[5-8].wbrec \
     inplace[1-4].wbrec arm[1-4].wbrec armobs[5-8].wbrec drift[1-8].wbrec synthetic[1-8].wbrec \
-    --validation sweep101.wbrec --actions --loop --steps 24000 --report 2000 --output models/patch-predictor-v6.safetensors
+    --validation sweep101.wbrec --actions --loop --steps 24000 --report 2000 --output models/patch-predictor-v7.safetensors
 
 # How any weights guide the arm, beside the reference predictors
 build-gcc/app/worldbolt-train --judge models/patch-predictor-v4.safetensors models/patch-predictor-v5.safetensors --loop-runs 16

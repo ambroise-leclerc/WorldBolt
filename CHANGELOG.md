@@ -39,6 +39,10 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- Version 6 of the patch predictor, trained on 48 scenes of the simulated source besides the
+  recordings of version 4, and scored on scenes no training used: below both persistences on each
+  of them. `worldbolt-train --score WEIGHTS... --on RECORDING...` scores any weights on
+  recordings, beside the two persistences.
 - `--scene N` has the simulated source render another scene, drawn from its number: where the
   cavity is, its size and its cycle, the frequency and the beam of the probe, what tissue takes
   from the wave. A seed is the grain of the tissue; a scene is what is looked at. A run prints the

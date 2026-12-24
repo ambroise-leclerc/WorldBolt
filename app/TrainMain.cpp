@@ -20,7 +20,8 @@ int main(int argc, char** argv) {
         std::cout << app::trainUsage;
         return 0;
     }
-    if (const auto done = !options->latents.empty() ? app::runAskingLatents(*options, std::cout)
+    if (const auto done = !options->score.empty()     ? app::runScoring(*options, std::cout)
+                          : !options->latents.empty() ? app::runAskingLatents(*options, std::cout)
                           : !options->judge.empty() ? app::runJudging(*options, std::cout)
                                                     : app::runTraining(*options, std::cout);
         !done) {
