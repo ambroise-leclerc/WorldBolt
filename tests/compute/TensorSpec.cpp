@@ -63,12 +63,49 @@ const speclab::Register refusesBadShapes{"A shape that cannot be honoured is ref
         .Execute();
 }};
 
-const speclab::Register otherDomain{"A tensor cannot be created in a domain that has no allocator", "compute,unit", [] {
+/// Elements held by nothing that computes: enough to make a held tensor.
+class HeldForTheTest final : public HeldElements {
+public:
+    [[nodiscard]] const void* holder() const noexcept override { return this; }
+};
+
+const speclab::Register otherDomain{"The tensors of another domain are made by the executor that computes there", "compute,unit", [] {
     return speclab::Test("CMP-TENSOR-004")
-        .Then("asking for a card's domain gives Unsupported, not a tensor that pretends to be there", [] {
+        .Then("creating a tensor in a card's domain gives Unsupported, not a tensor that pretends to be there", [] {
             const auto tensor = Tensor::create({4}, ElementType::Float32, DomainId{1});
-            Assertions::require(!tensor.has_value(), "no allocator exists for domain 1");
+            Assertions::require(!tensor.has_value(), "nothing creates a tensor in domain 1 but its executor");
             Assertions::assertTrue(tensor.error().code == ErrorCode::Unsupported, "Unsupported");
+        })
+        .Execute();
+}};
+
+const speclab::Register heldTensor{"A tensor an executor holds knows its shape and its domain, and cannot be read directly", "compute,unit", [] {
+    return speclab::Test("CMP-TENSOR-005")
+        .Then("its elements are refused with a reason, its copies share them, and a shape that cannot be honoured is refused", [] {
+            const auto elements = std::make_shared<HeldForTheTest>();
+            const auto tensor = Tensor::held({3, 5}, ElementType::Float32, DomainId{2}, elements);
+            Assertions::require(tensor.has_value(), "a held tensor must be creatable");
+            Assertions::assertTrue(std::ranges::equal(tensor->shape(), std::array<std::size_t, 2>{3, 5}), "three rows of five");
+            Assertions::assertEqual(15, tensor->elementCount());
+            Assertions::assertEqual(60, tensor->byteSize());
+            Assertions::assertTrue(tensor->domain() == DomainId{2}, "in the domain it was given");
+            Assertions::assertTrue(tensor->heldElements() == elements, "it names the elements that are held");
+            const auto values = tensor->floats();
+            Assertions::require(!values.has_value() && values.error().code == ErrorCode::Unsupported && !values.error().message.empty(),
+                                "its elements cannot be read directly");
+            const Tensor copy = *tensor;
+            Assertions::assertTrue(copy.heldElements() == elements, "a copy shares the held elements");
+
+            // An executor that draws from host memory holds its tensors too.
+            const auto shared = Tensor::held({2}, ElementType::Float32, hostDomain, elements);
+            Assertions::require(shared.has_value() && !shared->floats().has_value(), "the host domain does not make it readable");
+            const auto readable = Tensor::create({2});
+            Assertions::assertTrue(readable->heldElements() == nullptr, "a tensor in host memory is held by no executor");
+
+            const auto none = Tensor::held({2}, ElementType::Float32, hostDomain, nullptr);
+            Assertions::require(!none.has_value() && none.error().code == ErrorCode::InvalidArgument, "elements are required");
+            const auto empty = Tensor::held({2, 0}, ElementType::Float32, hostDomain, elements);
+            Assertions::require(!empty.has_value() && empty.error().code == ErrorCode::InvalidArgument, "a dimension of 0 is refused");
         })
         .Execute();
 }};

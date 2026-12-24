@@ -15,7 +15,7 @@ import worldbolt.compute.tensor;
 
 namespace worldbolt::compute {
 
-/// The elements of a tensor of 32-bit floats in host memory with exactly `rank` dimensions.
+/// The elements of a readable tensor of 32-bit floats with exactly `rank` dimensions.
 [[nodiscard]] Result<std::span<const float>> operand(const Tensor& tensor, std::size_t rank, std::string_view what) {
     if (tensor.rank() != rank) {
         return fail(ErrorCode::ShapeMismatch, std::format("{} must have {} dimensions, not {}", what, rank, tensor.rank()));
@@ -41,6 +41,25 @@ public:
     [[nodiscard]] virtual ElementType precision() const noexcept = 0;
     /// The memory domain its operands must be in.
     [[nodiscard]] virtual DomainId domain() const noexcept = 0;
+    /// The adapter it computes on, with the driver that reaches it. Empty for the processor.
+    [[nodiscard]] virtual std::string device() const { return {}; }
+
+    /// A tensor this backend can compute on, with the values of `tensor`, which the program can
+    /// read. Every operand of an operation must have been placed, or produced by this backend. A
+    /// backend that computes in host memory the program reads gives the tensor back as it is.
+    [[nodiscard]] virtual Result<Tensor> place(Tensor tensor) const {
+        if (tensor.heldElements() != nullptr) {
+            return fail(ErrorCode::InvalidArgument, "another executor holds this tensor: fetch it through its own backend first");
+        }
+        return tensor;
+    }
+    /// The values of a tensor of this backend, where the program can read them.
+    [[nodiscard]] virtual Result<Tensor> fetch(Tensor tensor) const {
+        if (tensor.heldElements() != nullptr) {
+            return fail(ErrorCode::InvalidArgument, "another executor holds this tensor: fetch it through its own backend");
+        }
+        return tensor;
+    }
 
     /// `input` [rows, in] times the transpose of `weight` [out, in], plus `bias` [out]: [rows, out].
     [[nodiscard]] virtual Result<Tensor> linear(const Tensor& input, const Tensor& weight, const Tensor& bias) const = 0;

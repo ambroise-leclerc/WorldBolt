@@ -66,8 +66,17 @@ public:
             decoder->outputs() != pixels) {
             return fail(ErrorCode::Format, "the layers of the weights do not fit a patch predictor");
         }
-        return std::unique_ptr<PatchPredictor>{new PatchPredictor{std::move(*encoder), std::move(*predictor), std::move(*decoder),
-                                                                  patch, weights.sha256, std::move(backend)}};
+        // The weights go where the backend computes, once.
+        auto placedEncoder = std::move(*encoder).placedOn(*backend);
+        auto placedPredictor = std::move(*predictor).placedOn(*backend);
+        auto placedDecoder = std::move(*decoder).placedOn(*backend);
+        if (!placedEncoder || !placedPredictor || !placedDecoder) {
+            return std::unexpected(!placedEncoder ? placedEncoder.error()
+                                   : !placedPredictor ? placedPredictor.error() : placedDecoder.error());
+        }
+        return std::unique_ptr<PatchPredictor>{new PatchPredictor{std::move(*placedEncoder), std::move(*placedPredictor),
+                                                                  std::move(*placedDecoder), patch, weights.sha256,
+                                                                  std::move(backend)}};
     }
 
     /// Reads a weights file and assembles the model.
@@ -134,12 +143,18 @@ public:
         if (previous.geometry() != last.geometry()) {
             return fail(ErrorCode::ShapeMismatch, "the two frames do not have the same geometry");
         }
-        const auto before = patches(previous);
-        const auto current = patches(last);
+        auto patchesBefore = patches(previous);
+        auto patchesCurrent = patches(last);
+        if (!patchesBefore || !patchesCurrent) {
+            return std::unexpected(!patchesBefore ? patchesBefore.error() : patchesCurrent.error());
+        }
+        // The two frames go where the backend computes; only the predicted frame comes back.
+        const compute::Backend& compute = *backend_;
+        const auto before = compute.place(std::move(*patchesBefore));
+        const auto current = compute.place(std::move(*patchesCurrent));
         if (!before || !current) {
             return std::unexpected(!before ? before.error() : current.error());
         }
-        const compute::Backend& compute = *backend_;
         const std::size_t count = current->shape()[0];
         const auto latentBefore = encoder_.apply(compute, *before);
         const auto latentCurrent = encoder_.apply(compute, *current);
@@ -173,11 +188,15 @@ public:
         if (!sum) {
             return std::unexpected(sum.error());
         }
-        const auto bounded = compute.clamp(*sum, 0.0F, 1.0F);
+        auto bounded = compute.clamp(*sum, 0.0F, 1.0F);
         if (!bounded) {
             return std::unexpected(bounded.error());
         }
-        return frame(*bounded, last);
+        const auto readable = compute.fetch(std::move(*bounded));
+        if (!readable) {
+            return std::unexpected(readable.error());
+        }
+        return frame(*readable, last);
     }
 
 private:

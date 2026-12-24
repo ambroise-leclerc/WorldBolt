@@ -16,11 +16,13 @@
 | `worldbolt.compute.host` | `src/compute/Host.cppm` | `compute_spec` |
 | `worldbolt.compute.tensor` | `src/compute/Tensor.cppm` | `compute_spec` |
 | `worldbolt.compute.vulkan` | `src/compute/Vulkan.cppm`, `VulkanLoader.cpp` or `VulkanAbsent.cpp` | `compute_spec` |
+| `worldbolt.compute.machine` | `src/compute/Machine.cppm` | `app_spec`, `cli.probe` |
 | `worldbolt.compute.sha256` | `src/compute/Sha256.cppm` | `compute_spec` |
 | `worldbolt.compute.safetensors` | `src/compute/Safetensors.cppm` | `compute_spec` |
 | `worldbolt.compute.backend` | `src/compute/Backend.cppm` | `compute_spec` |
 | `worldbolt.compute.bricks` | `src/compute/Bricks.cppm` | `compute_spec` |
 | `worldbolt.compute.avx2` | `src/compute/Avx2.cppm`, `Avx2Kernels.cpp`, `Avx2Kernels.hpp` | `compute_spec`, `models_spec` |
+| `worldbolt.compute.vulkan.backend` | `src/compute/VulkanBackend.cppm`, `VulkanBackendDriver.cpp` or `VulkanBackendAbsent.cpp`, `VulkanSession.hpp`, `shaders/*.comp` | `compute_spec`, `models_spec`, `cli.learned_vulkan` |
 | `worldbolt.recording` | `src/recording/Recording.cppm` | `recording_spec` |
 | `worldbolt.sources` | `src/sources/Sources.cppm` | `sources_spec` |
 | `worldbolt.sources.nifti` | `src/sources/Nifti.cppm` | `sources_spec` |
@@ -30,7 +32,7 @@
 | `worldbolt.sinks` | `src/sinks/Sinks.cppm` | `session_spec` |
 | `worldbolt.session` | `src/session/Session.cppm` | `session_spec` |
 | `worldbolt.app.options` | `app/Options.cppm` | `app_spec` |
-| `worldbolt.app.engine` | `app/Engine.cppm` | `app_spec`, `cli.learned`, `cli.learned_reference` |
+| `worldbolt.app.engine` | `app/Engine.cppm` | `app_spec`, `cli.learned`, `cli.learned_reference`, `cli.learned_vulkan` |
 | `worldbolt.app.probe` | `app/Probe.cppm` | `app_spec`, `cli.probe`, `cli.probe_read` |
 | `worldbolt.app.workbench` | `app/Workbench.cppm` | `app_spec` |
 | Interface adapter and server | `app/Interface.cpp`, `app/InterfaceServer.cpp`, `app/InterfaceBridge.hpp` | by hand |
@@ -88,8 +90,8 @@ adapter views. Two views are compared in a fixed order, which is the rule: a bus
 sides decides alone; then a different vendor, a different device or the same driver separates
 them; then an identifier shared by two drivers merges them; otherwise nothing is known. Merged
 views form one accelerator. Two accelerators that no pair of views separates are marked as maybe
-the same, and `usableTogether` refuses them. Nothing produces adapter views yet: the function is
-exercised by recorded cases only.
+the same, and `usableTogether` refuses them. The function is exercised by recorded cases;
+`surveyMachine` gives it the views of the machine the program runs on, Vulkan's first.
 
 **Vector units.** `vectorUnits` turns feature bits into the units a program may use. A unit needs
 both the processor's feature and the system saving its registers, read from the extended control
@@ -126,9 +128,21 @@ through one staging path, with one queue, and not while it computes; no direct r
 cards is looked for; an assembled device (RAID, mapper) is measured as one device. No execution
 plan exists: there is nothing to place.
 
-**Tensor.** A `Tensor` owns its elements and records the memory domain that holds them. The only
-storage is 32-bit floats in host memory; creating a tensor in another domain is refused, because a
-tensor that claimed to be on a card without being there would defeat the purpose of the field.
+**Tensor.** A `Tensor` records the memory domain that holds its elements, which are 32-bit floats.
+They are either in host memory, owned by the tensor and readable, or *held* by the executor that
+computes on them: the tensor then carries a shared reference to something only that executor
+understands, and reading it directly is refused. The two questions are separate: an adapter that
+draws from host memory holds its tensors in the host domain, and they are no more readable for it.
+A held tensor is never modified after the operation that produced it, so its copies share its
+elements. Creating a tensor in another domain than the host is refused: only the executor of a
+domain puts something there, so no tensor claims to be on a card without being there.
+
+**Placing and fetching.** `Backend::place` gives a tensor the backend can compute on, and
+`Backend::fetch` gives its values back where the program reads them. For a backend that computes
+in host memory both return the tensor as it is. A brick places its weights once, when a model is
+assembled (`placedOn`); the patch predictor places the patches of the two frames at each step and
+fetches the predicted patches. An operand that was not placed is refused, not moved silently: a
+transfer is something a plan will have to count (ADR-012).
 
 **Reference backend.** Each operation is a loop written to be read. Sums (a linear layer, a mean)
 are accumulated in 64-bit floats in the order of the indices and rounded once to 32 bits: the
@@ -148,6 +162,67 @@ mean squared error to six digits over 200 frames. On the development machine a s
 6.9 ms on the AVX2 backend against 23.8 ms on the reference (one run each, machine not idle).
 What remains is not the linear layer any more: the activation, the copies between frames and
 patches, and an allocation per operation.
+
+**Vulkan backend.** `VulkanBackend::create` opens one adapter: a device with one queue that
+computes, one pipeline per kernel, all sharing one layout of four buffers and the same seven
+parameters. A tensor is one buffer with its own allocation, in the adapter's own memory when it
+has some. An operation checks its operands, allocates its result and *records* one kernel in the
+batch of commands being prepared; nothing reaches the adapter until `fetch`, which adds a copy to
+host memory, hands the batch over and waits for it. So a step of the patch predictor is one
+batch: two copies to the adapter, twenty-two kernels, one copy back. A batch is also handed over when
+it holds 256 kernels or 64 MiB waiting to be placed. Each command is followed by a barrier that
+makes what it wrote visible to the next. The buffers a batch refers to are kept until it is done;
+a buffer keeps its adapter open, so a tensor may outlive the backend that made it. One mutex
+guards the batch.
+
+The kernels are GLSL compute shaders under `src/compute/shaders`, compiled to SPIR-V by `glslc`
+when the project is built and included as words in `VulkanBackendDriver.cpp`; no compiled kernel
+is committed. An invocation computes one element of the result. The linear layer and the mean of
+rows add in four partial sums, in 32-bit floats. GLSL has no error function: the activation uses
+formula 7.1.26 of Abramowitz and Stegun for the complementary error function, whose stated
+absolute error is 1.5e-7, on the side where it does not cancel. Sums, concatenations, repetitions
+and clamps only move or compare values.
+
+Measured on the development machine (2026-12-24, Mesa 26.2.4), against the reference, largest
+difference as a fraction of what the tolerance is stated in:
+
+| Adapter | Linear layer | Mean of rows | Activation | Patch predictor, a pixel over five steps |
+|---|---|---|---|---|
+| Radeon AI PRO R9700, RADV | 1.2e-7 | 2.2e-7 | 1.7e-7 | 9.5e-7 |
+| llvmpipe | 1.2e-7 | 1.2e-7 | 1.9e-7 | 7.8e-7 |
+
+The stated tolerances are 2e-6 for each of the three operations, and for the model the 1e-5 of the
+golden example. The other four operations gave the reference's values bit for bit on both
+adapters. Changing one coefficient of the activation's polynomial by 1e-5 made the scenario of the
+operations fail, and not the scenario of the model, whose tolerance is five times wider.
+
+Time of a step of the patch predictor on the same machine, mean over 300 steps, three runs each,
+machine not idle:
+
+| Frame | Reference | AVX2 | Vulkan, R9700 | Vulkan, llvmpipe |
+|---|---|---|---|---|
+| 128 x 128 | 22 ms | 6.4 to 7.0 ms | 1.0 to 2.1 ms | 7.5 to 10 ms |
+| 512 x 512 | not run | 115 ms (one run) | 7.8 ms (one run) | not run |
+
+The mean squared error over 200 frames is the same to six digits on the four. These times are of
+one model on one machine: the first step on an adapter, which pays for what the driver prepares,
+is in the worst time and not shown apart.
+
+**What the Vulkan backend does not do.** Every tensor is its own allocation, and drivers bound
+their number (4096 is the least a driver must allow): a model of thousands of tensors would be
+refused by the driver. Nothing is checked against the memory the adapter has left: a model that
+does not fit fails when the driver refuses an allocation, not before. A tensor is at most what
+the driver lets one buffer hold, 4 GiB at best. Placing goes through a staging buffer even on an
+adapter whose memory the processor could write directly. The batch is handed over and waited for
+in the calling thread: nothing else is computed meanwhile. One adapter per backend, and no
+operation runs on several. Values too small to be normal 32-bit floats may come back as 0, which
+Vulkan allows a driver.
+
+**Choice of the adapter.** `--backend vulkan` surveys the machine and takes the accelerator named
+by `--adapter`, numbered as `--probe` prints them, or the first one a Vulkan driver shows that is
+not computed by the processor. The memory domain of the backend's tensors is the one the inventory
+gives that accelerator. Without `--backend`, a card is never chosen, although it is the fastest
+here: choosing an executor by measurement is what the execution plan is for, and it does not exist.
 
 **Time to predict.** The session times each call to the model's `predict` with the steady clock and
 hands the duration to the sinks with the step. The metrics sink keeps the mean and the worst over
@@ -175,7 +250,9 @@ import the module. They are written as defaulted members.
 
 - Allocation is unrestricted. A frame is copied when a model stores it and when a prediction is
   made. No performance requirement is set yet.
-- The library is single-threaded and not thread-safe. The only concurrency is in the interface
-  server, behind its mutex, and inside the copy probe, whose threads each own their two buffers.
+- The library is single-threaded and not thread-safe, with one exception: a Vulkan backend guards
+  its batch with a mutex, because the tensors it made may be released from any thread. The only
+  other concurrency is in the interface server, behind its mutex, and inside the copy probe, whose
+  threads each own their two buffers.
 - Fallible functions return `Result<T>`. Standard exceptions such as `std::bad_alloc` are not
   caught.

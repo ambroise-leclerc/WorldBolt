@@ -32,7 +32,7 @@ interface, opens one network port on the local machine.
 | Bridge functions | in | The page | Three functions; `restart` accepts two literal values and refuses others |
 | File named by `--probe-read` | in | The user | Opened read-only with the user's rights and read directly; never written; its content is not interpreted, only timed and compared with itself |
 | `/proc`, `/sys`, CPUID | in | The system | Trusted; values are parsed strictly and an unreadable one is left absent |
-| Vulkan loader and graphics drivers | in and out | The system's installed software | Opened by the fixed name `libvulkan.so.1` through the system's search path, only when the probe runs; their code then runs in the program with the user's rights |
+| Vulkan loader and graphics drivers | in and out | The system's installed software | Opened by the fixed name `libvulkan.so.1` through the system's search path, only when the probe runs or a model is computed with `--backend vulkan`; their code then runs in the program with the user's rights. The backend gives the driver kernels built from the project's own sources, never code read from a file at run time |
 | Dependencies fetched at configuration | in | Their publishers | Pinned by commit (SOUP list) |
 
 ## 4. Threats considered

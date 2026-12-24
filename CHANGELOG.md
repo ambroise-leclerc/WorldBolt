@@ -35,6 +35,10 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
 - An AVX2 backend, compared with the reference within a stated tolerance, and `--backend` to choose
   what computes a learned model. The time a model takes to predict is measured at each step and
   shown in the summary and in the page.
+- A Vulkan backend: a learned model computed on a graphics card, with `--backend vulkan` and
+  `--adapter N`. Its seven kernels are compared with the reference within stated tolerances on
+  every adapter of the machine that runs the tests. Tensors can now be held by the executor that
+  computes on them; weights are placed there once and a step reaches the card as one batch.
 - A source that reads a NIfTI-1 volume as the stream of its slices, the first way real images
   enter the workshop: `--source nifti --input FILE`, with `--modality`, `--origin` and `--window`.
 

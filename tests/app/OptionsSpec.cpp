@@ -62,6 +62,11 @@ const speclab::Register everyOption{"Every option is read", "app,unit", [] {
             const auto avx2 = parse({"--model", "learned", "--weights", "w.safetensors", "--backend", "avx2"});
             Assertions::require(reference.has_value() && avx2.has_value(), "--backend names a backend");
             Assertions::assertTrue(reference->backend == BackendKind::Reference && avx2->backend == BackendKind::Avx2, "the one named");
+            const auto vulkan = parse({"--model", "learned", "--weights", "w.safetensors", "--backend", "vulkan"});
+            const auto second = parse({"--model", "learned", "--weights", "w.safetensors", "--backend", "vulkan", "--adapter", "1"});
+            Assertions::require(vulkan.has_value() && second.has_value(), "--backend vulkan, with or without --adapter, is valid");
+            Assertions::assertTrue(vulkan->backend == BackendKind::Vulkan && !vulkan->adapter, "the first card unless told otherwise");
+            Assertions::assertTrue(second->adapter == std::size_t{1}, "the accelerator named");
 
             const auto volume = parse({"--source", "nifti", "--input", "head.nii", "--modality", "ct", "--origin", "simulated",
                                        "--window", "-160:240"});
@@ -107,6 +112,9 @@ const speclab::Register refusals{"A command line that cannot be honoured is refu
                 {"--no-browser"},
                 {"--probe-read"},
                 {"--source", "nifti"},
+                {"--model", "learned", "--weights", "w.safetensors", "--adapter", "0"},
+                {"--model", "learned", "--weights", "w.safetensors", "--backend", "vulkan", "--adapter", "first"},
+                {"--model", "learned", "--weights", "w.safetensors", "--backend", "metal"},
                 {"--modality", "ct"},
                 {"--source", "nifti", "--input", "head.nii", "--modality", "pet"},
                 {"--source", "nifti", "--input", "head.nii", "--origin", "replayed"},

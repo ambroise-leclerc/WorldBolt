@@ -30,17 +30,26 @@ browser it needs a browser installed on the machine.
 
 ## 2. Software opened at run time
 
-Not linked into the executable and not needed to start it. Opened by name when the probe asks.
+Not linked into the executable and not needed to start it. Opened by name when the probe or a
+Vulkan backend asks.
 
 | Item | Version observed | Licence | Used for | Recorded with a result |
 |---|---|---|---|---|
 | Vulkan loader (`libvulkan.so.1`) | 1.4.341 on the development machine | Apache-2.0 | Reaching the graphics drivers | no |
-| Graphics drivers, as installed | RADV and llvmpipe of Mesa 26.2.4 on the development machine | each driver's own | Adapter properties; buffers and copies for the transfer probe | name and version are printed by `--probe` |
+| Graphics drivers, as installed | RADV and llvmpipe of Mesa 26.2.4 on the development machine | each driver's own | Adapter properties; buffers and copies for the transfer probe; for the Vulkan backend, compiling the kernels for the adapter and running them | name and version are printed by `--probe`, and with every result computed on an adapter |
 
-What is asked of them: Vulkan 1.1, buffers, memory mapping and buffer copies. A driver that lacks
-an extension is simply not asked the corresponding question. Driver code runs inside the program
-with the user's rights. RADV prints on the standard error that it is not a conformant
-implementation for this card; that warning is the driver's.
+What is asked of them: Vulkan 1.1, buffers, memory mapping and buffer copies; for the backend,
+compute pipelines from SPIR-V 1.3 modules, storage buffers, push constants and barriers: an
+adapter older than Vulkan 1.1 is refused. A driver that lacks an extension is simply not asked the corresponding question.
+Driver code runs inside the program with the user's rights. **A driver computes the results of the
+Vulkan backend**: it compiles each kernel for its adapter and is free, within what Vulkan allows,
+in the precision of `exp`, in whether a product and a sum are fused, and in what it does with
+values too small to be normal floats. That is why the backend is tested against the reference on
+every adapter of the machine that runs the tests (hazard H-22).
+
+**Known anomaly that matters here.** RADV prints on the standard error that it is not a
+conformant implementation for the Radeon AI PRO R9700; that warning is the driver's. The results
+on that card are those of a driver that does not claim conformance.
 
 ## 3. SOUP in test executables only
 
@@ -59,6 +68,7 @@ Not part of the delivered software. A tool that can alter the result is assessed
 | Ninja | distribution's | Apache-2.0 | build executor | no |
 | [CPM.cmake](https://github.com/cpm-cmake/CPM.cmake) | 0.43.2, copied in `cmake/` | MIT | fetches pinned dependencies | yes (fetches by commit) |
 | Vulkan headers | 1.4.341 locally; the distribution's `libvulkan-dev` in CI | Apache-2.0 OR MIT | types and constants of Vulkan, at build time only | no |
+| `glslc` ([shaderc](https://github.com/google/shaderc)) | shaderc 2026.1 with glslang 16.1.0 locally; the distribution's `glslc` in CI | Apache-2.0 | compiles the kernels of the Vulkan backend to SPIR-V, at build time | yes: its output is what an adapter runs (hazard H-23). Not pinned: the version found is printed at configuration |
 | Python with PyTorch and NumPy | PyTorch 2.13 (a ROCm build), NumPy 2.4 on the development machine | BSD-3-Clause | training the weights of a learned model, outside the build | yes: they produce a configuration item. Checked by the golden example the weights carry (ADR-013) |
 | [cppmcache](https://github.com/ambroise-leclerc/cppmcache) | 0.8.0 or later; in CI the 0.8.0 release archive, pinned by its SHA-256 digest | GPL-3.0-or-later | compiler cache | yes (hazard H-07; off for releases, ADR-003) |
 
@@ -89,7 +99,7 @@ software trusts.
 | `stat`, `statfs`, `/sys/dev/block` | `worldbolt.compute.host` | The file system and the block device of a file |
 | `open` with `O_DIRECT`, `pread` | `worldbolt.compute.links` | Reads that bypass the page cache |
 | `/sys/bus/pci/devices` | `worldbolt.compute.host` | The display adapters the kernel shows |
-| `dlopen` | `worldbolt.compute.vulkan` | Opening the Vulkan loader |
+| `dlopen` | `worldbolt.compute.vulkan`, `worldbolt.compute.vulkan.backend` | Opening the Vulkan loader |
 
 ## 7. Adding or upgrading an item
 

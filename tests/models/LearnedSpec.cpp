@@ -19,6 +19,9 @@ import worldbolt.compute.backend;
 import worldbolt.compute.safetensors;
 import worldbolt.compute.avx2;
 import worldbolt.compute.host;
+import worldbolt.compute.inventory;
+import worldbolt.compute.vulkan;
+import worldbolt.compute.vulkan.backend;
 
 namespace {
 
@@ -183,6 +186,47 @@ const speclab::Register backendsAgree{"The patch predictor gives the same frames
             }
             Assertions::require(largest <= goldenTolerance, "the largest difference is {}, above the tolerance of {}", largest,
                                 goldenTolerance);
+        })
+        .Execute();
+}};
+
+const speclab::Register cardAgrees{"The patch predictor gives the same frames on an adapter as on the reference, within a tolerance", "models,integration", [] {
+    return speclab::Test("MOD-LEARNED-006")
+        .Then("on every adapter Vulkan shows, over five steps, no pixel differs by more than the tolerance stated for the golden example, and a step is one batch", [] {
+            const auto adapters = compute::enumerateVulkanAdapters();
+            if (!adapters) {
+                return; // no Vulkan on this machine or in this build: CMP-VKB-001 covers the refusal
+            }
+            const auto reference = loadModel();
+            for (std::size_t adapter = 0; adapter < adapters->size(); ++adapter) {
+                const auto backend = compute::VulkanBackend::create(adapter, compute::hostDomain);
+                if (!backend) {
+                    continue; // an adapter that cannot compute: CMP-VKB-001 covers the refusal
+                }
+                auto onAdapter = PatchPredictor::load(weightsPath, *backend);
+                Assertions::require(onAdapter.has_value(), "the model must load on {}", (*backend)->device());
+                Assertions::assertEqual("Vulkan", (*onAdapter)->backend().name());
+                float largest = 0.0F;
+                for (std::uint64_t index = 0; index < 5; ++index) {
+                    const Frame previous = synthetic(100, index);
+                    const Frame last = synthetic(100, index + 1);
+                    const auto expected = reference->step(previous, last);
+                    const auto before = (*backend)->activity();
+                    const auto computed = (*onAdapter)->step(previous, last);
+                    const auto after = (*backend)->activity();
+                    Assertions::require(expected.has_value() && computed.has_value(), "both backends must compute step {}", index);
+                    Assertions::assertEqual(1, after.submissions - before.submissions);
+                    Assertions::assertEqual(22, after.dispatches - before.dispatches);
+                    Assertions::assertEqual(2 * 128 * 128 * 4, after.bytesPlaced - before.bytesPlaced);
+                    Assertions::assertEqual(128 * 128 * 4, after.bytesFetched - before.bytesFetched);
+                    for (std::size_t i = 0; i < expected->pixels().size(); ++i) {
+                        largest = std::max(largest, std::abs(expected->pixels()[i] - computed->pixels()[i]));
+                    }
+                }
+                std::println("{}: largest pixel difference from the reference {:.3g}", (*backend)->device(), largest);
+                Assertions::require(largest <= goldenTolerance, "{}: the largest difference is {}, above the tolerance of {}",
+                                    (*backend)->device(), largest, goldenTolerance);
+            }
         })
         .Execute();
 }};
