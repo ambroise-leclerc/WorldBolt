@@ -59,9 +59,12 @@ struct StepRead {
         if (part == 0) {
             // It is said once the source gave its frame: the step began when it was asked.
             open = StepRead{.first = i, .last = i, .from = event.at - event.took};
-            while (open->first > 0 && read.events[open->first - 1].at >= open->from && read.events[open->first].sequence == read.events[open->first - 1].sequence + 1 &&
-                   (steps.empty() || open->first - 1 > steps.back().last)) {
+            const auto follows = [&](std::size_t at) { return at == 0 ? read.events[at].sequence == 0 : read.events[at].sequence == read.events[at - 1].sequence + 1; };
+            while (open->first > 0 && follows(open->first) && read.events[open->first - 1].at >= open->from && (steps.empty() || open->first - 1 > steps.back().last)) {
                 --open->first;
+            }
+            if (!follows(open->first)) {
+                open.reset(); // what is missing may have been published while the source gave its frame
             }
         }
         if (!open) {

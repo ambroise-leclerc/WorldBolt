@@ -108,13 +108,17 @@ const speclab::Register stepsAreFound{"The steps of a file of events are the who
             add(2320, EventKind::Part, 3, 5);
             add(2400, EventKind::Part, 4, 60);
             add(3010, EventKind::Part, 1, 10);
-            read.events.back().sequence += 0;
             const auto cut = read.events.back().sequence;
             add(3400, EventKind::Part, 4, 60);
             read.events.back().sequence = cut + 7; // six events are missing before it
             add(5010, EventKind::Part, 1, 10);
             add(5015, EventKind::Part, 3, 1);
             add(5200, EventKind::Part, 4, 60);
+            // A step whose source gave its frame while events were lost: every part is there, and it is not whole.
+            add(6010, EventKind::Part, 1, 10);
+            read.events.back().sequence += 2;
+            add(6015, EventKind::Part, 3, 1);
+            add(6900, EventKind::Part, 4, 60);
             const std::vector<StepRead> steps = stepsOf(read);
             Assertions::require(steps.size() == 3, "three steps are whole: {}", steps.size());
             Assertions::assertTrue(steps[0].first == 1 && steps[0].last == 3 && steps[0].took == microseconds{100} && !steps[0].parts[1], "the first made no prediction");
@@ -145,7 +149,7 @@ const speclab::Register stepsAreFound{"The steps of a file of events are the who
             }
             const auto report = eventsReadReport(file.path());
             Assertions::require(report.has_value(), "the file must be told: {}", report ? "" : report.error().message);
-            Assertions::assertTrue(report->contains("; 6 more are missing, which the file says") && report->contains("steps       3 whole: half take 0.20 ms or less, 19 in 20 take 0.40 ms or less") &&
+            Assertions::assertTrue(report->contains("; 8 more are missing, which the file says") && report->contains("steps       3 whole: half take 0.20 ms or less, 19 in 20 take 0.40 ms or less") &&
                                        report->contains("longest     step 2, 0.40 ms: source 0.01 ms, predict 0.29 ms, sinks 0.01 ms, observe 0.06 ms"),
                                    *report);
             const auto second = eventsReadReport(file.path(), 2);
