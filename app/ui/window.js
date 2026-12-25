@@ -141,6 +141,18 @@
     const number = (value, fallback) => (Number.isFinite(value) ? value : fallback);
     // A panel named `name`, titled, at the place it was left or at `place`: left, top, width in pixels, a height when
     // it has one of its own, folded or not.
+    // Statements are for whoever looks at the window: wherever their panel is put, and however they grow, they are whole in it
+    // as far as it can hold them.
+    const keepStatements = (panel) => {
+        const stated = panel.querySelector(":scope > .statements");
+        if (!over || !stated) return;
+        const head = panel.querySelector(":scope > header");
+        const box = panel.getBoundingClientRect();
+        const lowest = Math.max(0, innerHeight - head.offsetHeight - stated.offsetHeight - 2);
+        const furthest = Math.max(0, innerWidth - box.width);
+        if (box.top > lowest) panel.style.top = `${lowest}px`;
+        if (box.left > furthest) panel.style.left = `${furthest}px`;
+    };
     const makePanel = (name, title, small, place, ...body) => {
         // `place.changed`, when given, is told each time the panel is moved, resized, folded or unfolded.
         const changed = () => { if (place.changed) place.changed(); };
@@ -184,6 +196,7 @@
                 if (!grip) return;
                 panel.style.left = `${Math.min(Math.max(0, event.clientX - grip.x), innerWidth - 80)}px`;
                 panel.style.top = `${Math.min(Math.max(0, event.clientY - grip.y), innerHeight - head.offsetHeight)}px`;
+                keepStatements(panel);
                 changed();
             });
             const drop = () => { if (grip) { grip = null; head.style.cursor = "grab"; keep(); } };
@@ -455,6 +468,7 @@
             if (status.textContent !== statement) status.textContent = statement;
             if (limits.textContent !== terms) limits.textContent = terms;
             limits.hidden = terms === "";
+            keepStatements(session);
             rows(fixed, fields(facts));
             const given = fields(figures);
             rows(changing, given.filter(([, , detail]) => detail !== "1"));
