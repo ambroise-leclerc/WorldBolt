@@ -1,0 +1,232 @@
+// SPDX-License-Identifier: EUPL-1.2
+// Author: Ambroise Leclerc
+//
+// WorldBolt - tests/app
+// Role: scenarios for a published set brought into the workshop: that its manifest is read
+//       whole or not at all, that no file is taken for another, and that a recording made from
+//       a set says which set it is of. Every file is built here: no published set is used.
+
+import std;
+import speclab;
+import worldbolt.core;
+import worldbolt.sources;
+import worldbolt.sources.metaimage;
+import worldbolt.app.dataset;
+
+#include "../TempFile.hpp"
+
+namespace {
+
+using namespace worldbolt;
+using namespace worldbolt::app;
+using speclab::core::Assertions;
+using worldbolt::test::TempFile;
+
+/// A set whose every word is chosen.
+Dataset chosen() {
+    return {.name = "Test loops",
+            .version = "v1.2",
+            .address = "https://example.org/sets/test-loops",
+            .licence = "CC BY 4.0",
+            .read = "2026-12-25",
+            .origin = Provenance::Real,
+            .files = {{.path = "loops/first.mha", .sha256 = std::string(64, 'a'), .modality = Modality::Ultrasound},
+                      {.path = "second.mha", .sha256 = std::string(64, 'b'), .modality = Modality::Unknown}}};
+}
+
+const speclab::Register manifestIsReadWhole{"The manifest of a set is read whole, or not at all", "app,unit", [] {
+    return speclab::Test("APP-DATA-001")
+        .Then("what was written is what is read; a manifest cut short, with a path that leaves its folder, a digest that is none, a word said twice or missing, or a count that does not hold is refused with the reason", [] {
+            const Dataset set = chosen();
+            const std::string text = encodeDataset(set);
+            Assertions::assertTrue(text.starts_with("WBDATASET 1\nn\tTest loops\nv\tv1.2\nu\thttps://example.org/sets/test-loops\nl\tCC BY 4.0\nr\t2026-12-25\no\treal\nf\tloops/first.mha\t") &&
+                                       text.ends_with("\tunknown\nz\t9\n"),
+                                   std::format("a manifest is text, a line for each thing: {}", text));
+            const auto read = parseDataset(text);
+            Assertions::require(read.has_value() && *read == set, "what was written is what is read: {}", read ? "" : read.error().message);
+            // The name of the stream of a recording: its set, its version, its file and its licence, in what a recording keeps of a name.
+            Assertions::assertEqual(std::string{"Test loops v1.2, first.mha; licence as stated: CC BY 4.0; frames as stored (orientation and spacing not applied)"},
+                                    streamNameOf(set, set.files[0]));
+            Dataset longest = set;
+            longest.name = std::string(longestSetWord, 'n');
+            longest.version = std::string(longestSetWord, 'v');
+            longest.licence = std::string(longestSetWord, 'l');
+            longest.files[0].path = "a/" + std::string(longestSetWord, 'f');
+            Assertions::assertTrue(parseDataset(encodeDataset(longest)).has_value() && streamNameOf(longest, longest.files[0]).size() <= 256,
+                                   "the longest words a manifest may hold still make a name a recording keeps whole");
+
+            const auto refused = [](std::string_view manifest, std::string_view said) {
+                const auto result = parseDataset(manifest);
+                Assertions::require(!result.has_value() && result.error().code == ErrorCode::Format && result.error().message.contains(said),
+                                    "a manifest is refused with '{}', not accepted or refused with '{}'", said, result ? "nothing" : result.error().message);
+            };
+            const auto with = [&](std::string_view was, std::string_view now) {
+                std::string changed = text;
+                const std::size_t at = changed.find(was);
+                Assertions::require(at != std::string::npos, "the manifest holds '{}'", was);
+                changed.replace(at, was.size(), now);
+                return changed;
+            };
+            refused(text.substr(0, text.size() - 3), "cut short");
+            refused(text.substr(0, text.rfind("z\t")), "no last line");
+            refused(with("WBDATASET 1", "WBDATASET 2"), "not the manifest of a set of the workshop, version 1");
+            refused(with("z\t9", "z\t8"), "does not hold the lines it says it holds");
+            refused(text + "f\tthird.mha\t" + std::string(64, 'c') + "\tunknown\n", "goes on after its last line");
+            refused(with("f\tloops/first.mha", "f\t../first.mha"), "not a path inside the folder of the set");
+            refused(with("f\tloops/first.mha", "f\t/etc/first.mha"), "not a path inside the folder of the set");
+            refused(with("f\tloops/first.mha", "f\tloops/../../first.mha"), "not a path inside the folder of the set");
+            refused(with(std::string(64, 'a'), std::string(63, 'a')), "the SHA-256 of a file is 64 digits");
+            refused(with(std::string(64, 'a'), std::string(63, 'a') + "G"), "the SHA-256 of a file is 64 digits");
+            refused(with("\tultrasound\n", "\tsonar\n"), "is not a modality the workshop names");
+            refused(with("o\treal", "o\treplayed"), "is not real, simulated or synthetic");
+            refused(with("l\tCC BY 4.0\n", "l\tCC BY 4.0\nl\tCC0\n"), "says its licence a second time");
+            refused(with("l\tCC BY 4.0\n", "l\t\n"), "its licence is one field of 1 to 40 bytes");
+            refused(with("l\tCC BY 4.0\n", "l\t" + std::string(41, 'x') + "\n"), "its licence is one field of 1 to 40 bytes");
+            {
+                // Without its licence, and with the count of its lines right: what it does not say is named.
+                std::string unlicensed = with("l\tCC BY 4.0\n", "");
+                unlicensed.replace(unlicensed.find("z\t9"), 3, "z\t8");
+                refused(unlicensed, "does not say its licence");
+            }
+            refused(with("f\tsecond.mha", "f\tloops/first.mha"), "a second time");
+            refused(with("f\tsecond.mha\t" + std::string(64, 'b') + "\tunknown\n", "q\tsomething\n"), "is not one of its kinds");
+            refused("WBDATASET 1\nn\tA\nv\t1\nu\thttps://example.org\nl\tCC0\nr\t2026-12-25\no\treal\nz\t7\n", "names no file");
+            refused("", "no last line");
+            Assertions::assertTrue(!readDataset("/nonexistent/none.wbset").has_value(), "a manifest that does not exist is not a set");
+        })
+        .Execute();
+}};
+
+/// Writes a MetaImage sequence of `frames` frames of 4 x 2, 16-bit, whose values start at `first`.
+void writeSequence(const std::filesystem::path& path, std::size_t frames, std::uint16_t first) {
+    std::ofstream file{path, std::ios::binary};
+    const std::string header = std::format("ObjectType = Image\nNDims = 3\nDimSize = 4 2 {}\nElementType = MET_USHORT\nBinaryData = True\nBinaryDataByteOrderMSB = False\n"
+                                           "CompressedData = False\nElementSpacing = 0.2 0.2 1\nElementDataFile = LOCAL\n",
+                                           frames);
+    file.write(header.data(), static_cast<std::streamsize>(header.size()));
+    for (std::size_t i = 0; i < frames * 8; ++i) {
+        const auto value = static_cast<std::uint16_t>(first + 10 * i);
+        file.put(static_cast<char>(value & 0xFFU));
+        file.put(static_cast<char>(value >> 8));
+    }
+    Assertions::require(file.good(), "the test file must be written");
+}
+
+std::string textOf(const std::filesystem::path& path) {
+    std::ifstream file{path, std::ios::binary};
+    return {std::istreambuf_iterator<char>{file}, std::istreambuf_iterator<char>{}};
+}
+
+const speclab::Register setBecomesRecordings{"A set is imported as recordings that say which set they are of, or not at all", "app,integration", [] {
+    return speclab::Test("APP-DATA-002")
+        .Then("every file is checked against its digest before anything is written; each sequence becomes a recording whose stream names its set, its version and its licence, whose data keeps its origin, and whose frames are those of the file; an index says what each was made from and what was lost; a file that is not the one the manifest states, a missing one, and anything that exists stop the import with nothing kept", [] {
+            const TempFile fetched{"fetched-set"};
+            const TempFile into{"imported-set"};
+            std::filesystem::remove_all(fetched.path());
+            std::filesystem::remove_all(into.path());
+            std::filesystem::create_directories(fetched.path() / "loops");
+            writeSequence(fetched.path() / "loops" / "first.mha", 3, 100);
+            writeSequence(fetched.path() / "second.mha", 2, 5000);
+            Dataset set = chosen();
+            set.files[0].sha256 = *digestOf(fetched.path() / "loops" / "first.mha");
+            set.files[1].sha256 = *digestOf(fetched.path() / "second.mha");
+            Assertions::assertTrue(set.files[0].sha256.size() == 64 && set.files[0].sha256 != set.files[1].sha256 && !digestOf(fetched.path() / "none.mha").has_value() &&
+                                       !digestOf(fetched.path()).has_value(),
+                                   "a file has a digest, and what is not a file has none");
+
+            // A file that is not the one the manifest states: nothing is imported, and both digests are said.
+            Dataset wrong = set;
+            wrong.files[1].sha256 = std::string(64, '0');
+            std::ostringstream quiet;
+            const auto notIt = importDataset(wrong, fetched.path(), into.path(), quiet);
+            Assertions::require(!notIt.has_value() && notIt.error().code == ErrorCode::InvalidArgument && notIt.error().message.contains("is not the file the manifest states") &&
+                                    notIt.error().message.contains(set.files[1].sha256) && notIt.error().message.contains(std::string(64, '0')),
+                                "a file that is not the one stated stops the import, with both digests");
+            Assertions::assertTrue(!std::filesystem::exists(into.path() / "first.wbrec") && quiet.str().empty(), "and nothing was written, not even of the file before it");
+            Dataset missing = set;
+            missing.files.push_back({.path = "third.mha", .sha256 = std::string(64, 'c'), .modality = Modality::Unknown});
+            const auto notWhole = importDataset(missing, fetched.path(), into.path(), quiet);
+            Assertions::require(!notWhole.has_value() && notWhole.error().message.contains("the set is not whole") && !std::filesystem::exists(into.path() / "first.wbrec"),
+                                "a file that is missing stops the import");
+
+            // The set as it is stated.
+            std::ostringstream said;
+            const auto imported = importDataset(set, fetched.path(), into.path(), said);
+            Assertions::require(imported.has_value() && imported->size() == 2, "the set must be imported: {}", imported ? "" : imported.error().message);
+            Assertions::assertTrue(said.str().contains("imported    first.wbrec: 3 frames of 4 x 2, from loops/first.mha") &&
+                                       said.str().contains("recordings of \"Test loops\" v1.2, licence as stated: CC BY 4.0"),
+                                   said.str());
+            for (std::size_t i = 0; i < 2; ++i) {
+                const Imported& done = (*imported)[i];
+                Assertions::require(std::filesystem::exists(done.recording) && done.sha256 == *digestOf(done.recording) && done.sourceSha256 == set.files[i].sha256 &&
+                                        done.source == set.files[i].path && done.frames == (i == 0 ? 3U : 2U) && done.geometry == FrameGeometry{4, 2},
+                                    "the recording of '{}' is told of with its digest, its frames and what it was made from", set.files[i].path);
+                // Replayed, it says which set it is of, keeps the origin of its data, and gives the frames of the file.
+                auto replayed = ReplaySource::open(done.recording);
+                auto original = MetaImageSource::open(fetched.path() / set.files[i].path, {.modality = set.files[i].modality});
+                Assertions::require(replayed.has_value() && original.has_value(), "the recording and the file must open");
+                const StreamDescription& stream = (*replayed)->description();
+                Assertions::assertTrue(stream.name == streamNameOf(set, set.files[i]) && stream.origin == Provenance::Real && stream.provenance == Provenance::Replayed &&
+                                           stream.modality == set.files[i].modality,
+                                       std::format("the stream names its set and its licence, and its data is still real: {}", stream.name));
+                Assertions::assertTrue(done.window == (*original)->window(), "the window that was applied is told");
+                for (std::uint64_t frame = 0; frame < done.frames; ++frame) {
+                    const auto fromRecording = (*replayed)->next();
+                    const auto fromFile = (*original)->next();
+                    Assertions::require(fromRecording.has_value() && fromFile.has_value() && std::ranges::equal(fromRecording->pixels(), fromFile->pixels()),
+                                        "frame {} of the recording is that of the file", frame);
+                }
+                Assertions::assertTrue(!(*replayed)->next().has_value(), "and it has no other");
+            }
+            // The index: what each recording was made from, and what was lost.
+            const std::string index = textOf(into.path() / indexNameOf(set));
+            Assertions::assertTrue(indexNameOf(set) == "Test loops v1.2.imported" && index.contains("Fetched from: https://example.org/sets/test-loops") &&
+                                       index.contains("Licence, as its publisher stated it, read on 2026-12-25: CC BY 4.0") && index.contains("Its data is real") &&
+                                       index.contains("does not interpret it") && index.contains("the orientation and the spacing of the images are not applied") &&
+                                       index.contains("A recording is never committed") &&
+                                       index.contains(std::format("first.wbrec\n  sha256 {}\n  3 frames of 4 x 2\n  made from loops/first.mha\n  sha256 {}\n  values 100 to 330 shown as black to white",
+                                                                  (*imported)[0].sha256, set.files[0].sha256)),
+                                   index);
+
+            // Into another folder, the same set gives the same recordings, byte for byte: a recording holds nothing of the day.
+            {
+                const TempFile elsewhere{"imported-elsewhere"};
+                std::filesystem::remove_all(elsewhere.path());
+                const auto second = importDataset(set, fetched.path(), elsewhere.path(), quiet);
+                Assertions::require(second.has_value() && (*second)[0].sha256 == (*imported)[0].sha256 && (*second)[1].sha256 == (*imported)[1].sha256,
+                                    "the same manifest and the same files give the same recordings");
+                std::filesystem::remove_all(elsewhere.path());
+            }
+            // Imported again: the set at this version is here already, and nothing is touched.
+            const std::string before = (*imported)[0].sha256;
+            const auto again = importDataset(set, fetched.path(), into.path(), quiet);
+            Assertions::require(!again.has_value() && again.error().message.contains("is not written over") && *digestOf((*imported)[0].recording) == before,
+                                "a recording that exists is not written over");
+            std::filesystem::remove(into.path() / "first.wbrec");
+            std::filesystem::remove(into.path() / "second.wbrec");
+            const auto indexed = importDataset(set, fetched.path(), into.path(), quiet);
+            Assertions::require(!indexed.has_value() && indexed.error().message.contains("was imported here already") && !std::filesystem::exists(into.path() / "first.wbrec"),
+                                "nor is the index of a set that was imported");
+            // A file the reader does not read: nothing of the set is kept.
+            std::filesystem::remove(into.path() / indexNameOf(set));
+            {
+                std::ofstream broken{fetched.path() / "second.mha", std::ios::binary};
+                broken << "ObjectType = Image\nNDims = 3\nDimSize = 4 2 2\nElementType = MET_USHORT\nCompressedData = True\nElementDataFile = LOCAL\n";
+            }
+            Dataset compressed = set;
+            compressed.files[1].sha256 = *digestOf(fetched.path() / "second.mha");
+            const auto unread = importDataset(compressed, fetched.path(), into.path(), quiet);
+            Assertions::require(!unread.has_value() && unread.error().message.contains("Nothing of the set is kept") && !std::filesystem::exists(into.path() / "first.wbrec") &&
+                                    !std::filesystem::exists(into.path() / "second.wbrec") && !std::filesystem::exists(into.path() / indexNameOf(set)),
+                                "a file that cannot be read leaves no recording, not even of the files before it: {}", unread ? "" : unread.error().message);
+            // Two files that would make one recording are not a set to import.
+            Dataset twice = set;
+            twice.files[1].path = "loops/../first.mha";
+            Assertions::assertTrue(!parseDataset(encodeDataset(twice)).has_value(), "a manifest does not name a path that leaves and comes back");
+            std::filesystem::remove_all(fetched.path());
+            std::filesystem::remove_all(into.path());
+        })
+        .Execute();
+}};
+
+} // namespace

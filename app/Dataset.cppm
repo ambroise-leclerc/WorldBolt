@@ -1,0 +1,402 @@
+// SPDX-License-Identifier: EUPL-1.2
+// Author: Ambroise Leclerc
+//
+// WorldBolt - the workshop application
+// Role: a published set of images brought into the workshop as recordings (ADR-020; roadmap,
+//       D1). The workshop fetches nothing: someone fetched the files, with whatever tool they
+//       trust, and a manifest says which set they are of, at which version, under which licence
+//       as its publisher stated it, and the SHA-256 each file must have. The files are checked
+//       against it, all of them, before anything is written; then each sequence becomes a
+//       recording whose stream names its set, its version and its licence, and an index says, for
+//       each recording, what it was made from and what was lost on the way.
+//
+// Layout of a manifest: text, UTF-8, one line for each thing, its fields separated by tabs.
+//
+//   WBDATASET 1
+//   n  <name>       the name of the set, as its publisher gives it
+//   v  <version>    its version: a tag, a commit, a date, as its publisher gives it
+//   u  <address>    where it was fetched from
+//   l  <licence>    its licence, as its publisher stated it on the day it was read: quoted, not interpreted
+//   r  <day>        the day that statement was read
+//   o  <origin>     what its data is: real, simulated or synthetic
+//   f  <path>  <sha256>  <modality>
+//                   a file of the set, by its path under the folder the set was fetched to, the
+//                   SHA-256 it must have, and what kind of image it holds
+//   z  <count>      the last line: how many lines come before it
+//
+// A manifest is treated as untrusted: every line is bounded, a path may not leave the folder, and
+// the count of the last line must hold, so that a manifest cut short is not a shorter set.
+//
+// What is read is what the workshop reads: MetaImage sequences, uncompressed (ADR-019). The
+// reader keeps no element about a patient; whoever imports a set of acquired images answers for
+// the right to hold it, and no recording is ever committed.
+
+export module worldbolt.app.dataset;
+
+import std;
+import worldbolt.core;
+import worldbolt.sources;
+import worldbolt.sources.metaimage;
+import worldbolt.recording;
+import worldbolt.compute.sha256;
+
+export namespace worldbolt::app {
+
+/// A file of a set: where it is under the folder of the set, the digest it must have, and what
+/// kind of image it holds.
+struct DatasetFile {
+    std::string path;
+    std::string sha256;
+    Modality modality{Modality::Unknown};
+
+    bool operator==(const DatasetFile&) const = default;
+};
+
+/// A published set, as a manifest states it.
+struct Dataset {
+    std::string name;
+    std::string version;
+    std::string address;
+    std::string licence; ///< As its publisher stated it: quoted, not interpreted.
+    std::string read;    ///< The day that statement was read.
+    Provenance origin{Provenance::Real};
+    std::vector<DatasetFile> files;
+
+    bool operator==(const Dataset&) const = default;
+};
+
+constexpr std::string_view datasetSignature = "WBDATASET 1";
+constexpr std::size_t longestDatasetLine = 1024;
+constexpr std::size_t mostDatasetFiles = 100000;
+/// The longest a name, a version, a licence and a file name may be, so that a stream can say all
+/// four in the 256 bytes a recording keeps of its name.
+constexpr std::size_t longestSetWord = 40;
+
+/// The name the stream of a recording made from a file of a set bears.
+[[nodiscard]] std::string streamNameOf(const Dataset& set, const DatasetFile& file) {
+    return std::format("{} {}, {}; licence as stated: {}; frames as stored (orientation and spacing not applied)", set.name, set.version,
+                       std::filesystem::path{file.path}.filename().string(), set.licence);
+}
+
+/// A manifest as text.
+[[nodiscard]] std::string encodeDataset(const Dataset& set) {
+    std::string text = std::format("{}\nn\t{}\nv\t{}\nu\t{}\nl\t{}\nr\t{}\no\t{}\n", datasetSignature, set.name, set.version, set.address, set.licence, set.read,
+                                   toString(set.origin));
+    for (const DatasetFile& file : set.files) {
+        text += std::format("f\t{}\t{}\t{}\n", file.path, file.sha256, toString(file.modality));
+    }
+    text += std::format("z\t{}\n", 7 + set.files.size());
+    return text;
+}
+
+/// The set a manifest states, or why it is not one.
+[[nodiscard]] Result<Dataset> parseDataset(std::string_view text) {
+    Dataset set;
+    std::size_t lines = 0;
+    std::set<char> said;
+    bool ended = false;
+    std::set<std::string> paths;
+    while (!text.empty()) {
+        const std::size_t end = text.find('\n');
+        if (end == std::string_view::npos) {
+            return fail(ErrorCode::Format, "the manifest of a set is cut short: its last line has no end");
+        }
+        const std::string_view line = text.substr(0, end);
+        text.remove_prefix(end + 1);
+        if (line.size() > longestDatasetLine) {
+            return fail(ErrorCode::Format, std::format("line {} of the manifest is longer than {} bytes", lines + 1, longestDatasetLine));
+        }
+        if (ended) {
+            return fail(ErrorCode::Format, "the manifest of a set goes on after its last line");
+        }
+        if (lines == 0) {
+            if (line != datasetSignature) {
+                return fail(ErrorCode::Format, "this is not the manifest of a set of the workshop, version 1");
+            }
+            ++lines;
+            continue;
+        }
+        std::vector<std::string_view> fields;
+        for (const auto part : std::views::split(line, '\t')) {
+            fields.emplace_back(part);
+        }
+        const std::string_view kind = fields.empty() ? std::string_view{} : fields[0];
+        const auto word = [&](std::string_view what, std::string& into, std::size_t longest) -> Result<void> {
+            if (fields.size() != 2 || fields[1].empty() || fields[1].size() > longest) {
+                return fail(ErrorCode::Format, std::format("line {} of the manifest: {} is one field of 1 to {} bytes", lines + 1, what, longest));
+            }
+            if (!said.insert(kind[0]).second) {
+                return fail(ErrorCode::Format, std::format("line {} of the manifest says {} a second time", lines + 1, what));
+            }
+            into = std::string{fields[1]};
+            return {};
+        };
+        Result<void> read{};
+        if (kind == "n") {
+            read = word("the name of the set", set.name, longestSetWord);
+        } else if (kind == "v") {
+            read = word("its version", set.version, longestSetWord);
+        } else if (kind == "u") {
+            read = word("where it was fetched from", set.address, 512);
+        } else if (kind == "l") {
+            read = word("its licence", set.licence, longestSetWord);
+        } else if (kind == "r") {
+            read = word("the day its licence was read", set.read, 32);
+        } else if (kind == "o") {
+            std::string origin;
+            read = word("the origin of its data", origin, 16);
+            if (read) {
+                if (origin == "real") {
+                    set.origin = Provenance::Real;
+                } else if (origin == "simulated") {
+                    set.origin = Provenance::Simulated;
+                } else if (origin == "synthetic") {
+                    set.origin = Provenance::Synthetic;
+                } else {
+                    return fail(ErrorCode::Format, std::format("line {} of the manifest: '{}' is not real, simulated or synthetic", lines + 1, origin));
+                }
+            }
+        } else if (kind == "f") {
+            if (fields.size() != 4) {
+                return fail(ErrorCode::Format, std::format("line {} of the manifest: a file is its path, its SHA-256 and its modality", lines + 1));
+            }
+            const std::filesystem::path path{fields[1]};
+            // A path of the set stays in the folder of the set.
+            if (fields[1].empty() || path.is_absolute() || std::ranges::any_of(path, [](const std::filesystem::path& part) { return part == ".."; }) ||
+                path.filename().string().size() > longestSetWord) {
+                return fail(ErrorCode::Format, std::format("line {} of the manifest: '{}' is not a path inside the folder of the set, with a name of at most {} bytes",
+                                                           lines + 1, fields[1], longestSetWord));
+            }
+            if (fields[2].size() != 64 || !std::ranges::all_of(fields[2], [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); })) {
+                return fail(ErrorCode::Format, std::format("line {} of the manifest: the SHA-256 of a file is 64 digits, 0 to 9 and a to f", lines + 1));
+            }
+            std::optional<Modality> modality;
+            for (const Modality each : {Modality::Unknown, Modality::Ultrasound, Modality::MagneticResonance, Modality::ComputedTomography}) {
+                if (toString(each) == fields[3]) {
+                    modality = each;
+                }
+            }
+            if (!modality) {
+                return fail(ErrorCode::Format, std::format("line {} of the manifest: '{}' is not a modality the workshop names", lines + 1, fields[3]));
+            }
+            if (!paths.insert(path.lexically_normal().string()).second) {
+                return fail(ErrorCode::Format, std::format("line {} of the manifest names '{}' a second time", lines + 1, fields[1]));
+            }
+            if (set.files.size() == mostDatasetFiles) {
+                return fail(ErrorCode::Format, std::format("the manifest names more than {} files", mostDatasetFiles));
+            }
+            set.files.push_back({.path = std::string{fields[1]}, .sha256 = std::string{fields[2]}, .modality = *modality});
+        } else if (kind == "z") {
+            std::size_t count = 0;
+            if (fields.size() != 2 || std::from_chars(fields[1].data(), fields[1].data() + fields[1].size(), count).ec != std::errc{} || count != lines) {
+                return fail(ErrorCode::Format, "the manifest of a set does not hold the lines it says it holds");
+            }
+            ended = true;
+        } else {
+            return fail(ErrorCode::Format, std::format("line {} of the manifest is not one of its kinds", lines + 1));
+        }
+        if (!read) {
+            return std::unexpected(read.error());
+        }
+        ++lines;
+    }
+    if (!ended) {
+        return fail(ErrorCode::Format, "the manifest of a set is cut short: it has no last line");
+    }
+    for (const auto& [letter, what] : {std::pair{'n', "the name of the set"}, std::pair{'v', "its version"}, std::pair{'u', "where it was fetched from"},
+                                       std::pair{'l', "its licence"}, std::pair{'r', "the day its licence was read"}, std::pair{'o', "the origin of its data"}}) {
+        if (!said.contains(letter)) {
+            return fail(ErrorCode::Format, std::format("the manifest of a set does not say {}", what));
+        }
+    }
+    if (set.files.empty()) {
+        return fail(ErrorCode::Format, "the manifest of a set names no file");
+    }
+    if (set.origin == Provenance::Replayed) {
+        return fail(ErrorCode::Format, "the origin of a set cannot be 'replayed'");
+    }
+    return set;
+}
+
+[[nodiscard]] Result<Dataset> readDataset(const std::filesystem::path& path) {
+    std::ifstream file{path, std::ios::binary};
+    if (!file) {
+        return fail(ErrorCode::Io, std::format("cannot open '{}'", path.string()));
+    }
+    std::string text;
+    std::array<char, 65536> piece{};
+    while (file && text.size() <= (mostDatasetFiles + 8) * (longestDatasetLine + 1)) {
+        file.read(piece.data(), static_cast<std::streamsize>(piece.size()));
+        text.append(piece.data(), static_cast<std::size_t>(file.gcount()));
+    }
+    auto set = parseDataset(text);
+    if (!set) {
+        return fail(set.error().code, std::format("'{}': {}", path.string(), set.error().message));
+    }
+    return set;
+}
+
+/// The SHA-256 of a file, hashed a megabyte at a time, or nothing when it cannot be read.
+[[nodiscard]] std::optional<std::string> digestOf(const std::filesystem::path& path) {
+    std::error_code ignored;
+    std::ifstream file{path, std::ios::binary};
+    if (!std::filesystem::is_regular_file(path, ignored) || !file) {
+        return std::nullopt;
+    }
+    compute::Sha256 hashed;
+    std::vector<char> piece(std::size_t{1} << 20);
+    while (file) {
+        file.read(piece.data(), static_cast<std::streamsize>(piece.size()));
+        hashed.add(std::span{reinterpret_cast<const std::uint8_t*>(piece.data()), static_cast<std::size_t>(file.gcount())});
+    }
+    return file.bad() ? std::nullopt : std::optional{hashed.digest()};
+}
+
+/// A recording made from a file of a set.
+struct Imported {
+    std::filesystem::path recording;
+    std::string sha256;         ///< Of the recording.
+    std::string source;         ///< The path of the file it was made from, in the set.
+    std::string sourceSha256;
+    std::uint64_t frames{0};
+    FrameGeometry geometry{};
+    std::pair<double, double> window{}; ///< The values of the file shown as black and as white.
+};
+
+/// The name of the index of a set that was imported, in the folder its recordings are in.
+[[nodiscard]] std::string indexNameOf(const Dataset& set) { return std::format("{} {}.imported", set.name, set.version); }
+
+/// Brings a set into the workshop: checks every file of `set` under `from` against its digest,
+/// all of them before anything is written; then makes of each a recording in `into`, named as
+/// its file, and writes an index beside them. Nothing is written over: a recording or an index
+/// that exists stops the import before it writes anything. What was done is said in `out`.
+[[nodiscard]] Result<std::vector<Imported>> importDataset(const Dataset& set, const std::filesystem::path& from, const std::filesystem::path& into, std::ostream& out) {
+    std::error_code ignored;
+    // 1. Every file is the one the manifest states, or nothing is done.
+    for (const DatasetFile& file : set.files) {
+        const std::filesystem::path path = from / file.path;
+        const auto digest = digestOf(path);
+        if (!digest) {
+            return fail(ErrorCode::Io, std::format("'{}' cannot be read: the set is not whole, and nothing is imported", path.string()));
+        }
+        if (*digest != file.sha256) {
+            return fail(ErrorCode::InvalidArgument, std::format("'{}' is not the file the manifest states: its SHA-256 is {}, and the manifest says {}. Nothing is imported",
+                                                                path.string(), *digest, file.sha256));
+        }
+    }
+    // 2. Nothing that exists is written over, and two files of the set do not make one recording.
+    const std::filesystem::path index = into / indexNameOf(set);
+    std::set<std::filesystem::path> made;
+    for (const DatasetFile& file : set.files) {
+        const std::filesystem::path recording = into / (std::filesystem::path{file.path}.stem().string() + ".wbrec");
+        if (!made.insert(recording).second) {
+            return fail(ErrorCode::InvalidArgument, std::format("two files of the set would make '{}': nothing is imported", recording.string()));
+        }
+        if (std::filesystem::exists(recording, ignored)) {
+            return fail(ErrorCode::InvalidArgument, std::format("'{}' exists: a recording is not written over, and nothing is imported", recording.string()));
+        }
+    }
+    if (std::filesystem::exists(index, ignored)) {
+        return fail(ErrorCode::InvalidArgument, std::format("'{}' exists: this set at this version was imported here already", index.string()));
+    }
+    std::filesystem::create_directories(into, ignored);
+    // 3. Each sequence becomes a recording, whose stream names its set.
+    std::vector<Imported> imported;
+    const auto undo = [&] {
+        for (const Imported& done : imported) {
+            std::filesystem::remove(done.recording, ignored);
+        }
+    };
+    for (const DatasetFile& file : set.files) {
+        const std::filesystem::path recording = into / (std::filesystem::path{file.path}.stem().string() + ".wbrec");
+        const auto failed = [&](const Error& error) {
+            std::filesystem::remove(recording, ignored);
+            undo();
+            return fail(error.code, std::format("'{}': {}. Nothing of the set is kept", (from / file.path).string(), error.message));
+        };
+        auto source = MetaImageSource::open(from / file.path, {.modality = file.modality, .origin = set.origin, .window = std::nullopt});
+        if (!source) {
+            return failed(source.error());
+        }
+        StreamDescription described = (*source)->description();
+        described.name = streamNameOf(set, file);
+        auto writer = RecordingWriter::create(recording, described, false);
+        if (!writer) {
+            return failed(writer.error());
+        }
+        std::uint64_t frames = 0;
+        while (true) {
+            auto frame = (*source)->next();
+            if (!frame) {
+                if (frame.error().code != ErrorCode::EndOfStream) {
+                    return failed(frame.error());
+                }
+                break;
+            }
+            if (const auto written = writer->write(*frame, nullptr); !written) {
+                return failed(written.error());
+            }
+            ++frames;
+        }
+        if (const auto closed = writer->close(); !closed) {
+            return failed(closed.error());
+        }
+        const auto digest = digestOf(recording);
+        if (!digest) {
+            return failed(Error{ErrorCode::Io, "its recording cannot be read back"});
+        }
+        imported.push_back({.recording = recording,
+                            .sha256 = *digest,
+                            .source = file.path,
+                            .sourceSha256 = file.sha256,
+                            .frames = frames,
+                            .geometry = described.geometry,
+                            .window = (*source)->window()});
+        out << std::format("imported    {}: {} frames of {} x {}, from {}\n", recording.filename().string(), frames, described.geometry.width, described.geometry.height,
+                           file.path);
+    }
+    // 4. The index: for each recording, what it was made from and what was lost on the way.
+    std::string text = std::format("The set \"{}\", version {}, imported as recordings of the workshop.\n"
+                                   "Fetched from: {}\n"
+                                   "Licence, as its publisher stated it, read on {}: {}\n"
+                                   "Its data is {}. The workshop quotes the licence and does not interpret it: whoever uses these recordings answers for it.\n"
+                                   "A recording is never committed.\n\n"
+                                   "What was lost on the way, for every recording: the orientation and the spacing of the images are not applied, and what the\n"
+                                   "file says of them is not kept; the values of a file are brought between 0 and 1, over its smallest and its largest value,\n"
+                                   "given below, and kept as 32-bit floats; no other element of the file is kept.\n\n",
+                                   set.name, set.version, set.address, set.read, set.licence, toString(set.origin));
+    for (const Imported& done : imported) {
+        text += std::format("{}\n  sha256 {}\n  {} frames of {} x {}\n  made from {}\n  sha256 {}\n  values {} to {} shown as black to white\n", done.recording.filename().string(),
+                            done.sha256, done.frames, done.geometry.width, done.geometry.height, done.source, done.sourceSha256, done.window.first, done.window.second);
+    }
+    std::ofstream written{index, std::ios::binary | std::ios::noreplace};
+    written << text;
+    written.close();
+    if (!written) {
+        std::filesystem::remove(index, ignored);
+        undo();
+        return fail(ErrorCode::Io, std::format("cannot write '{}': nothing of the set is kept", index.string()));
+    }
+    out << std::format("index       {}: {} recordings of \"{}\" {}, licence as stated: {}\n", index.string(), imported.size(), set.name, set.version, set.licence);
+    return imported;
+}
+
+constexpr std::string_view dataUsage =
+    "Usage: worldbolt-data MANIFEST --from FOLDER --into FOLDER\n"
+    "\n"
+    "Brings a published set of images into the workshop as recordings. The workshop fetches\n"
+    "nothing: FOLDER holds the files as they were fetched, and MANIFEST says which set they are of,\n"
+    "its version, its licence as its publisher stated it, and the SHA-256 of each file. Every file\n"
+    "is checked before anything is written; a file that is not the one the manifest states stops\n"
+    "the import. Each sequence becomes a recording whose stream names its set, and an index says\n"
+    "what each recording was made from. Nothing is written over.\n"
+    "\n"
+    "  --from FOLDER       where the files of the set are\n"
+    "  --into FOLDER       where the recordings and their index go\n"
+    "  --digest FILE...    print the SHA-256 of files, to write a manifest with\n"
+    "  --help              print this text\n"
+    "\n"
+    "A research workshop: not a medical device. Whoever imports acquired images answers for the\n"
+    "right to hold them. A recording is never committed.\n";
+
+} // namespace worldbolt::app

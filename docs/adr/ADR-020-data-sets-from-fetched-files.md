@@ -1,0 +1,101 @@
+# ADR-020: A published data set is imported from files already fetched, against a manifest
+
+## Status
+Proposed (2026-12-25). The import is implemented and tried on files built for it; no published set
+was imported yet.
+
+## Context
+The workshop has never read an acquired sequence that someone published. The roadmap asks for a
+way in (track D, epic D1): "a tool like the one for weights: fetch a set at a pinned version,
+check it, record its licence, convert it to recordings". The survey of what can be downloaded
+([datasets](../datasets.md)) lists 34 sets, from 1.3 GB to hundreds, each behind its own host,
+its own form or its own client.
+
+Three things were decided before this record and bound it:
+- the workshop avoids runtime dependencies that make its regulatory analysis hard, and writes
+  its tools in its own C++ (ADR-018, and the author's direction of 2026-12-24);
+- every stream states the origin of its data (ADR-010);
+- a licence in a catalogue is what its publisher stated on the day it was read: it is quoted, not
+  interpreted (ADR-013, point 6, for weights).
+
+Fetching is the part that needs most of what the workshop avoids: a client for HTTP and TLS, the
+tokens of each host, the resumption of a download of gigabytes. It is also the part that needs
+the workshop least: a person who may use a set knows where it is and how to get it.
+
+## Medical Device Considerations
+- **IEC 62304 (SOUP).** No dependency is added. A network client would have been the largest
+  item of the SOUP list and the one most exposed.
+- **ISO 14971.** A set of acquired images is someone else's examinations. The import keeps what
+  the reader keeps, pixels, and nothing about a patient (ADR-015, ADR-019); it is not
+  de-identification, and whoever imports a set answers for the right to hold it (H-21). A
+  recording made from a set can be used against the licence of that set, or taken for the set
+  itself (H-69).
+- **IEC 81001-5-1.** A manifest and the files it names are untrusted input: every line is
+  bounded, a path may not leave the folder of the set, and a file that is not the one stated
+  stops the import.
+- **Data provenance.** A recording made from a set says which set, at which version, under which
+  licence as stated; its data keeps the origin the manifest gives.
+
+## Decision
+1. **The workshop fetches nothing.** A set is brought by whoever may use it, with the tool they
+   trust, into a folder.
+2. **A manifest states the set**: its name and its version as its publisher gives them, where it
+   was fetched from, its licence as its publisher stated it and the day that was read, the
+   origin of its data, and for each file its path in the folder, the SHA-256 it must have and
+   its modality. It is text, read whole or not at all, and ends with the count of its lines.
+3. **Every file is checked before anything is written.** A file whose SHA-256 is not the one
+   stated, or that is missing, stops the import: the set is this set at this version, or it is
+   not imported.
+4. **Each sequence becomes a recording** (`worldbolt-data MANIFEST --from FOLDER --into FOLDER`)
+   whose stream names its set, its version, its file and its licence as stated, in the 256 bytes
+   a recording keeps of a name. An index beside the recordings says, for each, its SHA-256, the
+   file it was made from with its SHA-256, and what was lost on the way.
+5. **Nothing is written over, and nothing is half imported**: a recording or an index that exists
+   stops the import before it writes, and a file the reader cannot read leaves no recording of
+   the set.
+6. **A manifest is not a licence.** The workshop quotes what the publisher stated and does not
+   say what it allows. Which sets may feed weights that are committed is another decision, the
+   author's (roadmap, D6).
+7. **What is read is what the workshop reads**: MetaImage sequences, uncompressed (ADR-019). A
+   set in another format waits for its reader.
+
+## Alternatives Considered
+- **A fetch tool in the workshop**, as the one for weights (`tools/weights`, in Python). Not
+  taken: it would add a network client to the workshop or one more Python tool, against the
+  direction of 2026-12-24, for the one step a person does well with the tools of their system.
+- **A script that calls `curl`.** It moves the client out of the build and keeps every problem
+  of it: tokens, hosts, resumption. A manifest with digests gives what matters, that the files
+  are the ones stated, whatever fetched them.
+- **Reading the files of a set in place**, without recordings. The workshop already does, one
+  file at a time (`--source mha`). A recording is what a training reads, and what says where its
+  frames came from.
+- **Trusting the names of the files.** Two versions of a set have files of the same names.
+
+## Consequences
+### Positive
+- No dependency, no network, nothing that runs on what a host answers.
+- A recording made from a published set says so, and an index keeps the digests of both ends.
+- The same manifest imports the same recordings on any machine: byte for byte, since a recording
+  holds nothing of the day or of the machine.
+
+### Negative
+- Fetching is by hand. A set of several hundred files needs a manifest of as many lines:
+  `worldbolt-data --digest` prints the digests, and nothing writes the manifest.
+- Only uncompressed MetaImage sequences. The first set the roadmap names (D2) is to be looked at
+  for its format before anything is promised of it.
+- The index is text for a person, not a format a tool reads back.
+
+### Risks
+- A manifest is written by whoever imports: it can state a licence its publisher never did. The
+  workshop cannot check a sentence (H-69).
+- A recording outlives its index when it is copied alone; its stream still names its set and its
+  licence, and nothing more.
+
+## Verification
+- `APP-DATA-001`: a manifest written is the manifest read; cut short, with a path that leaves
+  its folder, a digest that is none, a word twice or missing, or a wrong count, it is refused.
+- `APP-DATA-002`: a set of two sequences built in the scenario is imported; a file that is not
+  the one stated, or missing, stops the import with nothing written; each recording replayed
+  names its set and gives the frames of its file; what exists is not written over; a file the
+  reader cannot read leaves no recording.
+- Not verified: any published set. None was fetched.

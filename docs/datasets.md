@@ -93,6 +93,24 @@ by a third party under a more permissive tag: the tag is not the owner's.
 | [Plane-wave speed-of-sound inversion simulations (k-Wave)](https://huggingface.co/datasets/laughingrice/Ultrasound_planewave_sos_inversion) | simulated plane-wave channel data, 12...; random synthetic media (ellipses and ... | no | Direct open download, no login. | MIT (Hub card tag) | 248 GB stored | primary |
 | [Photorealistic synthetic echo videos with reference mot...](https://arxiv.org/abs/2605.28697) | simulated 2D B-mode video with motion...; heart | yes | could not verify: only the abstract was read; no download address f... | could not verify | could not verify | unverified |
 
+## Bringing a set in
+
+The workshop fetches nothing (ADR-020). Whoever may use a set fetches it, into a folder, and
+writes a manifest: the name and the version of the set, where it was fetched from, its licence
+as its publisher stated it and the day that was read, and for each file its path, its SHA-256
+and its modality.
+
+```bash
+build-gcc/app/worldbolt-data --digest fetched/*.mha          # the digests, to write the manifest with
+build-gcc/app/worldbolt-data set.wbset --from fetched --into recordings
+```
+
+Every file is checked against its digest before anything is written. Each sequence becomes a
+recording whose stream names its set, its version and its licence as stated, and an index says
+what each recording was made from and what was lost on the way. Only uncompressed MetaImage
+sequences are read (ADR-019). **No set of this page was imported**: the tool was tried on
+files built for it.
+
 ## What could not be verified
 
 - The sites of CREATIS did not answer: the licence of CAMUS was read on mirrors only, and that of
