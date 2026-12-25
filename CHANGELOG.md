@@ -39,6 +39,9 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- The scene of a session is asked in scenarios what a window would ask it, and what it draws of
+  the guided path is read back from the card. The usability engineering file is rewritten around
+  the native application, and the hazards of a display taken for a measure are gathered by view.
 - A guided path through the experiment a window shows, in a panel that floats: five stations from
   the frames to the simulated arm, each explained with the figures of the session, and its lines
   with where they come from.

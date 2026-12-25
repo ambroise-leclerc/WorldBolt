@@ -3,8 +3,13 @@
 > IEC 62366-1. Scope: see [`../../README.md`](../../README.md). Version described: 0.1.0.
 >
 > No usability engineering process has been run: no user research, no formative or summative
-> evaluation. This file records the use specification and the user interface as they are, and the
-> use-related hazards the design already answers.
+> evaluation. **No person was observed using any interface of the workshop.** This file records
+> the use specification, the user interfaces as they are, the use errors the design already
+> answers, what was exercised and how, and the problems that are known.
+>
+> It was rewritten on 2026-12-25 around the native application, which is now the main interface
+> (ADR-017). What it says of a view is what that view does; what was only looked at is said to
+> have been only looked at.
 
 ## 1. Use specification (§5.1)
 
@@ -12,29 +17,72 @@
   No medical purpose.
 - **Users.** Engineers and researchers in imaging or machine learning, who know what a mean
   squared error is. Not clinicians in a clinical role, not patients.
-- **Use environment.** A workstation; a terminal and a web browser on the same machine.
+- **Use environment.** A workstation with a graphics card that Vulkan reaches, on Linux: a native
+  window and a terminal. For the older page, a web browser on the same machine.
 - **Operating principle.** The user chooses a source and a predictor; the workshop shows, for each
   frame, what was observed, what had been predicted and their difference, with the error over
-  time.
+  time, what the machine did to compute it and, with the simulated arm, what a guidance made of
+  those frames. Nothing real is moved.
+- **Interfaces.** The native window (`worldbolt --view`) is the main one. The command line starts
+  it, and runs a session without it. The page served to a browser (`worldbolt --ui`, ADR-004)
+  stays until the application replaces it.
 
 ## 2. User interfaces
 
-**Command line** (`worldbolt --help`). Runs a session and prints a summary: the stream, the origin
-of its data, the model, the number of frames observed and scored, the mean and worst error, the
-PSNR. A command line it cannot honour is refused with the reason and the usage text.
+### 2.1 The native window
 
-**Probe** (`worldbolt --probe`, `--probe-read FILE`). Prints what the machine is made of, with each
-accelerator, the drivers that show it and the memory domain it computes in, and the links measured
-on it, including both directions between host memory and each card. Each link says how it was measured (transfers at a time, at rest, bytes
-verified), gives the median and the 95th percentile side by side, and lists what was not measured
-as unknown with the reason.
+A session in a window of the desktop (ADR-017). The scene is drawn on the card; a page laid over
+it writes every word, at the places the scene gives, and computes nothing. Every window carries
+the statement of status and the origin of the data, in its title and in its page.
 
-**The arm** (`--robot`). The summary gains four lines: what simulates the arm, with the words
-"simulated: nothing real is moved"; how the tissue drifts; what guides the arm; and how far the
-cavity was from the centre of the frames, on average and at worst. The page does not show the
-arm: **gap**.
+| Part | What it shows | What the user does | Requirement |
+|---|---|---|---|
+| The scene | The observed frame, the prediction and their difference side by side, each with its caption; the difference is brightened, and its caption says by how much | Presses a patch of an image to follow its latent, with a learned model | REQ-UI-01, REQ-UI-12 |
+| The panel of the session | The model, the frames observed and scored, the error of the last step, the mean error, the time to predict, whether the session runs, is paused, over or stopped on an error, and how many times it was started. Each line says where its value comes from when it is pressed | Pauses, runs one step, starts again, chooses the model, takes a device out, saves the experiment, walks the path | REQ-UI-09, REQ-UI-14, REQ-APP-47 |
+| The chart | The error of the last steps over time, against the largest shown, which its words state | | REQ-UI-09 |
+| What is shown | The source, the engine of a learned model, what the engine computed and moved, what it holds in each memory: what explains rather than what is watched, folded when the panel lies over the scene | Unfolds it | REQ-UI-14 |
+| Machine | A picture for each part in the order the data of a step goes; links as wide as what was measured on them; where the model is computed; the time of a step against the time between two frames | Unfolds it, reads the conditions of each measure in its rows | REQ-UI-05 |
+| Arm | The line of the tip enlarged, the tissue, what the image covers, where the cavity is and where the guidance saw it, now and over the last four seconds; the arm seen from above | Unfolds it, or takes the arm out into a window of its own | REQ-UI-10, REQ-UI-04 |
+| Latents | The path of the mean latent over the last steps along the two directions it varies most along, and the patches of the last frame coloured along the first | Unfolds it; presses a square to follow that patch | REQ-UI-11, REQ-UI-12 |
+| Model | The bricks of a learned model as boxes and links, with the sizes of what passes | Unfolds it | REQ-UI-15 |
+| Training | With `--train`: the loss, each candidate beside the two persistences, a sample of what goes in, how far it is | Starts it, stops it, trains again, puts the weights it wrote in the session | REQ-UI-13, REQ-APP-38 |
+| Guided path | Five stations from the frames to the arm; the explanation of one, with the figures of the session set in it, and the lines it speaks of | Presses a station, or walks it with two buttons | REQ-UI-16 |
+| A device in its own window | The source alone, or the arm alone, the session running; the first window keeps a frame, a socket and a link where the device was | Brings it back with the same control, or by closing its window | REQ-UI-04 |
 
-**Page** (`worldbolt --ui`). One screen:
+Each panel is moved by its heading, resized by its corner and folded, and is found where it was
+left at the next run (REQ-UI-03, REQ-APP-23). The views named Machine, Arm, Latents, Model,
+Training and Guided path are folded when the window opens: unfolded, each floats over the
+session, and the scene draws it under its panel. When the display does not qualify for a page
+over the scene, the page is laid beside it, says why, and the words of a view are listed apart
+from its picture.
+
+What the window lacks, against the browser page: the frames are not each labelled with their
+sequence. What it cannot do: choose a source, weights, a recording or a file to save to, and open
+an experiment: all are given on the command line.
+
+### 2.2 The command line
+
+`worldbolt --help`. Runs a session and prints a summary: the stream, the origin of its data, the
+model, the number of frames observed and scored, the mean and worst error, the PSNR. A command
+line it cannot honour is refused with the reason and the usage text.
+
+- **The arm** (`--robot`). The summary gains four lines: what simulates the arm, with the words
+  "simulated: nothing real is moved"; how the tissue drifts; what guides the arm; and how far the
+  cavity was from the centre of the frames, on average and at worst.
+- **An experiment** (`--save-experiment FILE`, `--experiment FILE`). A session is saved as a file
+  of text with what it measured, and run again from it; the run says whether its figures are
+  those it was saved with, and whether its plan is the same.
+- **The probe** (`--probe`, `--probe-read FILE`). Prints what the machine is made of, with each
+  accelerator, the drivers that show it and the memory domain it computes in, and the links
+  measured on it, including both directions between host memory and each card. Each link says how
+  it was measured (transfers at a time, at rest, bytes verified), gives the median and the 95th
+  percentile side by side, and lists what was not measured as unknown with the reason.
+- **The trial of the window** (`worldbolt-native-trial`). Shows a loop of simulated frames in the
+  same window and measures what showing costs. It is a trial, not a test.
+
+### 2.3 The page served to a browser
+
+`worldbolt --ui`. One screen, kept until the application replaces it:
 - a header with the stream's name, modality, geometry and frame rate;
 - a notice of the origin of the data, in a distinct colour for synthetic or simulated data and for
   real data;
@@ -51,161 +99,149 @@ arm: **gap**.
 - a status line for messages and errors;
 - a footer stating that the workshop is not a medical device.
 
+The page does not show the arm, the machine, the latents, a training or the path: **gap**, which
+the application answers and the page will not.
+
 ## 3. Characteristics related to safety, and use errors (§5.2, §5.3)
+
+Errors of reading that hold whatever the interface:
 
 | Use error | Consequence | What the interface does | Hazard |
 |---|---|---|---|
-| Taking a test pattern for a clinical image | A figure is given a meaning it does not have | The origin notice is always visible and names the data for what it is | H-05 |
-| Taking the workshop for a clinical tool | Output weighs on a decision about a patient | The footer states the status on every screen; nothing in the interface refers to a patient | H-01 |
-| Reading the amplified error image as the true error | The model looks worse than it is | The caption says the difference is shown four times brighter; the figures are not amplified | H-04 |
-| Comparing figures of two runs with different sources | A wrong ranking of two models | The header shows the stream; restart replays the same stream with another model | H-03 |
-| Not noticing that the stream ended or failed | Figures read as still updating | The status line says so; the run control is disabled | H-06 |
-| Believing a learned model is running when another is, or not knowing which weights | Figures attributed to the wrong model | The choice in the page and the summary of the command line name the weights by their digest and the engine | H-15 |
-| Taking a slice of a real volume for an image in its anatomical orientation | Left taken for right | The name of the stream, in the header of the page and in the summary, says that the orientation is not applied | H-19 |
+| Taking a test pattern for a clinical image | A figure is given a meaning it does not have | The origin of the data is always visible, on every window, and names the data for what it is | H-05 |
+| Taking the workshop for a clinical tool | Output weighs on a decision about a patient | The statement of status is on every window and every screen; nothing in an interface refers to a patient | H-01 |
+| Reading the brightened difference as the true error | The model looks worse than it is | The caption says by how much the difference is brightened; the figures are never read from an image | H-04, H-40 |
+| Comparing figures of two runs with different sources | A wrong ranking of two models | The stream is named; a restart replays the same stream with another model | H-03 |
+| Not noticing that the stream ended or failed | Figures read as still updating | A line says that the session is over, or stopped with the reason; the control that runs it is disabled | H-06 |
+| Believing a learned model is running when another is, or not knowing which weights | Figures attributed to the wrong model | The weights are named by their digest, with the engine that computes them, in the window, in the page and in the summary | H-15 |
+| Taking a slice of a real volume for an image in its anatomical orientation | Left taken for right | The name of the stream says that the orientation is not applied | H-19 |
 | Reading a probe's figure as a constant of the machine | A placement decided on a figure that does not hold | Each link states its conditions; the 95th percentile is beside the median; unknown is written, not left blank | H-10 |
 | Reading a figure measured in memory as the disk's | A wrong idea of how fast weights can be streamed | The device behind the file is named; without one, no figure is given | H-11 |
 
-**What is planned.** The interface described above is to be replaced by a native application
-(ADR-017): a scene rendered on the card, translucent panels over it, device panels that detach.
-This file will be rewritten with it, starting from its use specification. Two errors of reading
-are already foreseen and belong to its design: a visualisation made for the eye, a projection of
-a latent space above all, taken for a measure; and a diagram of the hardware with moving flows
-taken for more than what the engine reported.
+Errors of reading that belong to the application: a display taken for a measure. The rule the
+application is built on is that a figure that is drawn is a measure of the engine, or says that it
+is not (ADR-017, point 6).
 
-**What exists of it.** `worldbolt --view` shows a session in a native window (ADR-017): the
-observed frame, the prediction and their difference side by side, each with its caption, and a
-panel with the frames observed and scored, the error of the last step, the mean error, the time to
-predict and whether the session runs, is over or stopped on an error. What explains rather than
-what is watched, the source, the model and its engine, what the engine moved and computed, is
-folded away when the panel lies over the scene. Every window carries the statement of status and
-the origin of the data in its title and in its page. A second window can show the source alone.
-`worldbolt-native-trial` shows a loop of simulated frames in the same window and measures what
-showing costs.
+| Use error | Consequence | What the window does | Hazard |
+|---|---|---|---|
+| Reading the figures of a session that was started again as those of the whole time the window was open | Two models compared on figures that are not comparable | A line says how many times the session was started and that the figures are of the last; a restart begins at the first frame of the same stream | H-41 |
+| Reading a figure as that of the images beside it | An error attributed to the wrong frame | The figures are the session's own, never read from an image; the page asks for them again every half second, so that one can be half a second older than the images beside it, which nothing on the screen says: **gap** | H-40 |
+| Taking a line's explanation for a measure, or believing it after the code changed | A figure trusted for a reason that no longer holds | The words are kept beside the figure they explain in the code; the figures themselves are compared with a session run without a window | H-60 |
+| Reading the view of the machine as more than what was measured: a link for a limit of the hardware, the dots for a speed | A placement decided on a drawing | The rows give each measure with its conditions and its day, or the reason it has none, and say that the dots are drawn for the eye | H-42 |
+| Reading the view of the arm as that of a real arm, or one of its scales as another | A simulation taken for evidence | The view, its window and its rows say that the arm is simulated and that nothing real is moved; each enlarged line says that it is enlarged, and to how many millimetres | H-32, H-43 |
+| Taking what the guidance estimated for where the cavity is | A guide believed more accurate than it is | The truth of the simulation and the estimate have their own marks; a row gives how far from the truth the cavity was seen | H-44 |
+| Taking the drawing of the latents for the latents, or for what the model understands | A projection read as a finding | The view says what part of the variation its two directions hold, that they were fitted once on the first 50 steps, and that what is drawn is a mean over the patches | H-50, H-51 |
+| Taking the bricks of a model for where its time goes | A wrong idea of what is slow | A line says that nothing in the view is measured, and that the time of each brick is not shown | H-61 |
+| Taking what the view of a training shows for the quality of the model | Weights trusted on a loss that goes down | Each candidate is drawn beside the two persistences, and one that is not below both is marked | H-57 |
+| Taking the explanation of a station of the path for a measure, or the figures of one session for a result about models | A conclusion drawn from one run | Every figure of a station is a line of the session; a line says that the words are a statement about the code; the station of the arm says that none of it is evidence about a robot or a patient | H-66 |
+| Taking an experiment saved from the window for the whole of what was shown | A session rerun that is not the one remembered | The experiment is the session since its last start, up to the frame it had reached; nothing on the screen says so: **gap** | H-65 |
+| Believing a view verified because its scene is | An error of display that no scenario sees | This file says what was looked at, how and when (section 4) | H-67 |
 
-From the window the user pauses the session and runs it again, runs one step, starts it again and
-chooses its model, and sees the error of the last steps drawn over time. There are three panels,
-the session with its controls, the chart, and what is shown with what it cost; each is moved,
-resized and folded, and is found where it was left at the next run. What the window lacks, against
-the browser page: the frames are not each labelled with their sequence.
+## 4. What was exercised, and how
 
-The window also has a small view of the machine, in a panel named Machine that is folded when
-the window opens: unfolded, it floats over the session, is moved by its heading and resized by its
-corner. It has a picture for each part, in the order the data of a step goes: the source, the
-processor, host memory, the card, the window, and the storage of the weights under host memory.
-Links are as wide as what was measured on them; dots move on a way while something moves over
-it; an amber ring is around the picture where the model is computed, a red one around the picture
-of the longest part of a step; a bar at the foot gives the time of a step against the time
-between two frames, with a sentence that says whether anything limits the session. Rows folded
-under the view say each measure with its conditions and its day. Known problems of this view:
-while its panel is dragged the pictures follow it with a delay, which was not measured; its rows are folded, so
-that the conditions of a measure are one click away from its picture (H-42); beside the scene,
-when the display does not qualify for the page over it, the pictures are drawn in a corner of the
-scene and their words listed in the column, apart from them; one card only is drawn.
+Three ways, and no other:
 
-The source and, when the session has one, the simulated arm are devices of the experiment: a
-control of the first window takes each out into a window of its own, the session running, and
-the same control, or closing that window, brings it back. Where the image of the source was, the
-first window keeps a frame, a socket and a link towards the prediction, with dots while frames
-enter, and says that the source is in a window of its own. The arm has a panel that floats like
-the machine's: the line of its tip enlarged, with the tissue, what the image covers, where the
-cavity is, where the guidance saw it, where the tip was asked to be and where it is; under the
-line, the same over the last four seconds, so that what was estimated can be compared with the
-truth and the delay of the arm be seen; beside them, the arm seen from above. Known problems of
-the devices: a window that opens comes over the first one, and its place is the window manager's;
-the three scales of the view of the arm are told in words and by two faint strokes only (H-43),
-and the scale of its past changes when the cavity, the tip or an estimate goes further; the view shows that
-the tip swings about the cavity but not why (H-44); taking a device out and bringing it back was done with
-real pointer events in a GNOME Shell without a screen, not by a person, and never across two
-screens.
+- **Scenarios.** What a view draws, and what the scene of a session says can be done and does, are
+  asked of the code without a window (`tests/app`). The image of a session is compared with the
+  frames of that session, and the station of the path that is explained is found on the pixels
+  read back from the card (REQ-UI-01, REQ-UI-17).
+- **A pointer without a person.** The window was opened in a GNOME Shell without a screen, on the
+  development machine, and real pointer and key events were sent to it; captures were looked at.
+- **By reading.** The page, and the order of the fields between the scene and the page.
 
-With a learned model the window has a panel of the latents, which floats like the machine's: the
-path of the mean latent of a frame over the last steps, along the two directions it varies most
-along, and the patches of the last frame coloured along the first. Known problems of that view:
-it shows nothing for the first 50 steps, while its directions are fitted, and says so; what it
-draws is a projection, told in words only (H-51); it slows nothing down that was measured, and
-costs a second computation of the latents at each step while it is open. A patch is picked by
-pressing the pointer on an image or on a square of that view, and let go by pressing it again:
-nothing on the screen says that the images can be pressed, and beside the scene they cannot. A
-page whose answer did not come asks again every second, where it used to stay blind: in the
-GNOME Shell without a screen an answer was lost once at a start slowed by the session itself.
+| What | Scenarios | With a pointer, without a person | Day recorded |
+|---|---|---|---|
+| The images of a session, their proportions, their captions | APP-SHOWN-001 to APP-SHOWN-003 | Captures looked at. One error of display was found on a capture and corrected: a square frame stretched to the shape of the window (H-37) | not recorded |
+| The controls of the session: pause, one step, start again, the model | APP-COND-001, APP-COND-002, APP-WINDOW-001 | Pressed, with pointer and key events | not recorded |
+| Moving, resizing and folding a panel; its place at the next run | APP-PLACES-001 for what is kept | Dragged and folded | not recorded |
+| Taking a device out and bringing it back | APP-DEVICE-001 to APP-DEVICE-003, APP-WINDOW-001, APP-WINDOW-003 | Done with the pointer; never across two screens | not recorded |
+| The view of the machine | APP-MACHINE-001, APP-MACHINE-002 | Unfolded with the pointer, and a capture looked at | not recorded |
+| The view of the latents, and a patch picked | APP-LATENTVIEW-001 to APP-LATENTVIEW-003 | A patch pressed on an image and on a square | not recorded |
+| The view of a training, started from the window | APP-TRAINWATCH-001, APP-TRAINWATCH-002 | Started with a pointer press | 2026-12-24 |
+| The weights a training wrote put in the session | APP-COND-003 | Pressed | not recorded |
+| The bricks of a model | APP-MODELVIEW-001, APP-MODELVIEW-002 | A capture looked at | not recorded |
+| A line that says where its value comes from | APP-EXPLAIN-001 | Pressed | 2026-12-25 |
+| The experiment saved from the window | APP-EXPER-004, APP-WINDOW-001 | Pressed once: a session at its frame 488, computed on the graphics card; its file, run again without a window on the same machine, gave the same error to its last digit and the same plan | 2026-12-25 |
+| The guided path | APP-PATH-001 to APP-PATH-003, APP-WINDOW-002, APP-WINDOW-003 | Walked: the button that goes on, a press on a station, the fold of its lines and a press on one of them | 2026-12-25 |
+| The statement of status and the origin of the data on every window | APP-WINDOW-001 for the origin the scene states | Looked at on captures | not recorded |
+| The page served to a browser | none | Opened in one browser (Firefox, headless) at one window size | not recorded |
 
-With `--train` the window has a button that starts a training and a panel that shows it: the
-loss of its batches, each candidate beside the two persistences, a sample of what goes in, and
-how far it is. It was started with a real pointer press in the GNOME Shell without a screen, on
-the development machine, on 2026-12-24: no person used it. Known problems of that view: the loss is drawn against its
-largest mean, the first, so that what follows lies low in its plot; two candidates whose errors
-differ in the fourth decimal are one line; the session and the training share the processor, and
-each slows the other, which nothing on the screen says; the window cannot choose the recordings,
-which are given on the command line; and closing the window stops a training that runs, with
-nothing written and no question asked. With `--train-loop` a candidate takes seconds to be
-judged in the loop of the arm, during which the bar of the steps does not move and nothing says
-why. Once a training has written, a button puts its weights in the session, which starts again
-from its first frame without a question: the figures of the session that ran are lost, as when
-its model is changed.
+What the roadmap asks of the application, that someone who has never seen the workshop follows
+one experiment from disk to arm with no other help, was not tried.
 
-With a learned model the window has a panel of its bricks: boxes and links, with the sizes of
-what passes. Known problems: it does not move with the session, and could be taken for a view
-that does; its boxes are as large as their place, not as their weights or their time; under 520
-pixels of width it draws nothing and says so.
+## 5. Known usability problems
 
-A line of the panel of the session says where its value comes from when it is pressed: words
-appear under it, and stay while the figures are read again. It was pressed with a real pointer in
-the GNOME Shell without a screen, on the development machine, on 2026-12-25: no person used it.
-Known problems: nothing on the screen says that a line can be pressed, but the shape of the
-pointer over it and a word when the pointer rests; the words of one line widen its whole row of
-the panel, which leaves a gap beside it; and the lines of the panels that float, the machine, the
-latents and a training, are not explained this way: their own fold says what they say and from
-what. The page now shows where a line of a panel that floats comes from when the scene gives it,
-which only the guided path does.
-
-The window has a guided path, a panel that floats: five stations in a row, the frames, the
-weights, a latent, the score and the arm, and under them the explanation of one, with the
-figures of the session set in it. It was walked with a real pointer in the GNOME Shell without a
-screen, on the development machine, on 2026-12-25: the button that goes to the next station, a
-press on a station, the fold of its lines and a press on one of them. No person followed it,
-and what the roadmap asks of it, that someone who never saw the workshop follows an experiment
-with no other help, was not tried. Known problems: the panel is folded when the window opens,
-and nothing says that a path is there but its title; the buttons that walk it are in the panel
-of the session, away from it, and exist only while it is open; nothing on the screen says that
-a station can be pressed; a station names other panels and does not open them; where its panel
-is too small for an explanation the text scrolls, and a thin bar at its right is the only mark
-that more follows, as was seen on a capture; the figures in the text change at each step while
-it is read; and the path is in
-English only, as the rest of the window.
-
-With `--save-experiment` the window has a button that saves the session as it stands as an
-experiment, and then says the name of the file it wrote. It was pressed with a real pointer in
-the GNOME Shell without a screen, on the development machine, on 2026-12-25: no person used it.
-The session was at its frame 488, computed on the graphics card; its file, run again without a
-window on the same machine, gave the same error to its last digit and the same plan. Known
-problems: the file is named on the command line, and the window cannot choose another; the
-button says the name of the last file and not where it is; what was saved is the session since
-its last start, which nothing on the screen says, so that a session whose model was just changed
-saves a few frames only; a refusal, of a file that changed for one, is said under the controls as
-any other and is easy to miss; and the window cannot open an experiment: it is given on the
-command line.
-
-Known problems: over the scene, the panels cover part of the images until they are moved or
-folded; choosing the learned model for the first time stops the panel from answering while
-the model is prepared, a time that was not measured; a session started again shows the figures of the last
-start only (H-41); a figure can be half a second older than the images beside it (H-40); the
-choice of a model is drawn by the page and not by the toolkit, and was not tried with a screen
-reader; nobody was observed using the window, and its contrast was not measured. The controls and
-the moving of a panel were exercised with real pointer and key events in a GNOME Shell without a
-screen, not by a person. One error of display was found on a capture and corrected: a square frame stretched to
-the shape of the window (H-37).
-
-## 4. Known usability problems
-
+**Of the whole window.**
 - English only. The French README is the only translated document.
-- The page was checked in one browser (Firefox, headless) at one window size.
-- State is not conveyed by colour alone, but no contrast measurement was made, and the page was
-  not tested with a screen reader. The images have text labels; the chart has no text
-  alternative beyond its caption and the four figures.
-- The predictor can be changed while running, which restarts the stream without asking.
+- Nobody was observed using it. Its contrast was not measured, and it was not tried with a screen
+  reader; the choice of a model is drawn by the page and not by the toolkit. State is not conveyed
+  by colour alone.
+- Over the scene, the panels cover part of the images until they are moved or folded.
+- The views that float are folded when the window opens, and nothing says what each holds but its
+  title and a few words.
+- Choosing the learned model for the first time stops the panel from answering while the model is
+  prepared, a time that was not measured.
+- A session started again shows the figures of the last start only (H-41), and the model can be
+  changed while it runs, which starts it again without a question.
+- A figure can be half a second older than the images beside it (H-40).
+- A page whose answer did not come asks again every second, where it used to stay blind: in the
+  GNOME Shell without a screen an answer was lost once at a start slowed by the session itself.
+- A window that opens for a device comes over the first one, and its place is the window
+  manager's.
 - No automated test covers the page (also recorded in ADR-004 and in the SAD).
 
-## 5. Evaluation
+**Of the lines that explain.** Nothing on the screen says that a line can be pressed, but the
+shape of the pointer over it and a word when the pointer rests. The words of one line widen its
+whole row of the panel, which leaves a gap beside it. The page shows where a line of a view that
+floats comes from when the scene gives it, which only the guided path does: the lines of the
+machine, the latents and a training are not explained this way.
+
+**Of the machine.** While its panel is dragged the pictures follow it with a delay, which was not
+measured. Its rows are folded, so that the conditions of a measure are one click away from its
+picture (H-42). Beside the scene, the pictures are drawn in a corner of the scene and their words
+listed in the column, apart from them. One card only is drawn.
+
+**Of the arm.** The three scales of its view are told in words and by two faint strokes only
+(H-43), and the scale of its past changes when the cavity, the tip or an estimate goes further.
+The view shows that the tip swings about the cavity but not why (H-44).
+
+**Of the latents.** The view shows nothing for the first 50 steps, while its directions are
+fitted, and says so. What it draws is a projection, told in words only (H-51). It slows nothing
+down that was measured, and costs a second computation of the latents at each step while it is
+open. Nothing on the screen says that the images can be pressed, and beside the scene they cannot.
+
+**Of the bricks of a model.** The view does not move with the session, and could be taken for one
+that does. Its boxes are as large as their place, not as their weights or their time. Under 520
+pixels of width it draws nothing and says so.
+
+**Of a training.** The loss is drawn against its largest mean, the first, so that what follows
+lies low in its plot. Two candidates whose errors differ in the fourth decimal are one line. The
+session and the training share the processor, and each slows the other, which nothing on the
+screen says. The window cannot choose the recordings. Closing the window stops a training that
+runs, with nothing written and no question asked. With `--train-loop` a candidate takes seconds
+to be judged in the loop of the arm, during which the bar of the steps does not move and nothing
+says why. Putting the weights a training wrote in the session starts it again from its first
+frame without a question: the figures of the session that ran are lost.
+
+**Of the experiment saved.** The file is named on the command line, and the window cannot choose
+another. The button says the name of the last file and not where it is. What was saved is the
+session since its last start, which nothing on the screen says, so that a session whose model was
+just changed saves a few frames only. A refusal, of a file that changed for one, is said under
+the controls as any other and is easy to miss. The window cannot open an experiment.
+
+**Of the guided path.** Nothing says that a path is there but its title. The buttons that walk
+it are in the panel of the session, away from it, and exist only while it is open. Nothing on the
+screen says that a station can be pressed. A station names other panels and does not open them.
+Where its panel is too small for an explanation the text scrolls, and a thin bar at its right is
+the only mark that more follows, as was seen on a capture. The figures in the text change at each
+step while it is read.
+
+**Of the page served to a browser.** It was checked in one browser at one window size. The images
+have text labels; the chart has no text alternative beyond its caption and the four figures.
+
+## 6. Evaluation
 
 None performed. Before any evaluation, the first step would be to observe a few users of the
-intended kind run a comparison of two predictors without guidance.
+intended kind do two things without guidance: compare two predictors on the same stream in the
+window, and follow the guided path of a session with the arm to its last station, then say what
+the two figures of that station measure.

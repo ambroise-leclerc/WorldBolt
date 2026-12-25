@@ -1,0 +1,320 @@
+// SPDX-License-Identifier: EUPL-1.2
+// Author: Ambroise Leclerc
+//
+// WorldBolt - tests/app
+// Role: scenarios for the scene of a session, asked what a window would ask it: what it says can
+//       be done, what doing it does, what floats over it, and what is drawn of that, read back
+//       from the card. The window itself, and its page, are looked at by hand.
+
+#include "../../app/NativeWindow.hpp"
+
+import std;
+import speclab;
+import worldbolt.core;
+import worldbolt.events;
+import worldbolt.sinks;
+import worldbolt.compute.vulkan.backend;
+import worldbolt.compute.measures;
+import worldbolt.app.options;
+import worldbolt.app.engine;
+import worldbolt.app.shown;
+import worldbolt.app.devices;
+import worldbolt.app.latentview;
+import worldbolt.app.modelview;
+import worldbolt.app.conductor;
+import worldbolt.app.explained;
+import worldbolt.app.guided;
+import worldbolt.app.experiment;
+import worldbolt.app.places;
+import worldbolt.app.machineview;
+import worldbolt.app.train;
+import worldbolt.app.trainingwatch;
+
+#include "../../app/SessionScene.hpp"
+#include "../TempFile.hpp"
+
+namespace {
+
+using namespace worldbolt;
+using namespace worldbolt::app;
+using speclab::core::Assertions;
+using worldbolt::test::TempFile;
+
+const std::filesystem::path sixth = std::filesystem::path{WORLDBOLT_MODELS_DIR} / "patch-predictor-v6.safetensors";
+
+/// The conductor of `options`, or nothing where the machine lacks what it needs, a card to draw
+/// or the simulator of the arm: the refusal was then checked.
+std::unique_ptr<Conductor> conducting(const Options& options) {
+    auto conductor = Conductor::create(options, std::make_shared<EventStream>());
+    if (!conductor) {
+        Assertions::require(conductor.error().code == ErrorCode::Unsupported && !conductor.error().message.empty(),
+                            "only what the machine lacks refuses, with its reason: {}", conductor.error().message);
+        return nullptr;
+    }
+    return std::move(*conductor);
+}
+
+void beats(Conductor& conductor, int steps) {
+    for (int step = 0; step < steps; ++step) {
+        const auto done = conductor.tick();
+        Assertions::require(done.has_value(), "a beat must not fail: {}", done ? "" : done.error().message);
+    }
+}
+
+/// The control of a name, which has to be described once.
+window::Control controlOf(const window::Scene& scene, std::string_view id) {
+    const auto controls = scene.controls();
+    const auto found = std::ranges::find(controls, id, [](const window::Control& control) { return std::string_view{control.id}; });
+    Assertions::require(found != controls.end() && std::ranges::count(controls, id, [](const window::Control& control) { return std::string_view{control.id}; }) == 1,
+                        "the control '{}' is described once", id);
+    return *found;
+}
+
+bool described(const window::Scene& scene, std::string_view id) {
+    return std::ranges::contains(scene.controls(), id, [](const window::Control& control) { return std::string_view{control.id}; });
+}
+
+std::vector<std::string> insetIds(const window::Scene& scene) {
+    std::vector<std::string> ids;
+    for (const window::Inset& inset : scene.insets()) {
+        ids.push_back(inset.id);
+    }
+    return ids;
+}
+
+const speclab::Register saysAndDoes{"The scene of a session says what can be done to it, and does what it says", "app,integration", [] {
+    return speclab::Test("APP-WINDOW-001")
+        .Then("its controls are those of the session as it stands, with the words of its state; using one does what it says and nothing else; a control that is not described, and a choice that is not offered, are refused with the reason", [] {
+            const TempFile file{"scene.wbexp"};
+            Options options;
+            options.source = SourceKind::Simulated;
+            options.geometry = {64, 64};
+            options.frames = 0;
+            options.model = ModelKind::Learned;
+            options.weights = sixth;
+            options.saveExperiment = file.path();
+            const auto conductor = conducting(options);
+            if (!conductor) {
+                return;
+            }
+            Places places{{}};
+            const SessionScene scene{*conductor, places, nullptr, false, nullptr, file.path()};
+
+            // What every window says of the data: the stream's own statement of its origin.
+            Assertions::assertEqual(std::string{"simulated"}, scene.origin());
+            Assertions::assertTrue(!scene.device().empty() && scene.device() == conductor->card()->device(), "and what draws it: the card, as it names itself");
+
+            // Before its first frame: everything a session has, and nothing it has not.
+            std::vector<std::string> ids;
+            for (const window::Control& control : scene.controls()) {
+                ids.push_back(control.id);
+            }
+            Assertions::assertTrue(ids == std::vector<std::string>{"run", "step", "restart", "model", "takeout:source", "experiment:save"},
+                                   "the controls of a session with a file to save to, no arm, no training and its path closed");
+            Assertions::assertTrue(controlOf(scene, "run").label == "Pause" && !controlOf(scene, "step").enabled && !controlOf(scene, "experiment:save").enabled,
+                                   "it runs: it can be paused, not stepped; and it has no frame to save yet");
+            const window::Control model = controlOf(scene, "model");
+            Assertions::assertTrue(model.value == "learned" && model.choices.size() == conductor->offered().size() &&
+                                       std::ranges::all_of(model.choices, [](const window::Choice& choice) { return !choice.label.empty(); }),
+                                   "the choice of the model offers what the session offers, each in words, and says the one in force");
+
+            beats(*conductor, 3);
+            Assertions::assertTrue(controlOf(scene, "experiment:save").enabled, "with a frame run, the session can be saved");
+            // Pause, then one step.
+            Assertions::require(scene.act("run", "").has_value() && conductor->state().paused, "the control that pauses does");
+            Assertions::assertTrue(controlOf(scene, "run").label == "Run" && controlOf(scene, "step").enabled, "paused, it can be run or stepped");
+            beats(*conductor, 2);
+            Assertions::assertEqual(3U, conductor->state().steps);
+            Assertions::require(scene.act("step", "").has_value(), "the control of one step");
+            beats(*conductor, 2);
+            Assertions::assertEqual(4U, conductor->state().steps);
+            Assertions::require(scene.act("run", "").has_value() && !conductor->state().paused, "and it runs again");
+
+            // The experiment: saved to the file it was given, and the control then names it.
+            Assertions::require(scene.act("experiment:save", "").has_value() && std::filesystem::exists(file.path()), "the control that saves writes the file");
+            Assertions::assertEqual(std::format("Saved as {}: save again", file.path().filename().string()), controlOf(scene, "experiment:save").label);
+            const auto saved = readExperiment(file.path());
+            Assertions::require(saved.has_value() && saved->measured.has_value() && saved->measured->frames == 4, "it is the session up to its fourth frame");
+            Assertions::assertTrue(scene.saved() == std::vector<std::filesystem::path>{file.path()}, "and the scene keeps what it saved");
+            std::filesystem::remove(file.path());
+
+            // Another model: the session starts again with it; one that is not offered is refused.
+            Assertions::require(scene.act("model", "linear").has_value(), "a model the session offers is taken");
+            Assertions::assertTrue(conductor->state().kind == ModelKind::Linear && conductor->state().steps == 0 && controlOf(scene, "model").value == "linear",
+                                   "the session is that of the model chosen, from its first frame");
+            const auto unknownModel = scene.act("model", "oracle");
+            Assertions::require(!unknownModel.has_value() && unknownModel.error() == "'oracle' is not a model this session offers", "a model that is not offered is refused");
+            Assertions::assertTrue(conductor->state().kind == ModelKind::Linear, "and the session is left as it was");
+            Assertions::require(scene.act("restart", "").has_value() && conductor->state().starts == 3, "started again, it counts one more start");
+
+            // A device taken out and brought back.
+            Assertions::assertTrue(scene.detached().empty() && controlOf(scene, "takeout:source").label == "Take the source out", "the source is in the window");
+            Assertions::require(scene.act("takeout:source", "").has_value(), "the source is taken out");
+            Assertions::assertTrue(scene.detached().size() == 1 && controlOf(scene, "takeout:source").label == "Bring the source back", "it has a window of its own, and the control says so");
+            Assertions::require(scene.act("takeout:source", "").has_value() && scene.detached().empty(), "and is brought back");
+
+            // What is not described is not done.
+            for (const std::string_view id : {"takeout:arm", "training", "training:use", "path:next", "path:back", "nothing"}) {
+                const auto refused = scene.act(std::string{id}, "");
+                Assertions::require(!refused.has_value() && refused.error() == std::format("the session has no control '{}'", id), "'{}' is not a control of this session", id);
+            }
+            const SessionScene unsaved{*conductor, places, nullptr, false};
+            Assertions::assertTrue(!described(unsaved, "experiment:save") && !unsaved.act("experiment:save", "").has_value(), "a scene with no file to save to offers no saving");
+        })
+        .Execute();
+}};
+
+/// Whether a pixel of four bytes is the amber of the station that is explained, whichever of red
+/// and blue comes first.
+bool amber(std::span<const std::uint8_t> pixels, std::uint32_t width, std::uint32_t column, std::uint32_t row) {
+    const std::size_t at = (static_cast<std::size_t>(row) * width + column) * 4;
+    const std::uint8_t first = pixels[at];
+    const std::uint8_t green = pixels[at + 1];
+    const std::uint8_t third = pixels[at + 2];
+    return std::max(first, third) > 200 && std::min(first, third) < 140 && green > 160 && green < 235;
+}
+
+/// Whether the top edge of a box is drawn in amber: looked for about its middle.
+bool markedAt(std::span<const std::uint8_t> pixels, std::uint32_t width, Area box) {
+    const auto column = static_cast<std::uint32_t>(box.x + 0.5F * box.width);
+    const auto top = static_cast<std::uint32_t>(box.y);
+    for (std::uint32_t row = top > 3 ? top - 3 : 0; row <= top + 4; ++row) {
+        for (std::uint32_t at = column - 3; at <= column + 3; ++at) {
+            if (amber(pixels, width, at, row)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+const speclab::Register drawsWhatFloats{"What floats over a session is listed, drawn where it is placed, and pressed there", "app,integration", [] {
+    return speclab::Test("APP-WINDOW-002")
+        .Then("the views that float are those the session has; a closed one has no words; the path, opened, is drawn where its panel is, its station that is explained in amber on the pixels read back from the card, and that station changes with the control and with a press on another", [] {
+            Options options;
+            options.source = SourceKind::Simulated;
+            options.geometry = {64, 64};
+            options.frames = 0;
+            options.model = ModelKind::Learned;
+            options.weights = sixth;
+            const auto conductor = conducting(options);
+            if (!conductor) {
+                return;
+            }
+            Places places{{}};
+            const SessionScene scene{*conductor, places, nullptr, false};
+            beats(*conductor, 4);
+            Assertions::assertTrue(insetIds(scene) == std::vector<std::string>{"latents", "model", "path"}, "a learned model without an arm, on a machine that was not surveyed");
+            for (const window::Inset& inset : scene.insets()) {
+                Assertions::assertTrue(inset.captions.empty() && inset.rows.empty() && !inset.title.empty() && !inset.note.empty(),
+                                       std::format("the view '{}' is closed: it has its title, and no words", inset.id));
+            }
+            Assertions::assertTrue(!described(scene, "path:next") && !described(scene, "path:back"), "a path that is closed is not walked");
+
+            // The path is opened over the scene, at a place given in fractions of it.
+            const std::uint32_t width = 1000;
+            const std::uint32_t height = 700;
+            scene.placeInset("path", true, 0.1, 0.2, 0.8, 0.6);
+            scene.placeInset("no such view", true, 0.0, 0.0, 1.0, 1.0);
+            const Area where{100.0F, 140.0F, 800.0F, 420.0F};
+            const auto drawnAt = [&](std::size_t station, std::string_view when) {
+                const auto pixels = scene.drawToHost("", width, height);
+                Assertions::require(pixels.has_value() && pixels->size() == std::size_t{4} * width * height, "the scene must be drawn in host memory: {}", pixels ? "" : pixels.error());
+                for (std::size_t other = 0; other < pathStations; ++other) {
+                    Assertions::require(markedAt(*pixels, width, stationBox(where, other)) == (other == station),
+                                        "{}: of the pixels read back, the box of the station {} is {} in amber", when, other + 1, other == station ? "the one" : "not");
+                }
+            };
+            drawnAt(0, "opened");
+            Assertions::assertTrue(insetIds(scene) == std::vector<std::string>{"latents", "model", "path"}, "a view that does not exist is not opened");
+            const auto opened = scene.insets();
+            const window::Inset& path = opened.back();
+            Assertions::require(path.captions.size() == pathStations + 1 && path.captions.back().place == window::CaptionPlace::Told &&
+                                    path.captions.back().text.starts_with("1 of 5. Where the frames come from"),
+                                "the path that is open has the words of its stations and of the one explained");
+            for (const window::Caption& caption : path.captions) {
+                Assertions::assertTrue(caption.x >= 0.0 && caption.y >= 0.0 && caption.x + caption.width <= 1.0 + 1e-6 && caption.y + caption.height <= 1.0 + 1e-6,
+                                       "its words are placed in fractions of the view");
+            }
+            Assertions::assertTrue(!path.rows.empty() && std::ranges::all_of(path.rows, [](const window::Row& row) { return !row.from.empty(); }),
+                                   "and its lines say where they come from");
+            Assertions::assertTrue(!controlOf(scene, "path:back").enabled && controlOf(scene, "path:next").label == "Path: next (2 of 5)", "at its first station, it goes on only");
+
+            // Walked with its control.
+            Assertions::require(scene.act("path:next", "").has_value(), "the control that goes on");
+            drawnAt(1, "after the control");
+            Assertions::assertTrue(scene.insets().back().captions.back().text.starts_with("2 of 5. Where the weights travel") && controlOf(scene, "path:back").enabled,
+                                   "the second station is explained");
+            // A press on the box of the last station: where it is in the scene, in fractions of it.
+            const Area last = stationBox(where, 4);
+            scene.point("", static_cast<double>(last.x + 0.5F * last.width) / width, static_cast<double>(last.y + 0.5F * last.height) / height);
+            drawnAt(4, "after a press");
+            Assertions::assertTrue(controlOf(scene, "path:next").label == "Path: at its end" && !controlOf(scene, "path:next").enabled, "at its last station, it goes back only");
+            Assertions::assertTrue(scene.insets().back().captions.back().text.contains("This session has no arm"), "which says what this session lacks");
+            // A press on the path beside its boxes, and one beside the path, change nothing.
+            scene.point("", static_cast<double>(where.x + 20.0F) / width, static_cast<double>(where.y + where.height - 10.0F) / height);
+            scene.point("", 0.02, 0.95);
+            drawnAt(4, "after a press elsewhere");
+            Assertions::require(scene.act("path:back", "").has_value(), "the control that goes back");
+            drawnAt(3, "after going back");
+
+            // Closed again: nothing of it is drawn, and it is no longer walked.
+            scene.placeInset("path", false, 0.0, 0.0, 0.0, 0.0);
+            const auto closed = scene.drawToHost("", width, height);
+            Assertions::require(closed.has_value(), "the scene must be drawn");
+            for (std::size_t station = 0; station < pathStations; ++station) {
+                Assertions::assertTrue(!markedAt(*closed, width, stationBox(where, station)), "a path that is closed is not drawn");
+            }
+            Assertions::assertTrue(scene.insets().back().captions.empty() && !described(scene, "path:next") && !scene.act("path:next", "").has_value(),
+                                   "and has neither words nor controls");
+
+            // Another model: the views of a learned model go with it.
+            Assertions::require(scene.act("model", "persistence").has_value(), "the model is changed");
+            beats(*conductor, 2);
+            Assertions::assertTrue(insetIds(scene) == std::vector<std::string>{"path"}, "persistence has neither latents nor bricks: its path remains");
+        })
+        .Execute();
+}};
+
+const speclab::Register hasItsArm{"The scene of a session with the simulated arm offers its view and its window", "app,integration", [] {
+    return speclab::Test("APP-WINDOW-003")
+        .Then("the arm is the first of the views that float and a device that can be taken out; its view, opened, says that nothing real is moved; the path then has its last station", [] {
+            Options options;
+            options.source = SourceKind::Simulated;
+            options.geometry = {64, 64};
+            options.frames = 0;
+            options.robot = true;
+            options.drift = {0.004, 4.0};
+            const auto conductor = conducting(options);
+            if (!conductor) {
+                return;
+            }
+            Places places{{}};
+            const SessionScene scene{*conductor, places, nullptr, false};
+            beats(*conductor, 6);
+            const auto views = scene.insets();
+            Assertions::require(!views.empty() && views.front().id == "arm" && views.front().note == "simulated: nothing real is moved" && views.back().id == "path",
+                                "the arm is a view of the session, said to be simulated");
+            Assertions::assertTrue(controlOf(scene, "takeout:arm").label == "Take the arm out", "and a device that can be taken out");
+            scene.placeInset("arm", true, 0.05, 0.3, 0.6, 0.6);
+            scene.placeInset("path", true, 0.3, 0.05, 0.65, 0.5);
+            Assertions::require(scene.drawToHost("", 1000, 700).has_value(), "the scene must be drawn with both");
+            const auto open = scene.insets();
+            Assertions::assertTrue(!open.front().captions.empty() && !open.front().rows.empty(), "opened, the view of the arm has its words and its lines");
+            Assertions::require(scene.act("takeout:arm", "").has_value() && scene.detached().size() == 1, "the arm is taken out into a window of its own");
+            Assertions::assertEqual(std::string{"Bring the arm back"}, controlOf(scene, "takeout:arm").label);
+            for (int station = 0; station < 4; ++station) {
+                Assertions::require(scene.act("path:next", "").has_value(), "the path is walked to its end");
+            }
+            const std::string told = scene.insets().back().captions.back().text;
+            Assertions::assertTrue(told.starts_with("5 of 5. Why a model that predicts well can guide badly") && told.contains("nothing real is moved") &&
+                                       told.contains("over 6 frames"),
+                                   told);
+            const auto arm = scene.figures("arm");
+            Assertions::assertTrue(!arm.empty() && std::ranges::all_of(arm, [](const window::Row& row) { return !row.from.empty(); }),
+                                   "the lines of the window of the arm say where they come from");
+        })
+        .Execute();
+}};
+
+} // namespace
