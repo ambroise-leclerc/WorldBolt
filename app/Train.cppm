@@ -328,6 +328,7 @@ struct LoadedStream {
     training::Stream stream;
     std::string described; ///< Its name, the origin of its data, and whether it tells how the probe moved.
     std::string sha256;    ///< Of the file.
+    std::optional<Terms> terms{}; ///< Under which its data may be used, when the recording states them.
 };
 
 /// Reads a recording. The motion of the probe is turned into columns of the image with what the
@@ -343,6 +344,11 @@ struct LoadedStream {
         return fail(ErrorCode::Format, std::format("'{}' tells how the probe moved, in metres, and not what a column covers", path.string()));
     }
     LoadedStream loaded;
+    if (auto terms = termsOf(description.terms); terms) {
+        loaded.terms = std::move(*terms);
+    } else {
+        return fail(terms.error().code, std::format("'{}': {}", path.string(), terms.error().message));
+    }
     for (;;) {
         auto frame = reader->next();
         if (!frame) {
@@ -1103,6 +1109,7 @@ struct TrainingFollowed {
     std::vector<training::Stream> streams;
     std::set<std::string> described;
     std::string digests;
+    std::vector<std::optional<Terms>> stated;
     for (const std::filesystem::path& path : options.recordings) {
         auto loaded = loadStream(path);
         if (!loaded) {
@@ -1115,12 +1122,20 @@ struct TrainingFollowed {
         }
         streams.push_back(std::move(loaded->stream));
         described.insert(loaded->described);
+        stated.push_back(std::move(loaded->terms));
         digests += std::format("{}{}", digests.empty() ? "" : ",", loaded->sha256);
     }
     // The recording kept apart is measured on and gives the example of the file: it has to fit the model too.
     if (const auto fit = training::fits({.actions = options.actions}, validation->stream); !fit) {
         return fail(fit.error().code, std::format("'{}': {}", options.validation.string(), fit.error().message));
     }
+    // The terms of all the data together. The recording kept apart counts: the example of the file holds frames of it.
+    stated.push_back(validation->terms);
+    const auto terms = termsTogether(stated);
+    if (!terms) {
+        return fail(ErrorCode::InvalidArgument, std::format("the terms of these recordings do not hold together in a weights file: {}", terms.error().message));
+    }
+    const auto silent = std::ranges::count_if(stated, [](const std::optional<Terms>& each) { return !each; });
     // What a file of weights of this training says of where it comes from, with what was measured of those weights.
     // Nothing here changes from one run to the next: the same recordings, options and seed give the same file.
     std::string from;
@@ -1142,6 +1157,12 @@ struct TrainingFollowed {
             {"validation_mse_shifted_persistence", std::format("{:.8f}", of.shifted)}};
         if (options.latentSteps > 1) {
             about["latent_steps"] = std::to_string(options.latentSteps);
+        }
+        if (*terms) {
+            about.merge(entriesOf(**terms));
+            if (silent != 0) {
+                about["recordings_without_terms"] = std::format("{} of {}", silent, stated.size());
+            }
         }
         return about;
     };
@@ -1176,6 +1197,15 @@ struct TrainingFollowed {
         out << std::format("  from      {}\n", stream);
     }
     out << std::format("validation  {}, {} frames\n", validation->described, validation->stream.frames.size());
+    if (*terms) {
+        out << std::format("terms       the weights will state {}: {}\n", (*terms)->licence, describeLimits(**terms));
+        if ((*terms)->restricted()) {
+            out << "            committed, such weights go in models/restricted (ADR-022)\n";
+        }
+    }
+    if (silent != 0) {
+        out << std::format("terms       not stated by {} of the {} recordings\n", silent, stated.size());
+    }
     if (followed != nullptr && followed->begun) {
         followed->begun({.recordings = streams.size(), .frames = frames, .validationFrames = validation->stream.frames.size(), .threads = threads});
     }

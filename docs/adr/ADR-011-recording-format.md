@@ -2,7 +2,8 @@
 
 ## Status
 Accepted (2026-12-23). Amended on 2026-12-24: version 2 of the format, which keeps what a column
-covers and the action that led to each frame (points 1, 3, 4 and 6).
+covers and the action that led to each frame (points 1, 3, 4 and 6). Amended on 2026-12-25: version
+3, which keeps the terms of the data (points 1 and 7).
 
 ## Context
 A prerecorded stream is one of the sources the workshop must offer, and a way to run the same
@@ -23,7 +24,8 @@ ADR-010 exists to prevent.
 
 ## Decision
 1. The format is `.wbrec`. What the workshop writes is version 2, identified by the eight bytes
-   `WBREC002`; version 1, `WBREC001`, is still read. Both layouts are documented at the top of
+   `WBREC002`, or version 3, `WBREC003`, for data that comes with terms (point 7); version 1,
+   `WBREC001`, is still read. The layouts are documented at the top of
    `src/recording/Recording.cppm`.
 2. Every integer is **little-endian** and every real an IEEE 754 value, written byte by byte: the
    file does not depend on the machine that wrote it.
@@ -42,6 +44,10 @@ ADR-010 exists to prevent.
    session that was told nothing does not set it, and a reader gives no action for it: an unknown
    action is not written as a probe that stayed still, which the zero of a frame would otherwise
    mean. A model told nothing and a model told zero are not the same experiment (hazard H-45).
+7. **A recording keeps the terms of its data** (ADR-022): its licence, what that limits, the set
+   that imposes it and the day it was read, after the name of the stream. A file that holds them
+   is of version 3, so that a program that does not know them refuses the file rather than leave
+   them out without a word. A stream that states none is written as version 2, as before.
 
 ## Alternatives Considered
 - **DICOM multi-frame or NIfTI.** Right for exchange with clinical tools, and they need a library
@@ -60,7 +66,7 @@ ADR-010 exists to prevent.
 
 ### Negative
 - Large files: 120 frames at 128 x 128 are 7.9 MB. No compression and no index for seeking.
-- Two versions to read. A recording of version 1 cannot be given actions afterwards.
+- Three versions to read. A recording of version 1 cannot be given actions afterwards.
 - An action is one number. Another kind of action will take another version.
 - One channel, 2D, one stream per file.
 

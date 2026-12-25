@@ -64,6 +64,7 @@ flowchart TB
     sinks --> recording
     sources --> recording
     recording --> core
+    recording --> terms
     models --> core
 ```
 
@@ -89,8 +90,8 @@ flowchart TB
 | `worldbolt.compute.vulkan.backend` | A backend that computes on an adapter a Vulkan driver shows; draws a matrix it holds and hands the image over; publishes what it does when given a stream | core, events, inventory, tensor, backend; the Vulkan loader, opened at run time |
 | `src/compute/shaders/*.comp` | The seven kernels of the Vulkan backend, compiled to SPIR-V when the project is built | - |
 | `worldbolt.events.file` | The events of a stream kept in a file: a writer that reads the stream a part at a time, as a view does, and a reader that gives the events back to be replayed | core, events |
-| `worldbolt.terms` | The terms a weights file states for its use, read from its metadata and told in words (ADR-022) | core |
-| `worldbolt.recording` | Reading and writing `.wbrec` files (ADR-011) | core |
+| `worldbolt.terms` | The terms a weights file or a recording states for its use, read from its metadata, added up when several are used together, and told in words (ADR-022) | core |
+| `worldbolt.recording` | Reading and writing `.wbrec` files (ADR-011) | core, terms |
 | `worldbolt.sources` | `Source`; synthetic ultrasound phantom; replay | core, recording |
 | `worldbolt.sources.nifti` | A NIfTI-1 volume as a stream of its slices (ADR-014) | core, sources |
 | `worldbolt.sources.dicom` | A DICOM multi-frame image, or a folder of one series, as a stream (ADR-015) | core, sources |
@@ -196,7 +197,7 @@ in section 9 of the SRS.
 | `Session::step` | - | Predict, then consume, then observe (ADR-005) |
 | File of link measures | The measures of the links of a machine, each under the digest of what was measured, with its day | Layout at the top of `src/compute/Measures.cppm`; `worldbolt/link-measures` in the user's cache; a file that is not sound is not believed |
 | Events file | The events the engine and a session published during a run, one a line, as text, with the names their numbers stand for | Layout at the top of `src/core/EventsFile.cppm`; written by `--events-file`; treated as untrusted on reading |
-| `.wbrec` file | A stream description and its frames, each with the action that led to it when the session was told one | ADR-011; version 2 is written, versions 1 and 2 are read; treated as untrusted on reading |
+| `.wbrec` file | A stream description and its frames, each with the action that led to it when the session was told one | ADR-011; version 3 when its data comes with terms (ADR-022), otherwise version 2 is written, versions 1 and 2 are read; treated as untrusted on reading |
 | NIfTI-1 volume (`.nii`) | Voxels and their geometry; nothing of the file's text | ADR-014; treated as untrusted on reading; real data unless stated otherwise |
 | DICOM image, or folder of one series | Pixels, and the few elements that describe them; nothing about the patient | ADR-015; treated as untrusted on reading; real data unless stated otherwise; the identity the file carries is the user's responsibility |
 | `ProbeMotion` | The pose of the probe at each frame of the simulated source | A script, or the simulated arm: asking for a frame lets simulated time pass until that frame |

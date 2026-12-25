@@ -30,7 +30,7 @@
 | `worldbolt.compute.vulkan.backend` | `src/compute/VulkanBackend.cppm`, `VulkanBackendDriver.cpp` or `VulkanBackendAbsent.cpp`, `VulkanSession.hpp`, `shaders/*.comp` | `compute_spec`, `models_spec`, `cli.learned_vulkan` |
 | `worldbolt.compute.measures` | `src/compute/Measures.cppm` | `compute_spec` (CMP-MEAS-001 to CMP-MEAS-003), `app_spec` (APP-MACHINE-002) |
 | `worldbolt.events.file` | `src/core/EventsFile.cppm` | `core_spec` (CORE-EVT-003 to CORE-EVT-005), `app_spec` (APP-EVENTS-001) |
-| `worldbolt.terms` | `src/core/Terms.cppm` | `models_spec` (MOD-TERMS-001, MOD-TERMS-002), `app_spec` (APP-TERMS-001) |
+| `worldbolt.terms` | `src/core/Terms.cppm` | `models_spec` (MOD-TERMS-001 to MOD-TERMS-003), `recording_spec` (REC-TERMS-001), `app_spec` (APP-TERMS-001, APP-TRAIN-003) |
 | `worldbolt.recording` | `src/recording/Recording.cppm` | `recording_spec` |
 | `worldbolt.sources` | `src/sources/Sources.cppm` | `sources_spec` |
 | `worldbolt.sources.nifti` | `src/sources/Nifti.cppm` | `sources_spec` |

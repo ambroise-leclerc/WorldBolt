@@ -23,6 +23,11 @@
 //                     metres: the action that led to the frame (ADR-007). 0 without the flag
 //            f32[]    width * height intensities, row-major (IEEE 754 binary32)
 //
+// Version 3, "WBREC003", is version 2 with the terms under which the data may be used, after the
+// name: a u32, their length, at most 1400 bytes, then a line "key<tab>text\n" for each entry, in
+// the order of the keys (worldbolt.terms). It is written only for a stream that states terms, and
+// a program that knows only version 2 refuses it rather than leave them out without a word.
+//
 // Version 1, "WBREC001", is still read: it has neither the metres of a column nor the action of a
 // frame, and its two bytes of flags were reserved and are not looked at.
 //
@@ -33,11 +38,14 @@ export module worldbolt.recording;
 
 import std;
 import worldbolt.core;
+import worldbolt.terms;
 
 namespace worldbolt {
 
 constexpr std::string_view recordingMagic = "WBREC002";
 constexpr std::string_view recordingMagicOfVersion1 = "WBREC001";
+constexpr std::string_view recordingMagicOfVersion3 = "WBREC003";
+constexpr std::uint32_t maxTermsLength = 1400;
 constexpr std::uint16_t recordingCarriesActions = 1;
 constexpr std::uint32_t maxNameLength = 256;
 
@@ -69,6 +77,22 @@ void putU64(std::string& out, std::uint64_t value) {
     return value;
 }
 
+/// The entries of the terms, from the lines a recording holds. Nothing when a line is not one, or
+/// says a key a second time.
+[[nodiscard]] std::optional<std::map<std::string, std::string, std::less<>>> termsFrom(std::string_view text) {
+    std::map<std::string, std::string, std::less<>> entries;
+    while (!text.empty()) {
+        const std::size_t end = text.find('\n');
+        const std::size_t tab = text.find('\t');
+        if (end == std::string_view::npos || tab == std::string_view::npos || tab > end ||
+            !entries.emplace(text.substr(0, tab), text.substr(tab + 1, end - tab - 1)).second) {
+            return std::nullopt;
+        }
+        text.remove_prefix(end + 1);
+    }
+    return entries;
+}
+
 } // namespace worldbolt
 
 export namespace worldbolt {
@@ -98,6 +122,22 @@ public:
         if (!std::isfinite(description.metresPerColumn) || description.metresPerColumn < 0.0) {
             return fail(ErrorCode::InvalidArgument, "what a column covers is a finite number of metres, or 0 when it is not known");
         }
+        // Terms that could not be told of the recording are refused now, and not when it is used.
+        std::string terms;
+        if (!description.terms.empty()) {
+            const auto told = termsOf(description.terms);
+            if (!told) {
+                return fail(ErrorCode::InvalidArgument, told.error().message);
+            }
+            if (*told) {
+                for (const auto& [key, text] : entriesOf(**told)) {
+                    terms += std::format("{}\t{}\n", key, text);
+                }
+            }
+        }
+        if (terms.size() > maxTermsLength) {
+            return fail(ErrorCode::InvalidArgument, std::format("the terms of the data are longer than {} bytes", maxTermsLength));
+        }
         std::ofstream file{path, onlyIfNew ? std::ios::binary | std::ios::noreplace : std::ios::binary | std::ios::trunc};
         if (!file) {
             std::error_code ignored;
@@ -106,7 +146,7 @@ public:
             }
             return fail(ErrorCode::Io, std::format("cannot create '{}'", path.string()));
         }
-        std::string header{recordingMagic};
+        std::string header{terms.empty() ? recordingMagic : recordingMagicOfVersion3};
         putU32(header, description.geometry.width);
         putU32(header, description.geometry.height);
         header.push_back(static_cast<char>(description.modality));
@@ -117,6 +157,10 @@ public:
         putU64(header, std::bit_cast<std::uint64_t>(description.metresPerColumn));
         putU32(header, static_cast<std::uint32_t>(description.name.size()));
         header += description.name;
+        if (!terms.empty()) {
+            putU32(header, static_cast<std::uint32_t>(terms.size()));
+            header += terms;
+        }
         file.write(header.data(), static_cast<std::streamsize>(header.size()));
         if (!file) {
             if (onlyIfNew) {
@@ -203,11 +247,11 @@ public:
             return fail(ErrorCode::Format, std::format("'{}' is too short to be a recording", path.string()));
         }
         const std::string_view magic{fixed.data(), recordingMagic.size()};
-        if (magic != recordingMagic && magic != recordingMagicOfVersion1) {
+        if (magic != recordingMagic && magic != recordingMagicOfVersion1 && magic != recordingMagicOfVersion3) {
             return fail(ErrorCode::Format, std::format("'{}' is not a WorldBolt recording", path.string()));
         }
-        const int version = magic == recordingMagic ? 2 : 1;
-        const std::size_t fixedBytes = version == 2 ? fixed.size() : fixed.size() - 8;
+        const int version = magic == recordingMagicOfVersion1 ? 1 : (magic == recordingMagic ? 2 : 3);
+        const std::size_t fixedBytes = version >= 2 ? fixed.size() : fixed.size() - 8;
         file.read(fixed.data() + 8, static_cast<std::streamsize>(fixedBytes - 8));
         if (file.gcount() != static_cast<std::streamsize>(fixedBytes - 8)) {
             return fail(ErrorCode::Format, std::format("'{}' is too short to be a recording", path.string()));
@@ -236,7 +280,7 @@ public:
             return fail(ErrorCode::Format, std::format("'{}' declares an invalid frame rate", path.string()));
         }
         bool withActions = false;
-        if (version == 2) {
+        if (version >= 2) {
             const auto flags = static_cast<std::uint16_t>(static_cast<unsigned char>(fixed[18]) | (static_cast<unsigned char>(fixed[19]) << 8));
             if ((flags & ~recordingCarriesActions) != 0) {
                 return fail(ErrorCode::Format, std::format("'{}' declares flags this version does not know: {:#06x}", path.string(), flags));
@@ -247,7 +291,7 @@ public:
                 return fail(ErrorCode::Format, std::format("'{}' declares an invalid width of a column", path.string()));
             }
         }
-        const std::uint32_t nameLength = getU32(bytes.subspan(version == 2 ? 36 : 28));
+        const std::uint32_t nameLength = getU32(bytes.subspan(version >= 2 ? 36 : 28));
         if (nameLength > maxNameLength) {
             return fail(ErrorCode::Format, std::format("'{}' declares a name of {} bytes", path.string(), nameLength));
         }
@@ -256,11 +300,34 @@ public:
         if (file.gcount() != static_cast<std::streamsize>(nameLength)) {
             return fail(ErrorCode::Format, std::format("'{}' is cut short in its header", path.string()));
         }
+        if (version == 3) {
+            std::array<char, 4> length{};
+            file.read(length.data(), 4);
+            const std::uint32_t termsLength = file.gcount() == 4 ? getU32(length) : 0;
+            if (termsLength == 0 || termsLength > maxTermsLength) {
+                return fail(ErrorCode::Format, std::format("'{}' does not hold the terms its version says it does", path.string()));
+            }
+            std::string text(termsLength, '\0');
+            file.read(text.data(), static_cast<std::streamsize>(termsLength));
+            if (file.gcount() != static_cast<std::streamsize>(termsLength)) {
+                return fail(ErrorCode::Format, std::format("'{}' is cut short in its header", path.string()));
+            }
+            auto entries = termsFrom(text);
+            if (!entries) {
+                return fail(ErrorCode::Format, std::format("'{}' holds terms that are not lines of a key and its text", path.string()));
+            }
+            // Read by the same rules as those of a weights file, and kept as they are said: a recording whose terms cannot be told is refused.
+            const auto told = termsOf(*entries);
+            if (!told || !*told) {
+                return fail(ErrorCode::Format, std::format("'{}': {}", path.string(), told ? "it states no licence among its terms" : told.error().message));
+            }
+            description.terms = entriesOf(**told);
+        }
         return RecordingReader{std::move(file), path, std::move(description), version, withActions};
     }
 
     [[nodiscard]] const StreamDescription& description() const noexcept { return description_; }
-    /// The version of the format the file is written in: 1 or 2.
+    /// The version of the format the file is written in: 1 to 3.
     [[nodiscard]] int version() const noexcept { return version_; }
     /// Whether the frames carry the actions that led to them.
     [[nodiscard]] bool carriesActions() const noexcept { return withActions_; }
@@ -270,7 +337,7 @@ public:
 
     /// The next frame, EndOfStream after the last one, Format when a frame is cut short.
     [[nodiscard]] Result<Frame> next() {
-        const std::size_t head = version_ == 2 ? 24 : 16;
+        const std::size_t head = version_ >= 2 ? 24 : 16;
         const std::size_t frameBytes = head + description_.geometry.pixelCount() * 4;
         buffer_.resize(frameBytes);
         file_.read(buffer_.data(), static_cast<std::streamsize>(frameBytes));

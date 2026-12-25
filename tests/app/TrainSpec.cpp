@@ -9,6 +9,7 @@ import std;
 import speclab;
 import worldbolt.core;
 import worldbolt.recording;
+import worldbolt.terms;
 import worldbolt.sources;
 import worldbolt.models;
 import worldbolt.models.learned;
@@ -29,11 +30,13 @@ using worldbolt::test::TempFile;
 
 /// A recording of 16 frames of the synthetic source at 32 x 32. With `told`, it says that a column
 /// covers a millimetre and that the probe moved a quarter of a column more at each frame.
-void record(const std::filesystem::path& path, std::uint64_t seed, bool told, double metresPerColumn = 0.001, FrameGeometry geometry = {32, 32}) {
+void record(const std::filesystem::path& path, std::uint64_t seed, bool told, double metresPerColumn = 0.001, FrameGeometry geometry = {32, 32},
+            std::map<std::string, std::string, std::less<>> terms = {}) {
     auto source = SyntheticUltrasoundSource::create({.geometry = geometry, .frameCount = 16, .seed = seed});
     Assertions::require(source.has_value(), "the synthetic source must be creatable");
     StreamDescription description = (*source)->description();
     description.metresPerColumn = metresPerColumn;
+    description.terms = std::move(terms);
     auto writer = RecordingWriter::create(path, description, told);
     Assertions::require(writer.has_value(), "the recording must be creatable");
     for (std::uint64_t index = 0;; ++index) {
@@ -223,6 +226,83 @@ const speclab::Register trainsFromTheCommandLine{"The trainer writes a weights f
             missing.output = "/nonexistent/weights.safetensors";
             std::ostringstream quiet;
             Assertions::assertTrue(!runTraining(missing, quiet).has_value(), "a validation recording that cannot be read stops the training");
+        })
+        .Execute();
+}};
+
+const speclab::Register weightsKeepTheTerms{"Weights state the terms of the recordings they were trained on", "app,integration", [] {
+    return speclab::Test("APP-TRAIN-003")
+        .Then("the file and each candidate state every licence and every limit of the recordings, that of the one kept apart included, and how many recordings state none; without any, they state none; what would not be told whole stops the training before it starts", [] {
+            using Entries = std::map<std::string, std::string, std::less<>>;
+            const TempFile own{"own.wbrec"};
+            const TempFile brought{"brought.wbrec"};
+            const TempFile apart{"apart.wbrec"};
+            const TempFile ownApart{"own-apart.wbrec"};
+            const Entries setA{{"licence", "CC BY-NC-SA 4.0"}, {"licence_from", "Set A 1"}, {"licence_limits", "non-commercial, share-alike"}, {"licence_read", "2026-12-24"}};
+            record(own.path(), 1, false);
+            record(brought.path(), 2, false, 0.001, {32, 32}, setA);
+            record(apart.path(), 3, false, 0.001, {32, 32}, {{"licence", "CC BY 4.0"}, {"licence_from", "Set B 2"}, {"licence_limits", "attribution"}, {"licence_read", "2026-12-25"}});
+            record(ownApart.path(), 4, false);
+            const TempFile folder{"with-terms"};
+            std::filesystem::remove_all(folder.path());
+            std::filesystem::create_directory(folder.path());
+            TrainOptions options;
+            options.recordings = {own.path(), brought.path()};
+            options.validation = apart.path();
+            options.output = folder.path() / "both.safetensors";
+            options.steps = 4;
+            options.batch = 2;
+            options.report = 2;
+            options.keepCandidates = true;
+            const auto trained = [](const TrainOptions& with) {
+                std::ostringstream out;
+                const auto done = runTraining(with, out);
+                Assertions::require(done.has_value(), "the training must run: {}", done ? "" : done.error().message);
+                return out.str();
+            };
+            const std::string said = trained(options);
+            Assertions::assertTrue(said.contains("terms       the weights will state CC BY-NC-SA 4.0; CC BY 4.0: not for commercial use; what is made of them is shared under the same licence; "
+                                                 "whoever made the data is credited\n            committed, such weights go in models/restricted") &&
+                                       said.contains("terms       not stated by 1 of the 3 recordings"),
+                                   std::format("what the weights will state is said before they are made: {}", said));
+            for (const std::filesystem::path& file : {options.output, candidateFile(options.output, 2)}) {
+                const auto weights = compute::readSafetensors(file);
+                Assertions::require(weights.has_value(), "the weights are read");
+                const auto terms = termsOf(weights->metadata);
+                Assertions::require(terms.has_value() && *terms == Terms{.licence = "CC BY-NC-SA 4.0; CC BY 4.0",
+                                                                         .limits = std::vector<std::string>{"non-commercial", "share-alike", "attribution"},
+                                                                         .from = "Set A 1; Set B 2",
+                                                                         .read = "2026-12-24, 2026-12-25"} &&
+                                        weights->metadata.at("recordings_without_terms") == "1 of 3",
+                                    "'{}' states the terms of all of them", file.filename().string());
+            }
+
+            // Without terms: nothing is stated, and that is said.
+            TrainOptions ownOnly = options;
+            ownOnly.recordings = {own.path()};
+            ownOnly.validation = ownApart.path();
+            ownOnly.output = folder.path() / "own.safetensors";
+            ownOnly.keepCandidates = false;
+            Assertions::assertTrue(trained(ownOnly).contains("terms       not stated by 2 of the 2 recordings"), "a silence is told as one");
+            const auto silent = compute::readSafetensors(ownOnly.output);
+            Assertions::assertTrue(silent.has_value() && !silent->metadata.contains("licence") && !silent->metadata.contains("recordings_without_terms"), "and the file states nothing");
+
+            // Terms that no line can hold: nothing is trained, and nothing is written.
+            TrainOptions tooMany = options;
+            tooMany.keepCandidates = false;
+            tooMany.output = folder.path() / "never.safetensors";
+            std::vector<std::unique_ptr<TempFile>> kept;
+            for (std::uint64_t i = 0; i < 4; ++i) {
+                kept.push_back(std::make_unique<TempFile>(std::format("long-{}.wbrec", i)));
+                record(kept.back()->path(), 10 + i, false, 0.001, {32, 32}, {{"licence", std::format("{} {}", i, std::string(100, 'x'))}});
+                tooMany.recordings.push_back(kept.back()->path());
+            }
+            std::ostringstream quiet;
+            const auto refused = runTraining(tooMany, quiet);
+            Assertions::require(!refused.has_value() && refused.error().message.contains("do not hold together") && !quiet.str().contains("step ") &&
+                                    !std::filesystem::exists(tooMany.output),
+                                "terms that cannot be told whole make no weights: {}", refused ? "" : refused.error().message);
+            std::filesystem::remove_all(folder.path());
         })
         .Execute();
 }};

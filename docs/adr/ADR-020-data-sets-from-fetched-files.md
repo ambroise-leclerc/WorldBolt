@@ -42,7 +42,9 @@ the workshop least: a person who may use a set knows where it is and how to get 
 2. **A manifest states the set**: its name and its version as its publisher gives them, where it
    was fetched from, its licence as its publisher stated it and the day that was read, the
    origin of its data, and for each file its path in the folder, the SHA-256 it must have and
-   its modality. It is text, read whole or not at all, and ends with the count of its lines.
+   its modality. It is text, read whole or not at all, and ends with the count of its lines. It
+   may say what the licence limits, in the words of ADR-022; each recording then states it, and so
+   do the weights trained on it.
 3. **Every file is checked before anything is written.** A file whose SHA-256 is not the one
    stated, or that is missing, stops the import: the set is this set at this version, or it is
    not imported.

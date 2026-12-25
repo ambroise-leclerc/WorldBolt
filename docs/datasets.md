@@ -97,8 +97,25 @@ by a third party under a more permissive tag: the tag is not the owner's.
 
 The workshop fetches nothing (ADR-020). Whoever may use a set fetches it, into a folder, and
 writes a manifest: the name and the version of the set, where it was fetched from, its licence
-as its publisher stated it and the day that was read, and for each file its path, its SHA-256
-and its modality.
+as its publisher stated it and the day that was read, what that licence limits, and for each
+file its path, its SHA-256 and its modality. The fields of a line are separated by a tab:
+
+```text
+WBDATASET 1
+n	Name of the set
+v	v1.2
+u	https://example.org/the-set
+l	CC BY-NC-SA 4.0
+c	attribution, non-commercial, share-alike
+r	2026-12-25
+o	real
+f	loops/first.mha	<64 digits>	ultrasound
+z	9
+```
+
+The line `c` holds the words of [ADR-022](adr/ADR-022-weights-under-restricted-terms.md), or `none`.
+It may be left out: the licence is then said, everywhere, to be one to read. Each recording keeps
+these terms, and weights trained on it state them.
 
 ```bash
 build-gcc/app/worldbolt-data --digest fetched/*.mha          # the digests, to write the manifest with
