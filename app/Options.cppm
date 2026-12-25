@@ -80,6 +80,10 @@ struct Options {
     /// plan it is given on this machine, then stop.
     std::filesystem::path encoderInfo;
     std::size_t encoderHeads{6}; ///< The heads of each of its attentions, which its weights do not say.
+    /// The experiment file the session is that of: its options came from it (`worldbolt.app.experiment`).
+    std::filesystem::path experiment;
+    /// Write the experiment of the session, with what it measured, to this file once it has run.
+    std::filesystem::path saveExperiment;
     bool help{false};
 };
 
@@ -173,6 +177,12 @@ constexpr std::string_view usage =
     "                              --backend, on that one. An image encoder predicts nothing\n"
     "  --encoder-heads N           with --encoder-info, the heads of its attentions, which the weights do\n"
     "                              not say (default: 6)\n"
+    "  --save-experiment FILE      once the session has run, write what it is made of and what it measured\n"
+    "                              to FILE: its source, its model and what computes it, its arm, its\n"
+    "                              frames. A file that exists is not written over\n"
+    "  --experiment FILE           run the experiment of FILE again, and say whether its figures are those\n"
+    "                              it was saved with. Beside it the command line says only how it is run:\n"
+    "                              in a window, with a file of events, and so on\n"
     "  --help                      print this text\n";
 
 template <typename Integer>
@@ -243,6 +253,10 @@ template <typename Integer>
             }
             options.encoderHeads = *heads;
             headsGiven = true;
+        } else if (argument == "--experiment" || argument == "--save-experiment") {
+            const auto text = value();
+            if (!text) { return std::unexpected(text.error()); }
+            (argument == "--experiment" ? options.experiment : options.saveExperiment) = *text;
         } else if (argument == "--probe-read") {
             const auto text = value();
             if (!text) { return std::unexpected(text.error()); }
@@ -619,6 +633,15 @@ template <typename Integer>
             if (argument.starts_with("--") && argument != "--encoder-info" && argument != "--encoder-heads" && argument != "--backend" && argument != "--adapter") {
                 return fail(ErrorCode::InvalidArgument, std::format("--encoder-info is used with --encoder-heads, --backend and --adapter only, not with {}", argument));
             }
+        }
+    }
+    if (!options.saveExperiment.empty() && (options.ui || options.probe || !options.weightsInfo.empty())) {
+        return fail(ErrorCode::InvalidArgument, "--save-experiment is used with a session that runs: not with --ui, --probe or --weights-info");
+    }
+    for (const auto& [other, what] : {std::pair{&options.input, "--input"}, std::pair{&options.weights, "--weights"}, std::pair{&options.record, "--record"},
+                                      std::pair{&options.eventsFile, "--events-file"}, std::pair{&options.experiment, "--experiment"}}) {
+        if (same(options.saveExperiment, *other)) {
+            return fail(ErrorCode::InvalidArgument, std::format("--save-experiment and {} name the same file", what));
         }
     }
     if (options.probe && options.ui) {
