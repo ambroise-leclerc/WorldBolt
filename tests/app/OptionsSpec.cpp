@@ -63,6 +63,15 @@ const speclab::Register everyOption{"Every option is read", "app,unit", [] {
             Assertions::require(reference.has_value() && avx2.has_value(), "--backend names a backend");
             const auto within = parse({"--encoder-info", "e.safetensors", "--backend", "vulkan", "--encoder-within", "40:avx2"});
             Assertions::require(within.has_value() && within->encoderWithin == std::pair{std::uint64_t{40} << 20, BackendKind::Avx2}, "a budget in mebibytes and a second backend");
+            const auto keeps = parse({"--encoder-info", "e.safetensors", "--backend", "vulkan", "--encoder-within", "40:avx2", "--save-plan", "p.wbplan"});
+            Assertions::assertTrue(keeps.has_value() && keeps->savePlan == "p.wbplan", "the plan that is taken can be written");
+            const auto runs = parse({"--encoder-info", "e.safetensors", "--encoder-plan", "p.wbplan"});
+            Assertions::assertTrue(runs.has_value() && runs->encoderPlan == "p.wbplan", "and run again");
+            Assertions::assertTrue(!parse({"--encoder-info", "e.safetensors", "--save-plan", "p.wbplan"}).has_value() && !parse({"--encoder-plan", "p.wbplan"}).has_value() &&
+                                       !parse({"--encoder-info", "e.safetensors", "--encoder-plan", ""}).has_value() &&
+                                       !parse({"--encoder-info", "e.safetensors", "--encoder-plan", "p.wbplan", "--backend", "avx2"}).has_value() &&
+                                       !parse({"--encoder-info", "e.safetensors", "--encoder-plan", "p.wbplan", "--encoder-heads", "6"}).has_value(),
+                                   "a plan is written by what makes it, and is run alone: it says who computes and with how many heads");
             const auto splitAsked = parse({"--encoder-info", "e.safetensors", "--backend", "vulkan", "--encoder-split", "6:avx2"});
             Assertions::require(splitAsked.has_value() && splitAsked->encoderSplit == std::pair{std::size_t{6}, BackendKind::Avx2} && !parse({"--encoder-info", "e.safetensors"})->encoderSplit,
                                 "a split is asked as the blocks of the first backend and the name of the second");

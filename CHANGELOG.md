@@ -39,6 +39,9 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- The way an image encoder is shared out between two backends is a plan: `--save-plan` writes it,
+  `--encoder-plan` runs it again without searching, and it is refused with its reason for other
+  weights, another card or another driver.
 - What a link gives under load is kept from one run to the next, with the load it was measured
   under: a second window opened with `--under-load` measures nothing again and says the day of
   each measure.

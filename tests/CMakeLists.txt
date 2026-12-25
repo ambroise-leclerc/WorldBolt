@@ -44,6 +44,7 @@ worldbolt_add_spec(compute_spec
     compute/VulkanSpec.cpp
     compute/VulkanBackendSpec.cpp compute/EngineEventsSpec.cpp
     compute/PlanSpec.cpp
+    compute/SplitPlanSpec.cpp
     compute/LanesSpec.cpp
     compute/EngineSpec.cpp)
 worldbolt_add_spec(recording_spec recording/RecordingSpec.cpp)

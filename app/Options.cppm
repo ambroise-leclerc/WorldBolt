@@ -97,6 +97,8 @@ struct Options {
     /// With --encoder-info and --backend: the encoder is also shared out between that backend, which
     /// may hold at most this many bytes, and the one named here, the way measured to be the fastest.
     std::optional<std::pair<std::uint64_t, BackendKind>> encoderWithin;
+    std::filesystem::path savePlan;    ///< With --encoder-within: write the plan that is taken to this new file.
+    std::filesystem::path encoderPlan; ///< With --encoder-info: compute the encoder as this plan says, and choose nothing.
     /// With --view: a folder whose recordings the window offers as the source of the session. It is
     /// how a session is run, and no part of an experiment, which names the file it read.
     std::filesystem::path recordings;
@@ -231,6 +233,12 @@ constexpr std::string_view usage =
     "                              with --encoder-info and --backend, share the encoder out so that the\n"
     "                              backend of --backend holds at most MIB mebibytes, its last blocks on\n"
     "                              BACKEND: every way that stays within it is measured, and the fastest taken\n"
+    "  --save-plan FILE            with --encoder-within, write the plan that was taken to FILE: who computes\n"
+    "                              which blocks, and what moves at each image. A file that exists is not\n"
+    "                              written over\n"
+    "  --encoder-plan FILE         with --encoder-info, compute the encoder as the plan of FILE says, and\n"
+    "                              choose nothing. A plan made for other weights, another device or\n"
+    "                              another driver is refused with the reason\n"
     "  --save-experiment FILE      once the session has run, write what it is made of and what it measured\n"
     "                              to FILE: its source, its model and what computes it, its arm, its\n"
     "                              frames. A file that exists is not written over. With --view, the\n"
@@ -351,6 +359,13 @@ template <typename Integer>
                 return fail(ErrorCode::InvalidArgument, std::format("'{}' is not a number of mebibytes, a colon and a backend among reference, avx2, vulkan and half", *text));
             }
             options.encoderWithin = std::pair{*mebibytes << 20, *second};
+        } else if (argument == "--save-plan" || argument == "--encoder-plan") {
+            const auto text = value();
+            if (!text) { return std::unexpected(text.error()); }
+            if (text->empty()) {
+                return fail(ErrorCode::InvalidArgument, std::format("{} needs the name of a file", argument));
+            }
+            (argument == "--save-plan" ? options.savePlan : options.encoderPlan) = *text;
         } else if (argument == "--experiment" || argument == "--save-experiment") {
             const auto text = value();
             if (!text) { return std::unexpected(text.error()); }
@@ -763,9 +778,22 @@ template <typename Integer>
         // It describes an encoder and stops: nothing of a session goes with it.
         for (const std::string_view argument : arguments) {
             if (argument.starts_with("--") && argument != "--encoder-info" && argument != "--encoder-heads" && argument != "--backend" && argument != "--adapter" &&
-                argument != "--encoder-split" && argument != "--encoder-within") {
+                argument != "--encoder-split" && argument != "--encoder-within" && argument != "--save-plan" && argument != "--encoder-plan") {
                 return fail(ErrorCode::InvalidArgument,
-                            std::format("--encoder-info is used with --encoder-heads, --encoder-split, --encoder-within, --backend and --adapter only, not with {}", argument));
+                            std::format("--encoder-info is used with --encoder-heads, --encoder-split, --encoder-within, --save-plan, --encoder-plan, --backend and --adapter only, not with {}", argument));
+            }
+        }
+    }
+    if (!options.savePlan.empty() && !options.encoderWithin) {
+        return fail(ErrorCode::InvalidArgument, "--save-plan is used with --encoder-within, which makes the plan");
+    }
+    if (!options.encoderPlan.empty()) {
+        if (options.encoderInfo.empty()) {
+            return fail(ErrorCode::InvalidArgument, "--encoder-plan is used with --encoder-info");
+        }
+        for (const std::string_view argument : arguments) {
+            if (argument.starts_with("--") && argument != "--encoder-info" && argument != "--encoder-plan") {
+                return fail(ErrorCode::InvalidArgument, std::format("--encoder-plan says who computes what, and is not used with {}", argument));
             }
         }
     }

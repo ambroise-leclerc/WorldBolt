@@ -25,6 +25,7 @@
 | `worldbolt.compute.watched` | `src/compute/Watched.cppm` | `compute_spec` |
 | `worldbolt.compute.bricks` | `src/compute/Bricks.cppm` | `compute_spec` |
 | `worldbolt.compute.plan` | `src/compute/Plan.cppm` | `compute_spec`, `app_spec`, `cli.plan` |
+| `worldbolt.compute.splitplan` | `src/compute/SplitPlan.cppm` | `compute_spec` (CMP-PLAN-007), `app_spec` (APP-ENCODER-005) |
 | `worldbolt.compute.avx2` | `src/compute/Avx2.cppm`, `Avx2Kernels.cpp`, `Avx2Kernels.hpp` | `compute_spec`, `models_spec` |
 | `worldbolt.compute.half` | `src/compute/Half.cppm` | `compute_spec` (CMP-HALF-001, CMP-HALF-002), `models_spec` (MOD-LEARNED-017) |
 | `worldbolt.compute.vulkan.backend` | `src/compute/VulkanBackend.cppm`, `VulkanBackendDriver.cpp` or `VulkanBackendAbsent.cpp`, `VulkanSession.hpp`, `shaders/*.comp` | `compute_spec`, `models_spec`, `cli.learned_vulkan` |

@@ -198,8 +198,19 @@ The same encoder, a card allowed 180 MiB, the rest on AVX2:
 tensors of a batch of its kernels, whatever the blocks: on their weights, eight blocks were within
 60 MiB, and the card held 188. Allowed 60 MiB, no way with the card holds, and AVX2 alone is
 taken: 4.563 s. A budget is found out to be passed by passing it: on a card that has no more, the driver
-would refuse. It is still not a plan: it is made and measured again at each run, and is kept
-nowhere.
+would refuse.
+
+*(added on 2026-12-25)* **What was taken is a plan, and is kept.** `--save-plan FILE` writes it:
+the digest of the weights and of the program, the blocks of each backend with its device and its
+driver, the budget, and each transfer of an image with its bytes. It holds no time, as every plan:
+it was the fastest measured when it was made, and nothing says that it still is.
+`--encoder-plan FILE` computes the encoder as it says and chooses nothing; for other weights,
+another card or another version of its driver it is refused with what differs, and it is refused
+too when the backends say they moved other bytes than those it states. For the encoder and the
+180 MiB above, the search took 56 s and running the plan 6 s, an image 2.411 s. The two transfers,
+3.1 MiB to the card and 2.0 MiB back, take 0.42 and 0.36 ms on a link measured alone: what a split
+costs here is the slower backend. A driver that is updated makes every plan be searched for again,
+which is the price of never running one that was measured on something else.
 
 ## Alternatives Considered
 - **One backend per run**, as ADR-006 first said. A model larger than a card's memory then does
