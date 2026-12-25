@@ -317,6 +317,67 @@ const speclab::Register givesItsLatents{"The patch predictor gives the latents o
         .Execute();
 }};
 
+const speclab::Register passesMakeThePrediction{"What passes between the bricks is what the prediction is made of", "models,integration", [] {
+    return speclab::Test("MOD-LEARNED-021")
+        .Then("the change the decoder gives, added to the last frame as the model displaces it and bounded, is the frame it predicts, on every backend; the latents are those of the prediction, and asking leaves the model as it was", [] {
+            const auto weights = std::filesystem::path{WORLDBOLT_MODELS_DIR} / "patch-predictor-v6.safetensors";
+            std::vector<std::shared_ptr<const compute::Backend>> backends{std::make_shared<const compute::ReferenceBackend>()};
+            if (const auto avx2 = compute::Avx2Backend::create(compute::probeProcessor().vectorUnits); avx2) {
+                backends.push_back(*avx2);
+            }
+            if (const auto adapters = compute::enumerateVulkanAdapters(); adapters) {
+                for (std::size_t adapter = 0; adapter < adapters->size(); ++adapter) {
+                    if (const auto backend = compute::VulkanBackend::create(adapter, compute::hostDomain); backend) {
+                        backends.push_back(*backend);
+                    }
+                }
+            }
+            for (const auto& backend : backends) {
+                auto model = PatchPredictor::load(weights, backend, 0.0005);
+                Assertions::require(model.has_value(), "version 6 must load on {}", backend->name());
+                const auto early = (*model)->passesOfPrediction();
+                Assertions::assertTrue(!early && early.error().code == ErrorCode::NotReady, "before two frames nothing passes");
+                const Frame last = synthetic(7, 1);
+                Assertions::require((*model)->observe(synthetic(7, 0)).has_value() && (*model)->observe(last).has_value(), "two frames are accepted");
+                for (const double lateralMetres : {0.0, 0.0011}) {
+                    (*model)->act(Action{.probeLateralMetres = lateralMetres});
+                    const auto predicted = (*model)->predict(1);
+                    const auto passes = (*model)->passesOfPrediction();
+                    const auto latents = (*model)->latentsOfPrediction();
+                    const auto again = (*model)->predict(1);
+                    Assertions::require(predicted.has_value() && passes.has_value() && latents.has_value() && again.has_value(), "{} must predict and say what passed", backend->name());
+                    Assertions::assertTrue(std::ranges::equal(predicted->pixels(), again->pixels()), "asking changes nothing of what the model predicts");
+                    Assertions::assertTrue(std::ranges::equal(*passes->latents.before.floats(), *latents->before.floats()) &&
+                                               std::ranges::equal(*passes->latents.ofLast.floats(), *latents->ofLast.floats()) &&
+                                               std::ranges::equal(*passes->latents.predicted.floats(), *latents->predicted.floats()),
+                                           "the latents are those of the prediction");
+                    // A column is half a millimetre: the second time the last frame is seen 2.2 columns away.
+                    const Frame from = shiftedAcross(last, lateralMetres / (*model)->metresPerColumn());
+                    const auto change = *passes->change.floats();
+                    const std::size_t patch = (*model)->patch();
+                    const std::size_t across = from.geometry().width / patch;
+                    Assertions::require(change.size() == from.pixels().size(), "one number for each pixel");
+                    double worst = 0.0;
+                    double largest = 0.0;
+                    for (std::size_t y = 0; y < from.geometry().height; ++y) {
+                        for (std::size_t x = 0; x < from.geometry().width; ++x) {
+                            const std::size_t row = (y / patch) * across + x / patch;
+                            const float given = change[row * patch * patch + (y % patch) * patch + x % patch];
+                            const float made = std::clamp(from.pixels()[y * from.geometry().width + x] + given, 0.0F, 1.0F);
+                            worst = std::max(worst, std::abs(static_cast<double>(made) - static_cast<double>(predicted->pixels()[y * from.geometry().width + x])));
+                            largest = std::max(largest, std::abs(static_cast<double>(given)));
+                        }
+                    }
+                    std::println("what passes on {}, displaced by {} m: the frame made of it is within {:.2e} of the prediction; the largest change is {:.3f}", backend->name(), lateralMetres,
+                                 worst, largest);
+                    Assertions::require(worst <= 1e-6, "{}: the last frame plus the change is {} from the prediction", backend->name(), worst);
+                    Assertions::assertTrue(largest > 0.01, "the model changes something: the comparison is not with the last frame");
+                }
+            }
+        })
+        .Execute();
+}};
+
 const speclab::Register refusesForeignWeights{"Weights that are not those of a patch predictor are refused", "models,robustness", [] {
     return speclab::Test("MOD-LEARNED-003")
         .Then("another declared format, a missing layer, a layer of another size and no backend are refused", [] {

@@ -45,7 +45,7 @@
 | `worldbolt.app.latentview` | `app/LatentView.cppm` | `app_spec` (APP-LATENTVIEW-001 to APP-LATENTVIEW-003) |
 | `worldbolt.app.trainingwatch` | `app/TrainingWatch.cppm` | `app_spec` (APP-TRAINWATCH-001, APP-TRAINWATCH-002) |
 | `worldbolt.app.explained` | `app/Explained.cppm` | `app_spec` (APP-EXPLAIN-001) |
-| `worldbolt.app.modelview` | `app/ModelView.cppm` | `app_spec` (APP-MODELVIEW-001, APP-MODELVIEW-002) |
+| `worldbolt.app.modelview` | `app/ModelView.cppm` | `app_spec` (APP-MODELVIEW-001 to APP-MODELVIEW-003) |
 | `worldbolt.app.guided` | `app/GuidedPath.cppm` | `app_spec` (APP-PATH-001 to APP-PATH-003) |
 | `worldbolt.app.experimentview` | `app/ExperimentView.cppm` | `app_spec` (APP-EXPVIEW-001, APP-EXPVIEW-002, APP-WINDOW-006, APP-WINDOW-007) |
 | `worldbolt.app.compared` | `app/Compared.cppm` | `app_spec` (APP-COMPARE-001, APP-COMPARE-002) |

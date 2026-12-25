@@ -384,6 +384,49 @@ const speclab::Register pathOpensWhatItNames{"A station of the path opens the vi
         .Execute();
 }};
 
+const speclab::Register showsWhatPasses{"The window shows what passes between the bricks while their view is open", "app,integration", [] {
+    return speclab::Test("APP-WINDOW-008")
+        .Then("closed, nothing is followed and the session measures the same; open, the lines say what passed for the frame the session just scored; closed again, it is forgotten", [] {
+            Options options;
+            options.source = SourceKind::Simulated;
+            options.geometry = {64, 64};
+            options.frames = 0;
+            options.model = ModelKind::Learned;
+            options.weights = sixth;
+            // On one backend named: left to choose, each session is placed where its own step was measured the fastest,
+            // and two backends give errors that differ within their tolerance.
+            options.backend = BackendKind::Reference;
+            const auto conductor = conducting(options);
+            const auto alone = conducting(options);
+            if (!conductor || !alone) {
+                return;
+            }
+            Places places{{}};
+            const SessionScene scene{*conductor, places, nullptr, false};
+            const auto passed = [&] {
+                for (const window::Inset& inset : scene.insets()) {
+                    for (const auto& row : inset.rows) {
+                        if (inset.id == "model" && row.label == "What passed") {
+                            return row.value;
+                        }
+                    }
+                }
+                return std::string{};
+            };
+            beats(*conductor, 4);
+            Assertions::assertTrue(passed().empty() && !conductor->passing(), "the view is closed: nothing is followed");
+            scene.placeInset("model", true, 0.05, 0.1, 0.9, 0.5);
+            Assertions::assertTrue(passed().empty(), "opened between two steps, it has nothing to show yet");
+            beats(*conductor, 2);
+            Assertions::assertTrue(passed().starts_with("for frame 5, a number for each patch"), std::format("the sixth frame is number 5: '{}'", passed()));
+            beats(*alone, 6);
+            Assertions::assertTrue(conductor->state().steps == 6 && !conductor->state().errors.empty() && conductor->state().errors == alone->state().errors, "looking changes no figure of the session");
+            scene.placeInset("model", false, 0.0, 0.0, 0.0, 0.0);
+            Assertions::assertTrue(passed().empty() && !conductor->passing(), "closed, it is forgotten");
+        })
+        .Execute();
+}};
+
 /// A recording of 16 frames of the synthetic source at 32 x 32.
 void recordSynthetic(const std::filesystem::path& path, std::uint64_t seed) {
     auto source = SyntheticUltrasoundSource::create({.geometry = {32, 32}, .frameCount = 16, .seed = seed});

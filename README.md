@@ -94,12 +94,13 @@ source and the arm taken out from the first window.</sub>
 the panel of the latents unfolded, and a patch of the cavity picked with the pointer: green, its
 frame and the path of its own latent. Simulated data.</sub>
 
-![The panel of the bricks of a learned model: two frames through one encoder, the predictor, the decoder and the frame predicted, with the size of what passes](docs/images/model-bricks.png)
+![The panel of the bricks of a learned model: two frames through one encoder, the predictor, the decoder and the frame predicted, with a map of the patches on each link for what passed at the last prediction](docs/images/what-passes-between-the-bricks.png)
 
 <sub>Version 6 of the patch predictor as its bricks, for frames of 128 x 128: 256 patches of 64
-numbers go into the encoder, 256 latents of 64 numbers come out. The sizes are taken from the
-weights file and are not measured; the time of each brick is, here on the AVX2 backend of the
-development machine: on a card no brick has a time. Simulated data.</sub>
+numbers. Each map has one number for each patch, for the prediction just scored: how large its
+latent is, or how the decoder changes it, green where it lightens and violet where it darkens. The
+model computes that prediction a second time for this, only while the panel is open. Simulated
+data.</sub>
 
 ![The guided path of a session with the simulated arm, at its fifth station, with the lines it speaks of and where one of them comes from](docs/images/guided-path.png)
 
