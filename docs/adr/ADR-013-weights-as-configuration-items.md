@@ -108,5 +108,5 @@ elsewhere" of the decision:
 6. *(added on 2026-12-24)* **What the publisher's code gave of published weights, once, may be
    kept**, under `models/published/`: it is not weights, it is an example, a few thousand numbers
    with the digest of the weights, the version of the code, the day, and the formula of its input.
-   The engine is compared with it where the weights were fetched (roadmap, W3). The script that
-   computed it is kept as its record and is not part of the workshop.
+   The engine is compared with it where the weights were fetched (roadmap, W3). How it was
+   computed is written beside it; no code that needs a training framework is kept for it.

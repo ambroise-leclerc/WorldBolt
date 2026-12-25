@@ -24,9 +24,14 @@ and column x is `(((7x + 13y + 101c + 3((xy) mod 97)) mod 256) / 255) * 4 - 2`: 
 that the publisher's code and the workshop are given the same bytes, which the scenario checks.
 It is a pattern, not a picture of anything.
 
-It was computed on 2026-12-24 by `tools/weights/dinov2_example.py`, with `transformers` 5.16.1
-(`Dinov2Model`) and PyTorch 2.13 on the processor, in 32-bit floats. That script is the record of
-how; the workshop neither builds nor runs it, and no scenario needs it.
+It was computed once, on 2026-12-24, outside the workshop, with `transformers` 5.16.1 and PyTorch
+2.13 on the processor, in 32-bit floats: a `Dinov2Model` built from the sizes its publisher states
+(12 layers, tokens of 384 numbers, 6 heads, patches of 14 pixels, images of 518 pixels, 1e-6
+added to a variance), given the fetched safetensors file and the image above, in evaluation mode;
+what is kept is of its last hidden state. No serialised object was loaded and nothing was
+downloaded. The script that did it is not kept: the workshop holds no code that needs those
+libraries, and this paragraph and the metadata of the file are the record of how. Nothing in the
+workshop builds, runs or needs them.
 
 ## What the engine gives
 

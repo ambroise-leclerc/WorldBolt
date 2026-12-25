@@ -49,10 +49,6 @@ assembled from its bricks and compared with what its publisher's code gives: DIN
 in its `operations` field, and the [roadmap](../../docs/roadmap.md) says in what order it comes
 (track W).
 
-`dinov2_example.py` is the record of how that example was computed. Unlike the tool above it needs
-PyTorch and the `transformers` library: it was run once, and nothing in the workshop builds, runs
-or needs it.
-
 Tried on 2026-12-24 with `facebook/dinov2-small`: fetched (84 MiB), its digest the one the Hub
 gives; described by the engine as 223 tensors of 32-bit floats; read whole by the engine in 0.4 s.
 
