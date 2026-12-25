@@ -485,6 +485,38 @@ const speclab::Register drawsUnderLoad{"The machine is drawn with its links unde
                                            std::ranges::equal(here->hostCopy->measures, here->hostCopyLoaded->measures, {}, &LinkMeasure::transferBytes, &LinkMeasure::transferBytes),
                                        "at the same sizes, and each says what the machine was doing");
             }
+            // With a store, the measures under that load are used again at the next survey, with their day; under another load they are not.
+            const worldbolt::test::TempFile file{"link-measures"};
+            compute::MeasureStore store{file.path()};
+            auto firstRun = surveyMachineForView({}, &store);
+            Assertions::require(firstRun.has_value(), "the machine must be surveyed with a store");
+            const std::size_t atRestOnly = store.size();
+            surveyUnderLoad(*firstRun, 2, &store);
+            const std::size_t links = firstRun->loadedNow;
+            if (compute::startOfTheSystem().empty()) {
+                Assertions::assertTrue(store.size() == 0, "where a start cannot be told from another, nothing is kept");
+                return;
+            }
+            Assertions::require(firstRun->loadedKept == 0 && store.size() == atRestOnly + links && store.save().has_value(), "each measure under load is kept beside the one at rest");
+            compute::MeasureStore reopened{file.path()};
+            auto secondRun = surveyMachineForView({}, &reopened);
+            Assertions::require(secondRun.has_value(), "the machine must be surveyed again");
+            surveyUnderLoad(*secondRun, 2, &reopened);
+            Assertions::assertTrue(secondRun->loadedKept == links && secondRun->loadedNow == 0 && secondRun->loadThreads == 2, std::format("nothing is measured again: {} kept of {}", secondRun->loadedKept, links));
+            if (firstRun->hostCopyLoaded) {
+                Assertions::require(secondRun->hostCopyLoaded.has_value() && secondRun->hostCopyLoaded->busyThreads == 2 && secondRun->hostCopyLoaded->load == Load::WhileComputing &&
+                                        secondRun->hostCopyLoaded->measures.back().medianSeconds == firstRun->hostCopyLoaded->measures.back().medianSeconds,
+                                    "the measure is the one that was made, with its load");
+                const MachineView later{*secondRun, nullptr};
+                const std::string row = rowOf(later.drawWith(area, 0.0, {}, 0.0, 30.0), "Copies in host memory");
+                Assertions::assertTrue(row.contains(std::format("while 2 other threads compute, measured {}, kept from an earlier run, ", firstRun->hostCopyLoadedWhen)), row);
+            }
+            surveyUnderLoad(*secondRun, 1, &reopened);
+            Assertions::assertTrue(secondRun->loadedNow == links, "under another load every link is measured");
+            auto thirdRun = surveyMachineForView({}, &reopened);
+            Assertions::require(thirdRun.has_value(), "the machine must be surveyed a third time");
+            surveyUnderLoad(*thirdRun, 2, &reopened, true);
+            Assertions::assertTrue(thirdRun->loadedNow == links && thirdRun->loadedKept == 0, "asked to measure again, every link is measured under load too");
         })
         .Execute();
 }};

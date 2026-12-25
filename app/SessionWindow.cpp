@@ -63,16 +63,17 @@ int runWindow(const Options& options) {
     if (auto survey = surveyMachineForView(options.weights, &kept, options.measureAgain); survey) {
         std::println("machine     surveyed in {:.1f} s, {}: {} links measured at rest now, {} kept from earlier runs{}", survey->seconds, survey->when,
                      survey->measuredNow, survey->kept, survey->kept != 0 ? std::format(" ({})", kept.file().string()) : std::string{});
-        if (survey->measuredNow != 0) {
+        if (options.underLoad) {
+            surveyUnderLoad(*survey, 0, &kept, options.measureAgain);
+            std::println("            {}", survey->loadThreads != 0
+                                              ? std::format("and the links between memories while {} other threads compute: {} measured now, {} kept from earlier runs{}", survey->loadThreads,
+                                                            survey->loadedNow, survey->loadedKept, survey->loadNote.empty() ? "" : "; not measured: " + survey->loadNote)
+                                              : "under load: not measured: " + survey->loadNote);
+        }
+        if (survey->measuredNow != 0 || survey->loadedNow != 0) {
             if (const auto saved = kept.save(); !saved) {
                 std::println("measures    not kept for the next run: {}", saved.error().message);
             }
-        }
-        if (options.underLoad) {
-            surveyUnderLoad(*survey);
-            std::println("            {}", survey->loadThreads != 0 ? std::format("and the links between memories again, while {} other threads compute{}", survey->loadThreads,
-                                                                                  survey->loadNote.empty() ? "" : "; not measured: " + survey->loadNote)
-                                                                    : "under load: not measured: " + survey->loadNote);
         }
         machine.emplace(std::move(*survey), conductor.events());
     } else {

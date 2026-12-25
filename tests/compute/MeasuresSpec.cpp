@@ -100,6 +100,12 @@ const speclab::Register identifiesAMeasure{"A measure is identified by the machi
             Machine busy = machine;
             busy.inventory.memory.availableBytes = 1ULL << 30;
             Assertions::assertTrue(measureKey(describeForMeasures(busy, start), "host memory to accelerator 0", sizes, 5) == key, "the memory in use is not part of the machine");
+            const std::string text = describeForMeasures(machine, start);
+            Assertions::assertTrue(measureKey(text, "host memory to accelerator 0", sizes, 5, 1, 23) != key &&
+                                       measureKey(text, "host memory to accelerator 0", sizes, 5, 1, 23) != measureKey(text, "host memory to accelerator 0", sizes, 5, 1, 22) &&
+                                       measureKey(text, "host memory to accelerator 0", sizes, 5, 1, 23) == measureKey(text, "host memory to accelerator 0", sizes, 5, 1, 23) &&
+                                       measureKey(text, "host memory to accelerator 0", sizes, 5, 1, 0) == key,
+                                   "a link under a load is not the link at rest, nor under another load");
         })
         .Execute();
 }};
@@ -155,6 +161,17 @@ const speclab::Register keepsMeasures{"Measures are kept in a file and found aga
                 beside += entry.path().filename().string().starts_with(file.path().filename().string() + ".new") ? 1U : 0U;
             }
             Assertions::assertEqual(0U, beside);
+            // A measure under load comes back with the load it was made under, beside the one at rest.
+            Link busy = chosenLink();
+            busy.load = Load::WhileComputing;
+            busy.busyThreads = 23;
+            third.keep(other, "2026-12-25 09:05 UTC", busy);
+            Assertions::require(third.save().has_value() && readText(file.path()).contains("\thost\tcard\t1\t1\nl\t23\nm\t262144\t"), "the load is a line of its own");
+            const MeasureStore loaded{file.path()};
+            Assertions::require(loaded.find(other).has_value() && loaded.find(key).has_value(), "both are read back: {}", loaded.note());
+            Assertions::assertTrue(loaded.find(other)->link.load == Load::WhileComputing && loaded.find(other)->link.busyThreads == 23 && loaded.find(key)->link.load == Load::AtRest &&
+                                       loaded.find(key)->link.busyThreads == 0,
+                                   "each says what the machine was doing");
 
             // A file that is not sound is not believed: nothing is taken from it, and the reason is kept.
             const std::string sound = "WBMEASURES 1\nk\t" + key + "\tday\thost\tcard\t1\t1\nm\t1024\t5\t0.001\t0.002\n";
@@ -176,6 +193,10 @@ const speclab::Register keepsMeasures{"Measures are kept in a file and found aga
                      {"WBMEASURES 1\nk\tshort\tday\thost\tcard\t1\t1\n", "a key that is not a digest"},
                      {"WBMEASURES 1\nk\t" + key + "\tday\thost\tcard\t0\t1\n", "no transfer at a time"},
                      {"WBMEASURES 1\nk\t" + key + "\tday\thost\tcard\t1\tyes\n", "a word where a 0 or a 1 is expected"},
+                     {"WBMEASURES 1\nl\t23\n", "a load of no link"},
+                     {sound + "l\t23\nz\t1\n", "a load said after the measures it is of"},
+                     {"WBMEASURES 1\nk\t" + key + "\tday\thost\tcard\t1\t1\nl\t0\nm\t1024\t5\t0.001\t0.002\nz\t1\n", "a load of no thread"},
+                     {"WBMEASURES 1\nk\t" + key + "\tday\thost\tcard\t1\t1\nl\t2\nl\t3\nm\t1024\t5\t0.001\t0.002\nz\t1\n", "two loads"},
                      {sound + "x\tsomething\n", "a line of another kind"},
                      {sound + "m\t1024\t5\t0.001\t0.002\0more\n"s, "a byte of zero"},
                      {sound + std::string(9000, 'x') + "\n", "a line too long"}}) {

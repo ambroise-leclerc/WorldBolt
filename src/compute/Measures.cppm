@@ -19,6 +19,10 @@
 //                                                            the day it was measured, its two
 //                                                            ends, the transfers made at once, and
 //                                                            whether what arrived was compared
+//   l  <threads>                                             the link above was measured while
+//                                                            that many other threads computed the
+//                                                            load of the workshop (`Busy`).
+//                                                            Without this line it was at rest
 //   m  <bytes>  <passes>  <median>  <percentile 95>          one size of the link above, its
 //                                                            times in seconds
 //   z  <links>                                               the last line: how many links the
@@ -95,10 +99,15 @@ export namespace worldbolt::compute {
     return text;
 }
 
-/// The key of a measure: the digest of the machine, of the link and of how it is measured.
+/// The key of a measure: the digest of the machine, of the link and of how it is measured. With
+/// `busyThreads`, it is measured while that many threads compute the load of the workshop: a
+/// measure under a load is none of the link at rest, nor of the link under another.
 [[nodiscard]] std::string measureKey(std::string_view machine, std::string_view link, std::span<const std::uint64_t> sizes, std::uint32_t passes,
-                                     std::uint32_t parallel = 1) {
+                                     std::uint32_t parallel = 1, std::uint32_t busyThreads = 0) {
     std::string text = std::format("{}\nlink: {}\npasses: {}, {} at a time\n", machine, link, passes, parallel);
+    if (busyThreads != 0) {
+        text += std::format("while: {} other threads compute, {}\n", busyThreads, Busy::what);
+    }
     for (const std::uint64_t size : sizes) {
         text += std::format("size: {}\n", size);
     }
@@ -168,6 +177,9 @@ public:
             ++written;
             text += std::format("k\t{}\t{}\t{}\t{}\t{}\t{}\n", key, onOneMeasuresLine(measure.when), onOneMeasuresLine(measure.link.from),
                                 onOneMeasuresLine(measure.link.to), measure.link.parallelTransfers, measure.link.verified ? 1 : 0);
+            if (measure.link.load == Load::WhileComputing) {
+                text += std::format("l\t{}\n", measure.link.busyThreads);
+            }
             for (const LinkMeasure& size : measure.link.measures) {
                 text += std::format("m\t{}\t{}\t{:.17g}\t{:.17g}\n", size.transferBytes, size.passes, size.medianSeconds, size.percentile95Seconds);
             }
@@ -268,6 +280,13 @@ private:
                                              .verified = fields[6] == "1",
                                              .measures = {}},
                                     .kept = true};
+            } else if (fields.size() == 2 && fields[0] == "l" && last != nullptr && last->link.load == Load::AtRest && last->link.measures.empty()) {
+                const auto threads = whole(fields[1]);
+                if (!threads || *threads == 0 || *threads > 65536) {
+                    return refuse("a load that is not what it should be");
+                }
+                last->link.load = Load::WhileComputing;
+                last->link.busyThreads = static_cast<std::uint32_t>(*threads);
             } else if (fields.size() == 5 && fields[0] == "m" && last != nullptr) {
                 const auto bytes = whole(fields[1]);
                 const auto passes = whole(fields[2]);

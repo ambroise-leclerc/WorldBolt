@@ -39,6 +39,9 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- What a link gives under load is kept from one run to the next, with the load it was measured
+  under: a second window opened with `--under-load` measures nothing again and says the day of
+  each measure.
 - `worldbolt --events-read FILE` tells a run again from the file of its events: what each executor
   did, how long its steps took, which was the longest and what it was made of; `--events-step N`
   tells one of them event by event.
