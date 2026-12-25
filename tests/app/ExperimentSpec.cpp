@@ -302,6 +302,8 @@ const speclab::Register holdsItsPlan{"An experiment whose session was computed b
 
             const auto beside = optionsFromExperiment(std::vector<std::string_view>{"--experiment", name, "--model-plan", "other.wbplan"});
             Assertions::assertTrue(!beside.has_value() && beside.error().message.contains("holds the plan"), "one plan at a time");
+            const auto keeping = optionsFromExperiment(std::vector<std::string_view>{"--experiment", name, "--save-plan", "other.wbplan"});
+            Assertions::assertTrue(!keeping.has_value() && keeping.error().message.contains("there is none to take"), "and none is kept where none is taken");
             const auto changed = [&](auto change) {
                 Experiment other = *experiment;
                 change(other);

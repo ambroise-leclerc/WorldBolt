@@ -553,6 +553,9 @@ struct ExperimentRead {
         if (!options->modelPlan.empty()) {
             return fail(ErrorCode::InvalidArgument, std::format("'{}': the experiment holds the plan its model is computed by: --model-plan is not used beside it", path.string()));
         }
+        if (!options->savePlan.empty()) {
+            return fail(ErrorCode::InvalidArgument, std::format("'{}': the experiment holds the plan its model is computed by: there is none to take, and --save-plan is not used beside it", path.string()));
+        }
         options->modelPlanText = experiment->plan;
     }
     // What it reads has to be said by its digest: an experiment with weights or an input and no digest of them would

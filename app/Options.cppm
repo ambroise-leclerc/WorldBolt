@@ -132,6 +132,11 @@ struct Options {
 
     /// Whether a plan says who computes the learned model.
     [[nodiscard]] bool planned() const noexcept { return !modelPlan.empty() || !modelPlanText.empty(); }
+    /// Lets the plan go: it was made for other weights, or another backend is asked for.
+    void withoutPlan() noexcept {
+        modelPlan.clear();
+        modelPlanText.clear();
+    }
     std::filesystem::path encoderPlan; ///< With --encoder-info: compute the encoder as this plan says, and choose nothing.
     /// With --view: a folder whose recordings, volumes and images the window offers as the source of the session. It is
     /// how a session is run, and no part of an experiment, which names the file it read.
