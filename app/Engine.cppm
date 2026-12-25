@@ -30,6 +30,7 @@ import worldbolt.compute.links;
 import worldbolt.compute.safetensors;
 import worldbolt.compute.lanes;
 import worldbolt.compute.plan;
+import worldbolt.compute.splitplan;
 import worldbolt.compute.watched;
 import worldbolt.events;
 import worldbolt.models;
@@ -527,6 +528,15 @@ struct WeightsRead {
     return WeightsRead{.weights = std::move(*weights), .lane = std::string{lane->name()}, .seconds = elapsed.count()};
 }
 
+/// The backend a plan names, among those that can be asked for.
+[[nodiscard]] std::optional<BackendKind> kindOf(const compute::PlanSegment& segment) {
+    return segment.backend == "reference"        ? std::optional{BackendKind::Reference}
+           : segment.backend == "AVX2"           ? std::optional{BackendKind::Avx2}
+           : segment.backend == "half-precision" ? std::optional{BackendKind::Half}
+           : segment.backend == "Vulkan"         ? std::optional{segment.precision == compute::toString(compute::ElementType::Float16) ? BackendKind::VulkanHalf : BackendKind::Vulkan}
+                                                 : std::nullopt;
+}
+
 /// A learned model ready to run, with the plan it is computed with and how the plan was chosen.
 struct PreparedModel {
     std::unique_ptr<PatchPredictor> model;
@@ -534,7 +544,8 @@ struct PreparedModel {
     std::shared_ptr<const compute::WeightsFile> weights; ///< As they were read, for another model on the same backend.
     std::string weightsRead{}; ///< "565 KiB through the mapping lane in 0.21 ms"
     compute::ExecutionPlan plan{};
-    std::string choice{}; ///< "by the command line", or "by measuring a step: ..." with every candidate's time.
+    compute::SplitPlan kept{}; ///< The same plan as a file keeps it: one block, computed whole by one executor.
+    std::string choice{}; ///< "by the command line", "by the plan ...", or "by measuring a step: ..." with every candidate's time.
 };
 
 
@@ -546,6 +557,9 @@ struct PreparedModel {
 /// is a candidate: the reference, AVX2, and Vulkan on each accelerator a Vulkan driver shows. A
 /// step of the model is measured on each candidate whose plan holds, and the fastest is taken.
 /// What was measured of the others is kept in the text of the choice.
+///
+/// With a plan that was kept in a file, nothing is chosen: the plan says who computes, and is refused with the reason
+/// when it was made for other weights, another size of frames, another device or driver.
 [[nodiscard]] Result<PreparedModel> prepareLearnedModel(const Options& options, FrameGeometry geometry,
                                                         std::shared_ptr<EventStream> events = nullptr) {
     using namespace worldbolt::compute;
@@ -557,6 +571,36 @@ struct PreparedModel {
     const auto program = traceProgram(*weights, geometry);
     if (!program) {
         return std::unexpected(program.error());
+    }
+    const std::string digest = digestOf(*program);
+    BackendKind kind = options.backend;
+    std::optional<std::size_t> adapter = options.adapter;
+    std::optional<SplitPlan> asked;
+    const auto refused = [&](std::string_view why) { return fail(ErrorCode::Unsupported, std::format("the plan {} of '{}' does not hold here: {}", identityOf(*asked), options.modelPlan.string(), why)); };
+    if (!options.modelPlan.empty()) {
+        auto kept = readPlan(options.modelPlan);
+        if (!kept) {
+            return std::unexpected(kept.error());
+        }
+        asked = std::move(*kept);
+        // What can be said before a backend is made is said first.
+        if (asked->blocks != 1 || asked->segments.size() != 1) {
+            return refused(std::format("it shares out a model of {} blocks, and this one is computed whole", asked->blocks));
+        }
+        SplitPlan now = *asked;
+        now.weights = weights->sha256;
+        if (const auto why = whyNotHeld(*asked, now)) {
+            return refused(*why);
+        }
+        if (asked->program != digest) {
+            return refused(std::format("it was made for frames of another size than {}x{}, or by a version that computed this model otherwise", geometry.width, geometry.height));
+        }
+        const auto named = kindOf(asked->segments.front());
+        if (!named) {
+            return refused(std::format("this version has no {} backend", asked->segments.front().backend));
+        }
+        kind = *named;
+        adapter = asked->segments.front().accelerator;
     }
     const auto machine = surveyMachine();
     if (!machine) {
@@ -572,7 +616,7 @@ struct PreparedModel {
         bool firstStepOnly{false};  ///< Its measure is the time of one first step: it was not tried further.
     };
     std::vector<Offer> offers;
-    const bool measured = options.backend == BackendKind::Fastest;
+    const bool measured = kind == BackendKind::Fastest;
     const auto offer = [&](std::string label, Result<std::shared_ptr<const Backend>> backend, std::optional<std::size_t> accelerator) {
         Offer made{.candidate = {.label = std::move(label), .plan = {}, .step = {}, .reason = {}}, .backend = {}, .model = {}, .error = {}, .firstStepOnly = false};
         const auto refuse = [&](const Error& error) {
@@ -623,12 +667,12 @@ struct PreparedModel {
         offers.push_back(std::move(made));
     };
 
-    if (computesOnACard(options.backend)) {
-        const auto accelerator = options.adapter ? options.adapter : machine->firstVulkanAccelerator();
-        offer(options.backend == BackendKind::VulkanHalf ? "Vulkan in 16-bit floats" : "Vulkan", makeVulkanBackend(*machine, options.adapter, events, precisionOf(options.backend)), accelerator);
-    } else if (options.backend != BackendKind::Fastest) {
-        offer(options.backend == BackendKind::Avx2 ? "AVX2" : options.backend == BackendKind::Half ? "half-precision" : "reference",
-              makeBackend(options.backend, {}, events), std::nullopt);
+    if (computesOnACard(kind)) {
+        const auto accelerator = adapter ? adapter : machine->firstVulkanAccelerator();
+        offer(kind == BackendKind::VulkanHalf ? "Vulkan in 16-bit floats" : "Vulkan", makeVulkanBackend(*machine, adapter, events, precisionOf(kind)), accelerator);
+    } else if (kind != BackendKind::Fastest) {
+        offer(kind == BackendKind::Avx2 ? "AVX2" : kind == BackendKind::Half ? "half-precision" : "reference",
+              makeBackend(kind, {}, events), std::nullopt);
     } else {
         // The order decides nothing but the time the choice takes: see the bound above.
         for (std::size_t accelerator = 0; accelerator < machine->inventory.accelerators.size(); ++accelerator) {
@@ -674,12 +718,24 @@ struct PreparedModel {
         return std::unexpected(*offers.front().error);
     }
     Offer& taken = offers[chosen];
+    SplitPlan kept{.weights = weights->sha256, .program = digest, .blocks = 1, .heads = 1};
+    const Executor& executor = taken.candidate.plan->executor;
+    kept.segments.push_back(segmentOn(*taken.backend, executor.accelerator, 1, 1,
+                                      executor.precision == ElementType::Float16 ? program->weightBytes / sizeof(float) * elementSize(ElementType::Float16) : program->weightBytes));
+    kept.transfers = transfersOf(kept.segments, program->placedBytesPerStep, 0, program->fetchedBytesPerStep);
+    if (asked) {
+        if (const auto why = whyNotHeld(*asked, kept)) {
+            return refused(*why);
+        }
+        choice = std::format("by the plan {} of '{}'", identityOf(*asked), options.modelPlan.string());
+    }
     return PreparedModel{.model = std::move(taken.model),
                          .backend = std::move(taken.backend),
                          .weights = weights,
                          .weightsRead = std::format("{} through the {} lane in {}", planBytes(weights->bytes), read->lane,
                                                     milliseconds(read->seconds)),
                          .plan = std::move(*taken.candidate.plan),
+                         .kept = std::move(kept),
                          .choice = std::move(choice)};
 }
 

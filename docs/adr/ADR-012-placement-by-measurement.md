@@ -212,6 +212,14 @@ too when the backends say they moved other bytes than those it states. For the e
 costs here is the slower backend. A driver that is updated makes every plan be searched for again,
 which is the price of never running one that was measured on something else.
 
+*(added on 2026-12-25)* **So is the plan of a session.** With `--save-plan FILE` a session of the
+learned predictor writes the plan it took, in the same file: one block, on one executor. With
+`--model-plan FILE` another is computed by it, tries nothing, and is refused where the plan does not
+hold. The file has a name of its own beside that of the plan in the summary: it holds less, neither
+the memory each domain had nor the measures of the links. On the development machine 200 frames took
+2.5 s by the plan and 2.9 s when a step was measured on four candidates first, three runs each: what
+it gives is less the time than the certainty of what computed.
+
 *(added on 2026-12-25)* **Weights can go to a card without resting in host memory.** The image
 encoder takes its weights one block at a time, and gives each back once it is placed
 (`worldbolt --encoder-info FILE --by-parts`). The file is read twice, since its digest names the

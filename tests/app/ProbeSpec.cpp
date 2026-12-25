@@ -16,8 +16,10 @@ import worldbolt.compute.machine;
 import worldbolt.app.probe;
 import worldbolt.app.options;
 import worldbolt.app.engine;
+import worldbolt.app.run;
 import worldbolt.compute.backend;
 import worldbolt.compute.plan;
+import worldbolt.compute.splitplan;
 import worldbolt.compute.safetensors;
 import worldbolt.models;
 import worldbolt.sources;
@@ -291,6 +293,83 @@ const speclab::Register preparesWithAPlan{"A learned model comes with the plan i
             options = {};
             options.weights = "/nonexistent/worldbolt/weights.safetensors";
             Assertions::assertTrue(!prepareLearnedModel(options, {64, 64}).has_value(), "weights that cannot be read give no plan");
+        })
+        .Execute();
+}};
+
+const speclab::Register keepsThePlanOfASession{"The plan of a learned model is kept in a file and computes it again, or is refused with the reason", "app,integration", [] {
+    return speclab::Test("APP-ENGINE-010")
+        .Then("a session writes the plan it took; another computes by it and measures the same, choosing nothing; other frames, weights or devices, and a plan of blocks, are refused", [] {
+            const std::filesystem::path folder = std::filesystem::temp_directory_path() / std::format("worldbolt-session-plan-{}", std::random_device{}());
+            std::filesystem::create_directory(folder);
+            const auto file = folder / "taken.wbplan";
+            Options options;
+            options.source = SourceKind::Synthetic;
+            options.geometry = {64, 64};
+            options.frames = 12;
+            options.model = ModelKind::Learned;
+            options.weights = committedWeights;
+            options.savePlan = file;
+            const auto run = [](const Options& asked) -> Result<std::string> {
+                auto made = prepareRun(asked, nullptr);
+                if (!made) {
+                    return std::unexpected(made.error());
+                }
+                if (const auto steps = drive(**made, asked.frames); !steps) {
+                    return std::unexpected(steps.error());
+                }
+                return summary(**made, asked);
+            };
+            const auto wrote = run(options);
+            Assertions::require(wrote.has_value() && wrote->contains("is written to") && wrote->contains("by measuring a step"), "the plan that was measured is written: {}", wrote ? *wrote : wrote.error().message);
+            const auto kept = compute::readPlan(file);
+            Assertions::require(kept.has_value() && kept->blocks == 1 && kept->segments.size() == 1 && wrote->contains(compute::identityOf(*kept)), "it is a plan, of one block on one executor, by the name that was said");
+            Assertions::assertTrue(!run(options).has_value(), "a plan that is there is not written over");
+
+            Options again = options;
+            again.savePlan.clear();
+            again.modelPlan = file;
+            const auto second = run(again);
+            Assertions::require(second.has_value() && second->contains(std::format("by the plan {}", compute::identityOf(*kept))) && !second->contains("by measuring"), "computed by it, and nothing is chosen: {}",
+                                second ? *second : second.error().message);
+            const auto errorOf = [](const std::string& text) { const auto at = text.find("mean MSE"); return text.substr(at, text.find('\n', at) - at); };
+            Assertions::assertEqual(errorOf(*wrote), errorOf(*second));
+
+            const auto prepared = prepareLearnedModel(again, {64, 64});
+            Assertions::require(prepared.has_value() && prepared->kept == *kept, "the plan of the model is the one that was read");
+            std::uint64_t moved = 0;
+            for (const compute::StepTransfer& transfer : kept->transfers) {
+                moved += transfer.bytes;
+            }
+            std::uint64_t planned = 0;
+            for (const auto& transfer : prepared->plan.transfersPerStep) {
+                planned += transfer.bytes;
+            }
+            Assertions::assertEqual(planned, moved);
+
+            const auto refusal = [&](const Options& asked, FrameGeometry geometry, std::string_view why) {
+                const auto refused = prepareLearnedModel(asked, geometry);
+                Assertions::require(!refused.has_value() && refused.error().code == ErrorCode::Unsupported && refused.error().message.contains(why), "refused, for '{}': {}", why, refused ? "computed" : refused.error().message);
+            };
+            refusal(again, {128, 128}, "frames of another size than 128x128");
+            const auto changed = [&](std::string_view name, auto change) {
+                compute::SplitPlan plan = *kept;
+                change(plan);
+                const auto path = folder / name;
+                Assertions::require(compute::writePlan(path, plan).has_value(), "a plan is written");
+                Options with = again;
+                with.modelPlan = path;
+                return with;
+            };
+            refusal(changed("weights", [](compute::SplitPlan& plan) { plan.weights = std::string(64, 'a'); }), {64, 64}, "it was made for the weights aaaaaaaaaaaa");
+            refusal(changed("blocks", [](compute::SplitPlan& plan) { plan.blocks = 2; plan.segments[0].lastBlock = 2; }), {64, 64}, "it shares out a model of 2 blocks");
+            refusal(changed("backend", [](compute::SplitPlan& plan) { plan.segments[0].backend = "abacus"; }), {64, 64}, "this version has no abacus backend");
+            refusal(changed("device", [](compute::SplitPlan& plan) { plan.segments[0] = {.firstBlock = 1, .lastBlock = 1, .backend = "reference", .precision = plan.segments[0].precision, .weightBytes = plan.segments[0].weightBytes, .device = "another driver"}; }),
+                    {64, 64}, "it was made for the reference backend");
+            Options absent = again;
+            absent.modelPlan = folder / "absent.wbplan";
+            Assertions::assertTrue(prepareLearnedModel(absent, {64, 64}).error().code == ErrorCode::Io, "a plan that cannot be read is said as it is");
+            std::filesystem::remove_all(folder);
         })
         .Execute();
 }};

@@ -148,6 +148,9 @@ struct Experiment {
 /// command line, and that command line gives the same source, model and motions, to their last
 /// digit. Fails with the reason otherwise: such a session cannot be saved as an experiment.
 [[nodiscard]] Result<void> givenBack(const Options& options) {
+    if (!options.modelPlan.empty()) {
+        return fail(ErrorCode::InvalidArgument, "this session cannot be saved as an experiment: it is computed by the plan of a file, which an experiment does not hold");
+    }
     const auto arguments = experimentArguments(options);
     std::vector<std::string_view> flat;
     for (const auto& [option, value] : arguments) {

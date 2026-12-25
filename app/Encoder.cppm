@@ -855,15 +855,6 @@ struct WayToShare {
     return fits;
 }
 
-/// The backend a plan names, among those that can be asked for.
-[[nodiscard]] std::optional<BackendKind> kindOf(const compute::PlanSegment& segment) {
-    return segment.backend == "reference"        ? std::optional{BackendKind::Reference}
-           : segment.backend == "AVX2"           ? std::optional{BackendKind::Avx2}
-           : segment.backend == "half-precision" ? std::optional{BackendKind::Half}
-           : segment.backend == "Vulkan"         ? std::optional{segment.precision == compute::toString(compute::ElementType::Float16) ? BackendKind::VulkanHalf : BackendKind::Vulkan}
-                                                 : std::nullopt;
-}
-
 /// Computes an encoder as a plan says, without choosing anything, and times one image. A plan
 /// that does not hold is refused with its reason: other weights, another program, another device
 /// or driver, a budget that is passed, or bytes that moved and are not those it states.
