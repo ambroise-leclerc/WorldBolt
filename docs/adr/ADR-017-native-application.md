@@ -101,8 +101,11 @@ What exists that this builds on:
    the session measured (`--save-experiment`, `--experiment`). Run again from its file, a session
    says whether its figures are the same. The window saves the session it shows as such a file,
    up to the frame it has reached and with the backend that computes it; run again without a
-   window, it measures the same. Nothing is assembled in the window yet: a session is still
-   chosen on the command line, and what the window will build is this file.
+   window, it measures the same. The window then changes some of what a session is made of, the
+   scene of a simulated source, a second cavity, the motion of its probe, the backend of a
+   learned model: each choice is one the command line takes, and starts the session again. It
+   is a first assembly, not a graph: the kind of source, the weights and the arm are still
+   chosen on the command line.
 9. **The page of ADR-004 stays until the application replaces it**, and the boundary of ADR-004
    holds: what includes WebFront stays apart from the modules, for as long as the compiler defect
    that made it necessary is there.
