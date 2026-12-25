@@ -129,9 +129,10 @@ Running one model across several machines is not decided here.
 is traced, a plan is made on each backend the machine offers, and the backend is chosen on the
 measured time of one whole encoding of an image (`worldbolt --encoder-info`). An encoding takes
 seconds where a step of the patch predictor takes milliseconds: it is timed once, not nine times,
-and a backend that has taken twenty times the shortest so far when a block ends is given up
-there. A backend given up is never chosen, and one that ends within the bound is timed again
-without it.
+and a backend can be given up when a block ends. Giving up means bringing the tokens back at each
+block, which a whole encoding does not do: so the bound is twenty times the shortest encoding so
+far that was brought back the same way, and the choice itself is made on whole encodings alone.
+A backend given up is never chosen.
 
 ## Alternatives Considered
 - **One backend per run**, as ADR-006 first said. A model larger than a card's memory then does

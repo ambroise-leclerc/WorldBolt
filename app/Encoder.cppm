@@ -105,8 +105,9 @@ struct EncoderPrepared {
 
 /// The encoder of a weights file on the backend the options ask for; left to choose, on the
 /// backend where one encoding of an image is measured to be the fastest. A backend whose
-/// encoding takes more than twenty times that of the fastest so far is given up between two
-/// blocks, and cannot be chosen. Fails with the reason when no backend holds a plan.
+/// encoding, its tokens brought back when each block ends, takes more than twenty times that of
+/// the fastest so far brought back the same way is given up between two blocks, and cannot be
+/// chosen. Fails with the reason when no backend holds a plan.
 [[nodiscard]] Result<EncoderPrepared> prepareEncoder(const compute::WeightsFile& weights, VisionEncoderConfig config, BackendKind kind = BackendKind::Fastest,
                                                      std::optional<std::size_t> adapter = std::nullopt, std::shared_ptr<EventStream> events = nullptr) {
     using namespace compute;
@@ -124,12 +125,18 @@ struct EncoderPrepared {
         std::shared_ptr<const Backend> backend;
         std::unique_ptr<VisionEncoder> encoder;
         std::optional<Error> error;
+        /// The time of an encoding whose tokens were brought back when each block ended: what a bound is made from.
+        std::optional<double> blockByBlockSeconds;
     };
     std::vector<Made> made;
     std::optional<std::size_t> fastest; ///< Among those whose whole encoding was timed: the one that keeps its encoder.
     const bool measured = kind == BackendKind::Fastest;
     const auto offer = [&](std::string label, Result<std::shared_ptr<const Backend>> backend, std::optional<std::size_t> accelerator) {
-        Made one{.offer = {.candidate = {.label = std::move(label), .plan = {}, .step = {}, .reason = {}}, .givenUp = false, .device = {}}, .backend = {}, .encoder = {}, .error = {}};
+        Made one{.offer = {.candidate = {.label = std::move(label), .plan = {}, .step = {}, .reason = {}}, .givenUp = false, .device = {}},
+                 .backend = {},
+                 .encoder = {},
+                 .error = {},
+                 .blockByBlockSeconds = {}};
         const auto refuse = [&](const Error& error) {
             one.offer.candidate.plan.reset();
             one.offer.candidate.reason = error.message;
@@ -157,13 +164,14 @@ struct EncoderPrepared {
         }
         one.encoder = std::move(*encoder);
         if (measured) {
-            // The time of one whole encoding. One that takes twenty times the best so far is given up between two
-            // blocks; one that ends within that bound is timed again without it, so that every time is that of the
-            // same thing.
+            // The time of one whole encoding is what backends are chosen on. To give one up part of the way, its
+            // tokens are brought back when each block ends, which a whole encoding does not do: so the bound is twenty
+            // times the shortest encoding so far that was brought back the same way, and an encoding is only ever
+            // compared with one that did the same work.
             std::optional<double> bound;
             for (const Made& other : made) {
-                if (other.offer.candidate.step && !other.offer.givenUp) {
-                    bound = std::min(bound.value_or(std::numeric_limits<double>::infinity()), 20.0 * other.offer.candidate.step->medianSeconds);
+                if (other.blockByBlockSeconds) {
+                    bound = std::min(bound.value_or(std::numeric_limits<double>::infinity()), 20.0 * *other.blockByBlockSeconds);
                 }
             }
             const auto timed = [&](std::optional<double> giveUp) -> Result<double> {
@@ -176,14 +184,21 @@ struct EncoderPrepared {
                 one.offer.givenUp = !encoded;
                 return seconds;
             };
+            // With a bound: block by block first, and whole only if it ended. Without: whole, then block by block, for
+            // the bound of those that follow.
             auto seconds = timed(bound);
-            if (seconds && bound && !one.offer.givenUp) {
-                seconds = timed(std::nullopt);
+            if (seconds && !one.offer.givenUp) {
+                if (bound) {
+                    one.blockByBlockSeconds = *seconds;
+                    seconds = timed(std::nullopt);
+                } else if (const auto blockByBlock = timed(std::numeric_limits<double>::infinity()); blockByBlock) {
+                    one.blockByBlockSeconds = *blockByBlock;
+                }
             }
             if (seconds) {
                 one.offer.candidate.step = LinkMeasure{.transferBytes = asked->program.placedBytesPerStep, .passes = 1, .medianSeconds = *seconds, .percentile95Seconds = *seconds};
                 if (one.offer.givenUp) {
-                    one.offer.candidate.reason = "given up between two blocks: over twenty times the fastest so far";
+                    one.offer.candidate.reason = "given up between two blocks: over twenty times the fastest so far, brought back block by block as it was";
                 }
             } else {
                 one.offer.candidate.reason = seconds.error().message;
