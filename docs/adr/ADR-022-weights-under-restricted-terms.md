@@ -42,6 +42,10 @@ of the repository, given to a program and forgotten: a sentence in a document do
    said to be one to read: a silence is never told as a freedom. A limit that this version has no
    words for is quoted. In the native window they are beside the origin of the data, on every
    window, for as long as such weights predict.
+   They are not written by hand: the manifest of a set states them, each recording made from it
+   keeps them, and the trainer writes into the weights those of every recording it read, the one
+   kept apart included, since the example of a weights file holds frames of it. Several licences
+   are all stated, and none is weighed against another.
 5. **Terms that cannot be told are refused**, and the model with them: limits with no licence, a
    text that is not one line.
 6. **The workshop informs and does not judge.** It asks for no consent and refuses no use: whether
@@ -69,6 +73,8 @@ of the repository, given to a program and forgotten: a sentence in a document do
   [models](../../models/README.md).
 
 ### Risks
+- A recording made before this record, or from a file that no manifest names, states no terms, and
+  the trainer can only say how many of them there were.
 - Another program that reads the file is not bound to show what its metadata say.
 - The words are those of whoever made the file. A limit left out there is left out everywhere.
 - Whether weights are bound by the licence of what they were trained on is not settled by this
@@ -77,4 +83,5 @@ of the repository, given to a program and forgotten: a sentence in a document do
 ## Verification
 MOD-TERMS-001 for what is read and what is refused; MOD-TERMS-002 checks every file committed under
 `models/` against points 2 and 3; APP-TERMS-001 for what the commands say, APP-WINDOW-009 for what the
-window states.
+window states. REC-TERMS-001, MOD-TERMS-003 and APP-TRAIN-003 follow the terms from a recording to
+the weights.

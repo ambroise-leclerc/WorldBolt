@@ -44,6 +44,11 @@ const speclab::Register manifestIsReadWhole{"The manifest of a set is read whole
                                    std::format("a manifest is text, a line for each thing: {}", text));
             const auto read = parseDataset(text);
             Assertions::require(read.has_value() && *read == set, "what was written is what is read: {}", read ? "" : read.error().message);
+            // What the licence limits, when the manifest says it, in the words of the terms of weights (ADR-022).
+            Dataset limited = set;
+            limited.limits = "attribution, non-commercial";
+            const auto told = parseDataset(encodeDataset(limited));
+            Assertions::require(told.has_value() && *told == limited && encodeDataset(limited).ends_with("z\t10\n"), "the limits of the licence are read: {}", told ? "" : told.error().message);
             // The name of the stream of a recording: its set, its version, its file and its licence, in what a recording keeps of a name.
             Assertions::assertEqual(std::string{"Test loops v1.2, first.mha; licence as stated: CC BY 4.0; frames as stored (orientation and spacing not applied)"},
                                     streamNameOf(set, set.files[0]));
@@ -89,6 +94,8 @@ const speclab::Register manifestIsReadWhole{"The manifest of a set is read whole
                 refused(unlicensed, "does not say its licence");
             }
             refused(with("f\tsecond.mha", "f\tloops/first.mha"), "a second time");
+            limited.limits = "none, non-commercial";
+            refused(encodeDataset(limited), "its licence limits nothing, and what it limits");
             refused(with("f\tsecond.mha\t" + std::string(64, 'b') + "\tunknown\n", "q\tsomething\n"), "is not one of its kinds");
             refused("WBDATASET 1\nn\tA\nv\t1\nu\thttps://example.org\nl\tCC0\nr\t2026-12-25\no\treal\nz\t7\n", "names no file");
             refused("", "no last line");
@@ -130,6 +137,7 @@ const speclab::Register setBecomesRecordings{"A set is imported as recordings th
             Dataset set = chosen();
             set.files[0].sha256 = *digestOf(fetched.path() / "loops" / "first.mha");
             set.files[1].sha256 = *digestOf(fetched.path() / "second.mha");
+            set.limits = "attribution";
             Assertions::assertTrue(set.files[0].sha256.size() == 64 && set.files[0].sha256 != set.files[1].sha256 && !digestOf(fetched.path() / "none.mha").has_value() &&
                                        !digestOf(fetched.path()).has_value(),
                                    "a file has a digest, and what is not a file has none");
@@ -154,7 +162,8 @@ const speclab::Register setBecomesRecordings{"A set is imported as recordings th
             const auto imported = importDataset(set, fetched.path(), into.path(), said);
             Assertions::require(imported.has_value() && imported->size() == 2, "the set must be imported: {}", imported ? "" : imported.error().message);
             Assertions::assertTrue(said.str().contains("imported    first.wbrec: 3 frames of 4 x 2, from loops/first.mha") &&
-                                       said.str().contains("recordings of \"Test loops\" v1.2, licence as stated: CC BY 4.0"),
+                                       said.str().contains("recordings of \"Test loops\" v1.2, licence as stated: CC BY 4.0") &&
+                                       said.str().contains("limits      whoever made the data is credited\n"),
                                    said.str());
             for (std::size_t i = 0; i < 2; ++i) {
                 const Imported& done = (*imported)[i];
@@ -169,6 +178,11 @@ const speclab::Register setBecomesRecordings{"A set is imported as recordings th
                 Assertions::assertTrue(stream.name == streamNameOf(set, set.files[i]) && stream.origin == Provenance::Real && stream.provenance == Provenance::Replayed &&
                                            stream.modality == set.files[i].modality,
                                        std::format("the stream names its set and its licence, and its data is still real: {}", stream.name));
+                Assertions::assertTrue(stream.terms == std::map<std::string, std::string, std::less<>>{{"licence", "CC BY 4.0"},
+                                                                                                       {"licence_from", "Test loops v1.2"},
+                                                                                                       {"licence_limits", "attribution"},
+                                                                                                       {"licence_read", "2026-12-25"}},
+                                       "and it keeps the terms of its set");
                 Assertions::assertTrue(done.window == (*original)->window(), "the window that was applied is told");
                 for (std::uint64_t frame = 0; frame < done.frames; ++frame) {
                     const auto fromRecording = (*replayed)->next();
@@ -181,7 +195,7 @@ const speclab::Register setBecomesRecordings{"A set is imported as recordings th
             // The index: what each recording was made from, and what was lost.
             const std::string index = textOf(into.path() / indexNameOf(set));
             Assertions::assertTrue(indexNameOf(set) == "Test loops v1.2.imported" && index.contains("Fetched from: https://example.org/sets/test-loops") &&
-                                       index.contains("Licence, as its publisher stated it, read on 2026-12-25: CC BY 4.0") && index.contains("Its data is real") &&
+                                       index.contains("Licence, as its publisher stated it, read on 2026-12-25: CC BY 4.0") && index.contains("What it limits, as the manifest states: attribution") && index.contains("Its data is real") &&
                                        index.contains("does not interpret it") && index.contains("the orientation and the spacing of the images are not applied") &&
                                        index.contains("A recording is never committed") &&
                                        index.contains(std::format("first.wbrec\n  sha256 {}\n  3 frames of 4 x 2\n  made from loops/first.mha\n  sha256 {}\n  values 100 to 330 shown as black to white",

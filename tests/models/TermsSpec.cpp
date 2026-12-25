@@ -193,4 +193,43 @@ const speclab::Register committedWeightsAreInTheirPlace{"Every committed weights
         .Execute();
 }};
 
+const speclab::Register termsAddUp{"The terms of several things together hold every licence and every limit", "models,unit", [] {
+    return speclab::Test("MOD-TERMS-003")
+        .Then("each licence, limit, origin and day is stated once, whatever the order; what one of them leaves unsaid is not covered by what another says; a whole too long to be shown is refused, not cut", [] {
+            const std::optional<Terms> a = Terms{.licence = "CC BY-NC 4.0", .limits = std::vector<std::string>{"attribution", "non-commercial"}, .from = "Set A 1", .read = "2026-12-24"};
+            const std::optional<Terms> b = Terms{.licence = "CC BY-SA 4.0", .limits = std::vector<std::string>{"attribution", "share-alike"}, .from = "Set B 2", .read = "2026-12-25"};
+            const std::optional<Terms> free = Terms{.licence = "CC0", .limits = std::vector<std::string>{}, .from = "Set C 3", .read = "2026-12-25"};
+            const std::optional<Terms> unread = Terms{.licence = "A licence", .limits = std::nullopt, .from = "Set D 4", .read = ""};
+            const auto together = [](std::vector<std::optional<Terms>> each) {
+                const auto whole = termsTogether(each);
+                Assertions::require(whole.has_value(), "they hold together: {}", whole ? "" : whole.error().message);
+                return *whole;
+            };
+            Assertions::assertTrue(!together({}) && !together({std::nullopt, std::nullopt}), "nothing stated, nothing said");
+            Assertions::assertTrue(together({a, std::nullopt, a}) == a, "said twice, stated once; and one that says nothing takes nothing away");
+            Assertions::assertTrue(together({a, free, b}) == Terms{.licence = "CC BY-NC 4.0; CC0; CC BY-SA 4.0",
+                                                                    .limits = std::vector<std::string>{"attribution", "non-commercial", "share-alike"},
+                                                                    .from = "Set A 1; Set C 3; Set B 2",
+                                                                    .read = "2026-12-24, 2026-12-25"},
+                                   "every limit of every licence");
+            Assertions::assertTrue(!together({free, free})->restricted(), "nothing limited, nothing limited together");
+            Assertions::assertTrue(!together({free, unread})->limits && together({free, unread})->restricted(), "a licence to read stays one to read");
+            const auto mixed = together({a, unread});
+            Assertions::assertTrue(mixed->limits == std::vector<std::string>{"attribution", "non-commercial", "not-stated"} &&
+                                       describeLimits(*mixed).ends_with("one of these licences comes without what it limits: read it"),
+                                   "and is told beside the limits that are known");
+            // What is written of them is what is read.
+            for (const auto& each : {a, b, free, unread, mixed}) {
+                const auto read = termsOf(entriesOf(*each));
+                Assertions::assertTrue(read.has_value() && *read == each, "the entries of terms are read as the same terms");
+            }
+            std::vector<std::optional<Terms>> many;
+            for (int i = 0; i < 12; ++i) {
+                many.push_back(Terms{.licence = std::format("A licence with a rather long name, number {}", i), .limits = std::vector<std::string>{}});
+            }
+            Assertions::assertTrue(!termsTogether(many).has_value(), "a whole that no line can show is refused");
+        })
+        .Execute();
+}};
+
 } // namespace

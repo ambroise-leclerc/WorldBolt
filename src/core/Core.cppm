@@ -126,6 +126,10 @@ struct StreamDescription {
     /// What one column of a frame covers across, in metres: what turns a displacement of the
     /// probe into a displacement of the image. 0 when the stream does not say.
     double metresPerColumn{0.0};
+    /// The terms under which the data may be used, in the words of worldbolt.terms ("licence",
+    /// "licence_limits"...), when whoever brought it stated them (ADR-022). They stay with the
+    /// data: a recording keeps them, and so does the recording of its replay. Empty: not stated.
+    std::map<std::string, std::string, std::less<>> terms{};
 };
 
 /// What is done to the scene between two frames, as far as whoever does it knows: here, how far

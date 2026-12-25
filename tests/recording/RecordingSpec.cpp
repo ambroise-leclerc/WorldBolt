@@ -373,4 +373,68 @@ const speclab::Register refusesWrongInput{"The writer refuses what a recording c
         .Execute();
 }};
 
+const speclab::Register termsStay{"A recording keeps the terms under which its data may be used", "recording,unit", [] {
+    return speclab::Test("REC-TERMS-001")
+        .Then("the terms of a stream are read back as they were stated, in a file of version 3 that differs by nothing else; a recording of its replay keeps them; terms that cannot be told are neither written nor read", [] {
+            const std::map<std::string, std::string, std::less<>> terms{
+                {"licence", "CC BY-NC-SA 4.0"}, {"licence_from", "Test loops v1.2"}, {"licence_limits", "non-commercial, share-alike"}, {"licence_read", "2026-12-25"}};
+            const TempFile stated{"terms.wbrec"};
+            const TempFile plain{"no-terms.wbrec"};
+            const TempFile again{"terms-again.wbrec"};
+            const auto writeOne = [](const std::filesystem::path& path, const StreamDescription& of) {
+                auto writer = RecordingWriter::create(path, of);
+                Assertions::require(writer.has_value(), "the recording must be created: {}", writer ? "" : writer.error().message);
+                Assertions::require(writer->write(patternFrame({2, 1}, 0)).has_value() && writer->close().has_value(), "a frame is written");
+            };
+            StreamDescription with = description({2, 1});
+            with.terms = terms;
+            writeOne(stated.path(), with);
+            writeOne(plain.path(), description({2, 1}));
+
+            auto reader = RecordingReader::open(stated.path());
+            Assertions::require(reader.has_value() && reader->version() == 3 && reader->description().terms == terms, "the terms are those that were stated");
+            const auto frame = reader->next();
+            Assertions::assertTrue(frame.has_value() && std::ranges::equal(frame->pixels(), patternFrame({2, 1}, 0).pixels()), "and the frames follow them");
+            // Recorded again from its replay: a copy does not lose them.
+            writeOne(again.path(), reader->description());
+            Assertions::assertTrue(readFile(again.path()) == readFile(stated.path()), "the recording of a replay is under the same terms");
+
+            const std::string text = "licence\tCC BY-NC-SA 4.0\nlicence_from\tTest loops v1.2\nlicence_limits\tnon-commercial, share-alike\nlicence_read\t2026-12-25\n";
+            const std::string bytes = readFile(stated.path());
+            const std::string without = readFile(plain.path());
+            const std::string length{static_cast<char>(text.size()), '\0', '\0', '\0'};
+            Assertions::assertTrue(without.starts_with("WBREC002") && bytes == "WBREC003" + without.substr(8, 43) + length + text + without.substr(51),
+                                   "a stream without terms is written as before; with them, they follow the name");
+
+            // What cannot be told is not written...
+            StreamDescription wrong = with;
+            wrong.terms = {{"licence_limits", "non-commercial"}};
+            const TempFile never{"terms-never.wbrec"};
+            Assertions::assertTrue(!RecordingWriter::create(never.path(), wrong).has_value() && !std::filesystem::exists(never.path()), "limits without a licence make no recording");
+            // ...and not read.
+            const auto holding = [&](const std::string& lines, std::uint32_t declared) {
+                std::string changed = "WBREC003" + without.substr(8, 43);
+                for (int shift = 0; shift < 32; shift += 8) {
+                    changed.push_back(static_cast<char>((declared >> shift) & 0xFFU));
+                }
+                writeFile(stated.path(), changed + lines + without.substr(51));
+            };
+            const auto refused = [&](const std::string& lines, std::string_view what) {
+                holding(lines, static_cast<std::uint32_t>(lines.size()));
+                requireFormatError(stated.path(), what);
+            };
+            refused("", "a version 3 without terms");
+            refused("licence CC0\n", "a line without its key");
+            refused("licence\tCC0", "a line without its end");
+            refused("licence\tCC0\nlicence\tCC BY 4.0\n", "a licence said twice");
+            refused("licence_limits\tnon-commercial\n", "limits without a licence");
+            refused("note\tnothing\n", "lines that state no licence");
+            holding("licence\tCC0\n", 0xFFFFFFFFU);
+            requireFormatError(stated.path(), "terms of four gigabytes");
+            holding("licence\tCC0\n", 1400);
+            requireFormatError(stated.path(), "terms cut short");
+        })
+        .Execute();
+}};
+
 } // namespace

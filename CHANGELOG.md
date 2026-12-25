@@ -39,6 +39,9 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- The terms of a published set follow its data: the manifest may say what the licence limits, each
+  recording keeps it (version 3 of the recording format, written only then), and the trainer writes
+  into the weights the terms of every recording it read.
 - Every window states the limits of the weights that predict beside the origin of the data, when
   their file states some; folding the panel of the session no longer hides either.
 - Weights trained on data under a restricted licence may be committed, apart from the others

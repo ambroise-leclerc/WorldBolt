@@ -17,6 +17,9 @@
 //   v  <version>    its version: a tag, a commit, a date, as its publisher gives it
 //   u  <address>    where it was fetched from
 //   l  <licence>    its licence, as its publisher stated it on the day it was read: quoted, not interpreted
+//   c  <limits>     what that licence limits, words separated by commas (attribution, non-commercial,
+//                   share-alike, research-only) or "none", as whoever writes the manifest read it.
+//                   This line may be missing: the licence is then one to read, wherever it is said
 //   r  <day>        the day that statement was read
 //   o  <origin>     what its data is: real, simulated or synthetic
 //   f  <path>  <sha256>  <modality>
@@ -38,6 +41,7 @@ import worldbolt.core;
 import worldbolt.sources;
 import worldbolt.sources.metaimage;
 import worldbolt.recording;
+import worldbolt.terms;
 import worldbolt.compute.sha256;
 
 export namespace worldbolt::app {
@@ -58,6 +62,7 @@ struct Dataset {
     std::string version;
     std::string address;
     std::string licence; ///< As its publisher stated it: quoted, not interpreted.
+    std::string limits{}; ///< What it limits, as whoever wrote the manifest read it. Empty: not stated.
     std::string read;    ///< The day that statement was read.
     Provenance origin{Provenance::Real};
     std::vector<DatasetFile> files;
@@ -78,14 +83,23 @@ constexpr std::size_t longestSetWord = 40;
                        std::filesystem::path{file.path}.filename().string(), set.licence);
 }
 
+/// The terms of the data of a set, as each of its recordings states them (ADR-022).
+[[nodiscard]] std::map<std::string, std::string, std::less<>> termEntriesOf(const Dataset& set) {
+    std::map<std::string, std::string, std::less<>> entries{{"licence", set.licence}, {"licence_from", std::format("{} {}", set.name, set.version)}, {"licence_read", set.read}};
+    if (!set.limits.empty()) {
+        entries["licence_limits"] = set.limits;
+    }
+    return entries;
+}
+
 /// A manifest as text.
 [[nodiscard]] std::string encodeDataset(const Dataset& set) {
-    std::string text = std::format("{}\nn\t{}\nv\t{}\nu\t{}\nl\t{}\nr\t{}\no\t{}\n", datasetSignature, set.name, set.version, set.address, set.licence, set.read,
-                                   toString(set.origin));
+    std::string text = std::format("{}\nn\t{}\nv\t{}\nu\t{}\nl\t{}\n{}r\t{}\no\t{}\n", datasetSignature, set.name, set.version, set.address, set.licence,
+                                   set.limits.empty() ? "" : std::format("c\t{}\n", set.limits), set.read, toString(set.origin));
     for (const DatasetFile& file : set.files) {
         text += std::format("f\t{}\t{}\t{}\n", file.path, file.sha256, toString(file.modality));
     }
-    text += std::format("z\t{}\n", 7 + set.files.size());
+    text += std::format("z\t{}\n", (set.limits.empty() ? 7 : 8) + set.files.size());
     return text;
 }
 
@@ -140,6 +154,8 @@ constexpr std::size_t longestSetWord = 40;
             read = word("where it was fetched from", set.address, 512);
         } else if (kind == "l") {
             read = word("its licence", set.licence, longestSetWord);
+        } else if (kind == "c") {
+            read = word("what its licence limits", set.limits, longestTerm);
         } else if (kind == "r") {
             read = word("the day its licence was read", set.read, 32);
         } else if (kind == "o") {
@@ -208,6 +224,9 @@ constexpr std::size_t longestSetWord = 40;
         if (!said.contains(letter)) {
             return fail(ErrorCode::Format, std::format("the manifest of a set does not say {}", what));
         }
+    }
+    if (const auto terms = termsOf(termEntriesOf(set)); !terms) {
+        return fail(ErrorCode::Format, std::format("the manifest of a set: {}", terms.error().message));
     }
     if (set.files.empty()) {
         return fail(ErrorCode::Format, "the manifest of a set names no file");
@@ -350,6 +369,7 @@ struct Imported {
         }
         StreamDescription described = (*source)->description();
         described.name = streamNameOf(set, file);
+        described.terms = termEntriesOf(set);
         // The file is created only if nothing has its name, and written through the very file that was created: a file
         // or a link that appeared since the check above is neither written over nor written through.
         auto writer = RecordingWriter::create(recording, described, false, true);
@@ -398,12 +418,13 @@ struct Imported {
     std::string text = std::format("The set \"{}\", version {}, imported as recordings of the workshop.\n"
                                    "Fetched from: {}\n"
                                    "Licence, as its publisher stated it, read on {}: {}\n"
+                                   "What it limits, as the manifest states: {}\n"
                                    "Its data is {}. The workshop quotes the licence and does not interpret it: whoever uses these recordings answers for it.\n"
                                    "A recording is never committed.\n\n"
                                    "What was lost on the way, for every recording: the orientation and the spacing of the images are not applied, and what the\n"
                                    "file says of them is not kept; the values of a file are brought between 0 and 1, over its smallest and its largest value,\n"
                                    "given below, and kept as 32-bit floats; no other element of the file is kept.\n\n",
-                                   set.name, set.version, set.address, set.read, set.licence, toString(set.origin));
+                                   set.name, set.version, set.address, set.read, set.licence, set.limits.empty() ? "not stated: read the licence" : set.limits, toString(set.origin));
     for (const Imported& each : imported) {
         text += std::format("{}\n  sha256 {}\n  {} frames of {} x {}\n  made from {}\n  sha256 {}\n  values {} to {} shown as black to white\n", each.recording.filename().string(),
                             each.sha256, each.frames, each.geometry.width, each.geometry.height, each.source, each.sourceSha256, each.window.first, each.window.second);
@@ -423,6 +444,9 @@ struct Imported {
     }
     out << done;
     out << std::format("index       {}: {} recordings of \"{}\" {}, licence as stated: {}\n", index.string(), imported.size(), set.name, set.version, set.licence);
+    if (const auto terms = termsOf(termEntriesOf(set)); terms && *terms) {
+        out << std::format("limits      {}\n", describeLimits(**terms));
+    }
     return imported;
 }
 
@@ -434,7 +458,8 @@ constexpr std::string_view dataUsage =
     "its version, its licence as its publisher stated it, and the SHA-256 of each file. Every file\n"
     "is checked before anything is written; a file that is not the one the manifest states stops\n"
     "the import. Each sequence becomes a recording whose stream names its set, and an index says\n"
-    "what each recording was made from. Nothing is written over.\n"
+    "what each recording was made from. Nothing is written over. Each recording keeps the licence\n"
+    "of the set and what it limits, and weights trained on it state them.\n"
     "\n"
     "  --from FOLDER       where the files of the set are\n"
     "  --into FOLDER       where the recordings and their index go\n"
