@@ -161,15 +161,22 @@ public:
     /// Whether it is followed. What was followed before is forgotten when someone looks again: it
     /// is of a frame long gone.
     void want(bool wanted) {
-        if (wanted_.exchange(wanted) != wanted) {
-            const std::lock_guard lock{mutex_};
+        const std::lock_guard lock{mutex_};
+        if (wanted_ != wanted) {
+            wanted_ = wanted;
+            ++look_;
             shown_.reset();
         }
     }
 
     [[nodiscard]] Result<void> consume(const Step& step) override {
-        if (!wanted_.load() || step.predicted == nullptr) {
-            return {};
+        std::uint64_t look = 0;
+        {
+            const std::lock_guard lock{mutex_};
+            if (!wanted_ || step.predicted == nullptr) {
+                return {};
+            }
+            look = look_;
         }
         // A session gives a step to its sinks before the model observes the frame: what the model would predict now is
         // what it just predicted.
@@ -179,7 +186,9 @@ public:
         }
         PassingShown shown = passingOf(*passes, step.predicted->sequence(), step.observed.geometry().width / model_->patch());
         const std::lock_guard lock{mutex_};
-        shown_ = std::move(shown);
+        if (wanted_ && look_ == look) {
+            shown_ = std::move(shown); // unless whoever looked stopped while it was computed
+        }
         return {};
     }
 
@@ -191,8 +200,9 @@ public:
 
 private:
     const PatchPredictor* model_;
-    std::atomic<bool> wanted_{false};
     mutable std::mutex mutex_;
+    bool wanted_{false};
+    std::uint64_t look_{0}; ///< Changes each time someone starts to look, or stops.
     std::optional<PassingShown> shown_;
 };
 
