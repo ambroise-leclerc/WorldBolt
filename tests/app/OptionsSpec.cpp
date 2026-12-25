@@ -91,6 +91,10 @@ const speclab::Register everyOption{"Every option is read", "app,unit", [] {
                                        volume->origin == Provenance::Simulated,
                                    "the source, the modality and the origin given");
             Assertions::assertTrue(volume->window == std::pair{-160.0, 240.0}, "the window given");
+            const auto sequence = parse({"--source", "mha", "--input", "loop.mha", "--modality", "ultrasound", "--origin", "synthetic", "--window", "0:255"});
+            Assertions::require(sequence.has_value() && sequence->source == SourceKind::MetaImage && sequence->input == "loop.mha" &&
+                                    sequence->modality == Modality::Ultrasound && sequence->origin == Provenance::Synthetic && sequence->window == std::pair{0.0, 255.0},
+                                "a MetaImage file is a source, with the modality, the origin and the window the user gives");
             const auto plain = parse({"--source", "nifti", "--input", "head.nii"});
             Assertions::require(plain.has_value(), "a volume alone is valid");
             Assertions::assertTrue(plain->origin == Provenance::Real && plain->modality == Modality::Unknown && !plain->window,
@@ -220,6 +224,8 @@ const speclab::Register refusals{"A command line that cannot be honoured is refu
                 {"--view", "--train-steps", "100"},
                 {"--view", "--train-actions"},
                 {"--view", "--train-loop"},
+                {"--source", "mha"},
+                {"--source", "simulated", "--modality", "ultrasound"},
                 {"--encoder-heads", "6"},
                 {"--encoder-info", "e.safetensors", "--encoder-heads", "0"},
                 {"--encoder-info", "e.safetensors", "--frames", "3"},

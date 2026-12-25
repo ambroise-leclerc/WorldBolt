@@ -103,6 +103,44 @@ const speclab::Register replayTellsItsActions{"A replayed recording tells again 
         .Execute();
 }};
 
+const speclab::Register runsOnAMetaImage{"A session runs on a MetaImage file", "app,integration", [] {
+    return speclab::Test("APP-MHA-001")
+        .Then("the frames of the file are those of the session, a predictor is scored on them, and what the run prints names the format and what the data is", [] {
+            const TempFile file{"loop.mha"};
+            {
+                // Six frames of 16 x 8, each a ramp that moves by one column: built here, byte by byte.
+                std::ofstream written{file.path(), std::ios::binary};
+                written << "ObjectType = Image\nNDims = 3\nDimSize = 16 8 6\nElementType = MET_UCHAR\nElementDataFile = LOCAL\n";
+                for (std::size_t frame = 0; frame < 6; ++frame) {
+                    for (std::size_t y = 0; y < 8; ++y) {
+                        for (std::size_t x = 0; x < 16; ++x) {
+                            written.put(static_cast<char>(static_cast<unsigned char>(((x + frame) % 16) * 17)));
+                        }
+                    }
+                }
+                Assertions::require(written.good(), "the file must be written");
+            }
+            Options options;
+            options.source = SourceKind::MetaImage;
+            options.input = file.path();
+            options.origin = Provenance::Synthetic;
+            options.modality = Modality::Ultrasound;
+            options.frames = 0;
+            auto run = prepareRun(options, nullptr);
+            Assertions::require(run.has_value(), "the run must be preparable: {}", run ? "" : run.error().message);
+            const auto steps = drive(**run, 0);
+            Assertions::require(steps.has_value() && *steps == 6, "the six frames of the file are run: {}", steps ? "" : steps.error().message);
+            const auto statistics = (*run)->metrics.statistics();
+            Assertions::assertTrue(statistics.frames == 6 && statistics.scoredFrames == 5, "persistence is scored from the second frame on");
+            // A ramp of 16 levels of 1/15 moved by one column: 15 of 16 pixels change by 1/15, one by 1. Mean of the squares.
+            Assertions::assertNear((15.0 * (1.0 / 15.0) * (1.0 / 15.0) + 1.0) / 16.0, statistics.meanSquaredError, 1e-6, "the error is that of a ramp moved by one column");
+            const std::string text = summary(**run, options);
+            Assertions::assertTrue(text.contains("MetaImage, frames as stored") && text.contains("16x8, ultrasound") && text.contains("synthetic"),
+                                   std::format("the run names the format, the geometry and what the data is: {}", text));
+        })
+        .Execute();
+}};
+
 const speclab::Register scenesStayWhole{"A scene is run with the pulsation it was drawn for, or one that keeps its cavity in the image", "app,unit", [] {
     return speclab::Test("APP-SCENE-001")
         .Then("a pulsation that takes the cavity of a scene out of the image is refused with the reason, and one that does not is taken", [] {

@@ -39,6 +39,8 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- `--source mha`: a MetaImage file read frame by frame by the workshop's own reader (ADR-019):
+  uncompressed elements that follow the header, of one channel. No public set was read with it.
 - `worldbolt --encoder-info FILE`: what an image encoder is, what it asks of a backend, the plan
   it is given on this machine, and the backend chosen by measuring one encoding.
 - A half-precision backend, the reference with every tensor kept in 16-bit floats (`--backend
