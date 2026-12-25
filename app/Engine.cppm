@@ -121,20 +121,19 @@ export namespace worldbolt::app {
     return std::format("{} B", bytes);
 }
 
-/// What the engine published between two totals of `stream`, as lines for the summary of a run:
-/// each executor that did something, the mean time of each part of a step, and what each memory
-/// domain holds at the end, with the most it held since the stream was opened. `before` is the
-/// totals when the run started: what was done to prepare it, a step measured to choose a
-/// backend, is not the run's.
-[[nodiscard]] std::string eventsReport(const EventStream& stream, const Totals& before, const Totals& after) {
-    const Totals run = since(after, before);
-    std::string text = std::format("events      {} published by the engine during the run\n", run.events);
-    for (const auto& [executor, did] : run.executors) {
+/// What the engine published over a span, as lines: each executor that did something, the mean time
+/// of each part of a step, and what each memory domain holds at the end, with the most it held
+/// since the stream was opened. `during` is the totals of the span, `after` those at its end;
+/// `nameOf` and `domainName` say what the numbers stand for, from a stream or from a file.
+[[nodiscard]] std::string toldByTheEngine(const Totals& during, const Totals& after, const std::function<std::string(std::uint32_t)>& nameOf,
+                                          const std::function<std::string(std::uint32_t)>& domainName) {
+    std::string text;
+    for (const auto& [executor, did] : during.executors) {
         // The longest time is the stream's: an executor that only prepared the run has one and did nothing in it.
         if (did.kernels == 0 && did.drawn == 0 && did.batches == 0 && did.bytesPlaced == 0 && did.bytesFetched == 0 && did.imagesHandedOver == 0) {
             continue;
         }
-        text += std::format("  {}\n", stream.nameOf(executor));
+        text += std::format("  {}\n", nameOf(executor));
         if (did.bytesPlaced != 0 || did.bytesFetched != 0 || did.batches != 0) {
             text += std::format("    moved     {} placed, {} fetched\n", byteCount(static_cast<std::int64_t>(did.bytesPlaced)),
                                 byteCount(static_cast<std::int64_t>(did.bytesFetched)));
@@ -150,11 +149,15 @@ export namespace worldbolt::app {
             text += std::format("    shown     {} images handed over, made of {} images and shapes drawn\n", did.imagesHandedOver, did.drawn);
         }
     }
-    if (!run.parts.empty()) {
+    if (!during.parts.empty()) {
         text += "  a step, the mean of each part\n";
-        for (const auto& [part, took] : run.parts) {
+        std::size_t widest = 9;
+        for (const auto& [part, took] : during.parts) {
+            widest = std::max(widest, took.times != 0 ? nameOf(part).size() : 0);
+        }
+        for (const auto& [part, took] : during.parts) {
             if (took.times != 0) {
-                text += std::format("    {:<9} {} over {} times\n", stream.nameOf(part),
+                text += std::format("    {:<{}} {} over {} times\n", nameOf(part), widest,
                                     milliseconds(std::chrono::duration<double>(took.total).count() / static_cast<double>(took.times)),
                                     took.times);
             }
@@ -162,10 +165,19 @@ export namespace worldbolt::app {
     }
     for (const auto& [domain, held] : after.held) {
         const auto most = after.mostHeld.find(domain);
-        text += std::format("  {}: {} held by the engine at the end, {} at most\n", stream.domainName(domain), byteCount(held),
+        text += std::format("  {}: {} held by the engine at the end, {} at most\n", domainName(domain), byteCount(held),
                             byteCount(most != after.mostHeld.end() ? most->second : held));
     }
     return text;
+}
+
+/// What the engine published between two totals of `stream`, as lines for the summary of a run.
+/// `before` is the totals when the run started: what was done to prepare it, a step measured to
+/// choose a backend, is not the run's.
+[[nodiscard]] std::string eventsReport(const EventStream& stream, const Totals& before, const Totals& after) {
+    const Totals run = since(after, before);
+    return std::format("events      {} published by the engine during the run\n", run.events) +
+           toldByTheEngine(run, after, [&](std::uint32_t number) { return stream.nameOf(number); }, [&](std::uint32_t domain) { return stream.domainName(domain); });
 }
 
 /// "AVX2 backend, float32, host memory", or "Vulkan backend on <adapter> (<driver>), float32,

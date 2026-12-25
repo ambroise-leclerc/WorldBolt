@@ -39,6 +39,9 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- `worldbolt --events-read FILE` tells a run again from the file of its events: what each executor
+  did, how long its steps took, which was the longest and what it was made of; `--events-step N`
+  tells one of them event by event.
 - A prediction says where its time goes, in seven stages, and the view of the bricks shows them as
   a bar: on a card the three bricks are a small part of it, and most of the rest is what the
   processor does before and after. A fetch can say how long it was handed over, waited for and
