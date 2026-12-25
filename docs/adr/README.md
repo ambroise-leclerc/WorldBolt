@@ -26,10 +26,10 @@ cites them.
 | [ADR-013](ADR-013-weights-as-configuration-items.md) | Weights are configuration items, committed with what proves them | Accepted |
 | [ADR-014](ADR-014-real-images-through-nifti.md) | Real images enter through NIfTI first, read by the workshop's own reader | Accepted |
 | [ADR-015](ADR-015-dicom-images.md) | DICOM images, read by the workshop's own reader, the patient's identity left to the user | Accepted |
-| [ADR-016](ADR-016-simulated-ultrasound.md) | A first physical model of ultrasound: point scatterers and a linear pulse-echo model | Proposed |
+| [ADR-016](ADR-016-simulated-ultrasound.md) | A first physical model of ultrasound: point scatterers and a linear pulse-echo model | Accepted |
 | [ADR-017](ADR-017-native-application.md) | The workshop becomes a native application: a scene rendered by Vulkan under a web interface | Accepted; nothing of its route is built beyond the trial |
 | [ADR-018](ADR-018-training-in-the-workshops-own-code.md) | New weights are trained by the workshop's own code, in C++, with no framework; the engine still computes inference only | Accepted |
-| [ADR-019](ADR-019-metaimage-sequences.md) | Sequences of acquired images enter through MetaImage, read by the workshop's own reader | Proposed |
+| [ADR-019](ADR-019-metaimage-sequences.md) | Sequences of acquired images enter through MetaImage, read by the workshop's own reader | Accepted |
 
 To add a record: copy [`template.md`](template.md), take the next number, add a line to this table,
 and update the documents of the regulatory file that the decision changes in the same commit.

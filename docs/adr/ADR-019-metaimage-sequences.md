@@ -1,7 +1,8 @@
 # ADR-019: Sequences of acquired images enter through MetaImage, read by the workshop's own reader
 
 ## Status
-Proposed (2026-12-25)
+Accepted (2026-12-25) by the author of the workshop. It was proposed the same day, with the
+reader implemented and tried on files built in scenarios; no published set was read with it yet.
 
 ## Context
 The workshop reads volumes (NIfTI, ADR-014) and DICOM images (ADR-015). A world model learns from

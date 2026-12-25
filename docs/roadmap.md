@@ -22,14 +22,15 @@ judged by whether it brings that application closer, or gives it something true 
 
 | | Exists today | Shown to the user as |
 |---|---|---|
-| Sources | Synthetic pattern, simulated ultrasound with a probe that moves, recordings, NIfTI, DICOM | Three images in a browser page |
-| Models | Persistence, linear extrapolation, shifted persistence, a patch predictor in three versions | A choice in a list, an error figure |
-| Engine | Its own: reference, AVX2 and Vulkan backends; the inventory of the machine, measured links, a plan of one executor, read lanes | Text on the command line |
-| Outputs | Measures, recordings, a simulated arm guided by the frames | Text on the command line |
-| Training | The workshop's own trainer, `worldbolt-train`, on the processor; a Python script for the first three versions | Text on the command line |
-| Weights from elsewhere | Found, fetched and described; none can be run | Text |
+| Sources | Synthetic pattern, simulated ultrasound in many scenes with a probe that moves, recordings, NIfTI, DICOM, MetaImage sequences | Three images in the native window, the source in a window of its own |
+| Models | Persistence, linear extrapolation, shifted persistence, a patch predictor in seven versions | A choice in the window, its error with where it comes from, its bricks, its latents |
+| Engine | Its own: reference, AVX2, Vulkan and half-precision backends; the inventory of the machine, measured links, a plan of one executor, read lanes, a stream of events | A view of the machine in the window; a file of events |
+| Outputs | Measures, recordings, a simulated arm guided by the frames, an experiment as a file | A view of the arm in the window, and a window of its own |
+| Training | The workshop's own trainer, `worldbolt-train`, on the processor; a Python script for the first three versions | Started and followed from the window |
+| Weights from elsewhere | Found, fetched and described; one image encoder, DINOv2 small, is computed by the engine | Text |
 
-The distance to the objective is mostly in the right-hand column.
+The distance to the objective is now in what the window cannot do yet: assemble an experiment,
+show a model across several memories, and be followed by someone who never saw it.
 
 ## How the tracks depend on each other
 
@@ -158,7 +159,6 @@ What the application draws, the engine must first know and say.
 
 ## Decisions that are the author's
 
-- **The physical model** of the simulated source: ADR-016 is still proposed.
 - **Restricted licences** (D6): may weights trained on non-commercial, share-alike data be
   committed, and how are they kept apart?
 - **Training in the engine** (T7): differentiation and optimisers in the workshop's own engine,
