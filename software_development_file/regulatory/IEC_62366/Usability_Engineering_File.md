@@ -56,8 +56,8 @@ session, and the scene draws it under its panel. When the display does not quali
 over the scene, the page is laid beside it, says why, and the words of a view are listed apart
 from its picture.
 
-What the window lacks, against the browser page: the frames are not each labelled with their
-sequence. What it cannot do: choose a source, weights, a recording or a file to save to, and open
+The observed image is labelled with the number of its frame, as in the browser page. What the
+window cannot do: choose a source, weights, a recording or a file to save to, and open
 an experiment: all are given on the command line.
 
 ### 2.2 The command line
@@ -125,7 +125,7 @@ is not (ADR-017, point 6).
 | Use error | Consequence | What the window does | Hazard |
 |---|---|---|---|
 | Reading the figures of a session that was started again as those of the whole time the window was open | Two models compared on figures that are not comparable | A line says how many times the session was started and that the figures are of the last; a restart begins at the first frame of the same stream | H-41 |
-| Reading a figure as that of the images beside it | An error attributed to the wrong frame | The figures are the session's own, never read from an image; the page asks for them again every half second, so that one can be half a second older than the images beside it, which nothing on the screen says: **gap** | H-40 |
+| Reading a figure as that of the images beside it | An error attributed to the wrong frame | The figures are the session's own, never read from an image. The page asks for them again every half second, with the words under the images: those words name the frame the figures are of, and the line of the frames says, when it is pressed, that an image can be up to half a second newer | H-40 |
 | Taking a line's explanation for a measure, or believing it after the code changed | A figure trusted for a reason that no longer holds | The words are kept beside the figure they explain in the code; the figures themselves are compared with a session run without a window | H-60 |
 | Reading the view of the machine as more than what was measured: a link for a limit of the hardware, the dots for a speed | A placement decided on a drawing | The rows give each measure with its conditions and its day, or the reason it has none, and say that the dots are drawn for the eye | H-42 |
 | Reading the view of the arm as that of a real arm, or one of its scales as another | A simulation taken for evidence | The view, its window and its rows say that the arm is simulated and that nothing real is moved; each enlarged line says that it is enlarged, and to how many millimetres | H-32, H-43 |
@@ -134,7 +134,7 @@ is not (ADR-017, point 6).
 | Taking the bricks of a model for where its time goes | A wrong idea of what is slow | A line says that nothing in the view is measured, and that the time of each brick is not shown | H-61 |
 | Taking what the view of a training shows for the quality of the model | Weights trusted on a loss that goes down | Each candidate is drawn beside the two persistences, and one that is not below both is marked | H-57 |
 | Taking the explanation of a station of the path for a measure, or the figures of one session for a result about models | A conclusion drawn from one run | Every figure of a station is a line of the session; a line says that the words are a statement about the code; the station of the arm says that none of it is evidence about a robot or a patient | H-66 |
-| Taking an experiment saved from the window for the whole of what was shown | A session rerun that is not the one remembered | The experiment is the session since its last start, up to the frame it had reached; nothing on the screen says so: **gap** | H-65 |
+| Taking an experiment saved from the window for the whole of what was shown | A session rerun that is not the one remembered | A line of the panel says which file, that it holds the frames since the last start, and how many once it is saved; where it comes from says that nothing shown before that start is in it | H-65 |
 | Believing a view verified because its scene is | An error of display that no scenario sees | This file says what was looked at, how and when (section 4) | H-67 |
 
 ## 4. What was exercised, and how
@@ -183,7 +183,9 @@ one experiment from disk to arm with no other help, was not tried.
   prepared, a time that was not measured.
 - A session started again shows the figures of the last start only (H-41), and the model can be
   changed while it runs, which starts it again without a question.
-- A figure can be half a second older than the images beside it (H-40).
+- A figure can be half a second older than the images beside it (H-40): the frame it is of is
+  named under the observed image, but that an image can be newer is said only where the line of
+  the frames is pressed.
 - A page whose answer did not come asks again every second, where it used to stay blind: in the
   GNOME Shell without a screen an answer was lost once at a start slowed by the session itself.
 - A window that opens for a device comes over the first one, and its place is the window
@@ -225,8 +227,8 @@ frame without a question: the figures of the session that ran are lost.
 
 **Of the experiment saved.** The file is named on the command line, and the window cannot choose
 another. The button says the name of the last file and not where it is. What was saved is the
-session since its last start, which nothing on the screen says, so that a session whose model was
-just changed saves a few frames only. A refusal, of a file that changed for one, is said under
+session since its last start, so that a session whose model was just changed saves a few frames
+only: a line of the panel now says how many, after the saving and not before. A refusal, of a file that changed for one, is said under
 the controls as any other and is easy to miss. The window cannot open an experiment.
 
 **Of the guided path.** Nothing says that a path is there but its title. The buttons that walk

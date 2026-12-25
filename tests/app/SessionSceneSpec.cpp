@@ -118,8 +118,22 @@ const speclab::Register saysAndDoes{"The scene of a session says what can be don
                                        std::ranges::all_of(model.choices, [](const window::Choice& choice) { return !choice.label.empty(); }),
                                    "the choice of the model offers what the session offers, each in words, and says the one in force");
 
+            // A line says what saving will write, and that it is the session since its last start only.
+            const auto lineOf = [&](std::string_view label) {
+                const auto rows = scene.figures("");
+                const auto found = std::ranges::find(rows, label, [](const window::Row& row) { return std::string_view{row.label}; });
+                Assertions::require(found != rows.end(), "the line '{}' is listed", label);
+                return *found;
+            };
+            Assertions::assertTrue(lineOf("Experiment").value == std::format("not saved: {} will hold the frames since the last start", file.path().filename().string()) &&
+                                       lineOf("Experiment").from.contains("Nothing the window showed before that start will be in it"),
+                                   lineOf("Experiment").value);
             beats(*conductor, 3);
             Assertions::assertTrue(controlOf(scene, "experiment:save").enabled, "with a frame run, the session can be saved");
+            // The words under the observed image name the frame the figures are of, and the line of the frames says how old they can be.
+            const auto captions = scene.captions("", 800, 300);
+            Assertions::require(captions.size() == 3 && captions.front().text == "observed, frame 2", "the observed image names its frame: {}", captions.empty() ? "" : captions.front().text);
+            Assertions::assertTrue(lineOf("Frames").value.starts_with("3 observed") && lineOf("Frames").from.contains("up to half a second newer"), lineOf("Frames").from);
             // Pause, then one step.
             Assertions::require(scene.act("run", "").has_value() && conductor->state().paused, "the control that pauses does");
             Assertions::assertTrue(controlOf(scene, "run").label == "Run" && controlOf(scene, "step").enabled, "paused, it can be run or stepped");
@@ -136,6 +150,9 @@ const speclab::Register saysAndDoes{"The scene of a session says what can be don
             const auto saved = readExperiment(file.path());
             Assertions::require(saved.has_value() && saved->measured.has_value() && saved->measured->frames == 4, "it is the session up to its fourth frame");
             Assertions::assertTrue(scene.saved() == std::vector<std::filesystem::path>{file.path()}, "and the scene keeps what it saved");
+            Assertions::assertTrue(lineOf("Experiment").value == std::format("{}: the 4 frames since the last start", file.path().filename().string()) &&
+                                       lineOf("Experiment").from.contains(file.path().string()) && lineOf("Experiment").from.contains("Nothing the window showed before that start is in it"),
+                                   lineOf("Experiment").value);
             std::filesystem::remove(file.path());
 
             // Another model: the session starts again with it; one that is not offered is refused.
@@ -160,6 +177,7 @@ const speclab::Register saysAndDoes{"The scene of a session says what can be don
             }
             const SessionScene unsaved{*conductor, places, nullptr, false};
             Assertions::assertTrue(!described(unsaved, "experiment:save") && !unsaved.act("experiment:save", "").has_value(), "a scene with no file to save to offers no saving");
+            Assertions::assertTrue(std::ranges::none_of(unsaved.figures(""), [](const window::Row& row) { return row.label == "Experiment"; }), "and says nothing of one");
         })
         .Execute();
 }};

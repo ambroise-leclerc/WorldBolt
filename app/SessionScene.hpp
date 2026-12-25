@@ -60,7 +60,32 @@ public:
     [[nodiscard]] std::vector<window::Row> facts(const window::View& view) const override { return told(explainedFacts(conductor_, view)); }
 
     /// Every line of the session comes with where its value comes from (`worldbolt.app.explained`).
-    [[nodiscard]] std::vector<window::Row> figures(const window::View& view) const override { return told(explainedFigures(conductor_, view)); }
+    [[nodiscard]] std::vector<window::Row> figures(const window::View& view) const override {
+        std::vector<window::Row> rows = told(explainedFigures(conductor_, view));
+        if (view.empty() && !saveTo_.empty()) {
+            // What the control of the experiment saves, or saved: the session since its last start, and nothing before.
+            std::optional<std::pair<std::filesystem::path, std::uint64_t>> last;
+            {
+                const std::lock_guard lock{mutex_};
+                if (!saved_.empty()) {
+                    last = std::pair{saved_.back(), savedFrames_};
+                }
+            }
+            rows.push_back({"Experiment",
+                            last ? std::format("{}: the {} frames since the last start", last->first.filename().string(), last->second)
+                                 : std::format("not saved: {} will hold the frames since the last start", saveTo_.filename().string()),
+                            false,
+                            last ? std::format("written to {} by the control that saves: what the session is made of, the SHA-256 of what it reads, and what it "
+                                               "measured over the frames run since it was last started. Nothing the window showed before that start is in "
+                                               "it. Run again without a window, it is that session up to that frame",
+                                               last->first.string())
+                                 : std::format("what the control that saves will write to {}: what the session is made of as it stands, the SHA-256 of what it "
+                                               "reads, and what it measured since it was last started. Nothing the window showed before that start will be "
+                                               "in it",
+                                               saveTo_.string())});
+        }
+        return rows;
+    }
 
     [[nodiscard]] std::vector<window::Caption> captions(const window::View& view, std::uint32_t width, std::uint32_t height) const override {
         std::vector<window::Caption> result;
@@ -331,6 +356,7 @@ public:
             }
             const std::lock_guard lock{mutex_};
             saved_.push_back(*file);
+            savedFrames_ = experiment->measured ? experiment->measured->frames : 0;
             return {};
         }
         if (id == "training:use" && training_ != nullptr) {
@@ -706,6 +732,7 @@ private:
     TrainingWatch* training_;
     std::filesystem::path saveTo_;
     mutable std::vector<std::filesystem::path> saved_; ///< The experiments saved from the window so far. Under the mutex.
+    mutable std::uint64_t savedFrames_{0};             ///< The frames of the last one saved. Under the mutex.
     std::chrono::steady_clock::time_point opened_{std::chrono::steady_clock::now()};
     mutable std::mutex mutex_;
     mutable std::map<std::string, Floating> floating_; ///< Under the mutex.

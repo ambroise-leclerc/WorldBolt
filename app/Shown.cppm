@@ -82,7 +82,12 @@ public:
         if (!observed) {
             return std::unexpected(observed.error());
         }
-        Shown next{.observed = std::move(*observed), .observedLayout = rowByRow, .predicted = std::nullopt, .predictedLayout = {}};
+        Shown next{.observed = std::move(*observed),
+                   .observedLayout = rowByRow,
+                   .predicted = std::nullopt,
+                   .predictedLayout = {},
+                   .predictionWasThere = false,
+                   .sequence = step.observed.sequence()};
         if (step.predicted != nullptr) {
             // Computed on this adapter: it is there already, as the model holds it.
             if (learned_ != nullptr && learned_->sharedBackend().get() == static_cast<const compute::Backend*>(backend_.get())) {
@@ -135,7 +140,10 @@ public:
         const std::optional<Shown> shown = current();
         std::vector<Caption> result;
         const auto placed = rectangles(view, width, height);
-        const std::array<std::string, 3> texts{"observed", std::format("predicted by {}, before it was observed", model_),
+        // Each image names the frame it is of, as the frame numbers itself: the figures read with these words are of
+        // that frame, whatever the image has become since.
+        const std::string frame = shown ? std::format(", frame {}", shown->sequence) : std::string{};
+        const std::array<std::string, 3> texts{"observed" + frame, std::format("predicted by {}, before it was observed", model_),
                                                std::format("difference, {:g} times brighter", gain_)};
         for (std::size_t i = view == View::SessionWithoutSource ? 1 : 0; i < placed.size(); ++i) {
             result.push_back({.text = texts[i],
@@ -228,6 +236,7 @@ private:
         std::optional<compute::Tensor> predicted;
         compute::VulkanBackend::ImageLayout predictedLayout{};
         bool predictionWasThere{false};
+        std::uint64_t sequence{0}; ///< The number the observed frame carries.
     };
     struct Rectangle {
         std::uint32_t x{0};
