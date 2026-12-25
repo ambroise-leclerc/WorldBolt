@@ -353,14 +353,16 @@ const speclab::Register gaugesWhatIsHeld{"The machine shows what the engine hold
                 Assertions::assertTrue(gauge.x0 >= area.x && gauge.x1 <= area.x + area.width && gauge.y0 > area.y && gauge.y1 < area.y + area.height, "a gauge is in the view");
             }
 
-            // In host memory the engine counts what a card's backend takes there to move data, and nothing else: it is said.
+            // In host memory the engine counts what a backend on a Vulkan adapter takes there, and not what the processor's hold: it is said.
             events->publish({.kind = EventKind::Reserved, .domain = 0, .bytes = 32 * mebibyte});
             events->publish({.kind = EventKind::Released, .domain = 0, .bytes = 32 * mebibyte});
             const Totals withHost = events->totals();
             const MachineInset counted = view.drawWith(area, 0.0, {}, 0.0, 30.0, &withHost);
             Assertions::assertEqual(std::string{"host memory\n64.0 GiB\n0 B counted"}, wordsOf(counted, "host memory"));
             Assertions::assertTrue(rowOf(counted, "Held in host memory").starts_with("0 B now, 32.0 MiB at most since the engine started, of the 64.0 GiB host memory announces: 0.0 % of it") &&
-                                       rowOf(counted, "Held in host memory").contains("Only what a backend on a card takes in host memory to move data is counted") &&
+                                       rowOf(counted, "Held in host memory").contains("What a backend that computes through a Vulkan driver takes in host memory is counted") &&
+                                       rowOf(counted, "Held in host memory").contains("all it holds when its adapter shares host memory") &&
+                                       rowOf(counted, "Held in host memory").contains("What the backends of the processor hold is not published") &&
                                        rowOf(counted, "Held in host memory").contains("the engine holds more here than this"),
                                    rowOf(counted, "Held in host memory"));
             Assertions::assertEqual(std::size_t{2}, coloured(counted, MachineView::heldMost).size());
