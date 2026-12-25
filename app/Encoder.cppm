@@ -533,15 +533,18 @@ struct SplitThatFits {
             continue;
         }
         fits.tokenBytes = (*encoder)->tokenBytes();
-        // One encoding that is not timed: a card compiles its kernels at the first.
-        TimedEncoding timed = encodeWithin(**encoder, image, asked->side, best ? std::optional{20.0 * *best} : std::nullopt);
+        // One encoding that is not timed, and is let go to its end: a card compiles its kernels at the first, and what that
+        // takes says nothing of the next.
+        TimedEncoding timed = encodeWithin(**encoder, image, asked->side, std::nullopt);
         const auto heldByFirst = [&]() -> std::optional<std::uint64_t> {
             const Totals said = ofFirst->totals();
             const auto held = said.mostHeld.find((*first)->domain().value);
             return firstBlocks > 0 && held != said.mostHeld.end() ? std::optional{static_cast<std::uint64_t>(std::max<std::int64_t>(held->second, 0))} : std::nullopt;
         };
         one.held = heldByFirst();
-        if (timed.encoded && one.held.value_or(0) <= budget) { // what went over the budget already is not timed
+        // What went over the budget already is not timed, nor what may have: a backend that does not say what it held is not known to be within it.
+        const bool within = firstBlocks == 0 || (one.held && *one.held <= budget);
+        if (timed.encoded && within) {
             const Totals firstBefore = ofFirst->totals();
             const Totals secondBefore = ofSecond->totals();
             timed = encodeWithin(**encoder, image, asked->side, best);
@@ -553,7 +556,9 @@ struct SplitThatFits {
             }
             one.held = heldByFirst();
         }
-        if (one.held && *one.held > budget) {
+        if (timed.encoded && firstBlocks > 0 && !one.held) {
+            one.reason = "refused: the first backend does not say what it holds";
+        } else if (one.held && *one.held > budget) {
             one.reason = std::format("over the budget: it held {} while it computed", compute::planBytes(*one.held));
         } else if (!timed.encoded && timed.encoded.error().code == ErrorCode::NotReady) {
             one.reason = std::format("given up after {:.3f} s, longer than the fastest so far", timed.seconds);
@@ -587,9 +592,8 @@ struct SplitThatFits {
     for (std::size_t i = 0; i < fits.tried.size(); ++i) {
         const SplitTried& one = fits.tried[i];
         std::string said = one.seconds ? std::format("{:.3f} s for one image", *one.seconds) : one.reason;
-        if (one.seconds && one.firstBlocks > 0) {
-            said += one.held ? std::format("; the first held {} at most, {} of weights among them", compute::planBytes(*one.held), compute::planBytes(one.weightsOfFirst))
-                             : std::format("; what the first held is not said, its weights take {}", compute::planBytes(one.weightsOfFirst));
+        if (one.seconds && one.held) {
+            said += std::format("; the first held {} at most, {} of weights among them", compute::planBytes(*one.held), compute::planBytes(one.weightsOfFirst));
         }
         text += std::format("  {:<10}{}: {}\n", i == fits.taken ? "taken" : "", shared(one.firstBlocks), said);
     }

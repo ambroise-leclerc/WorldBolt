@@ -201,7 +201,7 @@ const speclab::Register sharedOutWithinABudget{"An encoder is shared out so that
                     const SplitTried& way = fits->tried[i];
                     Assertions::assertTrue(way.firstBlocks == 3 - i && way.seconds.has_value() == way.reason.empty(), "a way was timed whole, or says why not");
                     Assertions::assertTrue(!way.seconds || *way.seconds >= *fits->tried[fits->taken].seconds, "none that was timed is shorter than the one taken");
-                    Assertions::assertTrue(!way.seconds || !way.held || *way.held <= budget, "and none that was over the budget has a time");
+                    Assertions::assertTrue(!way.seconds || way.firstBlocks == 0 || (way.held && *way.held <= budget), "and none that was over the budget, or that does not say what it held, has a time");
                 }
                 return *std::move(fits);
             };
