@@ -92,10 +92,11 @@ struct BrickTimes {
 struct PassingShown {
     std::uint64_t frame{0};        ///< The frame that was predicted.
     std::size_t across{0};         ///< The patches of a row of the frame.
-    std::vector<float> before;     ///< The latents of the frame before: the root mean square of the numbers of each.
-    std::vector<float> ofLast;     ///< The same of the last frame.
-    std::vector<float> predicted;  ///< And of the latents predicted.
-    std::vector<float> change;     ///< The mean change of the pixels of each patch: below zero it darkens.
+    std::vector<float> before{};     ///< The latents of the frame before: the root mean square of the numbers of each.
+    std::vector<float> ofLast{};     ///< The same of the last frame.
+    std::vector<float> predicted{};  ///< And of the latents predicted.
+    std::vector<float> change{};     ///< The mean change of the pixels of each patch: below zero it darkens.
+    std::string refused{};           ///< Why what passed for this frame could not be had. Empty: it was.
 
     [[nodiscard]] std::size_t patches() const noexcept { return change.size(); }
     /// The largest of the latents of the three, which their maps share as a scale.
@@ -181,10 +182,9 @@ public:
         // A session gives a step to its sinks before the model observes the frame: what the model would predict now is
         // what it just predicted.
         const auto passes = model_->passesOfPrediction();
-        if (!passes) {
-            return passes.error().code == ErrorCode::NotReady ? Result<void>{} : Result<void>{std::unexpected(passes.error())};
-        }
-        PassingShown shown = passingOf(*passes, step.predicted->sequence(), step.observed.geometry().width / model_->patch());
+        // What a view cannot have is said by the view: it does not stop the session, which has its prediction.
+        PassingShown shown = passes ? passingOf(*passes, step.predicted->sequence(), step.observed.geometry().width / model_->patch())
+                                    : PassingShown{.frame = step.predicted->sequence(), .refused = passes.error().message};
         const std::lock_guard lock{mutex_};
         if (wanted_ && look_ == look) {
             shown_ = std::move(shown); // unless whoever looked stopped while it was computed
@@ -305,6 +305,8 @@ struct ModelColours {
                                        static_cast<double>(least), static_cast<double>(most), static_cast<double>(passing->mostOfAChange())));
         drawing.rows.emplace_back("How it is known", "while this view is open the model computes the prediction a second time, and what passes between its bricks is brought back: that is not in the "
                                                      "time of a brick, nor in that of a prediction, and is in what the engine publishes of the session");
+    } else if (passing != nullptr && !passing->refused.empty()) {
+        drawing.rows.emplace_back("What passed", std::format("not known for frame {}: {}. The prediction of the session was made, and is not touched by it", passing->frame, passing->refused));
     }
     drawing.rows.emplace_back("What this is", "the sizes are those the weights and the stream state, and their products: they are not measured. A time, where one is shown, "
                                               "is a measure, with what measured it; the boxes are as large as their place, not as their time. A map, where one is shown, is "

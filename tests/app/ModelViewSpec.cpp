@@ -14,6 +14,7 @@ import worldbolt.models.learned;
 import worldbolt.sources;
 import worldbolt.session;
 import worldbolt.sinks;
+import worldbolt.compute.inventory;
 import worldbolt.compute.tensor;
 import worldbolt.compute.backend;
 import worldbolt.compute.safetensors;
@@ -317,6 +318,109 @@ const speclab::Register drawsWhatPasses{"What passes between the bricks is drawn
             trace.want(false);
             trace.want(true);
             Assertions::assertTrue(!trace.shown(), "looked at again, what passed long ago is not shown");
+        })
+        .Execute();
+}};
+
+/// The reference backend, that refuses to multiply while it is asked to.
+class Refusing final : public compute::Backend {
+public:
+    mutable bool refuses{false};
+
+    [[nodiscard]] std::string_view name() const noexcept override { return reference_.name(); }
+    [[nodiscard]] compute::ElementType precision() const noexcept override { return reference_.precision(); }
+    [[nodiscard]] compute::DomainId domain() const noexcept override { return reference_.domain(); }
+    [[nodiscard]] Result<compute::Tensor> linear(const compute::Tensor& input, const compute::Tensor& weight, const compute::Tensor& bias) const override {
+        if (refuses) {
+            return fail(ErrorCode::Io, "no memory is left");
+        }
+        return reference_.linear(input, weight, bias);
+    }
+    [[nodiscard]] Result<compute::Tensor> gelu(const compute::Tensor& input) const override { return reference_.gelu(input); }
+    [[nodiscard]] Result<compute::Tensor> add(const compute::Tensor& first, const compute::Tensor& second) const override { return reference_.add(first, second); }
+    [[nodiscard]] Result<compute::Tensor> concatenateColumns(std::span<const compute::Tensor* const> parts) const override { return reference_.concatenateColumns(parts); }
+    [[nodiscard]] Result<compute::Tensor> meanOfRows(const compute::Tensor& input) const override { return reference_.meanOfRows(input); }
+    [[nodiscard]] Result<compute::Tensor> repeatRow(const compute::Tensor& row, std::size_t rows) const override { return reference_.repeatRow(row, rows); }
+    [[nodiscard]] Result<compute::Tensor> clamp(const compute::Tensor& input, float low, float high) const override { return reference_.clamp(input, low, high); }
+
+private:
+    compute::ReferenceBackend reference_;
+};
+
+/// Has the backend refuse, or no longer, when the step comes to it.
+class Refuses final : public Sink {
+public:
+    Refuses(const Refusing& backend, const bool& whether) : backend_{&backend}, whether_{&whether} {}
+    [[nodiscard]] Result<void> consume(const Step&) override {
+        backend_->refuses = *whether_;
+        return {};
+    }
+
+private:
+    const Refusing* backend_;
+    const bool* whether_;
+};
+
+const speclab::Register viewsDoNotStopASession{"A view that cannot have what it shows says so, and the session goes on", "app,robustness", [] {
+    return speclab::Test("APP-MODELVIEW-004")
+        .Then("when the computation made for the views alone is refused, the session predicts, scores and observes as without them; the views give the reason, and show again what they can have again", [] {
+            const auto backend = std::make_shared<const Refusing>();
+            const auto path = std::filesystem::path{WORLDBOLT_MODELS_DIR} / "patch-predictor-v6.safetensors";
+            auto loaded = PatchPredictor::load(path, backend);
+            auto plain = PatchPredictor::load(path, std::make_shared<const compute::ReferenceBackend>());
+            Assertions::require(loaded.has_value() && plain.has_value(), "version 6 must load");
+            const SyntheticUltrasoundConfig scene{.geometry = {64, 48}, .frameCount = 8, .seed = 3};
+            auto source = SyntheticUltrasoundSource::create(scene);
+            auto same = SyntheticUltrasoundSource::create(scene);
+            Assertions::require(source.has_value() && same.has_value(), "the sources must be creatable");
+            // Refused only while the views are fed: between the prediction of a step and its observation.
+            bool whether = false;
+            const bool never = false;
+            Refuses refusing{*backend, whether};
+            Refuses accepting{*backend, never};
+            PassingTrace passing{**loaded};
+            LatentTrace latents{**loaded};
+            passing.want(true);
+            latents.want(true);
+            Session watched{**source, **loaded};
+            watched.attach(refusing);
+            watched.attach(passing);
+            watched.attach(latents);
+            watched.attach(accepting);
+            Session alone{**same, **plain};
+            MetricsSink ofWatched;
+            MetricsSink ofAlone;
+            watched.attach(ofWatched);
+            alone.attach(ofAlone);
+            const auto step = [&] {
+                const auto done = watched.step();
+                Assertions::require(done.has_value() && *done && alone.step().value_or(false), "the session must go on: {}", done ? "" : done.error().message);
+            };
+            const auto rowOf = [&] {
+                const auto shown = passing.shown();
+                const BricksShown bricks{.bricks = (*loaded)->bricks(), .geometry = {64, 48}, .computedBy = "a backend that refuses"};
+                const DeviceDrawing drawing = drawModel({0.0F, 0.0F, 900.0F, 360.0F}, bricks, nullptr, shown ? &*shown : nullptr);
+                const auto found = std::ranges::find_if(drawing.rows, [](const auto& row) { return row.first == "What passed"; });
+                return found != drawing.rows.end() ? found->second : std::string{};
+            };
+            step();
+            step();
+            step();
+            Assertions::assertTrue(rowOf().starts_with("for frame 2,") && latents.shown().refused.empty(), "both views have what they show");
+            whether = true;
+            step();
+            step();
+            Assertions::assertTrue(rowOf().starts_with("not known for frame 4: no memory is left"), std::format("the view says why: '{}'", rowOf()));
+            Assertions::assertEqual(std::string{"no memory is left"}, latents.shown().refused);
+            const DeviceDrawing said = drawLatents({0.0F, 0.0F, 600.0F, 300.0F}, latents.shown());
+            Assertions::require(said.captions.size() == 1 && said.captions[0].text.contains("could not be had: no memory is left"), "and so does that of the latents");
+            whether = false;
+            step();
+            Assertions::assertTrue(rowOf().starts_with("for frame 5,") && latents.shown().refused.empty(), "what can be had again is shown again");
+            Assertions::assertTrue(latents.shown().gathered == 1, "and the path of the latents starts again after the gap");
+            const PredictionStatistics with = ofWatched.statistics();
+            const PredictionStatistics without = ofAlone.statistics();
+            Assertions::assertTrue(with.frames == 6 && with.scoredFrames == without.scoredFrames && with.meanSquaredError == without.meanSquaredError && with.worstSquaredError == without.worstSquaredError, "the errors of the session are those of one nobody looked at");
         })
         .Execute();
 }};

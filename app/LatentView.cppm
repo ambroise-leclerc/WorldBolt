@@ -175,6 +175,7 @@ struct LatentsShown {
     /// since it was picked, along the two directions; the oldest first.
     std::optional<std::size_t> picked;
     std::vector<std::array<float, 2>> pickedPath;
+    std::string refused; ///< Why the latents of the last step could not be had. Empty: they were.
 };
 
 /// Follows the latents of a session: a sink that, while it is wanted, asks the model at each step
@@ -219,8 +220,14 @@ public:
         }
         const auto latents = model_->latentsOfPrediction();
         if (!latents) {
-            // Before its second frame the model has no latents to give: that is not a failure of the session.
-            return latents.error().code == ErrorCode::NotReady ? Result<void>{} : Result<void>{std::unexpected(latents.error())};
+            // Before its second frame the model has no latents to give. After it, what a view cannot have is said by the
+            // view and does not stop the session; the path starts again after the gap.
+            if (latents.error().code != ErrorCode::NotReady) {
+                const std::lock_guard lock{mutex_};
+                shown_.refused = latents.error().message;
+                resumed_.store(true);
+            }
+            return {};
         }
         const auto meanOf = [](const compute::Tensor& tensor) {
             const auto values = *tensor.floats();
@@ -235,6 +242,7 @@ public:
             return mean;
         };
         const std::lock_guard lock{mutex_};
+        shown_.refused.clear();
         if (resumed_.exchange(false)) {
             means_.clear();
             shown_.ofLast.clear();
@@ -411,6 +419,11 @@ struct LatentLayout {
     if (where.width < 260.0F || where.height < 180.0F) {
         words("this view is too small for the latents: enlarge it", where.x + 8.0F, where.y + 8.0F, where.x + where.width - 8.0F, where.y + where.height - 8.0F,
               CaptionPlace::Inside);
+        return drawing;
+    }
+    if (!latents.refused.empty()) {
+        words(std::format("the latents of the last step could not be had: {}. The session goes on without them", latents.refused), where.x + 8.0F, where.y + 8.0F,
+              where.x + where.width - 8.0F, where.y + where.height - 8.0F, CaptionPlace::Inside);
         return drawing;
     }
     if (!latents.fitted) {
