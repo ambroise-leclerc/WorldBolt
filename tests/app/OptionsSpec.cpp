@@ -203,7 +203,8 @@ const speclab::Register everyOption{"Every option is read", "app,unit", [] {
             Assertions::require(compared.has_value() && compared->compare == ModelKind::Shift && !parse({"--model", "linear"})->compare, "a session is compared with a predictor when it is asked");
             const auto twoCavities = parse({"--source", "simulated", "--scene", "7", "--second-cavity"});
             Assertions::require(twoCavities.has_value() && twoCavities->cavities == 2 && twoCavities->scene == 7 && parse({"--source", "simulated"})->cavities == 1 &&
-                                    parse({"--source", "simulated", "--cavities", "4"})->cavities == 4 && parse({"--source", "simulated", "--cavities", "1"})->cavities == 1,
+                                    parse({"--source", "simulated", "--cavities", "4"})->cavities == 4 && parse({"--source", "simulated", "--cavities", "1"})->cavities == 1 &&
+                                    parse({"--source", "simulated", "--second-pulsates", "--cavities", "3"})->secondPulsates && !twoCavities->secondPulsates,
                                 "a scene is asked a second cavity, and has none unless it is asked");
             const auto seventh = parse({"--source", "simulated", "--scene", "7", "--pulsation", "0.1"});
             Assertions::require(seventh.has_value() && seventh->scene == 7 && seventh->pulsation == 0.1, "a scene is asked for by its number, and its pulsation can be set");
@@ -364,6 +365,9 @@ const speclab::Register refusals{"A command line that cannot be honoured is refu
                 {"--source", "simulated", "--robot", "--scene", "3"},
                 {"--second-cavity"},
                 {"--cavities", "2"},
+                {"--second-pulsates"},
+                {"--source", "simulated", "--second-pulsates"},
+                {"--source", "simulated", "--cavities", "1", "--second-pulsates"},
                 {"--source", "simulated", "--cavities"},
                 {"--source", "simulated", "--cavities", "0"},
                 {"--source", "simulated", "--cavities", "5"},

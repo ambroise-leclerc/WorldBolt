@@ -28,8 +28,8 @@ import worldbolt.app.options;
 export namespace worldbolt::app {
 
 /// The options that define an experiment: a command line that reads an experiment gives none of them.
-constexpr std::array<std::string_view, 23> experimentOptions{"--source", "--input",  "--modality", "--origin",     "--window", "--model", "--weights",
-                                                             "--backend", "--bricks", "--adapter", "--lane",     "--size",       "--probe-sweep", "--pulsation", "--scene", "--second-cavity", "--cavities",
+constexpr std::array<std::string_view, 24> experimentOptions{"--source", "--input",  "--modality", "--origin",     "--window", "--model", "--weights",
+                                                             "--backend", "--bricks", "--adapter", "--lane",     "--size",       "--probe-sweep", "--pulsation", "--scene", "--second-cavity", "--cavities", "--second-pulsates",
                                                              "--robot",  "--guide",   "--anticipate", "--drift",    "--frames", "--seed"};
 
 /// What a session measured when its experiment was saved.
@@ -116,6 +116,9 @@ struct Experiment {
         } else if (options.cavities > 2) {
             add("--cavities", std::to_string(options.cavities));
         }
+        if (options.secondPulsates) {
+            add("--second-pulsates", "");
+        }
         if (options.pulsation) {
             add("--pulsation", std::format("{}", *options.pulsation));
         }
@@ -174,7 +177,7 @@ struct Experiment {
         return fail(ErrorCode::InvalidArgument, "this session cannot be saved as an experiment: one of its motions, its pulsation or its window is a number the command line "
                                                 "does not give back to its last digit");
     }
-    if (back->source != options.source || back->model != options.model || back->frames != options.frames || back->scene != options.scene || back->cavities != options.cavities || back->robot != options.robot || back->anticipate != options.anticipate) {
+    if (back->source != options.source || back->model != options.model || back->frames != options.frames || back->scene != options.scene || back->cavities != options.cavities || back->secondPulsates != options.secondPulsates || back->robot != options.robot || back->anticipate != options.anticipate) {
         return fail(ErrorCode::InvalidArgument, "this session cannot be saved as an experiment: the command line does not give it back");
     }
     // What computes a learned model is of a session that has one: a window that took another model keeps it for the day the learned one is back.

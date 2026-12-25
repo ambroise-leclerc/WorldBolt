@@ -61,9 +61,11 @@ const speclab::Register goesToTheCommandLineAndBack{"What defines an experiment 
                 simulated.frames = 0;
                 every.push_back(simulated);
                 simulated.cavities = 4;
+                simulated.secondPulsates = true;
                 every.push_back(simulated);
                 Options held = simulated;
                 held.scene = 0;
+                held.secondPulsates = false;
                 held.cavities = 1; // the arm is guided over one cavity
                 held.pulsation.reset();
                 held.probeSweep.reset();
@@ -116,7 +118,7 @@ const speclab::Register goesToTheCommandLineAndBack{"What defines an experiment 
                 }
                 const Options back = parsed(arguments);
                 Assertions::assertTrue(experimentArguments(back) == arguments, "the arguments come back as they went");
-                Assertions::assertTrue(back.source == options.source && back.model == options.model && back.frames == options.frames && back.scene == options.scene && back.cavities == options.cavities &&
+                Assertions::assertTrue(back.source == options.source && back.model == options.model && back.frames == options.frames && back.scene == options.scene && back.cavities == options.cavities && back.secondPulsates == options.secondPulsates &&
                                            back.pulsation == options.pulsation && back.probeSweep == options.probeSweep && back.robot == options.robot &&
                                            back.window == options.window && back.modality == options.modality && back.backend == options.backend &&
                                            back.adapter == options.adapter && back.lane == options.lane && back.anticipate == options.anticipate &&

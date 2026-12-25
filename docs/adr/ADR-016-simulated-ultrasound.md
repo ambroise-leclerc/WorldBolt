@@ -75,8 +75,7 @@ scatterers are now points at places of their own, and the same scenarios give th
 10. *(added on 2026-12-25)* **A scene can have a second cavity, which does not pulsate.** It is a
     hole of the tissue at rest, with a wall, and the tissue carries it as the first cavity changes,
     by the same law that keeps the area of the tissue: it moves away from the first and back, and
-    keeps its own area. Two cavities that both pulsate are not drawn: the law is that of one
-    centre, and two such laws do not compose into one that keeps areas. The second is drawn from
+    keeps its own area. The second is drawn from
     the number of the scene when it is asked for (`--second-cavity`), where the scene has room.
 
 11. *(added on 2026-12-25)* **There can be up to four cavities, of which one pulsates**
@@ -85,6 +84,16 @@ scatterers are now points at places of their own, and the same scenarios give th
     nothing of the second, whose frames are those of before. Of the scenes 1 to 200, 13 have room for
     one cavity only, 29 for two, 61 for three and 97 for four; a scene with less room than what is
     asked is refused, and says how much it has.
+
+12. *(added on 2026-12-26)* **The second cavity can pulsate too** (`--second-pulsates`), by a cycle
+    drawn from the number of the scene. The law of the first cavity is applied to the tissue, then
+    that of the second around where the first carried it. Each law keeps every area, so the two one
+    after the other do: point 10 said until this day that they do not, and that was wrong. Each hole
+    has the area of its radius at every instant, and tissue comes back where it was. Which law comes
+    first is a choice, and not physics: against the flow of two sources, integrated step by step,
+    where neither comes first, a point of the tissue is 0.025 mm away at most in the case tested,
+    where tissue moves by up to 1.5 mm. A hole that the other pushes is no longer quite round. Tissue
+    here has no stiffness: two cavities push each other by the area they gain, and by nothing else.
 
 ## Alternatives Considered
 - **Making the synthetic source depend on a probe pose.** It would answer the robot's question

@@ -68,6 +68,11 @@ const speclab::Register choicesAreCommandLines{"What a window offers of an exper
             Assertions::assertTrue(three.cavities == 3 && chosen(three, "cavities", "1").cavities == 1 && chosen(three, "cavities", "2").cavities == 2 && experimentChoices(three)[2].value == "3" &&
                                        !chosenIn(options, "cavities", "5").has_value() && !chosenIn(options, "cavities", "").has_value(),
                                    "cavities are added, and taken away");
+            const Options pulsates = chosen(three, "second", "");
+            Assertions::assertTrue(pulsates.secondPulsates && !chosen(pulsates, "second", "").secondPulsates && chosen(pulsates, "cavities", "2").secondPulsates &&
+                                       !chosen(pulsates, "cavities", "1").secondPulsates && !chosenIn(options, "second", "").has_value() &&
+                                       experimentChoices(pulsates)[3].label == "Keep the second cavity from pulsating",
+                                   "the second pulsates or not, where there is one");
             const Options swept = chosen(options, "probe", "");
             Assertions::assertTrue(swept.probeSweep == std::optional{sweepOffered} && !chosen(swept, "probe", "").probeSweep.has_value() &&
                                        experimentChoices(swept)[3].label == "Keep the probe still",

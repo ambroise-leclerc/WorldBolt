@@ -32,7 +32,8 @@ second, as shown by `worldbolt --ui`.</sub>
 
 <sub>The first frame of scenes 0 to 7 of the simulated source, 256 x 256 (`--scene N`). Scene 0, top
 left, is the scene of ADR-016. Every scene is one cavity, unless more are asked for
-(`--cavities N`, up to 4): the others do not pulsate, and the tissue carries them.</sub>
+(`--cavities N`, up to 4): the tissue carries the others, and the second can
+pulsate too (`--second-pulsates`).</sub>
 
 ![Scene 108 of the simulated source with a second cavity, as the source gives it and as version 6 of the patch predictor, which never saw two, predicts it](docs/images/second-cavity.png)
 

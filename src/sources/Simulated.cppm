@@ -84,12 +84,16 @@ private:
     double period_;
 };
 
-/// A cavity beside the first, which does not pulsate: a hole in the tissue, with a wall as the first has, that the tissue
-/// carries as it moves away from the first and back. Its place is that of its centre in tissue at rest.
+/// A cavity beside the first: a hole in the tissue, with a wall as the first has, that the tissue carries as it moves
+/// away from the first and back. Its place is that of its centre in tissue at rest. It can pulsate too, by its own cycle:
+/// the tissue then moves away from it as from the first, and carries the first.
 struct CarriedCavity {
-    double radiusMetres{0.0};
+    double radiusMetres{0.0}; ///< At rest.
     double lateralMetres{0.0};
     double depthMetres{0.0};
+    double pulsation{0.0}; ///< How much its radius changes, as a fraction of its value at rest. 0: it does not pulsate.
+    double cyclesPerSecond{0.0};
+    double cyclePhase{0.0}; ///< Where its pulsation is in its cycle at the first frame, as a part of a cycle.
     bool operator==(const CarriedCavity&) const = default;
 };
 
@@ -146,6 +150,12 @@ struct SimulatedUltrasoundConfig {
            (1.0 + config.cavityPulsation * std::sin(2.0 * std::numbers::pi * (config.cyclesPerSecond * seconds + config.cyclePhase)));
 }
 
+/// The same of a cavity beside the first.
+[[nodiscard]] double cavityRadiusAt(const CarriedCavity& cavity, double seconds) noexcept {
+    return cavity.pulsation != 0.0 ? cavity.radiusMetres * (1.0 + cavity.pulsation * std::sin(2.0 * std::numbers::pi * (cavity.cyclesPerSecond * seconds + cavity.cyclePhase)))
+                                   : cavity.radiusMetres;
+}
+
 /// The scene of a number: what `base` describes for 0, and for any other number a scene drawn
 /// from it, the same for the same number on every machine. What is drawn: where the cavity is,
 /// across and in depth, its size, how much and how fast it pulsates and where it is in its cycle
@@ -179,20 +189,101 @@ struct SimulatedUltrasoundConfig {
     return scene;
 }
 
-/// Where a point of the tissue is at an instant, from where it is at rest: tissue keeps its area
-/// as the cavity changes, so that a point at the distance rho of the centre of the cavity at rest
-/// is at the distance r such that r^2 - radius^2 = rho^2 - rest^2, in the same direction. A
-/// point inside the cavity at rest is not tissue: it is given back where it is.
-[[nodiscard]] std::pair<double, double> carried(const SimulatedUltrasoundConfig& config, double seconds, double acrossAtRest, double depthAtRest) noexcept {
-    const double fromCentreX = acrossAtRest - config.cavityLateralMetres;
-    const double fromCentreZ = depthAtRest - config.cavityDepthMetres;
-    const double atRest = std::hypot(fromCentreX, fromCentreZ);
-    if (atRest < config.cavityRadiusMetres) {
-        return {acrossAtRest, depthAtRest};
+/// How the tissue is moved at an instant by the cavities that pulsate.
+///
+/// Tissue keeps its area as a cavity changes: a point at the distance rho of its centre is moved, in the same direction,
+/// to the distance r such that r^2 - radius^2 = rho^2 - rest^2. Of two cavities that pulsate, the law of the first is
+/// applied, then that of the second around where the first carried its centre. Each keeps every area, and so do the two
+/// one after the other; the area of each hole is that of its radius at that instant, whatever shape the other gives it. The
+/// place of a point depends on the instant and not on what came before it: tissue comes back where it was. Taken in the
+/// other order, the two laws put a point elsewhere, by a little: the order is a choice of the model.
+class TissueMotion {
+public:
+    TissueMotion(const SimulatedUltrasoundConfig& config, double seconds) {
+        pulses_[count_++] = {.cavity = 0, .across = config.cavityLateralMetres, .depth = config.cavityDepthMetres, .rest = config.cavityRadiusMetres, .now = cavityRadiusAt(config, seconds)};
+        for (std::size_t i = 0; i < config.others.size() && count_ < pulses_.size(); ++i) {
+            const CarriedCavity& other = config.others[i];
+            if (other.pulsation != 0.0) {
+                const auto [across, depth] = forward(other.lateralMetres, other.depthMetres);
+                pulses_[count_++] = {.cavity = i + 1, .across = across, .depth = depth, .rest = other.radiusMetres, .now = cavityRadiusAt(other, seconds)};
+            }
+        }
     }
-    const double radius = cavityRadiusAt(config, seconds);
-    const double scale = std::sqrt(atRest * atRest - config.cavityRadiusMetres * config.cavityRadiusMetres + radius * radius) / atRest;
-    return {config.cavityLateralMetres + fromCentreX * scale, config.cavityDepthMetres + fromCentreZ * scale};
+
+    /// Where a point of the tissue at rest is now. The law of the cavity numbered `but`, the first being 0, is left out: the
+    /// middle of a cavity is not moved by its own.
+    [[nodiscard]] std::pair<double, double> forward(double across, double depth, std::size_t but = none) const noexcept {
+        for (const Pulse& pulse : pulses()) {
+            if (pulse.cavity == but) {
+                continue;
+            }
+            const double fromCentreX = across - pulse.across;
+            const double fromCentreZ = depth - pulse.depth;
+            const double before = std::hypot(fromCentreX, fromCentreZ);
+            if (before <= 0.0) {
+                continue;
+            }
+            const double scale = std::sqrt(std::max(0.0, before * before - pulse.rest * pulse.rest + pulse.now * pulse.now)) / before;
+            across = pulse.across + fromCentreX * scale;
+            depth = pulse.depth + fromCentreZ * scale;
+        }
+        return {across, depth};
+    }
+
+    /// Whether a place is now inside the cavity numbered `cavity`, whose centre is at rest at (`atAcross`, `atDepth`) and
+    /// whose radius is `rest`: whether the way back of the way the tissue moves leads into it.
+    [[nodiscard]] bool isInside(std::size_t cavity, double atAcross, double atDepth, double rest, double across, double depth) const noexcept {
+        for (const Pulse& pulse : pulses() | std::views::reverse) {
+            const double fromCentreX = across - pulse.across;
+            const double fromCentreZ = depth - pulse.depth;
+            const double now = std::hypot(fromCentreX, fromCentreZ);
+            const double before = now * now - pulse.now * pulse.now + pulse.rest * pulse.rest;
+            if (before <= 0.0 || now <= 0.0) {
+                return pulse.cavity == cavity; // nothing at rest comes here: it is in the hole of this one
+            }
+            const double back = std::sqrt(before) / now;
+            across = pulse.across + fromCentreX * back;
+            depth = pulse.depth + fromCentreZ * back;
+        }
+        return std::hypot(across - atAcross, depth - atDepth) < rest;
+    }
+
+    /// How far a point of the tissue can be from where it is at rest: a bound.
+    [[nodiscard]] double reach() const noexcept {
+        double reach = std::abs(pulses_[0].now - pulses_[0].rest);
+        for (const Pulse& pulse : pulses().subspan(1)) {
+            // What the tissue makes of a hole is not round, and is a little nearer to its middle on one side.
+            reach += 1.5 * std::abs(pulse.now - pulse.rest);
+        }
+        return reach;
+    }
+    [[nodiscard]] bool byOneCavity() const noexcept { return count_ == 1; }
+
+    static constexpr std::size_t none = std::numeric_limits<std::size_t>::max();
+
+private:
+    /// The law of a cavity: its centre where the laws before it carried it, its radius at rest and now.
+    struct Pulse {
+        std::size_t cavity{0};
+        double across{0.0};
+        double depth{0.0};
+        double rest{0.0};
+        double now{0.0};
+    };
+    [[nodiscard]] std::span<const Pulse> pulses() const noexcept { return std::span{pulses_}.first(count_); }
+
+    std::array<Pulse, 4> pulses_{};
+    std::size_t count_{0};
+};
+
+/// Where a point of the tissue is at an instant, from where it is at rest (`TissueMotion`). A
+/// point inside a cavity that pulsates is not tissue: it is given back where it is.
+[[nodiscard]] std::pair<double, double> carried(const SimulatedUltrasoundConfig& config, double seconds, double acrossAtRest, double depthAtRest) noexcept {
+    const bool inAHole = std::hypot(acrossAtRest - config.cavityLateralMetres, depthAtRest - config.cavityDepthMetres) < config.cavityRadiusMetres ||
+                         std::ranges::any_of(config.others, [&](const CarriedCavity& other) {
+                             return other.pulsation != 0.0 && std::hypot(acrossAtRest - other.lateralMetres, depthAtRest - other.depthMetres) < other.radiusMetres;
+                         });
+    return inAHole ? std::pair{acrossAtRest, depthAtRest} : TissueMotion{config, seconds}.forward(acrossAtRest, depthAtRest);
 }
 
 /// The most cavities a scene is given.
@@ -235,6 +326,22 @@ constexpr std::size_t mostCavities = 4;
     return scene;
 }
 
+/// A scene whose second cavity pulsates too, when it has one: by how much, 8 to 28 % and no more than 1 mm so that it
+/// stays whole in the image, how fast, 0.8 to 1.8 times a second, and from where in its cycle are drawn
+/// from the number of the scene. Where its cavities are is what it was.
+[[nodiscard]] SimulatedUltrasoundConfig withSecondPulsating(SimulatedUltrasoundConfig scene) {
+    if (!scene.others.empty()) {
+        const auto between = [&](std::int64_t which, double low, double high) {
+            return low + (high - low) * (strength(0x2B3A7ULL ^ scene.scene, which, 0, 0) / 3.4641016151377544 + 0.5);
+        };
+        CarriedCavity& second = scene.others.front();
+        second.pulsation = between(0, 0.08, std::min(0.28, 0.001 / second.radiusMetres));
+        second.cyclesPerSecond = between(1, 0.8, 1.8);
+        second.cyclePhase = between(2, 0.0, 1.0);
+    }
+    return scene;
+}
+
 /// "second", "third", "fourth": the place of `others[index]` among the cavities of a scene.
 [[nodiscard]] constexpr std::string_view rankOf(std::size_t index) noexcept {
     constexpr std::array<std::string_view, mostCavities - 1> ranks{"second", "third", "fourth"};
@@ -254,8 +361,11 @@ constexpr std::size_t mostCavities = 4;
     std::string others;
     for (std::size_t i = 0; i < config.others.size(); ++i) {
         const CarriedCavity& other = config.others[i];
-        others += std::format("; a {} cavity of {:.1f} mm of radius, {:+.1f} mm across and {:.1f} mm deep at rest, which does not pulsate and is carried by the tissue", rankOf(i),
-                              other.radiusMetres * 1e3, other.lateralMetres * 1e3, other.depthMetres * 1e3);
+        others += std::format("; a {} cavity of {:.1f} mm of radius, {:+.1f} mm across and {:.1f} mm deep at rest, {}", rankOf(i), other.radiusMetres * 1e3, other.lateralMetres * 1e3,
+                              other.depthMetres * 1e3,
+                              other.pulsation == 0.0 ? std::string{"which does not pulsate and is carried by the tissue"}
+                                                     : std::format("whose radius changes by {:.0f} % {:.2f} times a second, from {:.2f} of a cycle: the tissue carries each of the two as the other changes",
+                                                                   other.pulsation * 100.0, other.cyclesPerSecond, other.cyclePhase - std::floor(other.cyclePhase)));
     }
     return std::format("{}a cavity of {:.1f} mm of radius, {:+.1f} mm across and {:.1f} mm deep, whose radius changes by {:.0f} % {:.2f} times a second, "
                        "from {:.2f} of a cycle{}; a probe of {:.2f} MHz with a beam of {:.2f} mm; tissue that takes {:.2f} dB per cm and per MHz",
@@ -280,11 +390,13 @@ public:
         }
         std::unique_ptr<SimulatedUltrasoundSource> source{new SimulatedUltrasoundSource{config, std::move(motion)}};
         // What the stream says of itself: the scene it is of, and that it has other cavities when it has some.
+        const auto pulsating = std::ranges::count_if(config.others, [](const CarriedCavity& other) { return other.pulsation != 0.0; });
         source->description_ = {.name = std::format("simulated ultrasound, linear pulse-echo model of a pulsating cavity{}{}",
                                                     config.scene != 0 ? std::format(", scene {}", config.scene) : std::string{},
                                                     config.others.empty()       ? std::string{}
-                                                    : config.others.size() == 1 ? std::string{", with a second cavity that does not pulsate"}
-                                                                                : std::format(", with {} other cavities that do not pulsate", config.others.size())),
+                                                    : config.others.size() == 1 ? std::string{pulsating != 0 ? ", with a second cavity that pulsates too" : ", with a second cavity that does not pulsate"}
+                                                    : pulsating == 0            ? std::format(", with {} other cavities that do not pulsate", config.others.size())
+                                                                                : std::format(", with {} other cavities, {} of which {} too", config.others.size(), pulsating, pulsating == 1 ? "pulsates" : "pulsate")),
                                 .geometry = config.geometry,
                                 .modality = Modality::Ultrasound,
                                 .provenance = Provenance::Simulated,
@@ -478,7 +590,7 @@ private:
             : seed_{config.seed}, frame_{frame}, dx_{dx}, dz_{dz}, centreAcross_{config.cavityLateralMetres},
               centreDepth_{config.cavityDepthMetres}, rest_{config.cavityRadiusMetres}, radius_{cavityRadiusAt(config, time)},
               wall_{config.wallThicknessMetres}, wallGain_{std::pow(10.0, config.wallDecibels / 20.0)},
-              cavityGain_{std::pow(10.0, config.cavityDecibels / 20.0)}, others_{config.others} {}
+              cavityGain_{std::pow(10.0, config.cavityDecibels / 20.0)}, others_{config.others}, motion_{config, time} {}
 
         /// Gives `place(x, z, strength)` every scatterer that is now inside the rectangle, in the
         /// frame of the tissue: `x` across from its origin and `z` under its surface.
@@ -493,7 +605,7 @@ private:
         template <typename Place>
         void scatterers(double x0, double x1, double z0, double z1, Place&& place) const {
             // Tissue: the cells at rest that can have moved into the rectangle.
-            const double reach = std::abs(radius_ - rest_);
+            const double reach = motion_.reach();
             const auto firstColumn = static_cast<std::int64_t>(std::floor((x0 - reach) / dx_));
             const auto lastColumn = static_cast<std::int64_t>(std::floor((x1 + reach) / dx_));
             const auto firstSample = static_cast<std::int64_t>(std::floor((z0 - reach) / dz_));
@@ -519,28 +631,29 @@ private:
                     if (inAnother) {
                         continue;
                     }
-                    const double now = std::sqrt(atRest * atRest - rest_ * rest_ + radius_ * radius_);
-                    const double scale = now / atRest;
                     const double gain = inAWall ? wallGain_ : 1.0;
-                    place(centreAcross_ + fromCentreX * scale, centreDepth_ + fromCentreZ * scale, gain * strength(seed_, i, j, 0));
+                    const auto [across, depth] = motion_.forward(restX, restZ);
+                    place(across, depth, gain * strength(seed_, i, j, 0));
                 }
             }
             // What fills the cavity, in the cells of the same grid that are inside it now.
-            const auto cavityFirstColumn = static_cast<std::int64_t>(std::floor(std::max(x0, centreAcross_ - radius_) / dx_));
-            const auto cavityLastColumn = static_cast<std::int64_t>(std::floor(std::min(x1, centreAcross_ + radius_) / dx_));
-            const auto cavityFirstSample = static_cast<std::int64_t>(std::floor(std::max(z0, centreDepth_ - radius_) / dz_));
-            const auto cavityLastSample = static_cast<std::int64_t>(std::floor(std::min(z1, centreDepth_ + radius_) / dz_));
+            const auto [atAcross, atDepth] = motion_.forward(centreAcross_, centreDepth_, 0);
+            const double around = motion_.byOneCavity() ? radius_ : radius_ + motion_.reach();
+            const auto cavityFirstColumn = static_cast<std::int64_t>(std::floor(std::max(x0, atAcross - around) / dx_));
+            const auto cavityLastColumn = static_cast<std::int64_t>(std::floor(std::min(x1, atAcross + around) / dx_));
+            const auto cavityFirstSample = static_cast<std::int64_t>(std::floor(std::max(z0, atDepth - around) / dz_));
+            const auto cavityLastSample = static_cast<std::int64_t>(std::floor(std::min(z1, atDepth + around) / dz_));
             for (std::int64_t i = cavityFirstColumn; i <= cavityLastColumn; ++i) {
                 for (std::int64_t j = cavityFirstSample; j <= cavityLastSample; ++j) {
                     const double x = (static_cast<double>(i) + within(seed_ ^ 0xB100DULL, i, j, 2 * frame_ + 1)) * dx_;
                     const double z = (static_cast<double>(j) + within(seed_ ^ 0xB100DULL, i, j, 2 * frame_ + 2)) * dz_;
-                    if (std::hypot(x - centreAcross_, z - centreDepth_) < radius_) {
+                    if (motion_.byOneCavity() ? std::hypot(x - centreAcross_, z - centreDepth_) < radius_ : motion_.isInside(0, centreAcross_, centreDepth_, rest_, x, z)) {
                         place(x, z, cavityGain_ * strength(seed_ ^ 0xB100DULL, i, j, 2 * frame_ + 3));
                     }
                 }
             }
             for (std::size_t rank = 0; rank < others_.size(); ++rank) {
-                fill(others_[rank], seed_ ^ 0x2B100DULL ^ (static_cast<std::uint64_t>(rank) << 32), x0, x1, z0, z1, place);
+                fill(rank + 1, others_[rank], seed_ ^ 0x2B100DULL ^ (static_cast<std::uint64_t>(rank) << 32), x0, x1, z0, z1, place);
             }
         }
 
@@ -550,16 +663,12 @@ private:
             return strength(seed ^ 0x9A7EULL, a, b, c) / 3.4641016151377544 + 0.5;
         }
 
-        /// What fills a cavity beside the first: other scatterers at each frame, as in the first, in the cells of the grid that
-        /// are inside it now. A point is inside it now when the tissue it would be, at rest, is inside the hole: where
-        /// it came from is found by the way back of the way the tissue moves, r^2 - radius^2 = rho^2 - rest^2.
+        /// What fills the cavity numbered `number`, beside the first, which is 0: other scatterers at each frame, as in the
+        /// first, in the cells of the grid that are inside it now.
         template <typename Place>
-        void fill(const CarriedCavity& cavity, std::uint64_t seed, double x0, double x1, double z0, double z1, Place&& place) const {
-            const double around = std::abs(radius_ - rest_) + cavity.radiusMetres;
-            const double fromFirst = std::hypot(cavity.lateralMetres - centreAcross_, cavity.depthMetres - centreDepth_);
-            const double scale = fromFirst > 0.0 ? std::sqrt(fromFirst * fromFirst - rest_ * rest_ + radius_ * radius_) / fromFirst : 1.0;
-            const double nowAcross = centreAcross_ + (cavity.lateralMetres - centreAcross_) * scale;
-            const double nowDepth = centreDepth_ + (cavity.depthMetres - centreDepth_) * scale;
+        void fill(std::size_t number, const CarriedCavity& cavity, std::uint64_t seed, double x0, double x1, double z0, double z1, Place&& place) const {
+            const double around = motion_.reach() + cavity.radiusMetres;
+            const auto [nowAcross, nowDepth] = motion_.forward(cavity.lateralMetres, cavity.depthMetres, number);
             const auto firstColumn = static_cast<std::int64_t>(std::floor(std::max(x0, nowAcross - around) / dx_));
             const auto lastColumn = static_cast<std::int64_t>(std::floor(std::min(x1, nowAcross + around) / dx_));
             const auto firstSample = static_cast<std::int64_t>(std::floor(std::max(z0, nowDepth - around) / dz_));
@@ -568,12 +677,7 @@ private:
                 for (std::int64_t j = firstSample; j <= lastSample; ++j) {
                     const double x = (static_cast<double>(i) + within(seed, i, j, 2 * frame_ + 1)) * dx_;
                     const double z = (static_cast<double>(j) + within(seed, i, j, 2 * frame_ + 2)) * dz_;
-                    const double now = std::hypot(x - centreAcross_, z - centreDepth_);
-                    if (now <= radius_) {
-                        continue; // inside the first cavity
-                    }
-                    const double back = std::sqrt(now * now - radius_ * radius_ + rest_ * rest_) / now;
-                    if (std::hypot(centreAcross_ + (x - centreAcross_) * back - cavity.lateralMetres, centreDepth_ + (z - centreDepth_) * back - cavity.depthMetres) < cavity.radiusMetres) {
+                    if (motion_.isInside(number, cavity.lateralMetres, cavity.depthMetres, cavity.radiusMetres, x, z)) {
                         place(x, z, cavityGain_ * strength(seed, i, j, 2 * frame_ + 3));
                     }
                 }
@@ -592,6 +696,7 @@ private:
         double wallGain_;
         double cavityGain_;
         const std::vector<CarriedCavity>& others_; ///< Of the configuration, which outlives the frame that is rendered.
+        TissueMotion motion_;
     };
 
     SimulatedUltrasoundSource(const SimulatedUltrasoundConfig& config, std::shared_ptr<const ProbeMotion> motion)
@@ -625,7 +730,8 @@ private:
         }
         for (std::size_t i = 0; i < config.others.size(); ++i) {
             const CarriedCavity& other = config.others[i];
-            if (!positive(other.radiusMetres) || !std::isfinite(other.lateralMetres) || !std::isfinite(other.depthMetres)) {
+            if (!positive(other.radiusMetres) || !std::isfinite(other.lateralMetres) || !std::isfinite(other.depthMetres) || !std::isfinite(other.pulsation) ||
+                std::abs(other.pulsation) >= 1.0 || !std::isfinite(other.cyclesPerSecond) || !std::isfinite(other.cyclePhase)) {
                 return fail(ErrorCode::InvalidArgument, std::format("the {} cavity of the simulated tissue is not usable", rankOf(i)));
             }
             // At rest, each with its wall: a hole of the tissue cannot be in another, nor in its wall. Tissue that is carried
