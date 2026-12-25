@@ -311,7 +311,7 @@ const speclab::Register gaugesWhatIsHeld{"The machine shows what the engine hold
 
             // The card's memory is the stream's seventh domain, and is known by its name; another card's is not this one's.
             events->describeDomain(7, "memory of Test Card (a driver 1.0)");
-            events->describeDomain(9, "memory of Another Card (a driver 3.0)");
+            events->describeDomain(9, "memory of Test Card Pro (a driver 3.0)"); // its name begins like this card's, and it is another
             events->publish({.kind = EventKind::Reserved, .domain = 7, .bytes = 4 * gibibyte});
             events->publish({.kind = EventKind::Reserved, .domain = 7, .bytes = 2 * gibibyte});
             events->publish({.kind = EventKind::Released, .domain = 7, .bytes = 2 * gibibyte});
@@ -336,6 +336,19 @@ const speclab::Register gaugesWhatIsHeld{"The machine shows what the engine hold
             Assertions::assertTrue(wordsOf(inset, "host memory") == "host memory\n64.0 GiB\nheld: not said" && rowOf(inset, "Held in host memory").starts_with("not published") &&
                                        std::abs(middleOf(now[0]) - middleOf(onHost)) > whole,
                                    "the gauge of host memory stays empty, and its words say that nothing was said");
+            Assertions::assertTrue(namesCard("Test Card", "Test Card") && namesCard("Test Card (a driver 1.0)", "Test Card") && !namesCard("Test Card Pro", "Test Card") &&
+                                       !namesCard("Test Card Pro (a driver 3.0)", "Test Card") && !namesCard("Test", "Test Card") && !namesCard("anything", ""),
+                                   "a card is named by its whole name, alone or with what follows in brackets");
+            // What a card whose name begins the same computed is not this card's either.
+            {
+                const auto shared = std::make_shared<EventStream>();
+                const MachineView both{chosen(), shared};
+                const Totals before = shared->totals();
+                shared->publish({.kind = EventKind::Kernel, .executor = shared->name("Test Card Pro (a driver 3.0)")});
+                const MachineInset other = both.drawWith(area, 0.0, since(shared->totals(), before), 1.0, 30.0);
+                Assertions::assertTrue(ringsOf(other, MachineView::computing).empty() && !wordsOf(other, "card").contains("the model runs here"),
+                                       "a kernel of another card does not mark this one");
+            }
             for (const Shape& gauge : {onCard, onHost}) {
                 Assertions::assertTrue(gauge.x0 >= area.x && gauge.x1 <= area.x + area.width && gauge.y0 > area.y && gauge.y1 < area.y + area.height, "a gauge is in the view");
             }

@@ -260,6 +260,13 @@ struct StepTiming {
 }
 
 /// The machine of a survey, drawn with what the engine publishes.
+/// Whether a name of the stream is that of a card: the card's whole name, alone or followed by
+/// what a backend adds in brackets, its driver. A card whose name only begins like another's is
+/// not that other.
+[[nodiscard]] constexpr bool namesCard(std::string_view name, std::string_view card) noexcept {
+    return !card.empty() && name.starts_with(card) && (name.size() == card.size() || name.substr(card.size()).starts_with(" ("));
+}
+
 class MachineView {
 public:
     // Colours, as a word reads: the opacity, then red, green and blue, which is the low byte.
@@ -384,7 +391,7 @@ public:
                 const std::string name = events_->nameOf(executor);
                 ExecutorTotals* whom = name.starts_with("processor (") ? &onProcessor : nullptr;
                 for (std::size_t i = 0; whom == nullptr && i < accelerators; ++i) {
-                    if (!inventory.accelerators[i].name.empty() && name.starts_with(inventory.accelerators[i].name)) {
+                    if (namesCard(name, inventory.accelerators[i].name)) {
                         // A software adapter is the processor computing through a Vulkan driver.
                         whom = inventory.accelerators[i].kind == AdapterKind::Software ? &onProcessor : &perCard[i];
                     }
@@ -671,7 +678,7 @@ public:
             disc(x + 0.38F * u, row - 0.07F * u, 0.10F * u, modelOnCard ? computing : stroke);
             box(x - 0.58F * u, row + 0.36F * u, x + 0.34F * u, row + 0.54F * u, 1.0F, body);
             const std::optional<Held> heldByCard =
-                heldIn([&](std::string_view name) { return !accelerator.name.empty() && name.starts_with(std::format("memory of {}", accelerator.name)); });
+                heldIn([&](std::string_view name) { return name.starts_with("memory of ") && namesCard(name.substr(10), accelerator.name); });
             gauge(x, heldByCard, accelerator.memoryBytes);
             words(std::format("card\n{}{}{}", accelerator.memoryBytes ? amount(static_cast<double>(*accelerator.memoryBytes)) : std::string{"memory unknown"},
                               heldByCard ? std::format("\nthe engine holds {}", amount(static_cast<double>(heldByCard->now)))
