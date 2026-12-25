@@ -46,7 +46,7 @@ the statement of status and the origin of the data, in its title and in its page
 | Latents | The path of the mean latent over the last steps along the two directions it varies most along, and the patches of the last frame coloured along the first | Unfolds it; presses a square to follow that patch | REQ-UI-11, REQ-UI-12 |
 | Model | The bricks of a learned model as boxes and links, with the sizes of what passes and, computed by the processor, what each brick took at a step | Unfolds it | REQ-UI-15 |
 | Training | With `--train`: the loss, each candidate beside the two persistences, a sample of what goes in, how far it is | Starts it, stops it, trains again, puts the weights it wrote in the session, or a candidate it kept | REQ-UI-13, REQ-APP-38, REQ-APP-50 |
-| Experiment | What the session is made of: its source, its model with what computes it, what it gives; and the lines an experiment saved now would hold | Changes the scene of a simulated source, adds a second cavity, sweeps its probe, chooses the backend of a learned model | REQ-UI-19 |
+| Experiment | What the session is made of: its source, its model with what computes it, what it gives; and the lines an experiment saved now would hold | Chooses the source that makes the frames, the scene of a simulated one, a second cavity, a swept probe or the simulated arm with its guide, the weights and the backend of a learned model | REQ-UI-19 |
 | Guided path | Five stations from the frames to the arm; the explanation of one, with the figures of the session set in it, and the lines it speaks of | Presses a station, or walks it with two buttons | REQ-UI-16 |
 | A device in its own window | The source alone, or the arm alone, the session running; the first window keeps a frame, a socket and a link where the device was | Brings it back with the same control, or by closing its window | REQ-UI-04 |
 
@@ -58,8 +58,8 @@ over the scene, the page is laid beside it, says why, and the words of a view ar
 from its picture.
 
 The observed image is labelled with the number of its frame once the session is paused or over;
-while it runs it is not, where the browser page labels each. What the window cannot do: choose a source, weights, a recording or a file to save to, and open
-an experiment: all are given on the command line.
+while it runs it is not, where the browser page labels each. What the window cannot do: choose a recording or another file to read frames from, a first
+weights file or a file to save to, and open an experiment: all are given on the command line.
 
 ### 2.2 The command line
 
@@ -169,6 +169,7 @@ Three ways, and no other:
 | The experiment changed from the window | APP-EXPVIEW-001, APP-WINDOW-006 | Its view unfolded; a second cavity added with the pointer to scene 5, which the images and the view then showed | 2026-12-25 |
 | The machine with its links under load | APP-MACHINE-004 | A capture looked at: a thin line in each link, and both measures in words for copies in host memory; for the card, the measure under load is in its line only | 2026-12-25 |
 | A session compared with persistence | APP-COMPARE-001, APP-COMPARE-002, APP-WINDOW-001 | A capture looked at: two lines, their words, and the line of the panel | 2026-12-25 |
+| The source, the arm and the weights chosen from the window | APP-EXPVIEW-001, APP-WINDOW-006 | A capture looked at: the choices, on two rows of the panel. They were not used by hand | 2026-12-25 |
 | The guided path | APP-PATH-001 to APP-PATH-003, APP-WINDOW-002 to APP-WINDOW-004 | Walked: the button that goes on, a press on a station, the fold of its lines and a press on one of them; the button that opens what a station names, pressed at the third station, which opened the bricks and the latents | 2026-12-25 |
 | The colours of the page: the contrast of its words | APP-PAGE-001, a computation on the colours of the style | Captures looked at | 2026-12-25 |
 | The statement of status and the origin of the data on every window | APP-WINDOW-001 for the origin the scene states | Looked at on captures | not recorded |
@@ -268,8 +269,9 @@ the controls as any other and is easy to miss. The window cannot open an experim
 only while the view is open. A choice starts the session again without a question, and the
 figures of the session that ran are lost. Nothing says what the session was before. A scene is a
 number: nothing shows what a scene is before it is chosen. A choice that is refused says why
-under the controls, where it is easy to miss. The kind of source, the weights and the arm are
-not offered.
+under the controls, where it is easy to miss. The choices take two rows of the panel, over the
+images. Weights are known by the names of their files, and a file of the folder that is not a
+patch predictor is offered as the others are, and refused once chosen.
 
 **Of the guided path.** Nothing says that a path is there but its title. The buttons that walk
 it are in the panel of the session, away from it, and exist only while it is open. Nothing on the
