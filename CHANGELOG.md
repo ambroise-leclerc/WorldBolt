@@ -39,6 +39,8 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- The weights a training of the window wrote are put in the session by a button: the session
+  starts again with them.
 - `--train-loop`: a training of the window judges each candidate as a guide of the simulated arm,
   and its view rings the best so far.
 - `--events-file` with `--view`: one file for the life of the window, with every session started

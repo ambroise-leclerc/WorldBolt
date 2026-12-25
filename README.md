@@ -67,7 +67,8 @@ between them as wide as what was measured on them, where the model is computed, 
 what takes the time of a step. With a learned model, another panel shows its latents: the path of the mean latent of a frame
 along the two directions it varies most along, and the patches of the last frame along the first;
 a patch is picked with the pointer, in an image or among them, and followed. With `--train`, a training is started,
-stopped and followed from the window, in a panel of its own: it is the training `worldbolt-train` runs. A line of the
+stopped and followed from the window, in a panel of its own: it is the training `worldbolt-train` runs, and the
+weights it writes can be put in the session at once. A line of the
 panel of the session, pressed, says where its value comes from: what counted or measured it, and when.
 The source and the simulated arm are devices of the experiment:
 each can be taken out into a window of its own and brought back, the session running. The view of

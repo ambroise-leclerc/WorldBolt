@@ -139,7 +139,9 @@ each slows the other, which nothing on the screen says; the window cannot choose
 which are given on the command line; and closing the window stops a training that runs, with
 nothing written and no question asked. With `--train-loop` a candidate takes seconds to be
 judged in the loop of the arm, during which the bar of the steps does not move and nothing says
-why.
+why. Once a training has written, a button puts its weights in the session, which starts again
+from its first frame without a question: the figures of the session that ran are lost, as when
+its model is changed.
 
 A line of the panel of the session says where its value comes from when it is pressed: words
 appear under it, and stay while the figures are read again. It was pressed with a real pointer in
