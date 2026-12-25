@@ -381,7 +381,7 @@ const speclab::Register gaugesWhatIsHeld{"The machine shows what the engine hold
                 shared->publish({.kind = EventKind::Reserved, .domain = 2, .bytes = 8 * gibibyte});
                 const Totals held = shared->totals();
                 const MachineInset first = pair.drawWith(area, 0.0, {}, 0.0, 30.0, &held);
-                Assertions::assertTrue(wordsOf(first, "card") == "card\n16.0 GiB\nthe engine holds 1.0 GiB" && rowOf(first, "Held on the card").starts_with("1.0 GiB now, 1.0 GiB at most"),
+                Assertions::assertTrue(wordsOf(first, "card") == "card 0\n16.0 GiB\nthe engine holds 1.0 GiB" && rowOf(first, "Held on the card").starts_with("1.0 GiB now, 1.0 GiB at most"),
                                        rowOf(first, "Held on the card"));
             }
 
@@ -517,6 +517,96 @@ const speclab::Register drawsUnderLoad{"The machine is drawn with its links unde
             Assertions::require(thirdRun.has_value(), "the machine must be surveyed a third time");
             surveyUnderLoad(*thirdRun, 2, &reopened, true);
             Assertions::assertTrue(thirdRun->loadedNow == links && thirdRun->loadedKept == 0, "asked to measure again, every link is measured under load too");
+        })
+        .Execute();
+}};
+
+const speclab::Register drawsEveryCard{"A machine of several cards is drawn with each of them, its links and what the engine does there", "app,unit", [] {
+    return speclab::Test("APP-MACHINE-005")
+        .Then("the card that hands the images over is in the row of the step, the others under it with their number, their links on the one scale, a ring where the model is computed and lines of their own; the ones a small view has no room for are said not to be drawn; two of one name are told apart by their memory and said to be alike", [] {
+            MachineSurvey survey = chosen();
+            Inventory& inventory = survey.machine.inventory;
+            const auto add = [&](std::string name, std::uint32_t domain, double to, double from) {
+                Accelerator card = inventory.accelerators[0];
+                card.name = std::move(name);
+                card.domain = DomainId{domain};
+                card.memoryBytes = 8 * gibibyte;
+                inventory.accelerators.push_back(card);
+                survey.cards.push_back(CardLinks{.toCard = measured(to), .fromCard = measured(from)});
+                survey.cardNotes.emplace_back();
+            };
+            add("Other Card", 2, 16.0, 1.0); // accelerator 2: its link to it is the fastest of the machine
+            const auto stream = std::make_shared<EventStream>();
+            // The first card draws and hands over; the second computes the model.
+            Totals recent;
+            ExecutorTotals& drawing = recent.executors[stream->name("Test Card (a driver)")];
+            drawing.drawn = 40;
+            drawing.imagesHandedOver = 10;
+            ExecutorTotals& computes = recent.executors[stream->name("Other Card (a driver)")];
+            computes.kernels = 190;
+            computes.bytesPlaced = 4 * mebibyte;
+            recent.parts[stream->name("source")] = {.times = 10, .total = std::chrono::milliseconds{10}};
+            recent.parts[stream->name("predict")] = {.times = 10, .total = std::chrono::milliseconds{50}};
+            stream->describeDomain(2, "memory of Other Card (a driver)");
+            Totals everything;
+            everything.held[2] = 3 * static_cast<std::int64_t>(mebibyte);
+            const MachineView view{survey, stream};
+            constexpr Area tall{0.0F, 0.0F, 620.0F, 420.0F};
+            const MachineInset inset = view.drawWith(tall, 0.0, recent, 1.0, 30.0, &everything);
+            Assertions::assertTrue(wordsOf(inset, "card 0\n16.0 GiB").contains("it draws, no model") && wordsOf(inset, "card 2, 8.0 GiB\nto 16.0 GiB/s\nback 1.0 GiB/s").contains("the model runs here"),
+                                   std::format("{} / {}", wordsOf(inset, "card 0"), wordsOf(inset, "card 2")));
+            const auto computing = ringsOf(inset, MachineView::computing);
+            const auto slowest = ringsOf(inset, MachineView::slowest);
+            Assertions::require(computing.size() == 1 && slowest.size() == 1 && std::abs(middleOf(computing[0]) - middleOf(slowest[0])) < 1e-2F, "one card computes, and its part is the longest");
+            Assertions::assertTrue(computing[0].y0 > 200.0F && middleOf(computing[0]) > 400.0F, "the ring is around the second card, under the first");
+            // Every link is on one scale: 16 GiB/s is the widest, host copies at 8 half of it, the first card at 4 a quarter.
+            const auto links = coloured(inset, MachineView::measuredLink);
+            Assertions::require(links.size() == 5, "copies in host memory and two ways for each card: {}", links.size());
+            const auto width = [&](std::size_t i) { return static_cast<double>(links[i].radius); };
+            const double widest = std::ranges::max(links, {}, &Shape::radius).radius;
+            Assertions::assertNear(widest, width(3), 1e-6, "the way to the second card is the widest");
+            Assertions::assertNear(0.5, width(0) / widest, 1e-4, "copies at half of it");
+            Assertions::assertNear(0.25, width(1) / widest, 1e-4, "the way to the first card at a quarter");
+            Assertions::assertTrue(rowOf(inset, "Host memory to card 2").contains("16.0 GiB/s") && rowOf(inset, "Host memory to card 2").contains("now 4.0 MiB/s") && rowOf(inset, "Card 2 to host memory").contains("now nothing moves") &&
+                                       rowOf(inset, "Held on card 2").starts_with("3.0 MiB now") && rowOf(inset, "Held on the card").starts_with("not published") &&
+                                       rowOf(inset, "Card 2").contains("Other Card") && rowOf(inset, "Card 2").contains("accelerator 2 of this machine") && rowOf(inset, "Card").contains("accelerator 0 of this machine"),
+                                   rowOf(inset, "Host memory to card 2"));
+            Assertions::assertTrue(rowOf(inset, "Not drawn").empty(), "both are drawn");
+            for (const Shape& shape : inset.shapes) {
+                Assertions::assertTrue(std::min(shape.x0, shape.x1) >= tall.x - 3.0F && std::max(shape.x0, shape.x1) <= tall.x + tall.width + 3.0F && std::max(shape.y0, shape.y1) <= tall.y + tall.height + 3.0F,
+                                       "and stay in the view");
+            }
+            // Nothing done yet: the first card is in the row, the other under it, and no ring is drawn.
+            const MachineInset quiet = view.drawWith(tall, 0.0, {}, 0.0, 30.0);
+            Assertions::assertTrue(!wordsOf(quiet, "card 0").empty() && !wordsOf(quiet, "card 2").empty() && ringsOf(quiet, MachineView::computing).empty(), "both are there before anything is done");
+            // The second hands the images over: it is in the row of the step.
+            Totals swapped = recent;
+            swapped.executors[stream->name("Test Card (a driver)")] = {};
+            swapped.executors[stream->name("Other Card (a driver)")].imagesHandedOver = 10;
+            const MachineInset other = view.drawWith(tall, 0.0, swapped, 1.0, 30.0);
+            Assertions::assertTrue(wordsOf(other, "card 2\n8.0 GiB").contains("the model runs here") && !wordsOf(other, "card 0, 16.0 GiB").empty() && wordsOf(other, "window").contains("10 images a second"),
+                                   wordsOf(other, "card 2"));
+            // Four cards in a small view: those without room are counted, and keep their lines.
+            add("Third Card", 3, 2.0, 2.0);
+            add("Fourth Card", 4, 2.0, 2.0);
+            const MachineView many{survey, stream};
+            const MachineInset crowded = many.drawWith(area, 0.0, recent, 1.0, 30.0);
+            Assertions::assertTrue(rowOf(crowded, "Not drawn").contains(" of the 4 cards of this machine") && !rowOf(crowded, "Host memory to card 4").empty() && !rowOf(crowded, "Card 4").empty(), rowOf(crowded, "Not drawn"));
+            // One that computes without room to be drawn says so in its line.
+            Totals last = recent;
+            last.executors[stream->name("Fourth Card (a driver)")].kernels = 7;
+            Assertions::assertTrue(rowOf(many.drawWith(area, 0.0, last, 1.0, 30.0), "Card 4").starts_with("the model runs here; ") && !rowOf(crowded, "Card 4").contains("the model runs here"), "a card that computes says so even when it is not drawn");
+            // Two cards of one name: each is known by its memory, and the line says that they are alike.
+            MachineSurvey twins = survey;
+            twins.machine.inventory.accelerators[2].name = "Test Card";
+            const MachineView alike{twins, stream};
+            stream->describeDomain(2, "memory of Test Card (a driver)");
+            const MachineInset told = alike.drawWith(tall, 0.0, {}, 0.0, 30.0, &everything);
+            Assertions::assertTrue(rowOf(told, "Held on card 2").starts_with("3.0 MiB now") && rowOf(told, "Held on the card").starts_with("not published") && rowOf(told, "Card 2").contains("another bears the same name"),
+                                   rowOf(told, "Card 2"));
+            // With one card, the words are what they were: it has no number.
+            const MachineView single{chosen(), nullptr};
+            Assertions::assertTrue(!wordsOf(single.drawWith(area, 0.0, {}, 0.0, 30.0), "card\n16.0 GiB").empty(), "one card is the card");
         })
         .Execute();
 }};
