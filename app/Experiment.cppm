@@ -166,18 +166,48 @@ struct Experiment {
     return {};
 }
 
-/// The SHA-256 of a file, or nothing when it is not a file that can be read: a folder, for one.
+/// The SHA-256 of what an experiment reads at a path, or nothing when it cannot be read. Of a
+/// file: that of its bytes. Of a folder, that of a series of images: that of the names of the
+/// files it holds, in their order, each with the SHA-256 of its bytes, so that a file changed,
+/// added or taken away changes it. Folders inside it are not looked into: a series has none.
 [[nodiscard]] std::optional<std::string> digestOfFile(const std::filesystem::path& path) {
     std::error_code ignored;
-    if (path.empty() || !std::filesystem::is_regular_file(path, ignored)) {
+    if (path.empty()) {
         return std::nullopt;
     }
-    std::ifstream file{path, std::ios::binary};
-    if (!file) {
+    const auto ofBytes = [](const std::filesystem::path& file) -> std::optional<std::string> {
+        std::ifstream opened{file, std::ios::binary};
+        if (!opened) {
+            return std::nullopt;
+        }
+        const std::vector<char> bytes{std::istreambuf_iterator<char>{opened}, std::istreambuf_iterator<char>{}};
+        return compute::sha256(std::span{reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size()});
+    };
+    if (std::filesystem::is_regular_file(path, ignored)) {
+        return ofBytes(path);
+    }
+    if (!std::filesystem::is_directory(path, ignored)) {
         return std::nullopt;
     }
-    const std::vector<char> bytes{std::istreambuf_iterator<char>{file}, std::istreambuf_iterator<char>{}};
-    return compute::sha256(std::span{reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size()});
+    std::vector<std::filesystem::path> files;
+    for (std::filesystem::directory_iterator entry{path, ignored}, end; !ignored && entry != end; entry.increment(ignored)) {
+        if (entry->is_regular_file(ignored)) {
+            files.push_back(entry->path());
+        }
+    }
+    if (ignored) {
+        return std::nullopt;
+    }
+    std::ranges::sort(files);
+    std::string listed = "folder\n";
+    for (const std::filesystem::path& file : files) {
+        const auto digest = ofBytes(file);
+        if (!digest) {
+            return std::nullopt;
+        }
+        listed += std::format("{}\t{}\n", file.filename().string(), *digest);
+    }
+    return compute::sha256(std::span{reinterpret_cast<const std::uint8_t*>(listed.data()), listed.size()});
 }
 
 /// The experiment of `options`, with the digests of the files it reads as they are now, and what

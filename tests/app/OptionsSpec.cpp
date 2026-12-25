@@ -231,6 +231,7 @@ const speclab::Register refusals{"A command line that cannot be honoured is refu
                 {"--view", "--train-loop"},
                 {"--save-experiment"},
                 {"--ui", "--save-experiment", "e.wbexp"},
+                {"--view", "--save-experiment", "e.wbexp"},
                 {"--probe", "--save-experiment", "e.wbexp"},
                 {"--source", "replay", "--input", "run.wbrec", "--save-experiment", "./run.wbrec"},
                 {"--record", "out.wbrec", "--save-experiment", "out.wbrec"},

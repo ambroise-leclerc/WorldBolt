@@ -297,6 +297,33 @@ const speclab::Register runsAgainTheSame{"A session run again from its experimen
             std::filesystem::remove(weights.path());
             const auto gone = optionsFromExperiment(alone);
             Assertions::require(!gone.has_value() && gone.error().message.contains("cannot be read"), "weights that are gone are refused");
+            // A folder that is read, as a series of images is: its digest is that of the files it holds, by name and by bytes.
+            const TempFile folder{"series"};
+            std::filesystem::create_directory(folder.path());
+            const auto put = [&](std::string_view name, std::string_view bytes) {
+                std::ofstream written{folder.path() / name, std::ios::binary};
+                written << bytes;
+            };
+            put("b.dcm", "second");
+            put("a.dcm", "first");
+            const auto ofFolder = digestOfFile(folder.path());
+            Assertions::require(ofFolder.has_value() && ofFolder->size() == 64, "a folder has a digest");
+            Assertions::assertTrue(digestOfFile(folder.path()) == ofFolder, "the same each time, whatever the order its files are listed in");
+            put("b.dcm", "changed");
+            const auto changedFile = digestOfFile(folder.path());
+            Assertions::assertTrue(changedFile != ofFolder, "a file whose bytes changed changes it");
+            put("c.dcm", "third");
+            const auto added = digestOfFile(folder.path());
+            Assertions::assertTrue(added != changedFile, "a file added changes it");
+            std::filesystem::rename(folder.path() / "c.dcm", folder.path() / "d.dcm");
+            Assertions::assertTrue(digestOfFile(folder.path()) != added, "and so does a file that changed its name");
+            Options ofSeries;
+            ofSeries.source = SourceKind::Dicom;
+            ofSeries.input = folder.path();
+            Assertions::assertTrue(experimentOf(ofSeries).digests.at("input") == *digestOfFile(folder.path()), "an experiment that reads a folder keeps its digest");
+            std::filesystem::remove_all(folder.path());
+            Assertions::assertTrue(!digestOfFile(folder.path()).has_value() && !digestOfFile({}).has_value(), "what is not there has no digest");
+
             // An experiment saved before any session ran holds no figure.
             Options plain;
             plain.frames = 4;

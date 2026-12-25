@@ -635,8 +635,9 @@ template <typename Integer>
             }
         }
     }
-    if (!options.saveExperiment.empty() && (options.ui || options.probe || !options.weightsInfo.empty())) {
-        return fail(ErrorCode::InvalidArgument, "--save-experiment is used with a session that runs: not with --ui, --probe or --weights-info");
+    if (!options.saveExperiment.empty() && (options.ui || options.view || options.probe || !options.weightsInfo.empty())) {
+        return fail(ErrorCode::InvalidArgument,
+                    "--save-experiment is used with a session that runs to its end without a window: not with --view, --ui, --probe or --weights-info");
     }
     for (const auto& [other, what] : {std::pair{&options.input, "--input"}, std::pair{&options.weights, "--weights"}, std::pair{&options.record, "--record"},
                                       std::pair{&options.eventsFile, "--events-file"}, std::pair{&options.experiment, "--experiment"}}) {

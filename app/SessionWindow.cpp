@@ -742,6 +742,13 @@ int runWindow(const Options& options) {
         std::println("started     {} times from the window: what follows is the last session", starts);
     }
     std::print("{}", *summary);
+    if (!options.experiment.empty()) {
+        // A session of a window is paused, started again and given other models: what it measured is not what the
+        // experiment was saved with, and is not compared with it.
+        std::println("experiment  {}: shown in a window, where a session is started again and changed; its figures are compared with those it was saved with when "
+                     "it is run without one",
+                     options.experiment.string());
+    }
     if (!options.eventsFile.empty()) {
         // Everything is taken down, which the engine publishes too, and the file is closed: a failure to write it is told.
         const auto ended = conductor.end();
