@@ -694,7 +694,8 @@ const speclab::Register choosesOnUnseen{"A training chooses its weights on recor
             }
             Assertions::assertTrue(written->metadata.at("chosen_step") == std::to_string(told[*chosen].step) && written->metadata.at("chosen_on").contains("over 2 recordings the training did not learn from") &&
                                        written->metadata.at("choice_recordings_sha256").size() == 64 + 1 + 64 && written->metadata.at("validation_mse") == std::format("{:.8f}", told[*chosen].measured.learned) &&
-                                       written->metadata.at("choice_part_of_best_persistence") == std::format("{:.6f}", told[*chosen].onUnseen->part) && kept->metadata.contains("candidate_part_of_best_persistence"),
+                                       written->metadata.at("choice_part_of_best_persistence") == std::format("{:.6f}", told[*chosen].onUnseen->part) && kept->metadata.contains("candidate_part_of_best_persistence") &&
+                                       kept->metadata.at("choice_recordings_sha256") == written->metadata.at("choice_recordings_sha256"),
                                    "and the file says which step it is of, how and on what it was chosen");
             Assertions::assertTrue(said.str().contains(std::format("chosen      the weights of step {}", told[*chosen].step)) && said.str().contains("score them on others"), "as the trainer does, with what that figure is not");
             Assertions::assertTrue(told[*chosen].best && !told.back().best, "whoever follows is told which is the best so far");

@@ -1377,6 +1377,7 @@ struct TrainingFollowed {
                 }
                 if (onUnseen) {
                     about["candidate_part_of_best_persistence"] = std::format("{:.6f}", onUnseen->part);
+                    about["choice_recordings_sha256"] = chosenOnDigests; // what that figure was measured on
                 }
                 const auto candidate = weightsFile(training->weights(), validation->stream, std::move(about));
                 if (!candidate) {
