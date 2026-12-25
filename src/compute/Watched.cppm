@@ -38,7 +38,9 @@ public:
     /// `watched` computes in host memory the program reads: what it places and fetches does not
     /// move, and no transfer is published for it. What it holds is: the elements of every tensor
     /// it was given to compute with, the weights of a model among them, and of every result it
-    /// computed, from then until the program lets them go, a copy counted as another.
+    /// computed, from then until the program lets them go, a copy counted as another. An operand
+    /// that was never placed is computed on all the same, since it is in host memory, and is not
+    /// counted: operands are placed before they are computed on (`Backend::place`).
     WatchedBackend(std::shared_ptr<const Backend> watched, std::shared_ptr<EventStream> events)
         : watched_{std::move(watched)}, events_{std::move(events)}, memory_{std::make_shared<const PublishedMemory>(events_, watched_->domain())},
           executor_{events_->name(std::format("processor ({} backend)", watched_->name()))},
@@ -98,6 +100,7 @@ private:
     [[nodiscard]] Result<Tensor> told(std::size_t operation, Operation&& compute) const {
         const auto before = std::chrono::steady_clock::now();
         Result<Tensor> result = std::forward<Operation>(compute)();
+        const auto after = std::chrono::steady_clock::now(); // the operation alone: what is said of it takes time too
         if (result) {
             result->countWith(memory_);
             events_->publish({.kind = EventKind::Kernel,
@@ -105,7 +108,7 @@ private:
                               .what = names_[operation],
                               .domain = watched_->domain().value,
                               .count = result->elementCount(),
-                              .took = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - before)});
+                              .took = std::chrono::duration_cast<std::chrono::nanoseconds>(after - before)});
         }
         return result;
     }
