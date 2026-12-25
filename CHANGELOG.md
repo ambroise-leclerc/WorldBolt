@@ -39,6 +39,8 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- The window offers the folders that hold DICOM images among the files of `--recordings`, each as one
+  series.
 - `worldbolt --view --record-as FILE`: a recording is started and ended from the window, the session
   running, as many times as wanted; it holds the frames in between with their numbers and actions.
 - `worldbolt --encoder-info FILE --by-parts` reads the weights of an image encoder one block at a time,

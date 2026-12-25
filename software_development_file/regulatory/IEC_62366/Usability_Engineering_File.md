@@ -61,8 +61,8 @@ from its picture.
 
 The observed image is labelled with the number of its frame once the session is paused or over;
 while it runs it is not, where the browser page labels each. What the window cannot do: choose a file to read frames from but one of the folder it was given
-(`--recordings`: recordings, NIfTI volumes, MetaImage files, DICOM images), a DICOM series kept as a
-folder, the values shown as black and as white, a first weights file or a file to save to, and open an experiment but one of the
+(`--recordings`: recordings, NIfTI volumes, MetaImage files, DICOM images, folders of one DICOM
+series), the values shown as black and as white, a first weights file or a file to save to, and open an experiment but one of the
 folder it was given (`--experiments`): all are given on the command line.
 
 ### 2.2 The command line

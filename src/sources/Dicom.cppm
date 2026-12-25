@@ -277,8 +277,8 @@ struct ElementHeader {
     return value;
 }
 
-/// True when the file starts as a DICOM file does: 128 bytes, then the mark "DICM".
-[[nodiscard]] bool hasDicomMark(const std::filesystem::path& path) {
+/// True when the file starts as a DICOM file does: 128 bytes, then the mark "DICM". Nothing else of it is read.
+export [[nodiscard]] bool hasDicomMark(const std::filesystem::path& path) {
     std::ifstream file{path, std::ios::binary};
     std::array<char, 132> start{};
     file.read(start.data(), static_cast<std::streamsize>(start.size()));

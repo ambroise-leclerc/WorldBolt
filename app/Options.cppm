@@ -150,7 +150,8 @@ constexpr std::string_view usage =
     "                              was saved with\n"
     "  --recordings FOLDER         with --view, the window offers the files of FOLDER as the source of the\n"
     "                              session, by their names: recordings (.wbrec), NIfTI volumes (.nii),\n"
-    "                              MetaImage files (.mha) and DICOM images (.dcm)\n"
+    "                              MetaImage files (.mha) and DICOM images (.dcm); and the folders in it\n"
+    "                              that hold DICOM images, each as one series\n"
     "  --compare persistence|linear|shift\n"
     "                              run that predictor, which learns nothing, on the same frames beside the\n"
     "                              model, and give both errors over the frames both had predicted\n"
@@ -280,6 +281,17 @@ constexpr std::string_view usage =
            : name == "vulkan"  ? std::optional{BackendKind::Vulkan}
            : name == "half"    ? std::optional{BackendKind::Half}
                                : std::nullopt;
+}
+
+/// Whether `file` is, or would be, in `folder` or in a folder of it. False when `folder` is not one.
+[[nodiscard]] bool isWithin(const std::filesystem::path& file, const std::filesystem::path& folder) {
+    std::error_code ignored;
+    if (file.empty() || folder.empty() || !std::filesystem::is_directory(folder, ignored)) {
+        return false;
+    }
+    const auto inside = std::filesystem::weakly_canonical(std::filesystem::absolute(file, ignored), ignored)
+                            .lexically_relative(std::filesystem::weakly_canonical(std::filesystem::absolute(folder, ignored), ignored));
+    return !inside.empty() && *inside.begin() != "..";
 }
 
 template <typename Integer>
@@ -766,18 +778,9 @@ template <typename Integer>
         return fail(ErrorCode::InvalidArgument, "--record names a file the run reads: recording would empty it");
     }
     // The input can be a folder, that of a series of images: nothing is written among what it holds.
-    const auto within = [](const std::filesystem::path& file, const std::filesystem::path& folder) {
-        std::error_code ignored;
-        if (file.empty() || folder.empty() || !std::filesystem::is_directory(folder, ignored)) {
-            return false;
-        }
-        const auto inside = std::filesystem::weakly_canonical(std::filesystem::absolute(file, ignored), ignored)
-                                .lexically_relative(std::filesystem::weakly_canonical(std::filesystem::absolute(folder, ignored), ignored));
-        return !inside.empty() && *inside.begin() != "..";
-    };
     for (const auto& [written, what] : {std::pair{&options.eventsFile, "--events-file"}, std::pair{&options.record, "--record"},
                                         std::pair{&options.recordAs, "--record-as"}}) {
-        if (within(*written, options.input)) {
+        if (isWithin(*written, options.input)) {
             return fail(ErrorCode::InvalidArgument, std::format("{} names a file in the folder --input reads: writing it could empty one of its images", what));
         }
     }
@@ -860,7 +863,7 @@ template <typename Integer>
         }
     }
     // An experiment saved in the folder its session reads would change what that folder holds, and no longer run.
-    if (within(options.saveExperiment, options.input)) {
+    if (isWithin(options.saveExperiment, options.input)) {
         return fail(ErrorCode::InvalidArgument, "--save-experiment names a file in the folder --input reads: the experiment would no longer be that of what it read");
     }
     // The experiment that is run is read, and is not what the run writes.

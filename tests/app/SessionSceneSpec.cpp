@@ -40,6 +40,7 @@ import worldbolt.app.trainingwatch;
 #include "../../app/SessionScene.hpp"
 #include "../TempFile.hpp"
 #include "StatedWeights.hpp"
+#include "../sources/DicomBytes.hpp"
 
 namespace {
 
@@ -1046,6 +1047,57 @@ const speclab::Register recordsFromTheWindow{"A recording is started and ended f
                                    "a recording is ended after the last frame, and none is started then");
             auto read = RecordingReader::open(third);
             Assertions::require(read.has_value() && read->next().value().sequence() == 20 && read->actionOfLast().has_value(), "it starts at the frame it was asked at, with what led to it");
+        })
+        .Execute();
+}};
+
+const speclab::Register takesASeries{"The session of a window takes a series of images of the folder it was given", "app,integration", [] {
+    return speclab::Test("APP-WINDOW-012")
+        .Then("the folder chosen is shown as its images, in their order; one that is not a series is refused with the reason, and the session that ran goes on; and the window does not take one it writes in", [] {
+            const TempFile kept{"folder"};
+            const std::filesystem::path& folder = kept.path();
+            const auto image = [&](const std::string& in, const std::string& name, int instance, int value, std::string_view series = "1.2.826.0.1.3680043.10.999.1") {
+                std::filesystem::create_directories(folder / in);
+                test::DicomImageSpec spec{.rows = 8, .columns = 8, .instanceNumber = instance, .values = std::vector<int>(64, value)};
+                spec.values[0] = 0;
+                spec.series = series;
+                test::dicomImage(spec).write(folder / in / name);
+            };
+            image("head", "b.dcm", 1, 100);
+            image("head", "a.dcm", 2, 200);
+            image("mixed", "a.dcm", 1, 100);
+            image("mixed", "b.dcm", 2, 100, "1.2.826.0.1.3680043.10.999.2");
+            image("written", "a.dcm", 1, 100);
+            Options options;
+            options.source = SourceKind::Simulated;
+            options.geometry = {64, 64};
+            options.frames = 0;
+            options.recordings = folder;
+            options.recordAs = folder / "written" / "loop.wbrec";
+            const auto conductor = conducting(options);
+            if (!conductor) {
+                return;
+            }
+            Places places{{}};
+            const SessionScene scene{*conductor, places, nullptr, false};
+            scene.placeInset("experiment", true, 0.05, 0.5, 0.6, 0.4);
+            beats(*conductor, 3);
+            Assertions::assertTrue(controlOf(scene, "experiment:recording").choices.size() == 4, "the three folders, and none");
+            const auto refused = scene.act("experiment:recording", "mixed/");
+            Assertions::assertTrue(!refused.has_value() && refused.error().contains("2 series") && conductor->state().steps == 3 && controlOf(scene, "experiment:recording").value.empty(), refused ? "" : refused.error());
+            const auto among = scene.act("experiment:recording", "written/");
+            Assertions::assertTrue(!among.has_value() && among.error().contains("the window writes its recordings in") && conductor->state().steps == 3, among ? "" : among.error());
+
+            const auto taken = scene.act("experiment:recording", "head/");
+            Assertions::require(taken.has_value(), "the series is taken: {}", taken ? "" : taken.error());
+            Assertions::assertTrue(controlOf(scene, "experiment:recording").value == "head/" && conductor->with().stream.name.starts_with("DICOM series") && conductor->with().stream.geometry == FrameGeometry{8, 8} &&
+                                       scene.origin().starts_with("real"),
+                                   "the session is that of its images");
+            beats(*conductor, 2);
+            // From 100 to 200 in the 63 pixels that are not 0, over a range of 200: half of it, but for one pixel.
+            Assertions::assertNear(0.25 * 63.0 / 64.0, conductor->state().statistics.lastSquaredError, 1e-7, "its images come in the order of their numbers, not of their names");
+            beats(*conductor, 1);
+            Assertions::assertTrue(conductor->state().over && conductor->state().steps == 2, "and end with the last");
         })
         .Execute();
 }};

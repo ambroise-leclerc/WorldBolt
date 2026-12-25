@@ -580,6 +580,12 @@ private:
             return fail(holds.error().code, std::format("this experiment cannot be assembled: {}", holds.error().message));
         }
         const std::lock_guard session{session_};
+        // The files the window writes were kept out of what it was opened on: they are kept out of what it now reads too.
+        for (const auto& [written, what] : {std::pair{&eventsPath_, "the events of the engine"}, std::pair{&options_.recordAs, "its recordings"}, std::pair{&saveExperimentTo_, "its experiments"}}) {
+            if (isWithin(*written, options.input)) {
+                return fail(ErrorCode::InvalidArgument, std::format("the window writes {} in '{}': the session cannot read the images of that folder", what, options.input.string()));
+            }
+        }
         // How the session is run is not what it is made of: it stays the conductor's.
         options.view = options_.view;
         options.compare = options_.compare;

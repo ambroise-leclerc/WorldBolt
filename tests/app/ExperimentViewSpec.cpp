@@ -17,11 +17,14 @@ import worldbolt.app.conductor;
 import worldbolt.app.experiment;
 import worldbolt.app.experimentview;
 
+#include "../TempFile.hpp"
+
 namespace {
 
 using namespace worldbolt;
 using namespace worldbolt::app;
 using speclab::core::Assertions;
+using worldbolt::test::TempFile;
 using Shape = compute::VulkanBackend::Shape;
 
 const speclab::Register choicesAreCommandLines{"What a window offers of an experiment is what the command line takes", "app,unit", [] {
@@ -332,6 +335,63 @@ const speclab::Register offersOtherFormats{"The volumes and images of a folder a
             Assertions::assertTrue(back.has_value() && back->input == inside.input && back->modality == Modality::Ultrasound && back->origin == Provenance::Simulated && back->window == inside.window,
                                    "it comes back with what the command line said of it, its origin first");
             Assertions::assertTrue(chosenIn(inside, "recording", "c.mha")->origin == Provenance::Real, "and nothing of it is said of its neighbour");
+        })
+        .Execute();
+}};
+
+const speclab::Register offersASeries{"A folder of images is offered as one series beside the files", "app,unit", [] {
+    return speclab::Test("APP-EXPVIEW-004")
+        .Then("the folders that hold DICOM images are among the answers, with a mark no file name has; one is chosen, left and come back to as a file is; a folder that holds none is not offered, and what a folder holds is looked at within bounds", [] {
+            const TempFile kept{"series"};
+            const std::filesystem::path& folder = kept.path();
+            for (const std::string name : {"head", "unnamed", "notes", "x.dcm"}) {
+                std::filesystem::create_directories(folder / name);
+            }
+            const auto touch = [](const std::filesystem::path& file) { std::ofstream{file} << "x"; };
+            touch(folder / "a.wbrec");
+            touch(folder / "head" / "1.dcm");
+            touch(folder / "x.dcm" / "1.DCM");
+            touch(folder / "notes" / "1.txt");
+            touch(folder / "notes" / "README"); // no extension, and not an image either
+            std::ofstream{folder / "unnamed" / "IM0001"} << std::string(128, '\0') << "DICM";
+            const auto choiceOf = [](const Options& options, std::string_view id) {
+                const auto choices = experimentChoices(options);
+                const auto found = std::ranges::find(choices, id, &ExperimentChoice::id);
+                return found != choices.end() ? std::optional{*found} : std::nullopt;
+            };
+            Options options;
+            options.view = true;
+            options.source = SourceKind::Simulated;
+            options.recordings = folder;
+            using Answers = std::vector<std::pair<std::string, std::string>>;
+            Assertions::require(choiceOf(options, "recording")->answers == Answers{{"", "none"}, {"a.wbrec", "a.wbrec"}, {"head/", "head/ (a series of images)"}, {"unnamed/", "unnamed/ (a series of images)"}, {"x.dcm/", "x.dcm/ (a series of images)"}},
+                                "the files, then the folders that hold images, whether their names say it or their first bytes");
+            for (const std::string name : {"head", "unnamed", "x.dcm"}) {
+                const auto taken = chosenIn(options, "recording", name + "/");
+                Assertions::require(taken.has_value() && taken->source == SourceKind::Dicom && taken->input == folder / name && taken->input.has_filename() && givenBack(*taken).has_value(), "{} is read by the source of its images", name);
+                Assertions::assertTrue(choiceOf(*taken, "recording")->value == name + "/" && choiceOf(*taken, "recording")->answers.size() == 4 && choiceOf(*taken, "origin")->value == "real" && !choiceOf(*taken, "modality"),
+                                       "it is the one in force, and whether its data is real is a choice");
+            }
+            for (const std::string_view wrong : {"head", "notes/", "../", "head/1.dcm"}) {
+                Assertions::assertTrue(!chosenIn(options, "recording", wrong).has_value(), std::format("'{}' is not offered", wrong));
+            }
+            // Opened on a folder of the folder, written with its mark: it is in force by its name, and comes back with what was said of it.
+            Options opened = options;
+            opened.source = SourceKind::Dicom;
+            opened.input = folder / "head/";
+            opened.origin = Provenance::Synthetic;
+            opened.openedOn = {.file = opened.input, .source = opened.source, .origin = opened.origin};
+            Assertions::assertTrue(choiceOf(opened, "recording")->value == "head/", choiceOf(opened, "recording")->value);
+            const auto other = chosenIn(opened, "recording", "unnamed/");
+            Assertions::require(other.has_value() && other->origin == Provenance::Real, "nothing said of a series is said of the next");
+            const auto back = chosenIn(*other, "recording", "head/");
+            Assertions::assertTrue(back.has_value() && back->input == opened.input && back->origin == Provenance::Synthetic, "and it comes back as it was opened");
+            // Beyond the bounds, a folder is not looked into: its images would be found in the first hundreds of its entries.
+            std::filesystem::create_directories(folder / "many");
+            for (std::size_t number = 0; number < mostFilesLookedInto + 4; ++number) {
+                touch(folder / "many" / std::format("NOTE{}", number));
+            }
+            Assertions::assertTrue(!looksLikeASeries(folder / "many") && !looksLikeASeries(folder / "nothing"), "neither one of notes, nor one that is not there");
         })
         .Execute();
 }};
