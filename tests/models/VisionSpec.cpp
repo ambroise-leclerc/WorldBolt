@@ -9,6 +9,7 @@
 import std;
 import speclab;
 import worldbolt.core;
+import worldbolt.events;
 import worldbolt.compute.inventory;
 import worldbolt.compute.tensor;
 import worldbolt.compute.backend;
@@ -251,6 +252,104 @@ const speclab::Register encodesOnEveryBackend{"The image encoder gives the same 
                              backend->name(), largest, spread);
                 Assertions::require(largest <= encoderTolerance, "{}: the largest difference is {}, above the tolerance of {}", backend->name(), largest, encoderTolerance);
             }
+        })
+        .Execute();
+}};
+
+const speclab::Register splitAcrossTwoBackends{"An image encoder computed by two backends gives the tokens of one, and its tokens cross once", "models,integration", [] {
+    return speclab::Test("MOD-VISION-005")
+        .Then("split before any of its blocks but the first, between the reference and another backend in either order, an encoder gives the tokens of the reference within the tolerance; with a card as one of the two, the bytes it says it moved for the tokens are those of the tokens, once each way they go; a split that leaves a backend no block is refused", [] {
+            const Sizes sizes{.width = 48, .heads = 3, .patch = 4, .across = 10, .down = 7, .hidden = 96, .blocks = 4};
+            const Tensors tensors = smallEncoder(sizes);
+            const VisionEncoderConfig config{.heads = sizes.heads, .epsilon = 1e-6F};
+            const std::size_t width = sizes.across * sizes.patch;
+            const std::size_t height = sizes.down * sizes.patch;
+            std::vector<float> pixels(3 * width * height);
+            for (std::size_t i = 0; i < pixels.size(); ++i) {
+                pixels[i] = static_cast<float>(1.5 * patterned(i, 77));
+            }
+            const auto reference = std::make_shared<const compute::ReferenceBackend>();
+            auto whole = VisionEncoder::create(asFile(tensors), config, reference);
+            Assertions::require(whole.has_value() && !(*whole)->splitFrom().has_value() && (*whole)->secondBackend() == nullptr, "the encoder must be assembled on the reference, unsplit");
+            const auto expected = (*whole)->encode(pixels, width, height);
+            Assertions::require(expected.has_value(), "the reference must encode");
+            const auto wanted = *expected->tokens.floats();
+            // 71 tokens of 48 numbers of 4 bytes: what crosses from one backend to the other.
+            Assertions::assertEqual(std::uint64_t{71 * 48 * 4}, (*whole)->tokenBytes());
+
+            const auto farthest = [&](const VisionEncoder& encoder) {
+                const auto encoded = encoder.encode(pixels, width, height);
+                Assertions::require(encoded.has_value(), "a split encoder must encode: {}", encoded ? "" : encoded.error().message);
+                const auto computed = *encoded->tokens.floats();
+                Assertions::require(computed.size() == wanted.size(), "it gives as many numbers as the reference");
+                double largest = 0.0;
+                for (std::size_t i = 0; i < wanted.size(); ++i) {
+                    largest = widened(largest, std::abs(static_cast<double>(computed[i]) - static_cast<double>(wanted[i])));
+                }
+                return largest;
+            };
+            // Between the reference and itself, at every place: the same numbers, since nothing is computed otherwise.
+            for (std::size_t from = 1; from < sizes.blocks; ++from) {
+                auto split = VisionEncoder::create(asFile(tensors), config, reference, VisionEncoder::Split{.from = from, .backend = std::make_shared<const compute::ReferenceBackend>()});
+                Assertions::require(split.has_value() && (*split)->splitFrom() == from && (*split)->secondBackend() != nullptr, "the encoder must be split before block {}", from + 1);
+                Assertions::require(farthest(**split) == 0.0, "split before block {}, two reference backends give the numbers of one", from + 1);
+            }
+            // With the AVX2 backend, first or second.
+            if (const auto avx2 = compute::Avx2Backend::create(compute::probeProcessor().vectorUnits); avx2) {
+                for (const bool first : {true, false}) {
+                    auto split = VisionEncoder::create(asFile(tensors), config, first ? std::shared_ptr<const compute::Backend>{*avx2} : reference,
+                                                       VisionEncoder::Split{.from = 2, .backend = first ? reference : std::shared_ptr<const compute::Backend>{*avx2}});
+                    Assertions::require(split.has_value(), "the encoder must be split with the AVX2 backend");
+                    const double largest = farthest(**split);
+                    std::println("an encoder of four blocks, two on {} then two on {}: the largest difference from the reference is {:.2e}", first ? "AVX2" : "the reference",
+                                 first ? "the reference" : "AVX2", largest);
+                    Assertions::require(largest <= encoderTolerance, "the largest difference is {}, above the tolerance of {}", largest, encoderTolerance);
+                }
+            }
+            // With a card, first or second: the tokens cross once, and the card says the bytes it moved for them.
+            if (const auto adapters = compute::enumerateVulkanAdapters(); adapters && !adapters->empty()) {
+                for (const bool first : {true, false}) {
+                    const auto events = std::make_shared<EventStream>();
+                    const auto card = compute::VulkanBackend::create(0, compute::hostDomain, events);
+                    if (!card) {
+                        break;
+                    }
+                    auto split = VisionEncoder::create(asFile(tensors), config, first ? std::shared_ptr<const compute::Backend>{*card} : reference,
+                                                       VisionEncoder::Split{.from = 2, .backend = first ? reference : std::shared_ptr<const compute::Backend>{*card}});
+                    Assertions::require(split.has_value(), "the encoder must be split with the card: {}", split ? "" : split.error().message);
+                    const Totals before = events->totals();
+                    const double largest = farthest(**split);
+                    const Totals during = since(events->totals(), before);
+                    std::uint64_t placed = 0;
+                    std::uint64_t fetched = 0;
+                    for (const auto& [executor, did] : during.executors) {
+                        placed += did.bytesPlaced;
+                        fetched += did.bytesFetched;
+                    }
+                    const std::uint64_t image = static_cast<std::uint64_t>(71) * 3 * sizes.patch * sizes.patch * 4; // the rows of the patches, placed where the first backend computes
+                    const std::uint64_t tokens = (*split)->tokenBytes();
+                    std::println("two blocks on {} then two on {}: {:.2e} from the reference; the card placed {} bytes and brought back {}", first ? "the card" : "the reference",
+                                 first ? "the reference" : "the card", largest, placed, fetched);
+                    Assertions::require(largest <= encoderTolerance, "the largest difference is {}, above the tolerance of {}", largest, encoderTolerance);
+                    if (first) {
+                        // The image goes to the card; the tokens come back from it once, and the result is the reference's.
+                        Assertions::require(placed == image && fetched == tokens, "the card placed the image, {} bytes, and brought the tokens back once, {} bytes: not {} and {}",
+                                            image, tokens, placed, fetched);
+                    } else {
+                        // The tokens go to the card once; the result comes back from it, as large.
+                        Assertions::require(placed == tokens && fetched == tokens, "the card was given the tokens once, {} bytes, and gave the result back, as many: not {} and {}",
+                                            tokens, placed, fetched);
+                    }
+                }
+            }
+            // A split that leaves one of the two no block, or that names no second backend, is refused.
+            for (const std::size_t from : {std::size_t{0}, sizes.blocks, sizes.blocks + 3}) {
+                const auto refused = VisionEncoder::create(asFile(tensors), config, reference, VisionEncoder::Split{.from = from, .backend = reference});
+                Assertions::require(!refused.has_value() && refused.error().code == ErrorCode::InvalidArgument && refused.error().message.contains("would compute none"),
+                                    "a split before block {} is refused", from + 1);
+            }
+            Assertions::assertTrue(!VisionEncoder::create(asFile(tensors), config, reference, VisionEncoder::Split{.from = 2, .backend = nullptr}).has_value(),
+                                   "a split with no second backend is refused");
         })
         .Execute();
 }};

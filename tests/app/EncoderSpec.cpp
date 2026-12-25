@@ -136,4 +136,47 @@ const speclab::Register plannedAndChosen{"An image encoder is given a plan, and 
         .Execute();
 }};
 
+const speclab::Register measuresASplit{"An image encoder is computed by two backends that are named, and what crosses is said", "app,integration", [] {
+    return speclab::Test("APP-ENCODER-003")
+        .Then("split between two backends of the processor, an encoder gives the tokens of the first alone, its weights are shared out between the two as its blocks are, and what its tokens weigh is said; nothing is said to move where nothing does; a split that leaves a backend no block does not hold, and is refused with its reason", [] {
+            const Sizes sizes{.width = 12, .heads = 3, .patch = 2, .across = 3, .down = 3, .hidden = 20, .blocks = 3};
+            const Tensors tensors = smallEncoder(sizes);
+            const compute::WeightsFile weights = asFile(tensors);
+            std::uint64_t all = 0;
+            for (const auto& [name, tensor] : weights.tensors) {
+                all += static_cast<std::uint64_t>(tensor.elementCount()) * sizeof(float);
+            }
+            const auto split = measureSplitEncoder(weights, {.heads = sizes.heads}, BackendKind::Reference, BackendKind::Reference, 2);
+            Assertions::require(split.has_value(), "the split must hold: {}", split ? "" : split.error().message);
+            // 10 tokens of 12 numbers of 4 bytes cross from the first to the second.
+            Assertions::assertTrue(split->blocks == 3 && split->firstBlocks == 2 && split->tokenBytes == 10 * 12 * 4 && !split->published && split->placedBytes == 0 &&
+                                       split->fetchedBytes == 0 && split->seconds > 0.0 && split->aloneSeconds > 0.0,
+                                   "two blocks then one, tokens of 480 bytes, and nothing published by backends that move nothing");
+            Assertions::assertTrue(split->farthest == 0.0, "two reference backends give the tokens of one");
+            Assertions::assertTrue(split->weightsOfFirst + split->weightsOfSecond == all && split->weightsOfSecond > 0 && split->weightsOfFirst > split->weightsOfSecond,
+                                   "the weights are shared out as the blocks are: every tensor with one of the two, the third block and the last normalisation with the second");
+            const std::string said = describeSplit(*split);
+            Assertions::assertTrue(said.starts_with("split       blocks 1 to 2 on the reference backend, on the processor; blocks 3 to 3 on the reference backend, on the processor\n") &&
+                                       said.contains("the tokens are fetched from the first and placed on the second: 480 B") &&
+                                       said.contains("both compute in host memory the program reads: nothing moves") && said.contains("its tokens are within 0.0e+00") &&
+                                       said.contains("it is not a plan"),
+                                   said);
+            // One block then two: more of the weights are with the second.
+            const auto early = measureSplitEncoder(weights, {.heads = sizes.heads}, BackendKind::Reference, BackendKind::Reference, 1);
+            Assertions::require(early.has_value() && early->weightsOfSecond > split->weightsOfSecond && early->weightsOfFirst + early->weightsOfSecond == all,
+                                "split one block earlier, the second holds one block more");
+            // A split that leaves one of the two no block does not hold.
+            for (const std::size_t first : {std::size_t{3}, std::size_t{7}}) {
+                const auto refused = measureSplitEncoder(weights, {.heads = sizes.heads}, BackendKind::Reference, BackendKind::Reference, first);
+                Assertions::require(!refused.has_value() && refused.error().code == ErrorCode::InvalidArgument && refused.error().message.contains("would compute none"),
+                                    "a split after block {} of 3 is refused", first);
+            }
+            // With the AVX2 backend where the machine has it: within the tolerance of that backend.
+            if (const auto mixed = measureSplitEncoder(weights, {.heads = sizes.heads}, BackendKind::Reference, BackendKind::Avx2, 1); mixed) {
+                Assertions::assertTrue(mixed->farthest <= 1e-5 && mixed->second.contains("AVX2"), std::format("the reference then AVX2: {:.2e} from the reference alone", mixed->farthest));
+            }
+        })
+        .Execute();
+}};
+
 } // namespace

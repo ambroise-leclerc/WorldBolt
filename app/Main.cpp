@@ -117,7 +117,8 @@ int main(int argc, char** argv) {
         return 0;
     }
     if (!options->encoderInfo.empty()) {
-        const auto report = worldbolt::app::encoderReport(options->encoderInfo, options->encoderHeads, options->backend, options->adapter);
+        const auto report =
+            worldbolt::app::encoderReport(options->encoderInfo, options->encoderHeads, options->backend, options->adapter, options->encoderSplit);
         if (!report) {
             std::println(std::cerr, "worldbolt: {}: {}", worldbolt::toString(report.error().code), report.error().message);
             return 1;

@@ -39,6 +39,9 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- The image encoder can be computed by two backends, its tokens fetched from one and placed on the
+  other (`--encoder-info ... --encoder-split N:BACKEND`). Measured on the published encoder: a
+  split costs what its slower half costs.
 - `--probe --under-load` measures each link of the machine a second time while its other logical
   processors compute. On the development machine a copy of 64 MiB is fifteen times slower.
 - `worldbolt-data`: a published set is imported from files already fetched, each checked against
