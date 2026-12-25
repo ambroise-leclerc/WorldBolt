@@ -122,6 +122,8 @@ const speclab::Register everyOption{"Every option is read", "app,unit", [] {
             Assertions::assertTrue(!parse({"--source", "simulated"})->probeSweep, "without a sweep the probe stays where it is");
             Assertions::assertTrue(!parse({"--source", "simulated"})->pulsation.has_value() && parse({"--source", "simulated"})->scene == 0,
                                    "without them the scene and its pulsation are those of ADR-016");
+            const auto loaded = parse({"--probe", "--under-load"});
+            Assertions::require(loaded.has_value() && loaded->probe && loaded->underLoad && !parse({"--probe"})->underLoad, "the probe measures under load when it is asked to");
             const auto twoCavities = parse({"--source", "simulated", "--scene", "7", "--second-cavity"});
             Assertions::require(twoCavities.has_value() && twoCavities->secondCavity && twoCavities->scene == 7 && !parse({"--source", "simulated"})->secondCavity,
                                 "a scene is asked a second cavity, and has none unless it is asked");
@@ -264,6 +266,8 @@ const speclab::Register refusals{"A command line that cannot be honoured is refu
                 {"--source", "simulated", "--scene", "third"},
                 {"--source", "simulated", "--robot", "--scene", "3"},
                 {"--second-cavity"},
+                {"--under-load"},
+                {"--frames", "10", "--under-load"},
                 {"--source", "simulated", "--robot", "--second-cavity"},
                 {"--measure-again"},
                 {"--ui", "--events-file", "events.txt"},

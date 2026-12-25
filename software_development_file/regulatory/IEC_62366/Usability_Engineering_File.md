@@ -76,7 +76,9 @@ line it cannot honour is refused with the reason and the usage text.
   accelerator, the drivers that show it and the memory domain it computes in, and the links
   measured on it, including both directions between host memory and each card. Each link says how
   it was measured (transfers at a time, at rest, bytes verified), gives the median and the 95th
-  percentile side by side, and lists what was not measured as unknown with the reason.
+  percentile side by side, and lists what was not measured as unknown with the reason. With
+  `--under-load` each link between memories is measured again while the other logical processors
+  compute, and printed under its measure at rest, with what the load is.
 - **The trial of the window** (`worldbolt-native-trial`). Shows a loop of simulated frames in the
   same window and measures what showing costs. It is a trial, not a test.
 

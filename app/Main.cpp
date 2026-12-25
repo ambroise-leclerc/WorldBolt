@@ -126,7 +126,7 @@ int main(int argc, char** argv) {
         return 0;
     }
     if (options->probe) {
-        const auto report = worldbolt::app::probeReport(options->probeRead);
+        const auto report = worldbolt::app::probeReport(options->probeRead, options->underLoad);
         if (!report) {
             std::println(std::cerr, "worldbolt: {}: {}", worldbolt::toString(report.error().code), report.error().message);
             return 1;

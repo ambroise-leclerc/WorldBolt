@@ -35,10 +35,11 @@ export namespace worldbolt::app {
 
 /// The lines of one measured link, or of the reason it is unknown.
 void describeLink(std::string& out, const compute::Link& link, std::span<const std::uint64_t> asked) {
-    out += std::format("  {} -> {}, {}, at rest, {}\n", link.from, link.to,
+    out += std::format("  {} -> {}, {}, {}, {}\n", link.from, link.to,
                        link.parallelTransfers == 1
                            ? std::string{"one transfer at a time"}
                            : std::format("{} transfers at a time, combined throughput", link.parallelTransfers),
+                       link.load == compute::Load::AtRest ? std::string{"at rest"} : std::format("while {} other threads compute", link.busyThreads),
                        link.verified ? "bytes verified" : "BYTES DIFFER: do not trust these figures");
     for (const compute::LinkMeasure& measure : link.measures) {
         out += std::format("    {:>9} per transfer   median {:>10}/s   95th percentile {:>10}/s   ({} passes)\n",
@@ -246,8 +247,9 @@ void describeLanes(std::string& out, const std::filesystem::path& file, std::uin
 }
 
 /// The text `worldbolt --probe` prints. `readFile`, when given, is a file whose storage is described
-/// and read directly; it is only read.
-[[nodiscard]] Result<std::string> probeReport(const std::filesystem::path& readFile) {
+/// and read directly; it is only read. With `underLoad`, each link between memories is measured a
+/// second time while every other logical processor computes a load of the workshop's own.
+[[nodiscard]] Result<std::string> probeReport(const std::filesystem::path& readFile, bool underLoad = false) {
     using namespace worldbolt::compute;
     const auto machine = surveyMachine();
     if (!machine) {
@@ -314,6 +316,23 @@ void describeLanes(std::string& out, const std::filesystem::path& file, std::uin
         return std::unexpected(single.error());
     }
     describeLink(out, *single, one.sizes);
+    // Under load: every logical processor but the one that copies computes.
+    const std::uint32_t others = processor.logicalProcessors > 1 ? processor.logicalProcessors - 1 : 0;
+    const bool loaded = underLoad && others > 0;
+    std::string noLoad; // why the machine could not be loaded, when it could not
+    if (loaded) {
+        if (const auto busy = Busy::start(others); busy) {
+            auto busied = measureHostCopy(one);
+            if (!busied) {
+                return std::unexpected(busied.error());
+            }
+            (*busy)->mark(*busied);
+            describeLink(out, *busied, one.sizes);
+        } else {
+            noLoad = busy.error().message;
+            out += std::format("  host -> host, while {} other threads compute: unknown ({})\n", others, noLoad);
+        }
+    }
     if (processor.logicalProcessors > 1) {
         HostCopyOptions all = one;
         all.threads = processor.logicalProcessors;
@@ -345,6 +364,31 @@ void describeLanes(std::string& out, const std::filesystem::path& file, std::uin
         links->toCard.to = links->fromCard.from = std::format("accelerator {}", i);
         describeLink(out, links->toCard, transfers.sizes);
         describeLink(out, links->fromCard, transfers.sizes);
+        if (loaded) {
+            const auto busy = Busy::start(others);
+            if (!busy) {
+                out += std::format("  host <-> accelerator {}, while {} other threads compute: unknown ({})\n", i, others, busy.error().message);
+                continue;
+            }
+            auto busied = measureCardLinks(*vulkanView, transfers);
+            if (!busied) {
+                out += std::format("  host <-> accelerator {}, while {} other threads compute: unknown ({})\n", i, others, busied.error().message);
+                continue;
+            }
+            busied->toCard.to = busied->fromCard.from = std::format("accelerator {}", i);
+            (*busy)->mark(busied->toCard);
+            (*busy)->mark(busied->fromCard);
+            describeLink(out, busied->toCard, transfers.sizes);
+            describeLink(out, busied->fromCard, transfers.sizes);
+        }
+    }
+    if (underLoad) {
+        out += loaded ? std::format("  the load: {} threads that each add up the products of two arrays of a million floats, over and over. It is the workshop's own, "
+                                    "and not what a model does: a link has another figure under another load\n",
+                                    others)
+                      : processor.logicalProcessors == 1
+                            ? std::string{"  under load: not measured, this machine has one logical processor and nothing else to compute on\n"}
+                            : std::string{"  under load: not measured, the system does not say how many logical processors this machine has\n"};
     }
 
     if (!readFile.empty()) {

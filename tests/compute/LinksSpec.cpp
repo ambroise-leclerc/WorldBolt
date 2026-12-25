@@ -95,6 +95,43 @@ const speclab::Register hostCopy{"The copy probe measures what fits its budget a
         .Execute();
 }};
 
+const speclab::Register measuredWhileComputing{"A link is measured while the machine computes, and says so", "compute,integration", [] {
+    return speclab::Test("CMP-LINK-006")
+        .Then("a load of the workshop's own computes on its threads from the moment it exists until it is gone; a link measured meanwhile is whole, verified, and marked with that load and its threads; a link measured at rest says that it was", [] {
+            HostCopyOptions options{.sizes = {65536, 4ULL << 20}, .passes = 5, .threads = 1, .memoryBudget = 64ULL << 20};
+            const auto atRest = measureHostCopy(options);
+            Assertions::require(atRest.has_value() && atRest->load == Load::AtRest && atRest->busyThreads == 0, "a link measured with nothing else asked of the machine is at rest");
+            std::uint64_t passesWhileMeasured = 0;
+            std::optional<Link> loaded;
+            {
+                const auto started = Busy::start(2);
+                Assertions::require(started.has_value(), "a load of two threads must start: {}", started ? "" : started.error().message);
+                const Busy& busy = **started;
+                Assertions::assertEqual(2U, busy.threads());
+                const std::uint64_t before = busy.passes();
+                auto measured = measureHostCopy(options);
+                Assertions::require(measured.has_value(), "the link must be measured under load");
+                passesWhileMeasured = busy.passes() - before;
+                Assertions::assertTrue(measured->load == Load::AtRest, "a measure does not know what else runs: whoever loaded the machine says so");
+                busy.mark(*measured);
+                loaded = std::move(*measured);
+            }
+            Assertions::assertTrue(passesWhileMeasured > 0, "the load computed while the link was measured: a load that made no pass loaded nothing");
+            Assertions::require(loaded->load == Load::WhileComputing && loaded->busyThreads == 2 && loaded->verified && loaded->measures.size() == 2,
+                                "the link is whole, its bytes verified, and it says under which load it was measured");
+            for (const LinkMeasure& measure : loaded->measures) {
+                Assertions::assertTrue(measure.passes == 5 && measure.medianSeconds > 0.0 && measure.percentile95Seconds >= measure.medianSeconds, "its times are positive and ordered");
+            }
+            // What the two give on this machine: printed, and not asserted. A link under load is a measure, not a rule.
+            std::println("copies of 4 MiB in host memory: {:.2f} GiB/s at rest, {:.2f} GiB/s while 2 other threads compute", atRest->measures[1].medianBytesPerSecond() / (1ULL << 30),
+                         loaded->measures[1].medianBytesPerSecond() / (1ULL << 30));
+            // A load of no thread is no load, and ends at once.
+            const auto none = Busy::start(0);
+            Assertions::assertTrue(none.has_value() && (*none)->threads() == 0 && (*none)->passes() == 0, "no thread, no pass");
+        })
+        .Execute();
+}};
+
 const speclab::Register storageRead{"The read probe measures only what it can read directly, in whole blocks, within the file", "compute,integration", [] {
     return speclab::Test("CMP-LINK-004")
         .Then("on a file of 64 KiB only the 4 KiB size is measured; a file system that refuses direct reads is reported as such", [] {
