@@ -229,7 +229,7 @@ struct PathColours {
     static constexpr std::uint32_t station = 0xFF7D8894U; ///< A station.
     static constexpr std::uint32_t current = 0xFFF2CC60U; ///< The one that is explained: amber.
     static constexpr std::uint32_t lacking = 0xFF4A5560U; ///< One the session has not: dim.
-    static constexpr std::uint32_t filled = 0x33F2CC60U;  ///< Under the one that is explained.
+    static constexpr std::uint32_t filled = 0x2AF2CC60U;  ///< Under the one that is explained.
     static constexpr std::uint32_t link = 0xFF7D8894U;    ///< From a station to the next.
 };
 
