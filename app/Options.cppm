@@ -78,7 +78,7 @@ struct Options {
     bool events{false};    ///< Print what the engine published of the run: what moved, what was computed, what each part of a step took.
     std::filesystem::path eventsFile; ///< Write every event the engine publishes during the run to this file. Empty: to none.
     bool probe{false};     ///< Print the inventory of the machine and its measured links, then stop.
-    bool underLoad{false}; ///< With the probe: each link between memories is measured again while the other logical processors compute.
+    bool underLoad{false}; ///< With the probe, or for the view of the machine: each link between memories is measured again while the other logical processors compute.
     std::filesystem::path probeRead; ///< With the probe: a file whose storage is read directly.
     std::filesystem::path weightsInfo; ///< Print what this weights file holds, then stop.
     /// Print what the image encoder of this weights file is, what it asks of a backend, and the
@@ -183,8 +183,9 @@ constexpr std::string_view usage =
     "  --no-browser                with --ui, serve the interface without opening a browser\n"
     "  --probe                     print what the machine is made of and the links measured on it\n"
     "  --probe-read FILE           with the probe, also read FILE directly to measure its storage\n"
-    "  --under-load                with the probe, measure each link between memories a second time\n"
-    "                              while every other logical processor computes\n"
+    "  --under-load                with the probe, or for the view of the machine with --view, measure each\n"
+    "                              link between memories a second time while every other logical\n"
+    "                              processor computes\n"
     "  --weights-info FILE         print what a safetensors file holds, from its header alone: its\n"
     "                              tensors, their element types and what the engine reads of them\n"
     "  --encoder-info FILE         print what the image encoder of a safetensors file is, what it asks of\n"
@@ -704,8 +705,8 @@ template <typename Integer>
             return fail(ErrorCode::InvalidArgument, std::format("--experiment and {} name the same file: writing it would empty the experiment", what));
         }
     }
-    if (options.underLoad && !options.probe) {
-        return fail(ErrorCode::InvalidArgument, "--under-load is only used with --probe: it measures the links of the machine while it computes");
+    if (options.underLoad && !options.probe && !options.view) {
+        return fail(ErrorCode::InvalidArgument, "--under-load is only used with --probe or --view: it measures the links of the machine while it computes");
     }
     if (options.probe && options.ui) {
         return fail(ErrorCode::InvalidArgument, "--probe and --ui cannot be used together");

@@ -167,6 +167,7 @@ Three ways, and no other:
 | A line that says where its value comes from | APP-EXPLAIN-001 | Pressed | 2026-12-25 |
 | The experiment saved from the window | APP-EXPER-004, APP-WINDOW-001 | Pressed once: a session at its frame 488, computed on the graphics card; its file, run again without a window on the same machine, gave the same error to its last digit and the same plan | 2026-12-25 |
 | The experiment changed from the window | APP-EXPVIEW-001, APP-WINDOW-006 | Its view unfolded; a second cavity added with the pointer to scene 5, which the images and the view then showed | 2026-12-25 |
+| The machine with its links under load | APP-MACHINE-004 | A capture looked at: a thin line in each link, and both measures in words for copies in host memory; for the card, the measure under load is in its line only | 2026-12-25 |
 | The guided path | APP-PATH-001 to APP-PATH-003, APP-WINDOW-002 to APP-WINDOW-004 | Walked: the button that goes on, a press on a station, the fold of its lines and a press on one of them; the button that opens what a station names, pressed at the third station, which opened the bricks and the latents | 2026-12-25 |
 | The colours of the page: the contrast of its words | APP-PAGE-001, a computation on the colours of the style | Captures looked at | 2026-12-25 |
 | The statement of status and the origin of the data on every window | APP-WINDOW-001 for the origin the scene states | Looked at on captures | not recorded |
@@ -218,7 +219,8 @@ measured. Its rows are folded, so that the conditions of a measure are one click
 picture (H-42). Beside the scene, the pictures are drawn in a corner of the scene and their words
 listed in the column, apart from them. One card only is drawn; with two cards of one model, what
 each holds is told apart, what each computes is not: their kernels bear one name in the stream.
-The gauge of a memory is small, and what a model of a few megabytes holds of a card of gigabytes
+Links are drawn at rest unless `--under-load` asks for the other measure too, and nothing in the
+view says that it exists. The gauge of a memory is small, and what a model of a few megabytes holds of a card of gigabytes
 is two pixels of it; under host memory the word "counted" says little without the line that
 explains it, which is folded.
 

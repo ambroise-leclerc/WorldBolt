@@ -125,6 +125,7 @@ const speclab::Register everyOption{"Every option is read", "app,unit", [] {
             Assertions::assertTrue(!parse({"--source", "simulated"})->probeSweep, "without a sweep the probe stays where it is");
             Assertions::assertTrue(!parse({"--source", "simulated"})->pulsation.has_value() && parse({"--source", "simulated"})->scene == 0,
                                    "without them the scene and its pulsation are those of ADR-016");
+            Assertions::assertTrue(parse({"--view", "--under-load"}).has_value() && parse({"--view", "--under-load"})->underLoad, "and so does the view of the machine");
             const auto loaded = parse({"--probe", "--under-load"});
             Assertions::require(loaded.has_value() && loaded->probe && loaded->underLoad && !parse({"--probe"})->underLoad, "the probe measures under load when it is asked to");
             const auto twoCavities = parse({"--source", "simulated", "--scene", "7", "--second-cavity"});

@@ -67,6 +67,12 @@ int runWindow(const Options& options) {
                 std::println("measures    not kept for the next run: {}", saved.error().message);
             }
         }
+        if (options.underLoad) {
+            surveyUnderLoad(*survey);
+            std::println("            {}", survey->loadThreads != 0 ? std::format("and the links between memories again, while {} other threads compute{}", survey->loadThreads,
+                                                                                  survey->loadNote.empty() ? "" : "; not measured: " + survey->loadNote)
+                                                                    : "under load: not measured: " + survey->loadNote);
+        }
         machine.emplace(std::move(*survey), conductor.events());
     } else {
         std::println("machine     its view cannot be opened: {}", survey.error().message);
