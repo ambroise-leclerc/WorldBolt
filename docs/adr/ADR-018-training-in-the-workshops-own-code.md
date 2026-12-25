@@ -42,7 +42,13 @@ training. Extending the script would have kept what was already uncomfortable:
    (`worldbolt.training`, `worldbolt.app.train`), with no dependency beyond the standard library.
    Judging a candidate as a guide of the simulated arm (`--loop`, `--judge`: roadmap, T4) uses
    the simulator the workshop already has for that arm (ADR-007); a build without it trains all
-   the same and refuses to judge, with the reason.
+   the same and refuses to judge, with the reason. A second rule chooses on recordings the
+   training does not learn from (`--choose-on`: roadmap, A8). It was tried twice on 2026-12-25 and
+   is not shown to give better weights than the simplest rule. On eight simulated scenes, 4,000
+   steps, chosen on four others, it kept the last step, as no rule would have. On two recordings of
+   the test pattern, few enough to be learned by heart, chosen on two others and scored on eight
+   more, its weights had a mean squared error of 0.002819, against 0.002851 for the last step and
+   0.002802 for the step best on the validation recording alone.
 2. **The trainer is not the engine.** ADR-006, point 8, stands: the engine computes inference
    only, no operation was added to a backend, and whether the engine learns is still undecided
    (roadmap, T7). The trainer holds the patch predictor once more, as plain arrays, with the

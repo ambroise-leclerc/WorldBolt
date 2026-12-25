@@ -39,6 +39,9 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- `worldbolt-train --choose-on RECORDING` (and `--train-choose-on` in the window) writes the weights of
+  the step that does best on recordings the training does not learn from, against the best persistence
+  of each.
 - A session that is recorded has its recorder in the window, a device that can be taken out: the last
   frames written with their actions, the bytes given to the file and the room left for it.
 - The window offers the volumes and images of the folder it is given (`--recordings`) beside its

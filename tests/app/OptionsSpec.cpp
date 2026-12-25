@@ -174,6 +174,8 @@ const speclab::Register everyOption{"Every option is read", "app,unit", [] {
             const auto keeping = parse({"--view", "--train", "a.wbrec", "--train-validation", "v.wbrec", "--train-output", "new.safetensors", "--train-candidates"});
             Assertions::require(keeping.has_value() && keeping->trainCandidates && !parse({"--view", "--train", "a.wbrec", "--train-validation", "v.wbrec", "--train-output", "new.safetensors"})->trainCandidates,
                                 "a training of the window keeps its candidates when it is asked to, and not otherwise");
+            const auto choosing = parse({"--view", "--train", "a.wbrec", "--train-validation", "v.wbrec", "--train-output", "o.safetensors", "--train-choose-on", "c.wbrec", "--train-choose-on", "d.wbrec"});
+            Assertions::require(choosing.has_value() && choosing->trainChooseOn == std::vector<std::filesystem::path>{"c.wbrec", "d.wbrec"}, "and chooses its weights on the recordings given for that");
             const auto trainedPlainly = parse({"--view", "--train", "a.wbrec", "--train-validation", "v.wbrec", "--train-output", "o.safetensors"});
             Assertions::require(trainedPlainly.has_value() && trainedPlainly->trainSteps == 6000 && trainedPlainly->trainAhead == 1 && !trainedPlainly->trainActions && !trainedPlainly->trainLoop,
                                 "by default 6,000 steps, one frame ahead, told nothing");
@@ -257,6 +259,8 @@ const speclab::Register refusals{"A command line that cannot be honoured is refu
                 {"--view", "--train-steps", "100"},
                 {"--view", "--train-actions"},
                 {"--view", "--train-loop"},
+                {"--view", "--train-choose-on", "c.wbrec"},
+                {"--view", "--train", "a.wbrec", "--train-validation", "v.wbrec", "--train-output", "o.safetensors", "--train-loop", "--train-choose-on", "c.wbrec"},
                 {"--view", "--train-candidates"},
                 {"--save-experiment"},
                 {"--ui", "--save-experiment", "e.wbexp"},

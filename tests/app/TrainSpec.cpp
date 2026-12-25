@@ -614,4 +614,122 @@ const speclab::Register scoresOnRecordings{"Weights are scored on recordings, be
         .Execute();
 }};
 
+const speclab::Register choosesOnUnseen{"A training chooses its weights on recordings it does not learn from", "app,integration", [] {
+    return speclab::Test("APP-TRAIN-004")
+        .Then("the weights written are those of the step whose error is the smallest part of the best persistence on them, among those below both persistences on the recording kept apart; they are neither the last nor the best on that recording; the file says how it was chosen and on what; and a recording the training knows already, or one that can choose nothing, is refused", [] {
+            // Two recordings to learn from, few enough for the training to end by learning them alone.
+            std::vector<std::unique_ptr<TempFile>> files;
+            for (std::uint64_t seed = 1; seed <= 5; ++seed) {
+                files.push_back(std::make_unique<TempFile>(std::format("choice{}.wbrec", seed)));
+                record(files.back()->path(), seed, false);
+            }
+            const TempFile output{"choice.safetensors"};
+            const std::vector<std::string_view> command{files[0]->path().native(), files[1]->path().native(), "--validation", files[2]->path().native(), "--choose-on", files[3]->path().native(),
+                                                        "--choose-on", files[4]->path().native(), "--output", output.path().native(), "--steps", "800", "--batch", "8", "--report", "100", "--threads", "4", "--candidates"};
+            const auto options = parseTrainOptions(command);
+            Assertions::require(options.has_value() && options->chooseOn.size() == 2 && options->recordings.size() == 2, "the command line must be understood: {}", options ? "" : options.error().message);
+            struct Clean {
+                std::filesystem::path output;
+                ~Clean() {
+                    std::error_code ignored;
+                    for (std::uint64_t step = 100; step <= 800; step += 100) {
+                        std::filesystem::remove(candidateFile(output, step), ignored);
+                    }
+                }
+            } const clean{output.path()};
+            std::vector<TrainingFollowed::Candidate> told;
+            TrainingFollowed followed;
+            followed.candidate = [&](const TrainingFollowed::Candidate& candidate) { told.push_back(candidate); };
+            std::size_t unseen = 0;
+            followed.begun = [&](const TrainingFollowed::Begun& begun) { unseen = begun.unseen; };
+            std::ostringstream said;
+            const auto trained = runTraining(*options, said, &followed);
+            Assertions::require(trained.has_value() && told.size() == 8 && unseen == 2, "the training must run: {}", trained ? said.str() : trained.error().message);
+
+            // What each candidate does there, computed again by the engine from its file: the same choice, by the same rule.
+            std::vector<std::filesystem::path> candidates;
+            for (const TrainingFollowed::Candidate& candidate : told) {
+                candidates.push_back(candidate.file);
+            }
+            const auto scored = score(candidates, std::vector{files[3]->path(), files[4]->path()}, 4);
+            Assertions::require(scored.has_value(), "the candidates must be scored: {}", scored ? "" : scored.error().message);
+            // Repeating the last frame, over the frames a patch predictor can predict: from the third, since it is given two.
+            const auto repeated = [](const std::filesystem::path& path) {
+                auto read = RecordingReader::open(path);
+                Assertions::require(read.has_value(), "the recording must be read");
+                std::vector<Frame> frames;
+                for (auto frame = read->next(); frame; frame = read->next()) {
+                    frames.push_back(std::move(*frame));
+                }
+                double sum = 0.0;
+                for (std::size_t i = 2; i < frames.size(); ++i) {
+                    sum += *meanSquaredError(frames[i], frames[i - 1]);
+                }
+                return sum / static_cast<double>(frames.size() - 2);
+            };
+            const std::array<double, 2> persistence{repeated(files[3]->path()), repeated(files[4]->path())};
+            std::optional<std::size_t> chosen;
+            std::size_t bestKeptApart = 0;
+            for (std::size_t i = 0; i < told.size(); ++i) {
+                double part = 0.0;
+                for (std::size_t on = 0; on < 2; ++on) {
+                    part += 0.5 * scored->recordings[on].learned[i] / persistence[on];
+                }
+                Assertions::require(told[i].onUnseen.has_value(), "candidate {} says what it does on them", i);
+                Assertions::assertNear(part, told[i].onUnseen->part, 1e-5, std::format("the part of candidate {} is what the engine finds", i));
+                if (predictsBetterThanBothPersistences(told[i].measured) && (!chosen || told[i].onUnseen->part < told[*chosen].onUnseen->part)) {
+                    chosen = i;
+                }
+                if (told[i].measured.learned < told[bestKeptApart].measured.learned) {
+                    bestKeptApart = i;
+                }
+            }
+            Assertions::require(chosen && *chosen + 1 < told.size() && *chosen != bestKeptApart, "this training learns its two recordings by heart: the last candidate is not the best elsewhere, nor is the best on the recording kept apart: {}",
+                                said.str());
+            const auto written = compute::parseSafetensors(bytesOf(output.path()));
+            const auto kept = compute::parseSafetensors(bytesOf(told[*chosen].file));
+            Assertions::require(written.has_value() && kept.has_value(), "both files must be read");
+            for (const auto& [name, tensor] : kept->tensors) {
+                Assertions::require(written->find(name) != nullptr && std::ranges::equal(*written->find(name)->floats(), *tensor.floats()), "the weights written are those of the candidate chosen: {}", name);
+            }
+            Assertions::assertTrue(written->metadata.at("chosen_step") == std::to_string(told[*chosen].step) && written->metadata.at("chosen_on").contains("over 2 recordings the training did not learn from") &&
+                                       written->metadata.at("choice_recordings_sha256").size() == 64 + 1 + 64 && written->metadata.at("validation_mse") == std::format("{:.8f}", told[*chosen].measured.learned) &&
+                                       written->metadata.at("choice_part_of_best_persistence") == std::format("{:.6f}", told[*chosen].onUnseen->part) && kept->metadata.contains("candidate_part_of_best_persistence"),
+                                   "and the file says which step it is of, how and on what it was chosen");
+            Assertions::assertTrue(said.str().contains(std::format("chosen      the weights of step {}", told[*chosen].step)) && said.str().contains("score them on others"), "as the trainer does, with what that figure is not");
+            Assertions::assertTrue(told[*chosen].best && !told.back().best, "whoever follows is told which is the best so far");
+
+            // Refused before anything is trained.
+            const auto refused = [&](const std::filesystem::path& on, std::string_view why) {
+                TrainOptions wrong = *options;
+                wrong.output = output.path().string() + ".other";
+                wrong.chooseOn = {on};
+                std::ostringstream quiet;
+                const auto run = runTraining(wrong, quiet);
+                Assertions::require(!run.has_value() && run.error().message.contains(why) && !std::filesystem::exists(wrong.output), "{} must be refused: {}", on.string(), run ? "it ran" : run.error().message);
+            };
+            refused(files[0]->path(), "is already a recording of this training");
+            refused(files[2]->path(), "is already a recording of this training");
+            TrainOptions twice = *options;
+            twice.output = output.path().string() + ".other";
+            twice.chooseOn.push_back(files[3]->path());
+            std::ostringstream quiet;
+            Assertions::assertTrue(!runTraining(twice, quiet).has_value(), "one given twice would count twice");
+            const TempFile still{"still.wbrec"};
+            {
+                auto writer = RecordingWriter::create(still.path(), {.name = "still", .geometry = {32, 32}});
+                Assertions::require(writer.has_value(), "the recording must be creatable");
+                for (std::uint64_t index = 0; index < 5; ++index) {
+                    Assertions::require(writer->write(*Frame::create({32, 32}, index, Timestamp{})).has_value(), "a frame must be written");
+                }
+                Assertions::require(writer->close().has_value(), "the recording must close");
+            }
+            refused(still.path(), "cannot choose anything");
+            Assertions::assertTrue(!parseTrainOptions(std::vector<std::string_view>{"a.wbrec", "--validation", "b.wbrec", "--output", "c", "--choose-on", "d.wbrec", "--loop"}).has_value() &&
+                                       !parseTrainOptions(std::vector<std::string_view>{"--score", "a", "--on", "b", "--choose-on", "c"}).has_value(),
+                                   "two rules at once, and a rule without a training, are refused");
+        })
+        .Execute();
+}};
+
 } // namespace

@@ -223,6 +223,11 @@ build-gcc/app/worldbolt --view --source simulated --experiments . --recordings .
 build-gcc/app/worldbolt --source simulated --scene 401 --seed 401 --frames 200 --probe-sweep 5:4 --record unseen.wbrec
 build-gcc/app/worldbolt-train --score models/patch-predictor-v4.safetensors models/patch-predictor-v6.safetensors --on unseen.wbrec
 
+# Train, and write the weights of the step that does best on a scene the training does not see
+build-gcc/app/worldbolt --source simulated --scene 1 --seed 1 --frames 200 --record learn.wbrec
+build-gcc/app/worldbolt --source simulated --scene 2 --seed 2 --frames 200 --record apart.wbrec
+build-gcc/app/worldbolt-train learn.wbrec --validation apart.wbrec --choose-on unseen-still.wbrec --output new.safetensors --steps 1000 --report 100
+
 # The same on a graphics card: the summary also names the card and its driver
 build-gcc/app/worldbolt --frames 120 --model learned --weights models/patch-predictor-v1.safetensors --backend vulkan
 
