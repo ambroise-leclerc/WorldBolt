@@ -14,7 +14,7 @@
 //
 //   std, worldbolt.core, worldbolt.events, worldbolt.sinks, worldbolt.compute.vulkan.backend,
 //   worldbolt.app.options, .engine, .compared, .shown, .devices, .latentview, .modelview, .conductor,
-//   .explained, .guided, .eventsread, .eventsview, .experiment, .experimentview, .places, .machineview, .train, .trainingwatch
+//   .explained, .guided, .eventsread, .eventsview, .experiment, .experimentview, .places, .machineview, .linksview, .train, .trainingwatch
 
 #pragma once
 
@@ -253,6 +253,20 @@ public:
             }
             result.push_back(std::move(inset));
         }
+        if (machine_ != nullptr) {
+            // What its links give by the size of a transfer, with the size this session moves its bytes by.
+            window::Inset links{.id = "links", .title = "Links", .note = "what each link of the machine gives, by the size of a transfer"};
+            if (floatingAt("links").open) {
+                DeviceDrawing drawn = drawLinks(drawnIn("links", {0.0F, 0.0F, 640.0F, 330.0F}), linksNow());
+                for (Caption& caption : drawn.captions) {
+                    links.captions.push_back(told(std::move(caption)));
+                }
+                for (auto& [label, value] : drawn.rows) {
+                    links.rows.push_back({std::move(label), std::move(value), true});
+                }
+            }
+            result.push_back(std::move(links));
+        }
         if (const auto bricks = conductor_.with().bricks; bricks) {
             // The learned model as its bricks: sizes, which change only when the session is started again.
             window::Inset model{.id = "model", .title = "Model", .note = "the bricks of the learned model, and what passes between them"};
@@ -337,7 +351,7 @@ public:
     }
 
     void placeInset(const std::string& id, bool open, double x, double y, double width, double height) const override {
-        if (id == "machine" || id == "arm" || id == "latents" || id == "training" || id == "model" || id == "path" || id == "experiment" || id == "recorder" || id == "events") {
+        if (id == "machine" || id == "arm" || id == "latents" || id == "training" || id == "model" || id == "path" || id == "experiment" || id == "recorder" || id == "events" || id == "links") {
             const std::lock_guard lock{mutex_};
             if (open) {
                 asked_.erase(id); // it is open: the page did what was asked, or the user did
@@ -975,7 +989,7 @@ private:
     /// The title a view that floats has in the window.
     [[nodiscard]] static std::string titleOf(std::string_view id) {
         return id == "machine" ? "Machine" : id == "arm" ? "Arm" : id == "recorder" ? "Recorder" : id == "latents" ? "Latents" : id == "model" ? "Model" : id == "training" ? "Training"
-               : id == "experiment" ? "Experiment" : id == "events" ? "Run told again" : "Guided path";
+               : id == "experiment" ? "Experiment" : id == "events" ? "Run told again" : id == "links" ? "Links" : "Guided path";
     }
 
     /// Whether the session has a view that floats: the arm with an arm, the recorder when it is recorded or can be, the latents and the bricks
@@ -993,7 +1007,7 @@ private:
         if (id == "model") {
             return conductor_.with().bricks.has_value();
         }
-        if (id == "machine") {
+        if (id == "machine" || id == "links") {
             return machine_ != nullptr;
         }
         return id == "path" || id == "experiment" || (id == "training" && training_ != nullptr) || (id == "events" && run_ != nullptr);
@@ -1036,6 +1050,11 @@ private:
 
     /// Where the run told again is drawn when its panel is not over the scene.
     [[nodiscard]] static Area runCorner(float width, float height) { return {8.0F, 0.5F * height - 8.0F, 0.6F * width, 0.5F * height}; }
+
+    /// The links of the machine that were measured, with what the session moved over each since it was last started.
+    [[nodiscard]] std::vector<LinkShown> linksNow() const {
+        return linksShown(machine_->survey(), conductor_.publishedSinceStart(), [&](std::uint32_t domain) { return conductor_.events() ? conductor_.events()->domainName(domain) : std::string{}; });
+    }
 
     /// What is shown of the run told again: the step that was asked, whole, or where playing it has come to.
     [[nodiscard]] RunMoment runMoment() const {
@@ -1169,6 +1188,14 @@ private:
                 drawn_["training"] = {0.0F, 0.0F, where.width, where.height};
             }
             add(drawTraining(where, training_->watched()).shapes);
+        }
+        if (const Floating floating = floatingAt("links"); machine_ != nullptr && floating.open) {
+            const Area where = placeOf(floating, {8.0F, 0.54F * h - 8.0F, 0.5F * w - 16.0F, 0.46F * h});
+            {
+                const std::lock_guard lock{mutex_};
+                drawn_["links"] = {0.0F, 0.0F, where.width, where.height};
+            }
+            add(drawLinks(where, linksNow()).shapes);
         }
         if (const Floating floating = floatingAt("machine"); machine_ != nullptr && floating.open) {
             add(machine_->draw(placeOf(floating, {0.5F * w - 8.0F, 0.58F * h - 8.0F, 0.5F * w, 0.42F * h}), conductor_.with().stream.framesPerSecond).shapes);

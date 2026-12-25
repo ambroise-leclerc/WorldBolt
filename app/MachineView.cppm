@@ -135,7 +135,8 @@ struct KeptCardLinks {
     const std::string identity = describeForMeasures(survey.machine, sinceStart);
     const auto counted = [&](const KeptMeasure& measure) { ++(measure.kept ? survey.kept : survey.measuredNow); };
     const Inventory& inventory = survey.machine.inventory;
-    const std::vector<std::uint64_t> sizes{256ULL << 10, 16ULL << 20};
+    // What a link gives depends on the size of a transfer (ADR-012). The words and the widths of the view are of the largest.
+    const std::vector<std::uint64_t> sizes{4ULL << 10, 64ULL << 10, 1ULL << 20, 16ULL << 20};
 
     HostCopyOptions copies;
     copies.sizes = sizes;
@@ -186,7 +187,7 @@ struct KeptCardLinks {
                 survey.storageNote = "no block device is behind this file, so a read would not measure storage";
             } else {
                 StorageReadOptions reads;
-                reads.sizes = {256ULL << 10, 4ULL << 20};
+                reads.sizes = {4ULL << 10, 64ULL << 10, 1ULL << 20, 4ULL << 20};
                 reads.passes = 5;
                 if (auto measured = measureStorageRead(weights, reads); measured) {
                     survey.storageRead = std::move(*measured);
@@ -399,6 +400,26 @@ struct StepTiming {
 /// not that other.
 [[nodiscard]] constexpr bool namesCard(std::string_view name, std::string_view card) noexcept {
     return !card.empty() && name.starts_with(card) && (name.size() == card.size() || name.substr(card.size()).starts_with(" ("));
+}
+
+/// What went over a link of a card, to its memory or from it, in the totals of a stream whose memory
+/// domains `domainName` names. A card is known by its whole name; cards of one name, by the number of
+/// their memory, which the engine takes from the inventory.
+[[nodiscard]] LinkTotals wentOver(const Totals& totals, const compute::Inventory& inventory, std::size_t card, bool to, const std::function<std::string(std::uint32_t)>& domainName) {
+    constexpr std::string_view memoryOf{"memory of "};
+    const compute::Accelerator& accelerator = inventory.accelerators[card];
+    const bool alone = std::ranges::count(inventory.accelerators, accelerator.name, &compute::Accelerator::name) == 1;
+    for (const auto& [ends, went] : totals.links) {
+        if ((to ? ends.from : ends.to) != hostMemory) {
+            continue;
+        }
+        const std::uint32_t domain = to ? ends.to : ends.from;
+        const std::string name = domainName(domain);
+        if (name.starts_with(memoryOf) && namesCard(std::string_view{name}.substr(memoryOf.size()), accelerator.name) && (alone || domain == accelerator.domain.value)) {
+            return went;
+        }
+    }
+    return {};
 }
 
 class MachineView {
@@ -661,14 +682,7 @@ public:
         };
         /// What went over a link of a card lately: to its memory, or from it, by the name that memory has in the stream.
         const auto overLink = [&](std::size_t of, bool to) {
-            for (const auto& [ends, went] : recent.links) {
-                constexpr std::string_view memoryOf{"memory of "};
-                const std::string name = events_ && (to ? ends.from : ends.to) == hostMemory ? events_->domainName(to ? ends.to : ends.from) : std::string{};
-                if (name.starts_with(memoryOf) && namesCard(std::string_view{name}.substr(memoryOf.size()), inventory.accelerators[of].name)) {
-                    return went;
-                }
-            }
-            return LinkTotals{};
+            return events_ ? wentOver(recent, inventory, of, to, [&](std::uint32_t domain) { return events_->domainName(domain); }) : LinkTotals{};
         };
         const float gapFrom = u + 7.0F;
         const float underRings = row + 1.45F * u + 3.0F;
