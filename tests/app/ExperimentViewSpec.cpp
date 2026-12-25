@@ -117,10 +117,10 @@ const speclab::Register choicesAreCommandLines{"What a window offers of an exper
                                        chosen(ahead, "guide", "none").guide == GuideKind::None && chosen(ahead, "guide", "predicted").anticipate == 2,
                                    "only a guide that looks at a prediction looks further ahead");
             // The weights: those of the folder of the session's, the one in force among them.
-            const std::vector<std::string> files = weightsBeside(options.weights);
+            const std::vector<std::string> files = weightsBeside(options.weights).names;
             Assertions::assertTrue(files.size() >= 7 && std::ranges::is_sorted(files) && std::ranges::contains(files, std::string{"patch-predictor-v7.safetensors"}) &&
-                                       everything[5].value == "patch-predictor-v6.safetensors" && weightsBeside({}).empty() &&
-                                       weightsBeside("/nonexistent/one.safetensors") == std::vector<std::string>{"one.safetensors"},
+                                       everything[5].value == "patch-predictor-v6.safetensors" && weightsBeside({}).names.empty() &&
+                                       weightsBeside("/nonexistent/one.safetensors").names == std::vector<std::string>{"one.safetensors"},
                                    "the versions of the workshop are offered beside the one in force");
             Options unlearned = options;
             unlearned.model = ModelKind::Linear;
@@ -170,6 +170,86 @@ const speclab::Register choicesAreCommandLines{"What a window offers of an exper
                                    ruled.captions[2].text);
             const DeviceDrawing small = drawExperiment({0.0F, 0.0F, 300.0F, 100.0F}, swept, with, "patch predictor");
             Assertions::assertTrue(small.captions.size() == 1 && small.captions[0].text.contains("too small for an experiment") && !small.rows.empty(), "too small, it says so and keeps its lines");
+        })
+        .Execute();
+}};
+
+const speclab::Register offersRecordings{"The recordings of a folder are offered by the names of their files, and one that is chosen is what the command line would replay", "app,unit", [] {
+    return speclab::Test("APP-EXPVIEW-002")
+        .Then("without a folder none is offered; with one, its recordings are, and no other file; one that is chosen replaces what only the simulated source has; the session comes back to a source that makes its frames; a folder with too many says how many it does not offer; a session on a file of another folder says so", [] {
+            const std::filesystem::path folder = std::filesystem::temp_directory_path() / std::format("worldbolt-recordings-{}", std::chrono::steady_clock::now().time_since_epoch().count());
+            std::filesystem::create_directories(folder / "inside.wbrec"); // a folder with the name of a recording is none
+            struct Removed {
+                std::filesystem::path path;
+                ~Removed() {
+                    std::error_code ignored;
+                    std::filesystem::remove_all(path, ignored);
+                }
+            } const removed{folder};
+            const auto touch = [&](const std::string& name) { std::ofstream{folder / name} << "x"; };
+            for (const std::string name : {"b.wbrec", "a.wbrec", "notes.txt", "two=names.wbrec"}) {
+                touch(name);
+            }
+            const auto choiceOf = [](const Options& options, std::string_view id) {
+                const auto choices = experimentChoices(options);
+                const auto found = std::ranges::find(choices, id, &ExperimentChoice::id);
+                return found != choices.end() ? std::optional{*found} : std::nullopt;
+            };
+            Options options;
+            options.view = true;
+            options.source = SourceKind::Simulated;
+            options.scene = 3;
+            options.secondCavity = true;
+            options.probeSweep = std::pair{0.005, 4.0};
+            options.model = ModelKind::Shift;
+            Assertions::assertTrue(!choiceOf(options, "recording"), "without a folder, no recording is offered");
+            options.recordings = folder;
+            using Answers = std::vector<std::pair<std::string, std::string>>;
+            const auto offered = choiceOf(options, "recording");
+            Assertions::require(offered && offered->label == "Recording" && offered->value.empty() && offered->answers == Answers{{"", "none"}, {"a.wbrec", "a.wbrec"}, {"b.wbrec", "b.wbrec"}},
+                                "the recordings of the folder, in the order of their names, and none in force");
+            const auto taken = chosenIn(options, "recording", "b.wbrec");
+            Assertions::require(taken.has_value() && taken->source == SourceKind::Replay && taken->input == folder / "b.wbrec" && taken->scene == 0 && !taken->secondCavity && !taken->probeSweep &&
+                                    taken->model == ModelKind::Shift && givenBack(*taken).has_value(),
+                                "the recording is what the command line would replay, and nothing of the simulation is left");
+            Assertions::assertTrue(choiceOf(*taken, "recording")->value == "b.wbrec" && choiceOf(*taken, "recording")->answers.size() == 2 && choiceOf(*taken, "source")->value == "replay" &&
+                                       !choiceOf(*taken, "scene") && !choiceOf(*taken, "arm"),
+                                   "it is the one in force");
+            for (const std::string_view wrong : {"", "notes.txt", "../b.wbrec", "two=names.wbrec", "inside.wbrec"}) {
+                Assertions::assertTrue(!chosenIn(options, "recording", wrong).has_value(), std::format("'{}' is not a recording that is offered", wrong));
+            }
+            const auto back = chosenIn(*taken, "source", "simulated");
+            Assertions::require(back.has_value() && back->source == SourceKind::Simulated && back->input.empty() && back->model == ModelKind::Persistence && givenBack(*back).has_value(),
+                                "the session comes back to a source that makes its frames, over a probe that stays still");
+            const auto again = chosenIn(*taken, "source", "replay");
+            Assertions::assertTrue(again.has_value() && again->input == taken->input, "the recording in force stays the source when it is chosen again");
+            // Started on a file of another folder.
+            Options elsewhere = options;
+            elsewhere.source = SourceKind::Replay;
+            elsewhere.input = "/nonexistent/c.wbrec";
+            Assertions::assertTrue(choiceOf(elsewhere, "recording")->answers.front() == std::pair<std::string, std::string>{"", "another file"} && choiceOf(elsewhere, "source")->value == "replay",
+                                   "a recording of another folder is said to be another");
+            // The one the window was opened on can be left, and come back to.
+            elsewhere.openedOn = elsewhere.input;
+            Assertions::assertTrue(choiceOf(elsewhere, "recording")->value == asOpenedOn && choiceOf(elsewhere, "recording")->answers.size() == 3, "the one the window was opened on is in force");
+            for (const auto& [id, value] : {std::pair{"source", "simulated"}, std::pair{"recording", "a.wbrec"}}) {
+                const auto left = chosenIn(elsewhere, id, value);
+                Assertions::require(left.has_value() && left->input != elsewhere.input && choiceOf(*left, "recording")->value != asOpenedOn, "it is left for {}", value);
+                const auto returned = chosenIn(*left, "recording", asOpenedOn);
+                Assertions::assertTrue(returned.has_value() && returned->source == SourceKind::Replay && returned->input == elsewhere.input, "and come back to from there");
+            }
+            elsewhere.recordings.clear();
+            Assertions::assertTrue(!choiceOf(elsewhere, "source") && !choiceOf(elsewhere, "recording"), "and without a folder, a session on a file stays on it");
+            // Too many to offer: it is said.
+            for (std::size_t number = 0; number < mostFilesOffered; ++number) {
+                touch(std::format("many-{:03}.wbrec", number));
+            }
+            const Options late = *chosenIn(options, "recording", "a.wbrec");
+            Assertions::assertTrue(choiceOf(late, "recording")->answers.size() == mostFilesOffered && choiceOf(late, "recording")->label == std::format("Recording ({} of the {} of the folder)", mostFilesOffered, mostFilesOffered + 2),
+                                   choiceOf(late, "recording")->label);
+            Options last = late;
+            last.input = folder / "many-063.wbrec";
+            Assertions::assertTrue(choiceOf(last, "recording")->answers.back().first == "many-063.wbrec" && choiceOf(last, "recording")->value == "many-063.wbrec", "the one in force is among them all the same");
         })
         .Execute();
 }};

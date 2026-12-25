@@ -95,6 +95,12 @@ struct Options {
     /// With --encoder-info and --backend: the encoder is also shared out between that backend, which
     /// may hold at most this many bytes, and the one named here, the way measured to be the fastest.
     std::optional<std::pair<std::uint64_t, BackendKind>> encoderWithin;
+    /// With --view: a folder whose recordings the window offers as the source of the session. It is
+    /// how a session is run, and no part of an experiment, which names the file it read.
+    std::filesystem::path recordings;
+    /// The file the window was opened on, when it replays one: set by the conductor, so that the
+    /// window can come back to it when it is not of that folder. No option gives it.
+    std::filesystem::path openedOn;
     /// The experiment file the session is that of: its options came from it (`worldbolt.app.experiment`).
     std::filesystem::path experiment;
     /// Write the experiment of the session, with what it measured, to this file once it has run.
@@ -118,6 +124,8 @@ constexpr std::string_view usage =
     "                              what the data of a volume or of DICOM images is (default: real)\n"
     "  --window LOW:HIGH           values shown as black and as white (default: the range of a volume;\n"
     "                              for DICOM images the window they state, or else their range)\n"
+    "  --recordings FOLDER         with --view, the window offers the recordings of FOLDER as the source of\n"
+    "                              the session, by the names of their files\n"
     "  --compare persistence|linear|shift\n"
     "                              run that predictor, which learns nothing, on the same frames beside the\n"
     "                              model, and give both errors over the frames both had predicted\n"
@@ -375,6 +383,10 @@ template <typename Integer>
             } else {
                 return fail(ErrorCode::InvalidArgument, std::format("unknown model '{}'", *text));
             }
+        } else if (argument == "--recordings") {
+            const auto text = value();
+            if (!text) { return std::unexpected(text.error()); }
+            options.recordings = *text;
         } else if (argument == "--input") {
             const auto text = value();
             if (!text) { return std::unexpected(text.error()); }
@@ -772,6 +784,9 @@ template <typename Integer>
     }
     if (options.anticipate != 0 && (!options.robot || options.guide != GuideKind::Predicted)) {
         return fail(ErrorCode::InvalidArgument, "--anticipate is only used with --robot guided by what the model predicts");
+    }
+    if (!options.recordings.empty() && !options.view) {
+        return fail(ErrorCode::InvalidArgument, "--recordings is only used with --view: it is the window that offers them");
     }
     if (options.compare && *options.compare == options.model) {
         return fail(ErrorCode::InvalidArgument, "--compare names the model of the session: a predictor compared with itself says nothing");

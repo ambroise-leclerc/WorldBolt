@@ -47,7 +47,7 @@ it follows the source when another is chosen.
 | Latents | The path of the mean latent over the last steps along the two directions it varies most along, and the patches of the last frame coloured along the first | Unfolds it; presses a square to follow that patch | REQ-UI-11, REQ-UI-12 |
 | Model | The bricks of a learned model as boxes and links, with the sizes of what passes and, computed by the processor, what each brick took at a step | Unfolds it | REQ-UI-15 |
 | Training | With `--train`: the loss, each candidate beside the two persistences, a sample of what goes in, how far it is | Starts it, stops it, trains again, puts the weights it wrote in the session, or a candidate it kept | REQ-UI-13, REQ-APP-38, REQ-APP-50 |
-| Experiment | What the session is made of: its source, its model with what computes it, what it gives; and the lines an experiment saved now would hold | Chooses the source that makes the frames, the scene of a simulated one, a second cavity, a swept probe or the simulated arm with its guide, the weights and the backend of a learned model | REQ-UI-19 |
+| Experiment | What the session is made of: its source, its model with what computes it, what it gives; and the lines an experiment saved now would hold | Chooses the source that makes the frames, or a recording of the folder given, the scene of a simulated one, a second cavity, a swept probe or the simulated arm with its guide, the weights and the backend of a learned model | REQ-UI-19 |
 | Guided path | Five stations from the frames to the arm; the explanation of one, with the figures of the session set in it, and the lines it speaks of | Presses a station, or walks it with two buttons | REQ-UI-16 |
 | A device in its own window | The source alone, or the arm alone, the session running; the first window keeps a frame, a socket and a link where the device was | Brings it back with the same control, or by closing its window | REQ-UI-04 |
 
@@ -59,8 +59,8 @@ over the scene, the page is laid beside it, says why, and the words of a view ar
 from its picture.
 
 The observed image is labelled with the number of its frame once the session is paused or over;
-while it runs it is not, where the browser page labels each. What the window cannot do: choose a recording or another file to read frames from, a first
-weights file or a file to save to, and open an experiment: all are given on the command line.
+while it runs it is not, where the browser page labels each. What the window cannot do: choose a file to read frames from but a recording of the folder it was
+given (`--recordings`), a first weights file or a file to save to, and open an experiment: all are given on the command line.
 
 ### 2.2 The command line
 

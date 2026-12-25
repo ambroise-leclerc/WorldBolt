@@ -43,52 +43,104 @@ constexpr std::pair<double, double> sweepOffered{0.005, 4.0};
 /// answers and the one in force. A choice that the options do not allow is not offered: the scene
 /// of a source that is no simulation, the backend of a model that learned nothing.
 struct ExperimentChoice {
-    std::string id;    ///< "source", "scene", "second", "probe", "arm", "guide", "weights", "backend".
+    std::string id;    ///< "source", "recording", "scene", "second", "probe", "arm", "guide", "weights", "backend".
     std::string label;
     std::vector<std::pair<std::string, std::string>> answers; ///< The value sent back, and its words. Empty: a button.
     std::string value; ///< The answer in force.
 };
 
-/// The most weights files a window offers.
-constexpr std::size_t mostWeightsOffered = 32;
+/// The most files of a folder a window offers in one choice.
+constexpr std::size_t mostFilesOffered = 64;
 
-/// The weights files a window offers: those of the folder the session's weights are in, by their
-/// names, in their order, the one in force among them. None when the session was given none. A
-/// name that holds what separates the answers of a choice is left out: it could not be sent
-/// back whole. Whether a file holds the weights of a patch predictor is found when it is chosen.
-[[nodiscard]] std::vector<std::string> weightsBeside(const std::filesystem::path& weights) {
-    std::vector<std::string> names;
-    if (weights.empty()) {
-        return names;
-    }
+/// The files of a folder a choice offers, by their names, and how many there are to offer.
+struct FilesOffered {
+    std::vector<std::string> names{};
+    std::size_t found{0};
+};
+
+/// The files of `folder` with this extension, in the order of their names, `mostFilesOffered` at
+/// most and `current` always among them, when it is given. A name that holds what separates the
+/// answers of a choice is left out: it could not be sent back whole. Whether a file is what its
+/// extension says is found when it is chosen.
+[[nodiscard]] FilesOffered filesOffered(const std::filesystem::path& folder, std::string_view extension, const std::string& current = {}) {
+    FilesOffered files;
     const auto offerable = [](const std::string& name) { return !name.empty() && name.find_first_of("=|\t\n") == std::string::npos; };
     std::error_code ignored;
-    const std::filesystem::path folder = weights.has_parent_path() ? weights.parent_path() : std::filesystem::path{"."};
-    for (std::filesystem::directory_iterator entry{folder, ignored}, end; !ignored && entry != end; entry.increment(ignored)) {
+    for (std::filesystem::directory_iterator entry{folder.empty() ? std::filesystem::path{"."} : folder, ignored}, end; !ignored && entry != end; entry.increment(ignored)) {
         const std::string name = entry->path().filename().string();
-        if (entry->path().extension() == ".safetensors" && entry->is_regular_file(ignored) && offerable(name)) {
-            names.push_back(name);
+        std::error_code unread;
+        if (entry->path().extension() == extension && entry->is_regular_file(unread) && offerable(name)) {
+            files.names.push_back(name);
         }
     }
-    std::ranges::sort(names);
-    const std::string current = weights.filename().string();
-    if (names.size() > mostWeightsOffered) {
-        names.resize(mostWeightsOffered);
+    std::ranges::sort(files.names);
+    files.found = files.names.size();
+    if (files.names.size() > mostFilesOffered) {
+        files.names.resize(mostFilesOffered);
     }
-    if (offerable(current) && !std::ranges::contains(names, current)) {
-        names.push_back(current);
+    if (offerable(current) && !std::ranges::contains(files.names, current)) {
+        files.names.push_back(current);
+        files.found = std::max(files.found, files.names.size());
     }
-    return names;
+    return files;
 }
+
+/// The label of a choice among files: it says when some are not offered.
+[[nodiscard]] std::string labelledWithCount(std::string_view label, const FilesOffered& files) {
+    return files.found > files.names.size() ? std::format("{} ({} of the {} of the folder)", label, files.names.size(), files.found) : std::string{label};
+}
+
+/// The weights files a window offers: those of the folder the session's weights are in, the one in
+/// force among them. None when the session was given none.
+[[nodiscard]] FilesOffered weightsBeside(const std::filesystem::path& weights) {
+    return weights.empty() ? FilesOffered{} : filesOffered(weights.parent_path(), ".safetensors", weights.filename().string());
+}
+
+/// The answer of the choice of a recording that is the file the window was opened on, when it is
+/// not of the folder: no file that is offered has this name, which does not end as they do.
+constexpr std::string_view asOpenedOn = "as opened";
+
+/// Whether a file is of the folder of recordings the window was given.
+[[nodiscard]] bool isOfTheRecordings(const Options& options, const std::filesystem::path& file) {
+    if (file.empty() || options.recordings.empty()) {
+        return false;
+    }
+    std::error_code ignored;
+    return std::filesystem::equivalent(file.has_parent_path() ? file.parent_path() : std::filesystem::path{"."}, options.recordings, ignored);
+}
+
+/// Whether the session replays a file of the folder of recordings it was given.
+[[nodiscard]] bool replaysOneOf(const Options& options) { return options.source == SourceKind::Replay && isOfTheRecordings(options, options.input); }
 
 [[nodiscard]] std::vector<ExperimentChoice> experimentChoices(const Options& options) {
     std::vector<ExperimentChoice> choices;
-    if (options.source == SourceKind::Synthetic || options.source == SourceKind::Simulated) {
-        // The two sources that make their frames. A session on a file stays on it: nothing here chooses a file.
-        choices.push_back({.id = "source",
-                           .label = "Source",
-                           .answers = {{"synthetic", "Synthetic test pattern"}, {"simulated", "Simulated ultrasound"}},
-                           .value = options.source == SourceKind::Synthetic ? "synthetic" : "simulated"});
+    const FilesOffered recordings = options.recordings.empty() ? FilesOffered{} : filesOffered(options.recordings, ".wbrec", replaysOneOf(options) ? options.input.filename().string() : std::string{});
+    const bool generated = options.source == SourceKind::Synthetic || options.source == SourceKind::Simulated;
+    if (generated || (options.source == SourceKind::Replay && !options.recordings.empty())) {
+        // The two sources that make their frames; and, given a folder of recordings, one of them. A session on another file
+        // stays on it when no folder was given.
+        ExperimentChoice source{.id = "source", .label = "Source", .answers = {{"synthetic", "Synthetic test pattern"}, {"simulated", "Simulated ultrasound"}}, .value = {}};
+        if (!generated) {
+            source.answers.emplace_back("replay", "A recording");
+        }
+        source.value = options.source == SourceKind::Synthetic ? "synthetic" : options.source == SourceKind::Simulated ? "simulated" : "replay";
+        choices.push_back(std::move(source));
+        const bool apart = !options.openedOn.empty() && !isOfTheRecordings(options, options.openedOn);
+        if (!options.recordings.empty() && (apart || !recordings.names.empty())) {
+            const bool ofTheFolder = replaysOneOf(options);
+            const bool asOpened = apart && !generated && options.input == options.openedOn;
+            ExperimentChoice recording{.id = "recording", .label = labelledWithCount("Recording", recordings), .answers = {}, .value = ofTheFolder ? options.input.filename().string() : asOpened ? std::string{asOpenedOn} : std::string{}};
+            if (!ofTheFolder && !asOpened) {
+                recording.answers.emplace_back("", generated ? "none" : "another file");
+            }
+            if (apart) {
+                recording.answers.emplace_back(std::string{asOpenedOn}, "the one the window was opened on");
+            }
+            for (const std::string& name : recordings.names) {
+                recording.answers.emplace_back(name, name);
+            }
+            choices.push_back(std::move(recording));
+        }
     }
     if (options.source == SourceKind::Simulated && !options.robot) {
         ExperimentChoice scene{.id = "scene", .label = "Scene", .answers = {}, .value = std::to_string(options.scene)};
@@ -111,9 +163,9 @@ constexpr std::size_t mostWeightsOffered = 32;
                                .value = options.guide == GuideKind::Predicted ? "predicted" : options.guide == GuideKind::Observed ? "observed" : "none"});
         }
     }
-    if (const std::vector<std::string> files = weightsBeside(options.weights); !files.empty()) {
-        ExperimentChoice weights{.id = "weights", .label = "Weights", .answers = {}, .value = options.weights.filename().string()};
-        for (const std::string& name : files) {
+    if (const FilesOffered files = weightsBeside(options.weights); !files.names.empty()) {
+        ExperimentChoice weights{.id = "weights", .label = labelledWithCount("Weights", files), .answers = {}, .value = options.weights.filename().string()};
+        for (const std::string& name : files.names) {
             weights.answers.emplace_back(name, name);
         }
         choices.push_back(std::move(weights));
@@ -145,23 +197,37 @@ constexpr std::size_t mostWeightsOffered = 32;
     if (!choice->answers.empty() && !std::ranges::contains(choice->answers, value, [](const auto& answer) { return std::string_view{answer.first}; })) {
         return fail(ErrorCode::InvalidArgument, std::format("'{}' is not an answer of the choice '{}'", value, id));
     }
+    // What only the simulated source has goes with it.
+    const auto withoutSimulation = [&] {
+        const Options plain;
+        options.scene = plain.scene;
+        options.secondCavity = plain.secondCavity;
+        options.pulsation = plain.pulsation;
+        options.probeSweep = plain.probeSweep;
+        options.robot = plain.robot;
+        options.guide = plain.guide;
+        options.anticipate = plain.anticipate;
+        options.drift = plain.drift;
+    };
     if (id == "source") {
-        options.source = value == "synthetic" ? SourceKind::Synthetic : SourceKind::Simulated;
-        if (options.source == SourceKind::Synthetic) {
-            // What only the simulated source has goes with it, and shifted persistence with the motion of its probe.
-            const Options plain;
-            options.scene = plain.scene;
-            options.secondCavity = plain.secondCavity;
-            options.pulsation = plain.pulsation;
-            options.probeSweep = plain.probeSweep;
-            options.robot = plain.robot;
-            options.guide = plain.guide;
-            options.anticipate = plain.anticipate;
-            options.drift = plain.drift;
-            if (options.model == ModelKind::Shift) {
-                options.model = ModelKind::Persistence;
-            }
+        if (value != "replay") { // a recording is chosen by its name; the one in force is started again
+            options.source = value == "synthetic" ? SourceKind::Synthetic : SourceKind::Simulated;
+            options.input.clear();
         }
+        if (options.source == SourceKind::Synthetic) {
+            withoutSimulation();
+        }
+        // Shifted persistence is the predictor of a probe that moves: none does over a test pattern, nor over the scene that is just taken.
+        if (options.model == ModelKind::Shift && options.source != SourceKind::Replay && !options.probeSweep && !options.robot) {
+            options.model = ModelKind::Persistence;
+        }
+    } else if (id == "recording") {
+        if (value.empty()) {
+            return fail(ErrorCode::InvalidArgument, "no recording was chosen");
+        }
+        withoutSimulation();
+        options.source = SourceKind::Replay;
+        options.input = value == asOpenedOn ? options.openedOn : options.recordings / value;
     } else if (id == "arm") {
         const Options plain;
         options.robot = !options.robot;
