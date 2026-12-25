@@ -39,6 +39,8 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- A station of the guided path opens the views it names, side by side along the foot of the
+  window; folded, the views that float are one under the other.
 - In the window, the line of the frames names the frame the figures are of, and the observed
   image names it once the session is paused or over; a line says what an experiment saved from
   the window covers.

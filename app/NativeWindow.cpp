@@ -100,13 +100,14 @@ std::string lines(const std::vector<Row>& rows) {
 std::string lines(const std::vector<Caption>& captions);
 
 /// A view that floats is several lines, each starting with what it is and with the name of the
-/// view: "I", its title and its note; then "C" and a caption, and "R" and a row, for each of its own.
+/// view: "I", its title, its note and 1 when the scene asks that it be opened; then "C" and a
+/// caption, and "R" and a row, for each of its own.
 /// A row is its label, its value, where it comes from, and what tells it from the others.
 std::string lines(const std::vector<Inset>& insets) {
     std::string text;
     for (const Inset& inset : insets) {
         const std::string id = plain(inset.id);
-        text += "I\t" + id + '\t' + plain(inset.title) + '\t' + plain(inset.note) + '\n';
+        text += "I\t" + id + '\t' + plain(inset.title) + '\t' + plain(inset.note) + '\t' + (inset.asked ? '1' : '0') + '\n';
         std::istringstream captions{lines(inset.captions)};
         for (std::string caption; std::getline(captions, caption);) {
             text += "C\t" + id + '\t' + caption + '\n';

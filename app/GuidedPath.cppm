@@ -37,6 +37,9 @@ struct PathStation {
     std::string text;   ///< The explanation, with the figures of the session in it.
     std::string look;   ///< Where else in the window it is shown. Empty: nowhere else.
     bool here{true};    ///< False when the session has no such thing: the text says what to start instead.
+    /// The views of the window that show it, by their names there: "machine", "model", "latents",
+    /// "arm". A window opens them when it is asked, where the session has them.
+    std::vector<std::string> views{};
     /// The lines of the session the station speaks of, each with where it comes from.
     std::vector<Explained> lines{};
 };
@@ -110,6 +113,7 @@ constexpr std::size_t pathStations = 5;
                                        read, engine.empty() ? std::string{"the engine did not say where"} : engine,
                                        chosen.empty() ? std::string{} : std::format("What computes was chosen {}. ", chosen));
             station.look = "The panel Machine shows the links the bytes crossed, and what each link gave when it was measured.";
+            station.views = {"machine"};
             for (const Explained& line : figures) {
                 if (line.detail && (line.id.starts_with("said ") || line.id.starts_with("moved: ") || line.id.starts_with("held: "))) {
                     station.lines.push_back(line);
@@ -143,6 +147,7 @@ constexpr std::size_t pathStations = 5;
                                        b.toldTheMotion ? " and from how far the probe was moved" : "", pixels, patches, b.latent, patches * b.latent);
             station.look = "The panel Model draws these bricks. The panel Latents shows the latents of this session projected on two axes: press a patch of an image "
                            "to follow its own.";
+            station.views = {"model", "latents"};
             const std::string sizes = "sizes, as the weights and the stream state them, and their products: nothing here is measured";
             station.lines.push_back({"Patches", std::format("{} in a frame, of {} x {} pixels", patches, b.patch, b.patch), false, sizes});
             station.lines.push_back({"Latent", std::format("{} numbers for the {} of a patch", b.latent, b.pixels), false, sizes});
@@ -201,6 +206,7 @@ constexpr std::size_t pathStations = 5;
                                                   tracking.meanAbsoluteOffsetMetres * 1e3, tracking.worstAbsoluteOffsetMetres * 1e3, tracking.frames)
                                     : std::string{"In this session no frame reached the guidance yet."});
             station.look = "The panel Arm shows the arm from above, where the cavity is and where the guidance saw it.";
+            station.views = {"arm"};
             station.lines = labelled({"Mean error"});
             for (const Explained& line : armFigures) {
                 if (line.label != "Session") {

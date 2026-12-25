@@ -242,12 +242,23 @@ public:
             }
             result.push_back(std::move(training));
         }
+        {
+            const std::lock_guard lock{mutex_};
+            // A view the session no longer has is no longer asked for: it would open when the session has it again.
+            std::erase_if(asked_, [&](const std::string& id) { return !std::ranges::contains(result, id, [](const window::Inset& inset) { return inset.id; }); });
+            for (window::Inset& inset : result) {
+                inset.asked = asked_.contains(inset.id);
+            }
+        }
         return result;
     }
 
     void placeInset(const std::string& id, bool open, double x, double y, double width, double height) const override {
         if (id == "machine" || id == "arm" || id == "latents" || id == "training" || id == "model" || id == "path") {
             const std::lock_guard lock{mutex_};
+            if (open) {
+                asked_.erase(id); // it is open: the page did what was asked, or the user did
+            }
             floating_[id] = {.open = open,
                              .x = static_cast<float>(x),
                              .y = static_cast<float>(y),
@@ -280,6 +291,14 @@ public:
             result.push_back({.id = "path:next",
                               .label = at + 1 < pathStations ? std::format("Path: next ({} of {})", at + 2, pathStations) : std::string{"Path: at its end"},
                               .enabled = at + 1 < pathStations});
+            // What the station names elsewhere in the window is opened from here, when the session has it and it is closed.
+            if (const std::vector<std::string> closed = namedAndClosed(at); !closed.empty()) {
+                std::string names;
+                for (std::size_t i = 0; i < closed.size(); ++i) {
+                    names += (i == 0 ? "" : i + 1 == closed.size() ? " and " : ", ") + titleOf(closed[i]);
+                }
+                result.push_back({.id = "path:show", .label = std::format("Path: open {}", names)});
+            }
         }
         if (!saveTo_.empty()) {
             // The session as it stands, up to the frame it has reached, saved as an experiment the command line runs again.
@@ -344,6 +363,15 @@ public:
             } else {
                 training_->start();
             }
+            return {};
+        }
+        if (id == "path:show" && floatingAt("path").open) {
+            const std::vector<std::string> closed = namedAndClosed(pathAt());
+            if (closed.empty()) {
+                return std::unexpected(std::format("the session has no control '{}'", id));
+            }
+            const std::lock_guard lock{mutex_};
+            asked_.insert(closed.begin(), closed.end());
             return {};
         }
         // A control that is not described is not acted on: the path is walked only while it is open.
@@ -609,6 +637,45 @@ private:
         return armDrawn_.width > 0.0F ? armDrawn_ : Area{0.0F, 0.0F, 620.0F, 400.0F};
     }
 
+    /// The title a view that floats has in the window.
+    [[nodiscard]] static std::string titleOf(std::string_view id) {
+        return id == "machine" ? "Machine" : id == "arm" ? "Arm" : id == "latents" ? "Latents" : id == "model" ? "Model" : id == "training" ? "Training" : "Guided path";
+    }
+
+    /// Whether the session has a view that floats: the arm with an arm, the latents and the bricks
+    /// with a learned model, the machine when it was surveyed.
+    [[nodiscard]] bool hasView(std::string_view id) const {
+        if (id == "arm") {
+            return conductor_.state().arm.has_value();
+        }
+        if (id == "latents") {
+            return conductor_.state().hasLatents;
+        }
+        if (id == "model") {
+            return conductor_.with().bricks.has_value();
+        }
+        if (id == "machine") {
+            return machine_ != nullptr;
+        }
+        return id == "path" || (id == "training" && training_ != nullptr);
+    }
+
+    /// The views a station of the path names that this session has and that are closed, in the
+    /// order the station names them.
+    [[nodiscard]] std::vector<std::string> namedAndClosed(std::size_t station) const {
+        std::vector<std::string> closed;
+        const std::vector<PathStation> path = guidedPath(conductor_);
+        if (station >= path.size()) {
+            return closed;
+        }
+        for (const std::string& view : path[station].views) {
+            if (hasView(view) && !floatingAt(view).open) {
+                closed.push_back(view);
+            }
+        }
+        return closed;
+    }
+
     /// The station of the path that is explained.
     [[nodiscard]] std::size_t pathAt() const {
         const std::lock_guard lock{mutex_};
@@ -756,6 +823,7 @@ private:
     mutable std::map<std::string, Floating> floating_; ///< Under the mutex.
     mutable Area armDrawn_{};                          ///< The size the view of the arm was last drawn at. Under the mutex.
     mutable std::size_t pathAt_{0};                    ///< The station of the path that is explained. Under the mutex.
+    mutable std::set<std::string> asked_;              ///< The views the page is asked to open. Under the mutex.
     mutable std::map<std::string, Area> drawn_;        ///< The size other views that float were last drawn at. Under the mutex.
     mutable std::map<std::string, Area> sceneDrawn_;   ///< The size the scene of each view was last drawn at. Under the mutex.
     mutable std::set<std::string> takenOut_;           ///< The devices that are in windows of their own. Under the mutex.

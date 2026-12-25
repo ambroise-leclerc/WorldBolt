@@ -162,7 +162,7 @@ Three ways, and no other:
 | The bricks of a model | APP-MODELVIEW-001, APP-MODELVIEW-002 | A capture looked at | not recorded |
 | A line that says where its value comes from | APP-EXPLAIN-001 | Pressed | 2026-12-25 |
 | The experiment saved from the window | APP-EXPER-004, APP-WINDOW-001 | Pressed once: a session at its frame 488, computed on the graphics card; its file, run again without a window on the same machine, gave the same error to its last digit and the same plan | 2026-12-25 |
-| The guided path | APP-PATH-001 to APP-PATH-003, APP-WINDOW-002, APP-WINDOW-003 | Walked: the button that goes on, a press on a station, the fold of its lines and a press on one of them | 2026-12-25 |
+| The guided path | APP-PATH-001 to APP-PATH-003, APP-WINDOW-002 to APP-WINDOW-004 | Walked: the button that goes on, a press on a station, the fold of its lines and a press on one of them; the button that opens what a station names, pressed at the third station, which opened the bricks and the latents | 2026-12-25 |
 | The statement of status and the origin of the data on every window | APP-WINDOW-001 for the origin the scene states | Looked at on captures | not recorded |
 | The page served to a browser | none | Opened in one browser (Firefox, headless) at one window size | not recorded |
 
@@ -177,8 +177,8 @@ one experiment from disk to arm with no other help, was not tried.
   reader; the choice of a model is drawn by the page and not by the toolkit. State is not conveyed
   by colour alone.
 - Over the scene, the panels cover part of the images until they are moved or folded.
-- The views that float are folded when the window opens, and nothing says what each holds but its
-  title and a few words.
+- The views that float are folded when the window opens, one under the other, and nothing says
+  what each holds but its title and a few words.
 - Choosing the learned model for the first time stops the panel from answering while the model is
   prepared, a time that was not measured.
 - A session started again shows the figures of the last start only (H-41), and the model can be
@@ -238,7 +238,12 @@ the controls as any other and is easy to miss. The window cannot open an experim
 
 **Of the guided path.** Nothing says that a path is there but its title. The buttons that walk
 it are in the panel of the session, away from it, and exist only while it is open. Nothing on the
-screen says that a station can be pressed. A station names other panels and does not open them.
+screen says that a station can be pressed. A station names other panels, and a button opens
+them, side by side along the foot of the window: it puts them there whatever place the user had
+given them, and they can hide the foot of the path. In a window too narrow for them in one row they are in
+several, from the foot up, which was read in the code and tried at one width only. The button is
+with those that walk the path,
+and goes to a second row when the first is full.
 Where its panel is too small for an explanation the text scrolls, and a thin bar at its right is
 the only mark that more follows, as was seen on a capture. The figures in the text change at each
 step while it is read.

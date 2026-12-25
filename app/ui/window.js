@@ -184,6 +184,17 @@
         }
         setFolded(folded);
         fold.addEventListener("click", () => { setFolded(!panel.classList.contains("folded")); keep(); requestAnimationFrame(changed); });
+        // Unfolded when the scene asks for it, at the place it is given, and brought above the others.
+        panel.unfold = (at) => {
+            if (!panel.classList.contains("folded")) return;
+            if (over && at) {
+                Object.assign(panel.style, { left: `${at.left}px`, top: `${at.top}px`, width: `${at.width}px`, height: `${at.height}px` });
+            }
+            setFolded(false);
+            panel.style.zIndex = String(++above);
+            keep();
+            requestAnimationFrame(changed);
+        };
         document.body.append(panel);
         panels.set(name, panel);
         return panel;
@@ -258,15 +269,31 @@
                     call("window.placeInset", id, open, x, y, wide, high).catch(() => {});
                 });
             };
+            // Folded, the views are one under the other, each heading in sight; unfolded, a view is brought whole into the window.
             const panel = makePanel(`floating-${id}`, title, small,
-                { left: 16, top: Math.min(250, Math.max(16, innerHeight - 440)), width: 640, height: 400, folded: true, changed: tell }, stage, more);
+                { left: 16, top: Math.min(250 + 46 * floating.size, Math.max(16, innerHeight - 60)), width: 640, height: 400, folded: true, changed: tell }, stage, more);
             panel.classList.add("floating");
             if (!over) stage.style.display = "none";
             more.addEventListener("toggle", tell);
             addEventListener("resize", tell);
-            floating.set(id, { stage, listed, tell });
+            floating.set(id, { stage, listed, tell, panel });
             tell();
         }
+        // The views the scene asks for are opened, side by side along the foot of the window, where they hide one
+        // another the least: the user moves them from there. Telling the scene where each is ends the asking.
+        const wanted = given.filter(([kind, id, , , asked]) => kind === "I" && asked === "1" && floating.get(id)?.panel.classList.contains("folded"));
+        // A view is never narrower than its panel can be (360 pixels, as the style of a view that floats says): a window
+        // too narrow for all of them in one row has them in several, from the foot up.
+        const gap = 12;
+        const least = 360;
+        const room = Math.max(least, innerWidth - 32);
+        const inRow = Math.max(1, Math.min(wanted.length, Math.floor((room + gap) / (least + gap))));
+        const wide = Math.min(620, (room - gap * (inRow - 1)) / inRow);
+        const high = Math.min(330, Math.max(240, 0.42 * innerHeight));
+        wanted.forEach(([, id], index) => {
+            const row = Math.floor(index / inRow);
+            floating.get(id).panel.unfold({ left: 16 + (index % inRow) * (wide + gap), top: Math.max(0, innerHeight - (row + 1) * (high + gap)), width: wide, height: high });
+        });
         for (const [id, view] of floating) {
             const words = given.filter(([kind, of]) => kind === "C" && of === id);
             while (view.stage.children.length > words.length) view.stage.lastChild.remove();
