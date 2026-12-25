@@ -39,6 +39,10 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- The measures of the links of the machine are kept from one run to the next, in the user's cache,
+  under the identity of what was measured: when a window opens, a link measured on this machine
+  the same way is not measured again, and is shown with its day and as kept. `--measure-again`
+  measures every link anew.
 - `--events-file` writes every event the engine publishes during a run to a text file, one a
   line, with the names their numbers stand for; events the stream no longer kept are a gap, said
   as one.

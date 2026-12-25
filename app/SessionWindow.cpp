@@ -16,6 +16,7 @@ import worldbolt.core;
 import worldbolt.events;
 import worldbolt.sinks;
 import worldbolt.compute.vulkan.backend;
+import worldbolt.compute.measures;
 import worldbolt.app.options;
 import worldbolt.app.engine;
 import worldbolt.app.shown;
@@ -653,8 +654,20 @@ int runWindow(const Options& options) {
 
     // The machine is surveyed and its links measured now, before the session runs: at rest.
     std::optional<MachineView> machine;
-    if (auto survey = surveyMachineForView(options.weights); survey) {
-        std::println("machine     surveyed and its links measured at rest in {:.1f} s, {}", survey->seconds, survey->when);
+    // A measure made on this machine in an earlier run, the same way, is used again: a link is measured once for a
+    // machine, and again when the machine changed or when it is asked.
+    compute::MeasureStore kept{compute::MeasureStore::defaultFile(environment("XDG_CACHE_HOME"), environment("HOME"))};
+    if (!kept.note().empty()) {
+        std::println("measures    {}", kept.note());
+    }
+    if (auto survey = surveyMachineForView(options.weights, &kept, options.measureAgain); survey) {
+        std::println("machine     surveyed in {:.1f} s, {}: {} links measured at rest now, {} kept from earlier runs{}", survey->seconds, survey->when,
+                     survey->measuredNow, survey->kept, survey->kept != 0 ? std::format(" ({})", kept.file().string()) : std::string{});
+        if (survey->measuredNow != 0) {
+            if (const auto saved = kept.save(); !saved) {
+                std::println("measures    not kept for the next run: {}", saved.error().message);
+            }
+        }
         machine.emplace(std::move(*survey), conductor.events());
     } else {
         std::println("machine     its view cannot be opened: {}", survey.error().message);
