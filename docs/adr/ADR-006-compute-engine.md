@@ -63,7 +63,10 @@ tolerates.
    and what each operation gives rounded to the nearest half (roadmap, E4). It is no faster. It
    is there so that what the precision costs a model is measured, on images and on a task, before
    a backend is written to gain from it; and it measures a lower bound, since the sums inside an
-   operation are still the reference's.
+   operation are still the reference's. The Vulkan backend then holds its tensors in them on an
+   adapter that computes in them, and sums in them by runs of 64 products; it is compared with the
+   half-precision backend, within tolerances of its own. In host memory a tensor remains one of
+   32-bit floats.
 4. **A reference backend defines each operation.** It is scalar, portable, in 32-bit floats, and
    written to be read. Every other backend and every other precision is tested against it within a
    tolerance stated in the test, per operation. Backends are not required to agree bit for bit.

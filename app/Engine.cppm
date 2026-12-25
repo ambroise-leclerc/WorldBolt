@@ -42,7 +42,8 @@ export namespace worldbolt::app {
 /// card a Vulkan driver shows. Fails with the reason when there is none, or when it cannot compute.
 [[nodiscard]] Result<std::shared_ptr<const compute::Backend>> makeVulkanBackend(const compute::Machine& machine,
                                                                                std::optional<std::size_t> accelerator,
-                                                                               std::shared_ptr<EventStream> events = nullptr) {
+                                                                               std::shared_ptr<EventStream> events = nullptr,
+                                                                               compute::ElementType precision = compute::ElementType::Float32) {
     if (machine.vulkanAdapters == 0) {
         return fail(ErrorCode::Unsupported,
                     machine.vulkanNote.empty() ? std::string{"no Vulkan driver shows an adapter on this machine"} : machine.vulkanNote);
@@ -57,11 +58,16 @@ export namespace worldbolt::app {
     if (!adapter) {
         return fail(ErrorCode::Unsupported, std::format("no Vulkan driver shows accelerator {}", *chosen));
     }
-    auto backend = compute::VulkanBackend::create(*adapter, machine.inventory.accelerators[*chosen].domain, std::move(events));
+    auto backend = compute::VulkanBackend::create(*adapter, machine.inventory.accelerators[*chosen].domain, std::move(events), precision);
     if (!backend) {
         return std::unexpected(backend.error());
     }
     return std::shared_ptr<const compute::Backend>{std::move(*backend)};
+}
+
+/// What a kind of backend that computes on a card holds its tensors in there.
+[[nodiscard]] constexpr compute::ElementType precisionOf(BackendKind kind) noexcept {
+    return kind == BackendKind::VulkanHalf ? compute::ElementType::Float16 : compute::ElementType::Float32;
 }
 
 /// The backend asked for, without a plan and without a measurement. Here `Fastest` is what can be
@@ -85,12 +91,12 @@ export namespace worldbolt::app {
     if (kind == BackendKind::Half) {
         return inHostMemory(std::make_shared<const compute::HalfBackend>());
     }
-    if (kind == BackendKind::Vulkan) {
+    if (computesOnACard(kind)) {
         const auto machine = compute::surveyMachine();
         if (!machine) {
             return std::unexpected(machine.error());
         }
-        return makeVulkanBackend(*machine, accelerator, events);
+        return makeVulkanBackend(*machine, accelerator, events, precisionOf(kind));
     }
     const compute::Processor processor = compute::probeProcessor();
     auto avx2 = compute::Avx2Backend::create(processor.vectorUnits);
@@ -614,9 +620,9 @@ struct PreparedModel {
         offers.push_back(std::move(made));
     };
 
-    if (options.backend == BackendKind::Vulkan) {
+    if (computesOnACard(options.backend)) {
         const auto accelerator = options.adapter ? options.adapter : machine->firstVulkanAccelerator();
-        offer("Vulkan", makeVulkanBackend(*machine, options.adapter, events), accelerator);
+        offer(options.backend == BackendKind::VulkanHalf ? "Vulkan in 16-bit floats" : "Vulkan", makeVulkanBackend(*machine, options.adapter, events, precisionOf(options.backend)), accelerator);
     } else if (options.backend != BackendKind::Fastest) {
         offer(options.backend == BackendKind::Avx2 ? "AVX2" : options.backend == BackendKind::Half ? "half-precision" : "reference",
               makeBackend(options.backend, {}, events), std::nullopt);

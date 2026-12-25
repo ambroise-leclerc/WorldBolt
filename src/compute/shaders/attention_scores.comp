@@ -13,6 +13,7 @@
 // pipeline layout serves them all. An invocation computes one element of the result.
 
 #version 450
+#include "precision.glsl"
 
 layout(local_size_x = 64) in;
 
@@ -27,9 +28,9 @@ layout(push_constant) uniform Parameters {
     uint d;
 } p;
 
-layout(std430, set = 0, binding = 0) readonly buffer Queries { float q[]; };
-layout(std430, set = 0, binding = 1) readonly buffer Keys { float k[]; };
-layout(std430, set = 0, binding = 2) writeonly buffer Output { float y[]; };
+layout(std430, set = 0, binding = 0) readonly buffer Queries { STORED q[]; };
+layout(std430, set = 0, binding = 1) readonly buffer Keys { STORED k[]; };
+layout(std430, set = 0, binding = 2) writeonly buffer Output { float y[]; }; // in 32-bit floats at any precision
 
 // A value divided by the largest magnitude of its row. A driver may divide by multiplying by one over the divisor, and
 // one over a number near the largest a 32-bit float holds is less than a normal one, which an adapter may take for 0:
@@ -53,9 +54,21 @@ void main() {
     const uint ko = (i % asked) * columns + head * width;
     vec4 partial = vec4(0.0);
     uint n = 0;
+#ifdef WORLDBOLT_HALF
+    while (n + 4 <= width) {
+        f16vec4 run = f16vec4(0.0);
+        const uint end = min(n + runOfHalves, width);
+        for (; n + 4 <= end; n += 4) {
+            run += f16vec4(q[qo + n], q[qo + n + 1], q[qo + n + 2], q[qo + n + 3]) *
+                   f16vec4(k[ko + n], k[ko + n + 1], k[ko + n + 2], k[ko + n + 3]);
+        }
+        partial += vec4(run);
+    }
+#else
     for (; n + 4 <= width; n += 4) {
         partial += vec4(q[qo + n], q[qo + n + 1], q[qo + n + 2], q[qo + n + 3]) * vec4(k[ko + n], k[ko + n + 1], k[ko + n + 2], k[ko + n + 3]);
     }
+#endif
     float sum = (partial.x + partial.y) + (partial.z + partial.w);
     for (; n < width; ++n) {
         sum += q[qo + n] * k[ko + n];
@@ -67,8 +80,8 @@ void main() {
         float ofQuery = 0.0;
         float ofKey = 0.0;
         for (n = 0; n < width; ++n) {
-            ofQuery = max(ofQuery, abs(q[qo + n]));
-            ofKey = max(ofKey, abs(k[ko + n]));
+            ofQuery = max(ofQuery, abs(float(q[qo + n])));
+            ofKey = max(ofKey, abs(float(k[ko + n])));
         }
         sum = 0.0;
         for (n = 0; n < width; ++n) {

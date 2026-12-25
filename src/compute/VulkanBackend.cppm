@@ -55,6 +55,21 @@ public:
     /// The multiplications of the first kernel of an attention (heads times queries times keys
     /// times the columns of a head) from which it is handed to the adapter at once.
     static constexpr std::uint64_t largeAttention = 1ULL << 26;
+
+    // In 16-bit floats, against the half-precision backend, which rounds what each operation gives
+    // and sums as the reference does. Below `halfFloor`, the smallest normal half, a product or a
+    // result may be taken for 0: it is added to each tolerance, once for each term of a sum.
+    static constexpr double halfFloor = 6.2e-5;
+    /// The linear layer: this fraction of the sum of the magnitudes of its terms, however many. A
+    /// run of 64 products is sixteen sums and a product in 16-bit floats, each off by 2 to the
+    /// power of -10 at most whichever way the adapter rounds; the runs are added in 32-bit floats.
+    static constexpr double halfLinearTolerance = 0.02;
+    /// What is computed in 32-bit floats and rounded once: the mean, the sum of two tensors, the
+    /// activation and the normalisation, as a fraction of the larger of 1 and the magnitude.
+    static constexpr double halfRoundingTolerance = 1.1e-3;
+    /// Attention, as a fraction of the largest magnitude among the values it weighs, for rows whose
+    /// products add up to magnitudes of 10 at most once divided by the root of their columns.
+    static constexpr double halfAttentionTolerance = 0.02;
     // Sums of two tensors, concatenations, repetitions and clamps are expected to be the
     // reference's, except that Vulkan lets a driver give 0 for a value too small to be a normal
     // 32-bit float.
@@ -197,13 +212,19 @@ public:
     /// Fails with Unsupported, and the reason, when this build cannot compute with Vulkan, when
     /// no loader can be opened, or when the adapter has no queue that computes or no memory this
     /// backend can use; and with InvalidArgument when there is no such adapter.
+    ///
+    /// With `Float16` its tensors are held in 16-bit floats on the adapter: rounded to the nearest
+    /// when they are placed, before they cross, and given back as the 32-bit floats of the same
+    /// values. Fails with Unsupported when the adapter does not say that it computes in them.
     [[nodiscard]] static Result<std::shared_ptr<const VulkanBackend>> create(std::size_t adapterIndex, DomainId domain,
-                                                                             std::shared_ptr<EventStream> events = nullptr);
+                                                                             std::shared_ptr<EventStream> events = nullptr,
+                                                                             ElementType precision = ElementType::Float32);
 
     ~VulkanBackend() override;
 
     [[nodiscard]] std::string_view name() const noexcept override { return "Vulkan"; }
-    [[nodiscard]] ElementType precision() const noexcept override { return ElementType::Float32; }
+    /// What its tensors are held in, and what the products of a sum are made in.
+    [[nodiscard]] ElementType precision() const noexcept override;
     [[nodiscard]] DomainId domain() const noexcept override;
     /// "AMD Radeon ... (radv Mesa 26.2.4)": the adapter and the driver that computes.
     [[nodiscard]] std::string device() const override;

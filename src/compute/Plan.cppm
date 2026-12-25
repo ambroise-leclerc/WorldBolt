@@ -469,10 +469,13 @@ struct WeightsInHost {
         return fail(ErrorCode::InvalidArgument,
                     std::format("accelerator {} does not compute in memory domain {}", *executor.accelerator, executor.domain.value));
     }
-    if (executor.largestTensorBytes && program.largestTensorBytes > *executor.largestTensorBytes) {
+    // A program is recorded in 32-bit floats. An executor that holds its tensors in 16-bit ones takes half of each, on its
+    // side of the link and on the link; what is given and what is fetched are 32-bit floats in host memory.
+    const auto held = [&executor](std::uint64_t bytes) { return executor.holdsItsTensors ? bytes / sizeof(float) * elementSize(executor.precision) : bytes; };
+    if (executor.largestTensorBytes && held(program.largestTensorBytes) > *executor.largestTensorBytes) {
         return fail(ErrorCode::Unsupported,
                     std::format("the program has a tensor of {}, and the {} backend holds at most {} in one",
-                                planBytes(program.largestTensorBytes), executor.name, planBytes(*executor.largestTensorBytes)));
+                                planBytes(held(program.largestTensorBytes)), executor.name, planBytes(*executor.largestTensorBytes)));
     }
 
     ExecutionPlan plan{.executor = executor,
@@ -487,11 +490,11 @@ struct WeightsInHost {
         }
     };
     if (executor.holdsItsTensors) {
-        hold(executor.domain, "of weights, placed once", program.weightBytes);
-        hold(executor.domain, "placed at each step", program.placedBytesPerStep);
-        hold(executor.domain, "of results of a step, kept until the step is fetched", program.resultBytesPerStep);
-        hold(hostDomain, "on its way to the executor at each step", program.placedBytesPerStep);
-        hold(hostDomain, "on its way back at each step", program.fetchedBytesPerStep);
+        hold(executor.domain, "of weights, placed once", held(program.weightBytes));
+        hold(executor.domain, "placed at each step", held(program.placedBytesPerStep));
+        hold(executor.domain, "of results of a step, kept until the step is fetched", held(program.resultBytesPerStep));
+        hold(hostDomain, "on its way to the executor at each step", held(program.placedBytesPerStep));
+        hold(hostDomain, "on its way back at each step", held(program.fetchedBytesPerStep));
         hold(hostDomain, "fetched at each step", program.fetchedBytesPerStep);
     } else {
         hold(hostDomain, "of weights", program.weightBytes);
@@ -564,10 +567,10 @@ struct WeightsInHost {
             plan.transfersPerStep.push_back({.from = std::string{from}, .to = std::string{to}, .bytes = bytes, .reliedOn = *measure});
             return {};
         };
-        if (auto up = transfer(find(links.toAccelerator), "host", there, program.placedBytesPerStep); !up) {
+        if (auto up = transfer(find(links.toAccelerator), "host", there, held(program.placedBytesPerStep)); !up) {
             return std::unexpected(up.error());
         }
-        if (auto down = transfer(find(links.fromAccelerator), there, "host", program.fetchedBytesPerStep); !down) {
+        if (auto down = transfer(find(links.fromAccelerator), there, "host", held(program.fetchedBytesPerStep)); !down) {
             return std::unexpected(down.error());
         }
     }

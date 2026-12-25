@@ -153,7 +153,7 @@ struct ChosenModel {
                          .weights = prepared->weights,
                          .geometry = geometry,
                          .engine = engine,
-                         .computedOn = executor == "Vulkan" ? BackendKind::Vulkan : executor == "AVX2" ? BackendKind::Avx2 : executor == "half-precision" ? BackendKind::Half : BackendKind::Reference,
+                         .computedOn = executor == "Vulkan" ? (prepared->plan.executor.precision == compute::ElementType::Float16 ? BackendKind::VulkanHalf : BackendKind::Vulkan) : executor == "AVX2" ? BackendKind::Avx2 : executor == "half-precision" ? BackendKind::Half : BackendKind::Reference,
                          .accelerator = executor == "Vulkan" ? prepared->plan.executor.accelerator : std::nullopt};
         return ChosenModel{std::move(prepared->model), std::move(engine), learned, std::move(keep)};
     }

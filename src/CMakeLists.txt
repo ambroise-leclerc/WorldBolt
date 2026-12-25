@@ -108,6 +108,7 @@ if(worldbolt_has_vulkan_backend)
     set(worldbolt_kernel_dir "${CMAKE_CURRENT_BINARY_DIR}/kernels")
     file(MAKE_DIRECTORY ${worldbolt_kernel_dir})
     set(worldbolt_kernels)
+    set(kernel_precision "${CMAKE_CURRENT_SOURCE_DIR}/compute/shaders/precision.glsl")
     foreach(kernel linear gelu add copy_columns mean_of_rows repeat_row clamp tile fill shape normalise_rows attention_scores softmax_rows
                    attention_sum)
         set(kernel_source "${CMAKE_CURRENT_SOURCE_DIR}/compute/shaders/${kernel}.comp")
@@ -116,10 +117,22 @@ if(worldbolt_has_vulkan_backend)
             OUTPUT ${kernel_words}
             COMMAND ${WORLDBOLT_GLSLC} -fshader-stage=compute --target-env=vulkan1.1 -Werror -mfmt=num
                     -o ${kernel_words} ${kernel_source}
-            DEPENDS ${kernel_source}
+            DEPENDS ${kernel_source} ${kernel_precision}
             COMMENT "Compiling the kernel ${kernel}"
             VERBATIM)
         list(APPEND worldbolt_kernels ${kernel_words})
+        # A kernel that reads or writes tensors is compiled a second time, for tensors of 16-bit floats.
+        if(NOT kernel MATCHES "^(fill|shape)$")
+            set(half_words "${worldbolt_kernel_dir}/${kernel}_half.spv.inc")
+            add_custom_command(
+                OUTPUT ${half_words}
+                COMMAND ${WORLDBOLT_GLSLC} -fshader-stage=compute --target-env=vulkan1.1 -Werror -mfmt=num -DWORLDBOLT_HALF
+                        -o ${half_words} ${kernel_source}
+                DEPENDS ${kernel_source} ${kernel_precision}
+                COMMENT "Compiling the kernel ${kernel} for 16-bit floats"
+                VERBATIM)
+            list(APPEND worldbolt_kernels ${half_words})
+        endif()
     endforeach()
     add_custom_target(worldbolt_kernels DEPENDS ${worldbolt_kernels})
     add_dependencies(worldbolt worldbolt_kernels)

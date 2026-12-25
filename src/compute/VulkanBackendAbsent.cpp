@@ -24,7 +24,7 @@ namespace {
 
 class VulkanBackend::Device {};
 
-Result<std::shared_ptr<const VulkanBackend>> VulkanBackend::create(std::size_t, DomainId, std::shared_ptr<EventStream>) {
+Result<std::shared_ptr<const VulkanBackend>> VulkanBackend::create(std::size_t, DomainId, std::shared_ptr<EventStream>, ElementType) {
     return std::unexpected(absent());
 }
 
@@ -32,6 +32,7 @@ VulkanBackend::VulkanBackend(std::shared_ptr<Device> device) : device_{std::move
 VulkanBackend::~VulkanBackend() = default;
 
 DomainId VulkanBackend::domain() const noexcept { return hostDomain; }
+ElementType VulkanBackend::precision() const noexcept { return ElementType::Float32; }
 bool VulkanBackend::timesParts() const noexcept { return false; }
 void VulkanBackend::startPart(std::string_view) const {}
 void VulkanBackend::endPart() const {}

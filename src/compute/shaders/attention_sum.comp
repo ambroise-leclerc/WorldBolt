@@ -12,6 +12,7 @@
 // pipeline layout serves them all. An invocation computes one element of the result.
 
 #version 450
+#include "precision.glsl"
 
 layout(local_size_x = 64) in;
 
@@ -26,9 +27,9 @@ layout(push_constant) uniform Parameters {
     uint d;
 } p;
 
-layout(std430, set = 0, binding = 0) readonly buffer Weights { float w[]; };
-layout(std430, set = 0, binding = 1) readonly buffer Values { float v[]; };
-layout(std430, set = 0, binding = 2) writeonly buffer Output { float y[]; };
+layout(std430, set = 0, binding = 0) readonly buffer Weights { STORED w[]; };
+layout(std430, set = 0, binding = 1) readonly buffer Values { STORED v[]; };
+layout(std430, set = 0, binding = 2) writeonly buffer Output { STORED y[]; };
 
 void main() {
     const uint i = gl_GlobalInvocationID.x + gl_GlobalInvocationID.y * p.stride;
@@ -42,13 +43,25 @@ void main() {
     const uint wo = (head * p.d + i / columns) * asked;
     vec4 partial = vec4(0.0);
     uint s = 0;
+#ifdef WORLDBOLT_HALF
+    while (s + 4 <= asked) {
+        f16vec4 run = f16vec4(0.0);
+        const uint end = min(s + runOfHalves, asked);
+        for (; s + 4 <= end; s += 4) {
+            run += f16vec4(w[wo + s], w[wo + s + 1], w[wo + s + 2], w[wo + s + 3]) *
+                   f16vec4(v[s * columns + column], v[(s + 1) * columns + column], v[(s + 2) * columns + column], v[(s + 3) * columns + column]);
+        }
+        partial += vec4(run);
+    }
+#else
     for (; s + 4 <= asked; s += 4) {
         partial += vec4(w[wo + s], w[wo + s + 1], w[wo + s + 2], w[wo + s + 3]) *
                    vec4(v[s * columns + column], v[(s + 1) * columns + column], v[(s + 2) * columns + column], v[(s + 3) * columns + column]);
     }
+#endif
     float sum = (partial.x + partial.y) + (partial.z + partial.w);
     for (; s < asked; ++s) {
         sum += w[wo + s] * v[s * columns + column];
     }
-    y[i] = sum;
+    y[i] = STORED(sum);
 }

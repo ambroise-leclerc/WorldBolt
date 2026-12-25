@@ -18,6 +18,7 @@ import worldbolt.compute.tensor;
 import worldbolt.compute.backend;
 import worldbolt.compute.vulkan;
 import worldbolt.compute.vulkan.backend;
+import worldbolt.compute.half;
 
 namespace {
 
@@ -77,17 +78,17 @@ void requireError(const Result<Tensor>& result, ErrorCode expected, std::string_
 
 /// The backends of every adapter Vulkan shows on this machine. Empty when there is none: the
 /// refusal has then been checked.
-std::vector<std::shared_ptr<const VulkanBackend>> everyAdapter() {
+std::vector<std::shared_ptr<const VulkanBackend>> everyAdapter(ElementType precision = ElementType::Float32) {
     std::vector<std::shared_ptr<const VulkanBackend>> backends;
     const auto adapters = enumerateVulkanAdapters();
     if (!adapters) {
-        const auto refused = VulkanBackend::create(0, hostDomain);
+        const auto refused = VulkanBackend::create(0, hostDomain, nullptr, precision);
         Assertions::require(!refused.has_value() && refused.error().code == ErrorCode::Unsupported && !refused.error().message.empty(),
                             "without Vulkan the backend is refused with a reason");
         return backends;
     }
     for (std::size_t i = 0; i < adapters->size(); ++i) {
-        auto backend = VulkanBackend::create(i, hostDomain);
+        auto backend = VulkanBackend::create(i, hostDomain, nullptr, precision);
         if (!backend) {
             Assertions::require(backend.error().code == ErrorCode::Unsupported && !backend.error().message.empty(),
                                 "an adapter that cannot compute is refused with a reason: {}", backend.error().message);
@@ -818,6 +819,135 @@ const speclab::Register computesATransformer{"The Vulkan backend normalises rows
                              "a weight of another size");
                 requireError(vulkan.normaliseRows(some, placed(vulkan, patternedTensor({6}, 54)), placed(vulkan, patternedTensor({6}, 55)), -1.0F),
                              ErrorCode::InvalidArgument, "something negative added to the variance");
+            }
+        })
+        .Execute();
+}};
+
+const speclab::Register sumsInHalves{"The Vulkan backend holds its tensors in 16-bit floats and sums in them, within its stated tolerances", "compute,integration", [] {
+    return speclab::Test("CMP-VKB-008")
+        .Then("on every adapter that computes in them, each operation is within its tolerance of the half-precision backend, however long the sums; half as many bytes cross; what overflows a 16-bit float on the way is summed again; an adapter that does not is refused with a reason", [] {
+            const HalfBackend reference;
+            const auto apart = [](float one, float other) { return std::abs(static_cast<double>(one) - static_cast<double>(other)); };
+            const auto largestOf = [](std::span<const float> values) { return std::ranges::max(values | std::views::transform([](float v) { return std::abs(static_cast<double>(v)); })); };
+            const auto given = [&](Tensor tensor) { // what the reference is given is rounded as the adapter's is
+                auto kept = reference.place(std::move(tensor));
+                Assertions::require(kept.has_value(), "the tensor must be placeable");
+                return *std::move(kept);
+            };
+            for (const auto& created : everyAdapter(ElementType::Float16)) {
+                const VulkanBackend& vulkan = *created;
+                Assertions::assertTrue(vulkan.precision() == ElementType::Float16 && vulkan.name() == "Vulkan", "it says its precision");
+
+                // Two bytes an element cross, each way, and what comes back is the nearest half of what was given.
+                const Tensor values = patternedTensor({7, 33}, 6);
+                const auto before = vulkan.activity();
+                const Tensor held = placed(vulkan, values);
+                Assertions::assertTrue(held.elementType() == ElementType::Float16 && held.byteSize() == 7 * 33 * 2, "held in 16-bit floats");
+                const auto back = fetched(vulkan, vulkan.place(held));
+                Assertions::assertTrue(std::ranges::equal(back, *values.floats(), [](float kept, float gave) { return kept == keptInHalf(gave); }), "the nearest half of each");
+                Assertions::assertEqual(std::uint64_t{7 * 33 * 2}, vulkan.activity().bytesPlaced - before.bytesPlaced);
+                Assertions::assertEqual(std::uint64_t{7 * 33 * 2}, vulkan.activity().bytesFetched - before.bytesFetched);
+
+                double largestLinear = 0.0;
+                for (const std::size_t in : {1U, 3U, 4U, 5U, 63U, 64U, 65U, 127U, 257U, 4096U}) {
+                    constexpr std::size_t rows = 3;
+                    constexpr std::size_t out = 5;
+                    const Tensor input = given(patternedTensor({rows, in}, 1));
+                    const Tensor weight = given(patternedTensor({out, in}, 2));
+                    const Tensor bias = given(patternedTensor({out}, 3));
+                    const auto expected = elements(reference.linear(input, weight, bias));
+                    const auto computed = fetched(vulkan, vulkan.linear(placed(vulkan, input), placed(vulkan, weight), placed(vulkan, bias)));
+                    for (std::size_t i = 0; i < expected.size(); ++i) {
+                        double magnitude = std::abs(static_cast<double>((*bias.floats())[i % out]));
+                        for (std::size_t k = 0; k < in; ++k) {
+                            magnitude += std::abs(static_cast<double>((*input.floats())[(i / out) * in + k]) * static_cast<double>((*weight.floats())[(i % out) * in + k]));
+                        }
+                        const double difference = apart(computed[i], expected[i]);
+                        Assertions::require(difference <= VulkanBackend::halfLinearTolerance * magnitude + VulkanBackend::halfFloor * static_cast<double>(in + 1),
+                                            "{}: width {}: an output differs by {} for a magnitude of {}", vulkan.device(), in, difference, magnitude);
+                        largestLinear = std::max(largestLinear, difference / magnitude);
+                    }
+                }
+
+                double largestRounded = 0.0;
+                const auto rounded = [&](std::string_view what, const Result<Tensor>& wanted, const Result<Tensor>& got) {
+                    const auto expected = elements(wanted);
+                    const auto computed = fetched(vulkan, got);
+                    Assertions::require(computed.size() == expected.size(), "{} gives {} elements", what, expected.size());
+                    for (std::size_t i = 0; i < expected.size(); ++i) {
+                        const double off = apart(computed[i], expected[i]) / std::max(1.0, std::abs(static_cast<double>(expected[i])));
+                        Assertions::require(off <= VulkanBackend::halfRoundingTolerance + VulkanBackend::halfFloor, "{}: {} differs by {} from {}", vulkan.device(), what, off, expected[i]);
+                        largestRounded = std::max(largestRounded, off);
+                    }
+                };
+                const Tensor a = given(patternedTensor({7, 33}, 6));
+                const Tensor b = given(patternedTensor({7, 33}, 7));
+                const Tensor row = given(patternedTensor({1, 33}, 9));
+                const Tensor wide = given(patternedTensor({64, 129}, 5, 12.0F));
+                const Tensor pa = placed(vulkan, a);
+                const Tensor pb = placed(vulkan, b);
+                const Tensor pr = placed(vulkan, row);
+                rounded("a sum", reference.add(a, b), vulkan.add(pa, pb));
+                rounded("a mean", reference.meanOfRows(a), vulkan.meanOfRows(pa));
+                rounded("an activation", reference.gelu(wide), vulkan.gelu(placed(vulkan, wide)));
+                const Tensor scale = given(patternedTensor({33}, 32));
+                const Tensor bias = given(patternedTensor({33}, 33));
+                rounded("a normalisation", reference.normaliseRows(a, scale, bias, 1e-6F), vulkan.normaliseRows(pa, placed(vulkan, scale), placed(vulkan, bias), 1e-6F));
+                // What only moves or compares values is the same, bit for bit.
+                const std::array<const Tensor*, 2> hostParts{&a, &b};
+                const std::array<const Tensor*, 2> cardParts{&pa, &pb};
+                Assertions::assertTrue(fetched(vulkan, vulkan.concatenateColumns(cardParts)) == elements(reference.concatenateColumns(hostParts)), "the same concatenation");
+                Assertions::assertTrue(fetched(vulkan, vulkan.repeatRow(pr, 130)) == elements(reference.repeatRow(row, 130)), "the same repetition");
+                Assertions::assertTrue(fetched(vulkan, vulkan.clamp(pa, -0.25F, 0.5F)) == elements(reference.clamp(a, -0.25F, 0.5F)), "the same clamp");
+
+                double largestAttended = 0.0;
+                for (const std::size_t width : {1U, 5U, 64U, 65U}) {
+                    for (const std::size_t heads : {1U, 6U}) {
+                        for (const auto& [asking, asked] : {std::pair{3U, 5U}, std::pair{70U, 67U}, std::pair{4U, 600U}}) {
+                            const std::size_t n = width * heads;
+                            const Tensor queries = given(patternedTensor({asking, n}, 41));
+                            const Tensor keys = given(patternedTensor({asked, n}, 42));
+                            const Tensor weighed = given(patternedTensor({asked, n}, 43));
+                            const auto expected = elements(reference.attention(queries, keys, weighed, heads));
+                            const auto computed = fetched(vulkan, vulkan.attention(placed(vulkan, queries), placed(vulkan, keys), placed(vulkan, weighed), heads));
+                            const double magnitude = largestOf(*weighed.floats());
+                            for (std::size_t i = 0; i < expected.size(); ++i) {
+                                const double off = apart(computed[i], expected[i]) / magnitude;
+                                Assertions::require(off <= VulkanBackend::halfAttentionTolerance, "{}: {} heads of {} columns, {} queries and {} keys: an output differs by {}", vulkan.device(), heads,
+                                                    width, asking, asked, off);
+                                largestAttended = std::max(largestAttended, off);
+                            }
+                        }
+                    }
+                }
+                std::println("{} in 16-bit floats: largest differences from the half-precision backend: linear {:.2e}, rounded once {:.2e}, attention {:.2e}", vulkan.device(), largestLinear,
+                             largestRounded, largestAttended);
+
+                // 300 x 300 is more than a 16-bit float holds: four such that cancel, and 5 beside them, are 5 all the same.
+                const auto of = [](std::vector<std::size_t> shape, std::vector<float> numbers) {
+                    auto tensor = Tensor::fromFloats(std::move(shape), std::move(numbers));
+                    Assertions::require(tensor.has_value(), "the tensor must be creatable");
+                    return *tensor;
+                };
+                const Tensor one = placed(vulkan, of({1, 5}, {300.0F, 300.0F, 300.0F, 300.0F, 5.0F}));
+                const auto cancelled = fetched(vulkan, vulkan.linear(one, placed(vulkan, of({1, 5}, {300.0F, -300.0F, 300.0F, -300.0F, 1.0F})), placed(vulkan, of({1}, {0.0F}))));
+                Assertions::assertTrue(cancelled == std::vector<float>{5.0F}, std::format("products beyond a 16-bit float cancel: {}", cancelled[0]));
+                const auto beyond = fetched(vulkan, vulkan.linear(one, placed(vulkan, of({1, 5}, {300.0F, 300.0F, 0.0F, 0.0F, 0.0F})), placed(vulkan, of({1}, {0.0F}))));
+                Assertions::assertTrue(std::isinf(beyond[0]) && beyond[0] > 0.0F, "an output beyond a 16-bit float is infinite, as with the half-precision backend");
+                // The same for the products of an attention: 300 x 300 - 300 x 300 is 0, as is the product with a key of nothing.
+                const auto shared = fetched(vulkan, vulkan.attention(placed(vulkan, of({1, 4}, {300.0F, 300.0F, 300.0F, 300.0F})),
+                                                                     placed(vulkan, of({2, 4}, {300.0F, -300.0F, 300.0F, -300.0F, 0.0F, 0.0F, 0.0F, 0.0F})),
+                                                                     placed(vulkan, of({2, 4}, {1.0F, 1.0F, 1.0F, 1.0F, 3.0F, 3.0F, 3.0F, 3.0F})), 1));
+                Assertions::assertTrue(shared == std::vector<float>(4, 2.0F), std::format("both values are weighed the same: {}", shared[0]));
+                // Two products beyond a 16-bit float, 90,000 and 75,000: the larger takes the weight, where two infinities would share it.
+                const auto told = fetched(vulkan, vulkan.attention(placed(vulkan, of({1, 1}, {300.0F})), placed(vulkan, of({2, 1}, {250.0F, 300.0F})), placed(vulkan, of({2, 1}, {1.0F, 3.0F})), 1));
+                Assertions::assertTrue(told == std::vector<float>{3.0F}, std::format("products beyond a 16-bit float are still told apart: {}", told[0]));
+
+                // What it holds is drawn as what another backend holds: 0, a half and 1 are the greys 0, 128 and 255.
+                const auto drawn = vulkan.drawToHost(placed(vulkan, of({1, 3}, {0.0F, 0.5F, 1.0F})), 3, 1);
+                Assertions::require(drawn.has_value(), "a tensor of 16-bit floats must be drawable");
+                Assertions::assertTrue(drawn->at(0) == 0 && drawn->at(4) == 128 && drawn->at(8) == 255, std::format("greys {}, {} and {}", drawn->at(0), drawn->at(4), drawn->at(8)));
             }
         })
         .Execute();

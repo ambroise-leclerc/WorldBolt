@@ -13,6 +13,7 @@
 // elements of a row are divided by is computed once for all of them.
 
 #version 450
+#include "precision.glsl"
 
 layout(local_size_x = 64) in;
 
@@ -26,8 +27,8 @@ layout(push_constant) uniform Parameters {
     float high;
 } p;
 
-layout(std430, set = 0, binding = 0) readonly buffer Input { float x[]; };
-layout(std430, set = 0, binding = 1) writeonly buffer Output { float y[]; };
+layout(std430, set = 0, binding = 0) readonly buffer Input { float x[]; }; // what `attention_scores` wrote, in 32-bit floats at any precision
+layout(std430, set = 0, binding = 1) writeonly buffer Output { STORED y[]; };
 
 void main() {
     const uint row = gl_GlobalInvocationID.x + gl_GlobalInvocationID.y * p.stride;
@@ -38,7 +39,7 @@ void main() {
     const uint first = row * columns;
     float largest = x[first];
     for (uint k = 1; k < columns; ++k) {
-        largest = max(largest, x[first + k]);
+        largest = max(largest, float(x[first + k]));
     }
     if (isinf(largest)) {
         // The largest is infinite, on one side or the other: the elements that equal it share the weight.
@@ -47,7 +48,7 @@ void main() {
             equal += x[first + k] == largest ? 1.0 : 0.0;
         }
         for (uint k = 0; k < columns; ++k) {
-            y[first + k] = x[first + k] == largest ? 1.0 / equal : 0.0;
+            y[first + k] = STORED(x[first + k] == largest ? 1.0 / equal : 0.0);
         }
         return;
     }
@@ -56,6 +57,6 @@ void main() {
         sum += exp(x[first + k] - largest);
     }
     for (uint k = 0; k < columns; ++k) {
-        y[first + k] = exp(x[first + k] - largest) / sum;
+        y[first + k] = STORED(exp(x[first + k] - largest) / sum);
     }
 }

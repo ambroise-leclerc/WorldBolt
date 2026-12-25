@@ -131,7 +131,7 @@ struct Experiment {
     if (options.model == ModelKind::Learned && !options.weights.empty()) {
         add("--weights", whole(options.weights));
         if (options.backend != BackendKind::Fastest) {
-            add("--backend", options.backend == BackendKind::Reference ? "reference" : options.backend == BackendKind::Avx2 ? "avx2" : options.backend == BackendKind::Vulkan ? "vulkan" : "half");
+            add("--backend", std::string{nameOf(options.backend)});
         }
         if (options.adapter) {
             add("--adapter", std::to_string(*options.adapter));

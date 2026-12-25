@@ -43,6 +43,11 @@ const speclab::Register planIsData{"A plan on two executors is a text with an id
                                        Transfers{{"host", "accelerator 0", 10}, {"accelerator 0", "host", 20}, {"host", "accelerator 1", 20}, {"accelerator 1", "host", 30}},
                                    "from one card to another the tokens go through host memory, which is two transfers");
 
+            other.precision = "float16";
+            Assertions::assertTrue(transfersOf(std::vector{card, other}, 12, 20, 32) ==
+                                       Transfers{{"host", "accelerator 0", 12}, {"accelerator 0", "host", 20}, {"host", "accelerator 1", 10}, {"accelerator 1", "host", 16}},
+                                   "to and from a card that holds 16-bit floats, half of it moves");
+
             const std::string sha(64, 'a');
             const std::string program(64, 'b');
             const SplitPlan plan{.weights = sha, .program = program, .blocks = 12, .heads = 6, .budget = 1000, .segments = {card, host}, .transfers = transfersOf(std::vector{card, host}, 10, 20, 30)};

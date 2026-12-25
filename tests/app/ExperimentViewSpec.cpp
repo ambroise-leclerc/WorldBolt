@@ -47,7 +47,7 @@ const speclab::Register choicesAreCommandLines{"What a window offers of an exper
             const std::vector<ExperimentChoice> offered{everything[1], everything[2], everything[3], everything[6]};
             Assertions::assertTrue(offered[0].value == "5" && offered[0].answers.size() == scenesOffered && offered[0].answers[0].second == "0, the scene of ADR-016" &&
                                        offered[1].label == "Add a second cavity" && offered[1].answers.empty() && offered[2].label == "Sweep the probe" &&
-                                       offered[3].value == "fastest" && offered[3].answers.size() == 5,
+                                       offered[3].value == "fastest" && offered[3].answers.size() == 6 && offered[3].answers.back().first == "vulkan-half",
                                    "each says the answer in force, and a button has no answers");
             // A scene the command line asked beyond those offered is still the answer in force.
             Options far = options;
@@ -79,7 +79,8 @@ const speclab::Register choicesAreCommandLines{"What a window offers of an exper
             onCard.adapter = 0;
             Assertions::assertTrue(chosen(options, "backend", "avx2").backend == BackendKind::Avx2 && chosen(options, "backend", "half").backend == BackendKind::Half &&
                                        chosen(onCard, "backend", "reference").backend == BackendKind::Reference && !chosen(onCard, "backend", "reference").adapter.has_value() &&
-                                       chosen(onCard, "backend", "vulkan").adapter == std::optional<std::size_t>{0} && experimentChoices(onCard)[6].value == "vulkan",
+                                       chosen(onCard, "backend", "vulkan").adapter == std::optional<std::size_t>{0} && chosen(onCard, "backend", "vulkan-half").backend == BackendKind::VulkanHalf &&
+                                       chosen(onCard, "backend", "vulkan-half").adapter == std::optional<std::size_t>{0} && experimentChoices(onCard)[6].value == "vulkan",
                                    "another backend is taken, and an adapter is kept for a card only");
 
             // What is not offered is not taken.
