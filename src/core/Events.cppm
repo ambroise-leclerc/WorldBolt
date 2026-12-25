@@ -29,6 +29,7 @@ enum class EventKind : std::uint8_t {
     Released,   ///< Memory given back.
     HandedOver, ///< An image given to a window where it is, with no byte moved.
     Part,       ///< A part of a step of a session, with the time it took.
+    Read,       ///< Bytes of a file came into host memory through a read lane, with the time from the request to its completion.
 };
 
 [[nodiscard]] constexpr std::string_view toString(EventKind kind) noexcept {
@@ -42,6 +43,7 @@ enum class EventKind : std::uint8_t {
     case EventKind::Released: return "released";
     case EventKind::HandedOver: return "handed over";
     case EventKind::Part: return "part";
+    case EventKind::Read: return "read";
     }
     return "unknown";
 }
@@ -57,7 +59,7 @@ struct Event {
     std::uint32_t domain{0};         ///< The memory domain the bytes are in, went to or came from (its DomainId).
     std::uint64_t bytes{0};          ///< Moved, taken or given back.
     std::uint64_t count{0};          ///< Elements a kernel computes, pixels a drawing may touch; kernels and drawings of a batch.
-    std::chrono::nanoseconds took{0}; ///< A kernel computed in host memory, a batch waited for, a part of a step.
+    std::chrono::nanoseconds took{0}; ///< A kernel computed in host memory, a batch waited for, a part of a step, a read.
 
     bool operator==(const Event&) const = default;
 };
@@ -70,6 +72,7 @@ struct ExecutorTotals {
     std::uint64_t drawn{0}; ///< Images and shapes drawn for a window: not operations of a model.
     std::uint64_t batches{0};
     std::uint64_t imagesHandedOver{0};
+    std::uint64_t bytesRead{0}; ///< Of files, for a read lane.
     /// The time of the kernels it computed in host memory and of the batches it waited for.
     std::chrono::nanoseconds computing{0};
     /// The longest of those times: one kernel, or the wait for one batch.
@@ -90,6 +93,10 @@ struct PartTotals {
 /// The number of the memory domain of the host, as the compute engine has it.
 constexpr std::uint32_t hostMemory = 0;
 
+/// The end of a link that is no memory: a file, wherever its bytes were. A lane that maps a file has
+/// them from the memory the system keeps files in when they are there, and from storage otherwise.
+constexpr std::uint32_t fileEnd = std::numeric_limits<std::uint32_t>::max();
+
 /// The two ends of a link (ADR-012, point 2), as the memory domains it goes between. A link has a
 /// direction: to a card and back from it are two.
 struct LinkEnds {
@@ -103,6 +110,9 @@ struct LinkEnds {
 /// Host memory is one end of each: an operand is placed from it, and fetched back to it, so that what
 /// goes from a card to another is two transfers over two links.
 [[nodiscard]] constexpr std::optional<LinkEnds> linkOf(const Event& event) noexcept {
+    if (event.kind == EventKind::Read) {
+        return LinkEnds{.from = fileEnd, .to = event.domain};
+    }
     if (event.domain == hostMemory) {
         return std::nullopt;
     }
@@ -186,6 +196,7 @@ struct Totals {
             did.longest = std::max(did.longest, event.took);
             break;
         }
+        case EventKind::Read: executors[event.executor].bytesRead += event.bytes; break;
         case EventKind::HandedOver: ++executors[event.executor].imagesHandedOver; break;
         case EventKind::Reserved: {
             std::int64_t& now = held[event.domain];
@@ -231,6 +242,7 @@ struct Totals {
         now.drawn -= before.drawn;
         now.batches -= before.batches;
         now.imagesHandedOver -= before.imagesHandedOver;
+        now.bytesRead -= before.bytesRead;
         now.computing -= before.computing;
     }
     for (const auto& [domain, before] : earlier.held) {
@@ -296,7 +308,20 @@ public:
         if (const auto found = domains_.find(domain); found != domains_.end()) {
             return found->second;
         }
-        return domain == 0 ? std::string{"host memory"} : std::format("memory domain {}", domain);
+        return domain == hostMemory ? std::string{"host memory"} : domain == fileEnd ? std::string{"a file"} : std::format("memory domain {}", domain);
+    }
+
+    /// Says how an executor computes, for whoever reads the stream: what of the processor its operations ask for.
+    void describeExecutor(std::uint32_t executor, std::string_view text) {
+        const std::lock_guard lock{mutex_};
+        executors_[executor] = std::string{text};
+    }
+
+    /// How an executor computes, or nothing when it was never said.
+    [[nodiscard]] std::string executorDescription(std::uint32_t executor) const {
+        const std::lock_guard lock{mutex_};
+        const auto found = executors_.find(executor);
+        return found != executors_.end() ? found->second : std::string{};
     }
 
     /// Adds an event, with its place in the stream and its time.
@@ -345,6 +370,7 @@ private:
     std::deque<Event> events_;
     std::vector<std::string> names_;
     std::map<std::uint32_t, std::string> domains_;
+    std::map<std::uint32_t, std::string> executors_;
     std::uint64_t published_{0};
     Totals totals_;
 };

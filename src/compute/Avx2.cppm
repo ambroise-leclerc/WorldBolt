@@ -48,6 +48,9 @@ public:
     }
 
     [[nodiscard]] std::string_view name() const noexcept override { return "AVX2"; }
+    [[nodiscard]] std::string vectorUse() const override {
+        return "the linear layer, and the products and sums of attention, ask for AVX2 with fused multiply-add, 8 numbers of 32 bits at a time; the other operations ask for no vector unit";
+    }
     [[nodiscard]] ElementType precision() const noexcept override { return ElementType::Float32; }
     [[nodiscard]] DomainId domain() const noexcept override { return hostDomain; }
 

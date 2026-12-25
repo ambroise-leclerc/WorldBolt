@@ -572,8 +572,14 @@ const speclab::Register runIsToldOf{"The summary of a run says what the engine p
                     Assertions::require(text.contains("  host memory: ") && text.contains("held by the engine at the end, "),
                                         "what each memory holds: {}", text);
                     // The weights were placed before the run: they are held, and not counted as moved by it.
-                    Assertions::assertTrue(before.executors.size() == 1 && before.executors.begin()->second.bytesPlaced > 0,
-                                           "the weights were placed while the model was prepared");
+                    std::uint64_t placed = 0;
+                    std::uint64_t cameFromFiles = 0;
+                    for (const auto& [executor, did] : before.executors) {
+                        placed += did.bytesPlaced;
+                        cameFromFiles += did.bytesRead;
+                    }
+                    Assertions::assertTrue(placed > 0, "the weights were placed while the model was prepared");
+                    Assertions::assertEqual(static_cast<std::uint64_t>(std::filesystem::file_size(options.weights)), cameFromFiles); // and read before that, once
                 }
             }
         })

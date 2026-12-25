@@ -299,7 +299,7 @@ struct RunBars {
                 continue; // memory taken or given back is in the lines, not on the time of the step
             }
             line = 1 + static_cast<std::size_t>(who - executors.begin());
-            colour = event.kind == EventKind::Placed    ? RunColours::placed
+            colour = event.kind == EventKind::Placed || event.kind == EventKind::Read ? RunColours::placed
                      : event.kind == EventKind::Fetched ? RunColours::fetched
                      : event.took.count() != 0          ? RunColours::computed
                                                         : RunColours::recorded;
@@ -321,7 +321,7 @@ struct RunBars {
     }
     const std::string foremost = moment.within ? std::string{"last over: "} + (last != nullptr ? describe(*last, run.read) : std::string{"nothing yet, the source was asked its frame"})
                                                : std::format("{}{}", parts, executors.size() > drawn ? std::format("; {} more executors have no line here", executors.size() - drawn) : "");
-    words(std::format("{}\nblue: computed; dark: recorded or drawn; green: placed; violet: fetched", foremost), where.x + 14.0F, bottom + 4.0F, right, where.y + where.height - 4.0F, CaptionPlace::Told);
+    words(std::format("{}\nblue: computed; dark: recorded or drawn; green: placed or read; violet: fetched", foremost), where.x + 14.0F, bottom + 4.0F, right, where.y + where.height - 4.0F, CaptionPlace::Told);
     return drawing;
 }
 

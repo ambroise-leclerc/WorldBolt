@@ -751,13 +751,30 @@ public:
                   CaptionPlace::Middle);
         }
         // The storage of the weights, under host memory.
+        std::uint64_t readLately = 0;
+        for (const auto& [executor, did] : recent.executors) {
+            readLately += did.bytesRead;
+        }
         const bool hasStorage = survey_.storage.has_value() || !survey_.storageNote.empty();
         // It is to the left of host memory, so that its link runs beside the words under the pictures.
         const float storageX = centre(2) - 0.60F * step;
         if (hasStorage) {
             way(storageX + 0.40F * u, below - 0.34F * size, centre(2) - 0.80F * u, row + 0.50F * size, wideAs(survey_.storageRead),
-                fastest(survey_.storageRead) > 0.0 ? measuredLink : plainLink, false);
-            measureRow("Reads of the weights file", survey_.storageRead, survey_.storageNote, 0, {});
+                fastest(survey_.storageRead) > 0.0 ? measuredLink : plainLink, readLately > 0);
+            measureRow("Reads of the weights file", survey_.storageRead, survey_.storageNote, readLately, {});
+            // The weights are read before the session starts, and again when it is started with others: what came since the
+            // engine started is said, by the lane it came through.
+            if (events_ && everything != nullptr) {
+                std::string came;
+                for (const auto& [executor, did] : everything->executors) {
+                    if (did.bytesRead != 0) {
+                        came += std::format("{}{} by the {}", came.empty() ? "" : ", ", amount(static_cast<double>(did.bytesRead)), events_->nameOf(executor));
+                    }
+                }
+                inset.rows.emplace_back("Read by the engine", came.empty() ? std::string{"nothing of a file since it started"}
+                                                                           : came + " since it started. The mapping takes what the system still has of a file in memory, and storage is then not read: "
+                                                                                    "the measure above goes around that memory");
+            }
         }
 
         // The gauge of a memory, between its picture and its words: as long as what the memory has, filled as far as what
@@ -844,6 +861,17 @@ public:
             const std::string widestUnit = found.vectorUnits.empty() ? std::string{"no vector unit"} : found.vectorUnits.back().name;
             words(std::format("processor\n{} threads, {}{}", found.logicalProcessors, widestUnit, modelOnProcessor ? "\nthe model runs here" : ""),
                   x - halfWords, underPictures, x + halfWords, underPictures + 52.0F, CaptionPlace::Inside);
+            // Which vector unit the operations ask for, said by the backend that computes them.
+            if (events_ && onProcessor.kernels > 0) {
+                for (const auto& [executor, did] : recent.executors) {
+                    const std::string name = events_->nameOf(executor);
+                    const std::string use = did.kernels > 0 && name.starts_with("processor (") ? events_->executorDescription(executor) : std::string{};
+                    if (!use.empty()) {
+                        inset.rows.emplace_back("Vector unit", std::format("{}: {}. The widest of this processor is {}; what the compiler makes of an operation that asks for none is not known", name, use,
+                                                                           found.vectorUnits.empty() ? std::string{"not known"} : std::format("{}, {} bits", widestUnit, found.vectorUnits.back().bits)));
+                    }
+                }
+            }
             inset.rows.emplace_back("Processor", std::format("{}, {} logical processors{}", found.name, found.logicalProcessors,
                                                              found.cores ? std::format(", {} cores", *found.cores) : std::string{}));
         }

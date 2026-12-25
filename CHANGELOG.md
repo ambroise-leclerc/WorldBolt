@@ -39,6 +39,8 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- Reads of the weights are events of the engine, counted from a file to host memory; the view of the
+  machine says them, and which operations of the processor ask for a vector unit.
 - The window has a view of the links of the machine by the size of a transfer: each is measured at four
   sizes when the window opens, and the size the session moves its bytes by is marked on its curve.
 - What moves is said by link (ADR-012): how many transfers went from one memory to another, their bytes

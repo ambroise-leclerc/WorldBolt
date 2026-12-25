@@ -2,7 +2,8 @@
 // Author: Ambroise Leclerc
 //
 // WorldBolt - worldbolt.compute.watched
-// Role: a backend that computes in host memory, told of in a stream of events (ADR-017, point 7).
+// Role: a backend that computes in host memory, and a read lane, told of in a stream of events
+//       (ADR-017, point 7).
 //       It computes nothing itself: each operation is the watched backend's, and when that
 //       succeeds it is published as a kernel, with the elements of its result and the time it
 //       took. The host memory of what it was given and of what it computed is published too, as
@@ -17,6 +18,7 @@ import worldbolt.events;
 import worldbolt.compute.inventory;
 import worldbolt.compute.tensor;
 import worldbolt.compute.backend;
+import worldbolt.compute.lanes;
 
 export namespace worldbolt::compute {
 
@@ -46,12 +48,15 @@ public:
           executor_{events_->name(std::format("processor ({} backend)", watched_->name()))},
           names_{events_->name("linear"),       events_->name("gelu"),       events_->name("add"),  events_->name("concatenate_columns"),
                  events_->name("mean_of_rows"), events_->name("repeat_row"), events_->name("clamp"), events_->name("normalise_rows"),
-                 events_->name("attention")} {}
+                 events_->name("attention")} {
+        events_->describeExecutor(executor_, watched_->vectorUse());
+    }
 
     [[nodiscard]] std::string_view name() const noexcept override { return watched_->name(); }
     [[nodiscard]] ElementType precision() const noexcept override { return watched_->precision(); }
     [[nodiscard]] DomainId domain() const noexcept override { return watched_->domain(); }
     [[nodiscard]] std::string device() const override { return watched_->device(); }
+    [[nodiscard]] std::string vectorUse() const override { return watched_->vectorUse(); }
     [[nodiscard]] bool computesAtOnce() const noexcept override { return watched_->computesAtOnce(); }
     [[nodiscard]] bool timesParts() const noexcept override { return watched_->timesParts(); }
     void startPart(std::string_view name) const override { watched_->startPart(name); }
@@ -123,6 +128,59 @@ private:
     std::shared_ptr<const MemoryCounter> memory_; ///< Counts what this backend was given and what it computed.
     std::uint32_t executor_;
     std::array<std::uint32_t, 9> names_;
+};
+
+/// A read lane that is told of: each read that brought bytes is published when its completion is
+/// handed out, with the bytes and the time since it was asked. Reads asked together overlap, so that
+/// their times do not add up to that of the whole. A read that failed brought nothing, and is not
+/// published. It reads nothing itself: what it refuses, gives and waits for is the watched lane's.
+class WatchedLane final : public ReadLane {
+public:
+    WatchedLane(std::unique_ptr<ReadLane> watched, std::shared_ptr<EventStream> events)
+        : watched_{std::move(watched)}, events_{std::move(events)}, executor_{events_->name(std::format("reads ({} lane)", watched_->name()))} {}
+
+    [[nodiscard]] std::string_view name() const noexcept override { return watched_->name(); }
+    [[nodiscard]] std::uint64_t fileBytes() const noexcept override { return watched_->fileBytes(); }
+    [[nodiscard]] std::size_t alignment() const noexcept override { return watched_->alignment(); }
+    [[nodiscard]] std::size_t pending() const override { return watched_->pending(); }
+
+    [[nodiscard]] Result<void> submit(const ReadRequest& request) override {
+        const auto now = std::chrono::steady_clock::now();
+        auto accepted = watched_->submit(request);
+        if (accepted) {
+            asked_.emplace(request.ticket, now);
+        }
+        return accepted;
+    }
+
+    [[nodiscard]] std::vector<ReadCompletion> wait() override {
+        std::vector<ReadCompletion> completions = watched_->wait();
+        const auto now = std::chrono::steady_clock::now();
+        for (const ReadCompletion& completion : completions) {
+            const auto asked = asked_.find(completion.ticket); // the oldest of that ticket
+            const auto took = asked != asked_.end() ? now - asked->second : std::chrono::steady_clock::duration{0};
+            if (asked != asked_.end()) {
+                asked_.erase(asked);
+            }
+            if (completion.bytes) {
+                events_->publish({.kind = EventKind::Read,
+                                  .executor = executor_,
+                                  .domain = hostDomain.value,
+                                  .bytes = *completion.bytes,
+                                  .took = std::chrono::duration_cast<std::chrono::nanoseconds>(took)});
+            }
+        }
+        return completions;
+    }
+
+    /// The number of this lane's name in the stream.
+    [[nodiscard]] std::uint32_t executor() const noexcept { return executor_; }
+
+private:
+    std::unique_ptr<ReadLane> watched_;
+    std::shared_ptr<EventStream> events_;
+    std::uint32_t executor_;
+    std::multimap<std::uint64_t, std::chrono::steady_clock::time_point> asked_; ///< When each read that is pending was asked, by its ticket.
 };
 
 } // namespace worldbolt::compute

@@ -702,4 +702,30 @@ const speclab::Register surveysThisMachine{"The machine the workshop runs on is 
         .Execute();
 }};
 
+const speclab::Register saysReadsAndUnits{"The view of the machine says what was read of files, and which vector unit the operations ask for", "app,unit", [] {
+    return speclab::Test("APP-MACHINE-006")
+        .Then("reads are said by lane since the engine started, and move on their way while they are recent; the unit is said when the processor computed lately, and not otherwise", [] {
+            const auto events = std::make_shared<EventStream>();
+            const MachineView view{chosen(), events};
+            const Totals nothing = events->totals();
+            Assertions::assertTrue(rowOf(view.drawWith(area, 0.0, {}, 1.0, 30.0, &nothing), "Read by the engine") == "nothing of a file since it started", "nothing was read");
+            events->publish({.kind = EventKind::Read, .executor = events->name("reads (mapping lane)"), .bytes = 3 * mebibyte, .took = std::chrono::milliseconds{1}});
+            const Totals all = events->totals();
+            const MachineInset reading = view.drawWith(area, 0.0, all, 1.0, 30.0, &all);
+            const MachineInset later = view.drawWith(area, 0.0, {}, 1.0, 30.0, &all);
+            Assertions::assertTrue(rowOf(reading, "Read by the engine").starts_with("3.0 MiB by the reads (mapping lane) since it started. The mapping takes"), rowOf(reading, "Read by the engine"));
+            Assertions::assertTrue(rowOf(later, "Read by the engine") == rowOf(reading, "Read by the engine"), "it is still said once it is over");
+            Assertions::assertTrue(coloured(reading, MachineView::moving).size() == coloured(later, MachineView::moving).size() + 3, "three dots go from the storage while it reads");
+
+            const std::uint32_t processor = events->name("processor (AVX2 backend)");
+            events->describeExecutor(processor, "the linear layer asks for AVX2");
+            events->publish({.kind = EventKind::Kernel, .executor = processor, .count = 8, .took = std::chrono::milliseconds{1}});
+            const Totals computed = since(events->totals(), all);
+            Assertions::require(rowOf(view.drawWith(area, 0.0, computed, 1.0, 30.0), "Vector unit").starts_with("processor (AVX2 backend): the linear layer asks for AVX2. The widest of this processor is AVX2, 256 bits"),
+                                "{}", rowOf(view.drawWith(area, 0.0, computed, 1.0, 30.0), "Vector unit"));
+            Assertions::assertTrue(rowOf(later, "Vector unit").empty(), "nothing is computed on the processor: no unit is said to be used");
+        })
+        .Execute();
+}};
+
 } // namespace

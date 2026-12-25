@@ -93,6 +93,7 @@ export namespace worldbolt::compute {
 class HalfBackend final : public Backend {
 public:
     [[nodiscard]] std::string_view name() const noexcept override { return "half-precision"; }
+    [[nodiscard]] std::string vectorUse() const override { return reference_.vectorUse(); }
     [[nodiscard]] ElementType precision() const noexcept override { return ElementType::Float16; }
     [[nodiscard]] DomainId domain() const noexcept override { return hostDomain; }
 
