@@ -177,6 +177,27 @@ not what a split is for. What is missing for a plan across executors: a model th
 one memory, a place to split chosen on a measure and not on the command line, and a plan that
 states each transfer as it states the transfers of a step today.
 
+*(added on 2026-12-25)* **Where to split is chosen on a measure, under a budget.** The first
+backend is allowed so many bytes, as if its memory held no more (`--encoder-within MIB:BACKEND`).
+Every number of blocks on it is considered: what its weights alone put over the budget is not
+made; the rest is computed, compared with what the backend published that it held, and timed.
+The same encoder, a card allowed 180 MiB, the rest on AVX2:
+
+| Blocks on the card | The card held, at most | One image |
+|---|---|---|
+| 12, all | 215 MiB, of which 84.1 of weights | refused |
+| 11 to 7 | 208 to 181 MiB | refused |
+| 6 | 175 MiB, of which 43.5 of weights | @T6 |
+| 5 to 1 | 168 to 113 MiB | given up: longer |
+| none: AVX2 alone | | given up: longer |
+
+**The weights do not say what a card holds.** Computing an image takes about 130 MiB more, the
+tensors of a batch of its kernels, whatever the blocks: on their weights, eight blocks were within
+60 MiB, and the card held 188. Allowed 60 MiB, no way with the card holds, and AVX2 alone is
+taken. A budget is found out to be passed by passing it: on a card that has no more, the driver
+would refuse. It is still not a plan: it is made and measured again at each run, and is kept
+nowhere.
+
 ## Alternatives Considered
 - **One backend per run**, as ADR-006 first said. A model larger than a card's memory then does
   not run, and a unified-memory machine is treated as a small card.

@@ -92,6 +92,9 @@ struct Options {
     /// With --encoder-info and --backend: the encoder is also computed by two backends, that one
     /// for its first blocks, as many as the number here, and the backend named here for the rest.
     std::optional<std::pair<std::size_t, BackendKind>> encoderSplit;
+    /// With --encoder-info and --backend: the encoder is also shared out between that backend, which
+    /// may hold at most this many bytes, and the one named here, the way measured to be the fastest.
+    std::optional<std::pair<std::uint64_t, BackendKind>> encoderWithin;
     /// The experiment file the session is that of: its options came from it (`worldbolt.app.experiment`).
     std::filesystem::path experiment;
     /// Write the experiment of the session, with what it measured, to this file once it has run.
@@ -205,6 +208,10 @@ constexpr std::string_view usage =
     "                              backends: its first N blocks on that of --backend, the others on\n"
     "                              BACKEND (reference, avx2, vulkan or half), and say what one image\n"
     "                              takes and what crosses from one to the other\n"
+    "  --encoder-within MIB:BACKEND\n"
+    "                              with --encoder-info and --backend, share the encoder out so that the\n"
+    "                              backend of --backend holds at most MIB mebibytes, its last blocks on\n"
+    "                              BACKEND: every way that stays within it is measured, and the fastest taken\n"
     "  --save-experiment FILE      once the session has run, write what it is made of and what it measured\n"
     "                              to FILE: its source, its model and what computes it, its arm, its\n"
     "                              frames. A file that exists is not written over. With --view, the\n"
@@ -214,6 +221,15 @@ constexpr std::string_view usage =
     "                              it was saved with. Beside it the command line says only how it is run:\n"
     "                              in a window, with a file of events, and so on\n"
     "  --help                      print this text\n";
+
+/// The backend of a name that names one, and not a way to choose.
+[[nodiscard]] std::optional<BackendKind> backendNamed(std::string_view name) {
+    return name == "reference" ? std::optional{BackendKind::Reference}
+           : name == "avx2"    ? std::optional{BackendKind::Avx2}
+           : name == "vulkan"  ? std::optional{BackendKind::Vulkan}
+           : name == "half"    ? std::optional{BackendKind::Half}
+                               : std::nullopt;
+}
 
 template <typename Integer>
 [[nodiscard]] std::optional<Integer> parseInteger(std::string_view text) {
@@ -289,15 +305,21 @@ template <typename Integer>
             const std::size_t colon = text->find(':');
             const auto blocks = colon == std::string_view::npos ? std::optional<std::size_t>{} : parseInteger<std::size_t>(text->substr(0, colon));
             const std::string_view named = colon == std::string_view::npos ? std::string_view{} : text->substr(colon + 1);
-            const std::optional<BackendKind> second = named == "reference" ? std::optional{BackendKind::Reference}
-                                                      : named == "avx2"    ? std::optional{BackendKind::Avx2}
-                                                      : named == "vulkan"  ? std::optional{BackendKind::Vulkan}
-                                                      : named == "half"    ? std::optional{BackendKind::Half}
-                                                                           : std::nullopt;
+            const std::optional<BackendKind> second = backendNamed(named);
             if (!blocks || *blocks == 0 || *blocks > 4096 || !second) {
                 return fail(ErrorCode::InvalidArgument, std::format("'{}' is not a number of blocks, a colon and a backend among reference, avx2, vulkan and half", *text));
             }
             options.encoderSplit = std::pair{*blocks, *second};
+        } else if (argument == "--encoder-within") {
+            const auto text = value();
+            if (!text) { return std::unexpected(text.error()); }
+            const std::size_t colon = text->find(':');
+            const auto mebibytes = colon == std::string_view::npos ? std::optional<std::uint64_t>{} : parseInteger<std::uint64_t>(text->substr(0, colon));
+            const auto second = colon == std::string_view::npos ? std::optional<BackendKind>{} : backendNamed(text->substr(colon + 1));
+            if (!mebibytes || *mebibytes == 0 || *mebibytes > (1ULL << 30) || !second) {
+                return fail(ErrorCode::InvalidArgument, std::format("'{}' is not a number of mebibytes, a colon and a backend among reference, avx2, vulkan and half", *text));
+            }
+            options.encoderWithin = std::pair{*mebibytes << 20, *second};
         } else if (argument == "--experiment" || argument == "--save-experiment") {
             const auto text = value();
             if (!text) { return std::unexpected(text.error()); }
@@ -695,14 +717,17 @@ template <typename Integer>
         // It describes an encoder and stops: nothing of a session goes with it.
         for (const std::string_view argument : arguments) {
             if (argument.starts_with("--") && argument != "--encoder-info" && argument != "--encoder-heads" && argument != "--backend" && argument != "--adapter" &&
-                argument != "--encoder-split") {
+                argument != "--encoder-split" && argument != "--encoder-within") {
                 return fail(ErrorCode::InvalidArgument,
-                            std::format("--encoder-info is used with --encoder-heads, --encoder-split, --backend and --adapter only, not with {}", argument));
+                            std::format("--encoder-info is used with --encoder-heads, --encoder-split, --encoder-within, --backend and --adapter only, not with {}", argument));
             }
         }
     }
     if (options.encoderSplit && (options.encoderInfo.empty() || options.backend == BackendKind::Fastest)) {
         return fail(ErrorCode::InvalidArgument, "--encoder-split is used with --encoder-info and --backend: a split is between two backends that are named");
+    }
+    if (options.encoderWithin && (options.encoderInfo.empty() || options.backend == BackendKind::Fastest || options.encoderWithin->second == options.backend)) {
+        return fail(ErrorCode::InvalidArgument, "--encoder-within is used with --encoder-info and --backend, and names another backend: what one may not hold goes to the other");
     }
     if (!options.saveExperiment.empty() && (options.ui || options.probe || !options.weightsInfo.empty())) {
         return fail(ErrorCode::InvalidArgument, "--save-experiment is used with a session that runs: not with --ui, --probe or --weights-info");

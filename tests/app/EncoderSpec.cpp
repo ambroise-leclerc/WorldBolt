@@ -179,4 +179,60 @@ const speclab::Register measuresASplit{"An image encoder is computed by two back
         .Execute();
 }};
 
+const speclab::Register sharedOutWithinABudget{"An encoder is shared out so that one backend stays within a budget, the way that is measured to be the fastest", "app,integration", [] {
+    return speclab::Test("APP-ENCODER-004")
+        .Then("a way whose weights alone are over the budget is not made; every other is made, says what the first backend held, and is timed or given up; the one taken is the shortest that was timed and stays within the budget; with room for all, a backend alone can be taken; with room for no block, the second backend computes everything", [] {
+            const Sizes sizes{.width = 12, .heads = 3, .patch = 2, .across = 3, .down = 3, .hidden = 20, .blocks = 3};
+            const Tensors tensors = smallEncoder(sizes);
+            const compute::WeightsFile weights = asFile(tensors);
+            const VisionEncoderConfig config{.heads = sizes.heads};
+            std::uint64_t all = 0;
+            for (const auto& [name, tensor] : weights.tensors) {
+                all += static_cast<std::uint64_t>(tensor.elementCount()) * sizeof(float);
+            }
+            const auto two = weightsSharedOut(weights, 2);
+            const auto one = weightsSharedOut(weights, 1);
+            Assertions::assertTrue(two.first + two.second == all && one.first + one.second == all && one.first < two.first, "the weights are shared out as the blocks are");
+            const auto shared = [&](std::uint64_t budget) {
+                auto fits = shareOutWithin(weights, config, BackendKind::Reference, BackendKind::Half, budget);
+                Assertions::require(fits.has_value(), "the encoder must be shared out: {}", fits ? "" : fits.error().message);
+                Assertions::require(fits->tried.size() == 4 && fits->budget == budget && fits->blocks == 3 && fits->tokenBytes == 10 * 12 * 4, "from three blocks on the first to none");
+                for (std::size_t i = 0; i < 4; ++i) {
+                    const SplitTried& way = fits->tried[i];
+                    Assertions::assertTrue(way.firstBlocks == 3 - i && way.seconds.has_value() == way.reason.empty(), "a way was timed whole, or says why not");
+                    Assertions::assertTrue(!way.seconds || *way.seconds >= *fits->tried[fits->taken].seconds, "none that was timed is shorter than the one taken");
+                    Assertions::assertTrue(!way.seconds || !way.held || *way.held <= budget, "and none that was over the budget has a time");
+                }
+                return *std::move(fits);
+            };
+            // Room for everything: each way is made, and says what the first backend held, more than its weights.
+            const SplitThatFits roomy = shared(1ULL << 30);
+            for (const SplitTried& way : roomy.tried) {
+                Assertions::assertTrue(!way.reason.starts_with("not made") && (way.firstBlocks == 0) == !way.held.has_value(), "every way is made, and the first backend says what it held when it was given something");
+                Assertions::assertTrue(!way.held || *way.held > way.weightsOfFirst / 2, "which its weights are the most of");
+            }
+            Assertions::assertTrue(roomy.tried[0].weightsOfFirst == all && roomy.tried[1].weightsOfFirst == two.first && roomy.tried[2].weightsOfFirst == one.first && roomy.tried[3].weightsOfFirst == 0,
+                                   "the weights of the first backend are those of its blocks");
+            // Room for the weights of two blocks and not of three: the third way is made on what two hold. Whether it stays within is what it says it held.
+            const SplitThatFits tight = shared(all - 1);
+            Assertions::assertTrue(tight.tried[0].reason == std::format("not made: its weights alone take {}", compute::planBytes(all)) && !tight.tried[0].held && tight.taken != 0, tight.tried[0].reason);
+            // Just the weights of one block and what comes before: it computes besides, and goes over.
+            const std::uint64_t held = *roomy.tried[2].held;
+            Assertions::require(held > one.first / 2, "one block on the first backend held {} bytes", held);
+            if (held - 1 >= one.first) {
+                const SplitThatFits over = shared(held - 1);
+                Assertions::assertTrue(over.tried[2].reason.starts_with("over the budget: it held ") && !over.tried[2].seconds && over.taken == 3, over.tried[2].reason);
+            }
+            // Room for nothing: the second backend computes every block.
+            const SplitThatFits none = shared(1);
+            const std::string said = describeFit(none);
+            Assertions::assertTrue(none.taken == 3 && none.tried[3].seconds && said.contains("may hold 1 B at most in its memory: every block on the second is taken") &&
+                                       said.contains("  taken     every block on the second: ") && said.contains("every block on the first: not made: its weights alone take ") &&
+                                       said.contains("blocks 1 to 2 on the first, 3 to 3 on the second: not made") && !said.contains("the tokens cross"),
+                                   said);
+            Assertions::assertTrue(!shareOutWithin(weights, {.heads = 5}, BackendKind::Reference, BackendKind::Half, 1).has_value(), "an encoder that cannot be assembled is refused");
+        })
+        .Execute();
+}};
+
 } // namespace
