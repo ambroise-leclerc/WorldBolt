@@ -107,6 +107,52 @@ const speclab::Register replays{"A sequence of events is replayed into what it a
         .Execute();
 }};
 
+const speclab::Register saysTheLink{"The link a transfer went over is said by its event, and transfers are counted by link and by size", "core,unit", [] {
+    return speclab::Test("CORE-EVT-006")
+        .Then("placed goes from host memory and fetched back to it; nothing else goes over a link; each link has its transfers by powers of two, and the size most of its bytes went by", [] {
+            Assertions::assertTrue(linkOf({.kind = EventKind::Placed, .domain = 3}) == LinkEnds{.from = 0, .to = 3} && linkOf({.kind = EventKind::Fetched, .domain = 3}) == LinkEnds{.from = 3, .to = 0},
+                                   "a link has a direction");
+            for (const EventKind other : {EventKind::Kernel, EventKind::Drawn, EventKind::Batch, EventKind::Reserved, EventKind::Released, EventKind::HandedOver, EventKind::Part}) {
+                Assertions::assertTrue(!linkOf({.kind = other, .domain = 3}), std::format("'{}' moves nothing from one memory to another", toString(other)));
+            }
+            Assertions::assertTrue(!linkOf({.kind = EventKind::Placed, .domain = 0}), "nor does what is placed where it is");
+
+            EventStream stream;
+            const auto moves = [&](EventKind kind, std::uint32_t domain, std::uint64_t bytes) { stream.publish({.kind = kind, .executor = 1, .domain = domain, .bytes = bytes}); };
+            for (int time = 0; time < 100; ++time) {
+                moves(EventKind::Placed, 1, 16);
+            }
+            moves(EventKind::Placed, 1, 1024);
+            moves(EventKind::Placed, 1, 2047);
+            moves(EventKind::Placed, 1, 2048);
+            const Totals before = stream.totals();
+            moves(EventKind::Placed, 1, 1024);
+            moves(EventKind::Placed, 2, 1 << 20);
+            moves(EventKind::Fetched, 1, 700);
+            const Totals all = stream.totals();
+            Assertions::assertEqual(3U, all.links.size());
+            const LinkTotals& toFirst = all.links.at({.from = 0, .to = 1});
+            Assertions::assertTrue(toFirst.transfers == 104 && toFirst.bytes == 1600 + 1024 + 2047 + 2048 + 1024 && toFirst.largest == 2048 && toFirst.bySize.size() == 3 &&
+                                       toFirst.bySize.at(4) == LinkTotals::Size{.transfers = 100, .bytes = 1600} && toFirst.bySize.at(10) == LinkTotals::Size{.transfers = 3, .bytes = 4095} &&
+                                       toFirst.bySize.at(11) == LinkTotals::Size{.transfers = 1, .bytes = 2048},
+                                   "its transfers, by size");
+            Assertions::assertEqual(4095U / 3U, toFirst.usualBytes()); // most transfers are of 16 bytes, and most bytes are not
+            Assertions::assertTrue(LinkTotals{}.usualBytes() == 0, "nothing moved by no size");
+            std::uint64_t over = 0;
+            for (const auto& [ends, link] : all.links) {
+                over += link.bytes;
+            }
+            Assertions::assertEqual(all.executors.at(1).bytesPlaced + all.executors.at(1).bytesFetched, over);
+
+            const Totals after = since(all, before);
+            const LinkTotals& since = after.links.at({.from = 0, .to = 1});
+            Assertions::assertTrue(since.transfers == 1 && since.bytes == 1024 && since.usualBytes() == 1024 && since.bySize.size() == 1 && since.largest == 2048,
+                                   "between two totals, what went over it in between; the largest is that of the stream");
+            Assertions::assertTrue(replay(stream.from(0)) == all, "and a replay gives the same");
+        })
+        .Execute();
+}};
+
 using worldbolt::test::TempFile;
 
 std::string readText(const std::filesystem::path& path) {

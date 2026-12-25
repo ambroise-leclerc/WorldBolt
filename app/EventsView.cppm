@@ -213,12 +213,14 @@ struct RunBars {
         drawing.rows.emplace_back(nameOf(executor), std::format("in this step: {} kernels, {} batches, {} computing or waited for, {} placed, {} fetched{}", of.kernels, of.batches, ms(of.computing),
                                                                 bytes(of.bytesPlaced), bytes(of.bytesFetched), of.drawn != 0 ? std::format(", {} things drawn for a window", of.drawn) : ""));
     }
+    for (const auto& [ends, link] : did.links) {
+        drawing.rows.emplace_back(std::format("{} to {}", run.read.domainName(ends.from), run.read.domainName(ends.to)), std::format("in this step: {}", toldOf(link)));
+    }
     if (run.heldAfter.empty()) {
         drawing.rows.emplace_back("Held", std::format("not known: the file says that {} events are missing", run.read.lost));
     } else {
         for (const auto& [domain, held] : run.heldAfter[chosen]) {
-            const auto found = run.read.domains.find(domain);
-            drawing.rows.emplace_back(std::format("Held in {}", found != run.read.domains.end() ? found->second : std::format("memory domain {}", domain)),
+            drawing.rows.emplace_back(std::format("Held in {}", run.read.domainName(domain)),
                                       std::format("{} once this step was over", byteCount(held)));
         }
     }

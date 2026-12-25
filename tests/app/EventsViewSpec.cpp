@@ -111,6 +111,8 @@ const speclab::Register laysARunOut{"A run told again is laid out by its own tim
             Assertions::assertTrue(of(second, RunColours::part).size() == 4 && of(second, RunColours::now).empty(), "its four parts, and no moment of it");
             Assertions::assertTrue(rowOf(second, "Step shown") == "2 of 3, 0.40 ms: source 0.01 ms, predict 0.29 ms, sinks 0.01 ms, observe 0.06 ms", rowOf(second, "Step shown"));
             Assertions::assertTrue(rowOf(second, "a card").contains("1 kernels, 1 batches, 0.18 ms computing or waited for, 2 KiB placed, 512 B fetched"), rowOf(second, "a card"));
+            Assertions::assertTrue(rowOf(second, "host memory to memory of a card") == "in this step: 2 KiB in one transfer" && rowOf(second, "memory of a card to host memory") == "in this step: 512 B in one transfer",
+                                   "and over which link");
             Assertions::assertTrue(rowOf(second, "Held in memory of a card").starts_with("5 KiB") && rowOf(drawRun(where, *run, {.step = 0}), "Held in memory of a card").starts_with("4 KiB"), "what was held then");
 
             // Played: at 200 microseconds the batch is half way through what it had left, and nothing after it is there.

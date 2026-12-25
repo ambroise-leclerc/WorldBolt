@@ -89,10 +89,7 @@ struct StepRead {
         const auto found = read.names.find(number);
         return found != read.names.end() && !found->second.empty() ? found->second : std::format("number {}, which the file does not name", number);
     };
-    const auto domainOf = [&](std::uint32_t domain) {
-        const auto found = read.domains.find(domain);
-        return found != read.domains.end() ? found->second : std::format("memory domain {}", domain);
-    };
+    const auto domainOf = [&](std::uint32_t domain) { return read.domainName(domain); };
     const auto took = [&] { return milliseconds(std::chrono::duration<double>(event.took).count()); };
     const std::string bytes = byteCount(static_cast<std::int64_t>(std::min<std::uint64_t>(event.bytes, std::numeric_limits<std::int64_t>::max())));
     switch (event.kind) {
@@ -153,10 +150,7 @@ struct StepRead {
             const auto found = read->names.find(number);
             return found != read->names.end() ? found->second : std::string{};
         },
-        [&](std::uint32_t domain) {
-            const auto found = read->domains.find(domain);
-            return found != read->domains.end() ? found->second : std::format("memory domain {}", domain);
-        });
+        [&](std::uint32_t domain) { return read->domainName(domain); });
     if (steps.empty()) {
         return text + "steps       none is whole in this file\n";
     }
