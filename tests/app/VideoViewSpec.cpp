@@ -121,8 +121,35 @@ const speclab::Register drawsTheTokens{"The tokens of a video model are drawn al
                 Assertions::assertTrue(covered.columns == 1 && covered.rows == 1 && covered.column < 5 && covered.row < 3, "with fewer pixels than blocks, each has one");
             }
 
+            // Scored, the errors are bars from one floor, as high as they are, in the place of the blocks.
+            VideoShown scored = video;
+            scored.shape = {.seen = 4, .ahead = 4, .every = 3};
+            scored.scoring = true;
+            scored.scored = 7;
+            scored.errors = {{.predicted = 0.5, .persistence = 1.0, .mean = 0.25, .nearer = 0}, {.predicted = 0.75, .persistence = 0.5, .mean = 0.5, .nearer = 1}};
+            const DeviceDrawing bars = drawVideo(area, scored);
+            Assertions::assertTrue(!blockAt(area, scored, 0.5F * (framed->x0 + framed->x1), 0.5F * (framed->y0 + framed->y1)).has_value(), "no block is under the bars, where its square was");
+            const auto high = [&](std::uint32_t colour, std::size_t which) {
+                std::vector<float> found;
+                for (const Shape& shape : bars.shapes) {
+                    if (shape.kind != Shape::Kind::Line && shape.colour == colour && shape.radius == 1.0F) {
+                        found.push_back(shape.y1 - shape.y0);
+                    }
+                }
+                Assertions::require(found.size() == 2, "a bar of each colour for each of two times ahead");
+                return found[which];
+            };
+            const float whole = high(LatentColours::ofLast, 0);
+            Assertions::assertTrue(whole > 100.0F && std::abs(high(LatentColours::predicted, 0) - 0.5F * whole) < 0.01F && std::abs(high(meanOfTheSeen, 0) - 0.25F * whole) < 0.01F &&
+                                       std::abs(high(LatentColours::predicted, 1) - 0.75F * whole) < 0.01F && std::abs(high(LatentColours::ofLast, 1) - 0.5F * whole) < 0.01F,
+                                   "each as high as its error, at one scale from zero");
+            Assertions::assertTrue(std::ranges::any_of(bars.captions, [](const Caption& caption) { return caption.text == "+12 frames"; }) &&
+                                       std::ranges::any_of(bars.rows, [](const auto& row) { return row.first == "Error" && row.second.contains("0.750 predicted") && row.second.contains("not between images"); }),
+                                   "how far ahead, and what an error is, are said");
+
             VideoShown waiting;
             waiting.shape = {.seen = 8, .ahead = 8, .every = 4};
+            waiting.needed = 8;
             waiting.fitAfter = 4;
             Assertions::assertTrue(firstWords(drawVideo(area, waiting)).contains("being read and put together"), "a model takes time to be put together");
             waiting.assembled = true;
@@ -138,13 +165,18 @@ const speclab::Register drawsTheTokens{"The tokens of a video model are drawn al
         .Execute();
 }};
 
-/// A small video model of made-up weights, for clips of `shape`.
-Result<VideoModel> smallVideoModel(const ClipShape& shape) {
+/// The weights of a small video model, made up.
+compute::WeightsFile smallWeights() {
     test::Tensors tensors = test::smallVideoEncoder({});
     for (auto& [name, tensor] : test::smallPredictor(2)) {
         tensors.emplace(name, std::move(tensor));
     }
-    const compute::WeightsFile weights = test::asFile(tensors);
+    return test::asFile(tensors);
+}
+
+/// The model of these weights, for clips of `shape`.
+Result<VideoModel> smallVideoModel(const ClipShape& shape) {
+    const compute::WeightsFile weights = smallWeights();
     const auto backend = std::make_shared<const compute::ReferenceBackend>();
     auto seeing = VideoEncoder::create(weights, {.heads = 2}, {.frames = shape.seen, .width = shape.side, .height = shape.side}, backend);
     if (!seeing) {
@@ -154,7 +186,8 @@ Result<VideoModel> smallVideoModel(const ClipShape& shape) {
     if (!predictor) {
         return std::unexpected(predictor.error());
     }
-    return VideoModel{.seeing = std::move(*seeing), .predictor = std::move(*predictor), .file = "small", .computedBy = "the reference", .terms = "none"};
+    return VideoModel{.seeing = std::move(*seeing), .predictor = std::move(*predictor), .looking = [weights, backend, shape] {
+        return VideoEncoder::create(weights, {.heads = 2}, {.frames = shape.seen + shape.ahead, .width = shape.side, .height = shape.side}, backend); }, .file = "small", .computedBy = "the reference", .terms = "none"};
 }
 
 const speclab::Register followsTheSession{"A video model follows a session while someone looks, and the session measures the same", "app,integration", [] {
@@ -269,6 +302,31 @@ const speclab::Register followsTheSession{"A video model follows a session while
             Assertions::assertTrue(!trace.shown().picked.has_value() && trace.shown().pickedPaths.empty(), "it is of the images that are left");
             Assertions::assertTrue(trace.shown().clips == 0 && !trace.shown().fitted && trace.shown().paths.empty() && trace.shown().assembled, "a stream that starts again keeps nothing but the model");
 
+            // Scored, a clip has the frames that follow too, and its errors are those of the same clips scored apart.
+            trace.want(true);
+            trace.score(true);
+            Assertions::assertTrue(trace.shown().needed == 8 && trace.shown().scoring && trace.shown().scored == 0, "four frames more");
+            Assertions::assertTrue(session(&trace, 40, [&](std::uint64_t) { trace.settle(); }) == alone, "the session measures the same");
+            trace.settle();
+            const VideoShown scored = trace.shown();
+            std::vector<std::vector<Frame>> clips;
+            for (std::size_t first = 0; first + 8 <= kept.size(); ++first) {
+                clips.emplace_back(kept.begin() + static_cast<std::ptrdiff_t>(first), kept.begin() + static_cast<std::ptrdiff_t>(first) + 8);
+            }
+            const auto apart = measureVideoAhead(smallWeights(), {.heads = 2}, {.heads = 3}, shape, clips, std::make_shared<const compute::ReferenceBackend>());
+            Assertions::require(apart.has_value() && scored.scored == 13 && clips.size() == 13 && scored.errors.size() == 2 && scored.refused.empty(), "thirteen clips: {} {}", scored.scored, scored.refused);
+            for (std::size_t time = 0; time < 2; ++time) {
+                Assertions::assertNear(apart->ahead[time].predicted, scored.errors[time].predicted, 1e-9, "of the prediction");
+                Assertions::assertNear(apart->ahead[time].persistence, scored.errors[time].persistence, 1e-9, "of the last tokens seen");
+                Assertions::assertNear(apart->ahead[time].mean, scored.errors[time].mean, 1e-9, "of the mean of those seen");
+                Assertions::assertEqual(apart->ahead[time].nearer, scored.errors[time].nearer);
+            }
+            Assertions::assertTrue(scored.firstFrame == 24 && scored.lastFrame == 30, "what it shows ends before the frames it was scored on");
+            trace.score(false);
+            Assertions::assertTrue(trace.shown().errors.empty() && trace.shown().scored == 0 && trace.shown().needed == 4, "no longer scored, nothing is kept of it");
+            trace.want(false);
+            trace.startAgain();
+
             // A clip that cannot be computed, its frames of two sizes, stops the following and not the session; the next stream is followed.
             const auto give = [&](std::uint32_t side) {
                 const auto frame = Frame::create({side, side}, 0, {});
@@ -302,6 +360,23 @@ const speclab::Register followsTheSession{"A video model follows a session while
             }
             trace.settle();
             Assertions::assertTrue(trace.shown().refused.empty() && trace.shown().clips == 1, "and the one that starts is followed");
+
+            // An encoder that scoring needs and cannot be had stops the following until scoring is no longer asked for.
+            VideoTrace unscored{[&]() -> Result<VideoModel> {
+                                    auto made = smallVideoModel(shape);
+                                    if (made) {
+                                        made->looking = []() -> Result<std::unique_ptr<VideoEncoder>> { return fail(ErrorCode::Unsupported, "no room for another encoder"); };
+                                    }
+                                    return made;
+                                },
+                                shape};
+            unscored.want(true);
+            unscored.score(true);
+            session(&unscored, 40, [&](std::uint64_t) { unscored.settle(); });
+            Assertions::assertTrue(unscored.shown().refused.contains("no room") && unscored.shown().clips == 0, "why it shows nothing is said");
+            unscored.score(false);
+            session(&unscored, 40, [&](std::uint64_t) { unscored.settle(); });
+            Assertions::assertTrue(unscored.shown().refused.empty() && unscored.shown().clips > 0, "no longer scored, it is followed");
 
             VideoTrace broken{[]() -> Result<VideoModel> { return fail(ErrorCode::Unsupported, "no such model"); }, shape};
             broken.want(true);

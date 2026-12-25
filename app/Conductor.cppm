@@ -275,6 +275,11 @@ public:
             video_->want(wanted);
         }
     }
+    void scoreVideo(bool scoring) {
+        if (video_) {
+            video_->score(scoring);
+        }
+    }
     void pickBlock(std::optional<std::size_t> block) {
         if (video_) {
             video_->pick(block);

@@ -434,6 +434,9 @@ public:
                 result.push_back(std::move(eye));
             }
         }
+        if (conductor_.hasVideo() && floatingAt("video").open) {
+            result.push_back({.id = "video:score", .label = conductor_.video()->scoring ? "Video model: stop scoring" : "Video model: score its predictions"});
+        }
         if (conductor_.canRecord() && state.recorder) {
             // A recording is started from the next frame and ended when it is asked, the session running.
             const bool writing = state.recorder->is == RecorderIs::Writing;
@@ -571,6 +574,10 @@ public:
             }
             const auto started = conductor_.startRecording();
             return started ? std::expected<void, std::string>{} : std::unexpected(started.error().message);
+        }
+        if (id == "video:score" && conductor_.hasVideo() && floatingAt("video").open) {
+            conductor_.scoreVideo(!conductor_.video()->scoring);
+            return {};
         }
         if (id == "arm:eye" && conductor_.state().arm) {
             const auto chosen = std::ranges::find(armEyes, std::string_view{value}, &ArmEyeOffered::name);

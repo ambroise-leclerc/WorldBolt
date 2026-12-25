@@ -40,6 +40,8 @@ export namespace worldbolt::app {
 struct VideoModel {
     std::unique_ptr<VideoEncoder> seeing;
     std::unique_ptr<VideoPredictor> predictor;
+    /// Puts together the encoder of the frames seen and of those that follow, which only scoring needs. Called once.
+    std::move_only_function<Result<std::unique_ptr<VideoEncoder>>()> looking;
     std::string file;       ///< The name of the file its weights are in.
     std::string computedBy; ///< In words.
     std::string terms;      ///< What the weights state for their use, in words.
@@ -62,7 +64,8 @@ struct VideoShown {
     std::string terms;
     bool assembled{false};
     bool computing{false};      ///< A clip is being encoded now.
-    std::size_t held{0};        ///< Frames kept for the next clip, up to `shape.seen`.
+    std::size_t held{0};        ///< Frames kept for the next clip, of those it needs.
+    std::size_t needed{0};      ///< Those that are seen, and to score a prediction those that follow.
     std::size_t clips{0};       ///< Followed since the stream was started.
     std::size_t fitAfter{0};    ///< Clips after which the two directions are fitted, once.
     bool fitted{false};
@@ -81,6 +84,10 @@ struct VideoShown {
     std::uint64_t firstFrame{0};    ///< The frames of the stream the last clip was made of.
     std::uint64_t lastFrame{0};
     double seconds{0.0};            ///< What the last clip took to compute.
+    bool scoring{false};            ///< The predictions are compared with what came.
+    /// The errors by time ahead over the clips that were scored, as worldbolt.app.videoahead measures them, and how many.
+    std::vector<AheadError> errors;
+    std::size_t scored{0};
     std::string refused;            ///< Why there is nothing more to show. Empty: nothing went wrong.
 };
 
@@ -95,6 +102,7 @@ public:
     VideoTrace(VideoAssembler assemble, const ClipShape& shape) : assemble_{std::move(assemble)}, shape_{shape} {
         shown_.shape = shape;
         shown_.fitAfter = fitAfterClips;
+        shown_.needed = shape.seen;
         thread_ = std::jthread{[this](const std::stop_token& stop) { work(stop); }};
     }
     ~VideoTrace() override {
@@ -115,6 +123,23 @@ public:
         if (shown_.assembled) {
             shown_.refused.clear();
         }
+        woken_.notify_all();
+    }
+
+    /// Whether the predictions are scored: a clip then ends with the frames that were to be predicted, and what it shows is
+    /// older by as much. Asked again after it was not, the mean starts again.
+    void score(bool scoring) {
+        const std::lock_guard lock{mutex_};
+        if (shown_.scoring == scoring) {
+            return;
+        }
+        shown_.scoring = scoring;
+        forgetErrors();
+        if (shown_.assembled) {
+            shown_.refused.clear(); // it may have been scoring that went wrong: the encoder it needs is large
+        }
+        shown_.needed = needed();
+        shown_.held = std::min(frames_.size(), shown_.needed);
         woken_.notify_all();
     }
 
@@ -140,6 +165,7 @@ public:
         shown_.pickedPaths.clear();
         shown_.picked.reset(); // it was a block of the images that are left
         tracks_.clear();
+        forgetErrors();
     }
 
     [[nodiscard]] Result<void> consume(const Step& step) override {
@@ -151,10 +177,10 @@ public:
             return {};
         }
         frames_.push_back(step.observed);
-        if (frames_.size() > shape_.seen) {
-            frames_.pop_front();
+        if (frames_.size() > shape_.seen + shape_.ahead) {
+            frames_.pop_front(); // those that follow are kept too: scoring can be asked at any time
         }
-        shown_.held = frames_.size();
+        shown_.held = std::min(frames_.size(), needed());
         fresh_ = true;
         woken_.notify_all();
         return {};
@@ -187,6 +213,7 @@ private:
         std::vector<std::vector<double>> predicted{};
         std::vector<std::vector<double>> blocks{}; ///< The tokens of the last time seen.
         std::vector<float> all{};                  ///< Every token, those seen then those predicted, until the directions are fitted.
+        std::vector<AheadError> errors{};          ///< By time ahead, when the prediction was scored.
         std::shared_ptr<const Tracks> along{};     ///< Then where each is along the two directions, and no more of them.
     };
 
@@ -216,8 +243,16 @@ private:
         shown_.held = 0;
     }
 
+    [[nodiscard]] std::size_t needed() const { return shape_.seen + (shown_.scoring ? shape_.ahead : 0); }
+
+    void forgetErrors() {
+        ++scores_;
+        shown_.errors.clear();
+        shown_.scored = 0;
+    }
+
     [[nodiscard]] bool hasWork() const {
-        return wanted_ && shown_.refused.empty() && (!shown_.assembled || (fresh_ && frames_.size() == shape_.seen));
+        return wanted_ && shown_.refused.empty() && (!shown_.assembled || (fresh_ && frames_.size() >= needed()));
     }
 
     void work(const std::stop_token& stop) {
@@ -240,7 +275,9 @@ private:
                     shown_.refused = made.error().message;
                 }
             } else {
-                const std::vector<Frame> frames{frames_.begin(), frames_.end()};
+                // The last frames: those that are seen, then those that came after them when the prediction is scored.
+                const std::vector<Frame> frames{frames_.end() - static_cast<std::ptrdiff_t>(needed()), frames_.end()};
+                const std::uint64_t scores = scores_;
                 const std::uint64_t stream = stream_;
                 const std::uint64_t looks = looks_;
                 fresh_ = false;
@@ -250,6 +287,7 @@ private:
                 auto clip = follow(frames);
                 Kept next;
                 Drawn drawn;
+                const std::vector<AheadError> errors = clip ? std::move(clip->errors) : std::vector<AheadError>{};
                 if (clip && !stop.stop_requested()) {
                     next = kept_.of == stream ? kept_ : Kept{.of = stream};
                     drawn = keep(next, std::move(*clip));
@@ -264,11 +302,13 @@ private:
                     // A clip of a stream that was left, or of before nobody looked: neither what it holds nor what went
                     // wrong with it is shown, and no direction is drawn from it.
                 } else if (!clip) {
-                    shown_.refused = clip.error().message;
+                    if (scores == scores_) { // otherwise scoring was asked for, or no longer is, since: the next clip says
+                        shown_.refused = clip.error().message;
+                    }
                 } else {
                     shown_.seconds = seconds;
                     shown_.firstFrame = frames.front().sequence();
-                    shown_.lastFrame = frames.back().sequence();
+                    shown_.lastFrame = frames[shape_.seen - 1].sequence();
                     kept_ = std::move(next);
                     ++shown_.clips;
                     if (drawn.fitted) {
@@ -280,6 +320,9 @@ private:
                         tracks_ = std::move(drawn.tracks);
                         followPicked();
                     }
+                    if (!errors.empty() && scores == scores_) {
+                        keepErrors(errors);
+                    }
                 }
             }
             busy_ = false;
@@ -290,8 +333,8 @@ private:
     }
 
     /// The tokens of a clip, and those predicted for what follows it. Without the lock.
-    [[nodiscard]] Result<Clip> follow(std::span<const Frame> frames) const {
-        const auto video = videoOf(frames, shape_.side);
+    [[nodiscard]] Result<Clip> follow(std::span<const Frame> frames) {
+        const auto video = videoOf(frames.first(shape_.seen), shape_.side);
         if (!video) {
             return std::unexpected(video.error());
         }
@@ -333,7 +376,45 @@ private:
         };
         gather(*seen->tokens.floats(), timesSeen, true, clip.seen);
         gather(*predicted->floats(), timesAhead, false, clip.predicted);
+        if (frames.size() > shape_.seen) {
+            // Only now, the prediction made, is what follows looked at.
+            if (!looking_) {
+                auto made = model_.looking();
+                if (!made) {
+                    return std::unexpected(made.error());
+                }
+                looking_ = std::move(*made);
+            }
+            const auto whole = videoOf(frames, shape_.side);
+            if (!whole) {
+                return std::unexpected(whole.error());
+            }
+            const auto came = looking_->encode(*whole, &leaving_);
+            if (!came) {
+                return std::unexpected(came.error());
+            }
+            auto errors = errorsOf(*seen->tokens.floats(), *predicted->floats(), came->tokens.floats()->subspan(timesSeen * each * width), each, width);
+            if (!errors) {
+                return std::unexpected(errors.error());
+            }
+            clip.errors = std::move(*errors);
+        }
         return clip;
+    }
+
+    /// Adds the errors of a clip to the mean of those before. Under the lock.
+    void keepErrors(std::span<const AheadError> errors) {
+        shown_.errors.resize(errors.size());
+        const double before = static_cast<double>(shown_.scored);
+        for (std::size_t time = 0; time < errors.size(); ++time) {
+            AheadError& mean = shown_.errors[time];
+            const auto added = [&](double had, double here) { return (had * before + here) / (before + 1.0); };
+            mean.predicted = added(mean.predicted, errors[time].predicted);
+            mean.persistence = added(mean.persistence, errors[time].persistence);
+            mean.mean = added(mean.mean, errors[time].mean);
+            mean.nearer += errors[time].nearer;
+        }
+        ++shown_.scored;
     }
 
     /// Adds a clip to those kept, and puts along the directions what there is to draw. Without the lock: finding the
@@ -412,6 +493,8 @@ private:
     VideoAssembler assemble_;
     ClipShape shape_;
     VideoModel model_; ///< Of the thread, once assembled.
+    std::unique_ptr<VideoEncoder> looking_; ///< Of the thread, once a prediction was scored.
+    std::uint64_t scores_{0};               ///< How many times the mean of the errors started again.
     std::atomic<bool> leaving_{false};
     mutable std::mutex mutex_;
     std::condition_variable_any woken_;
@@ -458,12 +541,23 @@ private:
         if (!predictor) {
             return std::unexpected(predictor.error());
         }
-        return VideoModel{.seeing = std::move(*seeing), .predictor = std::move(*predictor), .file = file.filename().string(), .computedBy = namedInAReport(**compute), .terms = describeTerms(*terms)};
+        // Its weights are read again when it is asked for, and held on the card a second time.
+        auto looking = [file, shape, compute = *compute]() -> Result<std::unique_ptr<VideoEncoder>> {
+            const auto again = EncoderWeights::read(file, std::nullopt);
+            if (!again) {
+                return std::unexpected(again.error());
+            }
+            return VideoEncoder::create(again->source(), {}, {.frames = shape.seen + shape.ahead, .width = shape.side, .height = shape.side}, compute);
+        };
+        return VideoModel{.seeing = std::move(*seeing), .predictor = std::move(*predictor), .looking = std::move(looking), .file = file.filename().string(), .computedBy = namedInAReport(**compute), .terms = describeTerms(*terms)};
     };
 }
 
 /// The colour of what is predicted of the block that was picked: that of the picked, paler.
 inline constexpr std::uint32_t pickedPredicted = 0xFFB7F0C3U;
+
+/// The colour of the error of the mean of what was seen.
+inline constexpr std::uint32_t meanOfTheSeen = 0xFF9AA7B4U;
 
 /// The two parts of the view are where those of the view of the latents of the workshop's own predictors are: what places
 /// these is asked with the blocks for patches.
@@ -497,9 +591,10 @@ struct Pixels {
     return {.column = left, .row = top, .columns = std::max(left + 1, first(block % across + 1, geometry.width)) - left, .rows = std::max(top + 1, first(block / across + 1, geometry.height)) - top};
 }
 
-/// The block whose square is at a point of the view, or none.
+/// The block whose square is at a point of the view, or none: once errors are drawn in the place of the squares, there is
+/// none to press.
 [[nodiscard]] std::optional<std::size_t> blockAt(Area where, const VideoShown& video, float x, float y) {
-    return video.fitted ? patchAt(where, placedAs(video), x, y) : std::nullopt;
+    return video.fitted && video.scored == 0 ? patchAt(where, placedAs(video), x, y) : std::nullopt;
 }
 
 /// The tokens in `where`. To the left, the mean token of each time along the two directions: of each of the last clips,
@@ -539,7 +634,7 @@ struct Pixels {
     }
     if (!video.fitted) {
         only(!video.assembled ? std::string{"the video model is being read and put together"}
-             : video.clips == 0 ? std::format("{} of the {} frames of the first clip", video.held, video.shape.seen)
+             : video.clips == 0 ? std::format("{} of the {} frames of the first clip", video.held, video.needed)
                                 : std::format("{} of the {} clips after which the two directions are fitted", video.clips, video.fitAfter));
         return drawing;
     }
@@ -620,7 +715,33 @@ struct Pixels {
     words(std::format("the mean token of each time, along the two directions that hold {:.0f} % and {:.0f} % of what those seen varied by", video.shares[0] * 100.0, video.shares[1] * 100.0), left,
           where.y + 4.0F, left + side, top - 2.0F, CaptionPlace::Foot);
     words(video.picked ? "blue: the times seen · amber: those predicted · green: the block picked, seen then predicted, about its own middle" : "blue: the times seen · amber: those predicted", left, top + side + 2.0F, left + side, where.y + where.height - 4.0F, CaptionPlace::Foot);
-    if (layout.down > 0) {
+    if (layout.down > 0 && video.scored > 0) {
+        // In the place of the blocks: by time ahead, what the prediction is away from what came, and what the two that learn
+        // nothing are, from zero up at one scale.
+        const float right = layout.mapLeft + layout.cell * static_cast<float>(video.across);
+        const float down = layout.mapTop + layout.cell * static_cast<float>(layout.down) - 18.0F;
+        double largest = 0.0;
+        for (const AheadError& error : video.errors) {
+            largest = std::max({largest, error.predicted, error.persistence, error.mean});
+        }
+        const float group = (right - layout.mapLeft) / static_cast<float>(video.errors.size());
+        const float bar = 0.22F * group;
+        for (std::size_t time = 0; time < video.errors.size(); ++time) {
+            const AheadError& error = video.errors[time];
+            const float start = layout.mapLeft + (static_cast<float>(time) + 0.17F) * group;
+            const std::array<std::pair<double, std::uint32_t>, 3> bars{{{error.predicted, LatentColours::predicted}, {error.persistence, LatentColours::ofLast}, {error.mean, meanOfTheSeen}}};
+            for (std::size_t which = 0; which < bars.size(); ++which) {
+                const float x = start + static_cast<float>(which) * bar;
+                const float high = largest > 0.0 ? static_cast<float>(bars[which].first / largest) * (down - layout.mapTop) : 0.0F;
+                shapes.push_back({.x0 = x + 1.0F, .y0 = down - high, .x1 = x + bar - 1.0F, .y1 = down, .radius = 1.0F, .colour = bars[which].second});
+            }
+            words(std::format("+{} frames", (time + 1) * video.shape.ahead / video.errors.size() * video.shape.every), layout.mapLeft + static_cast<float>(time) * group, down + 2.0F,
+                  layout.mapLeft + static_cast<float>(time + 1) * group, down + 18.0F, CaptionPlace::Foot);
+        }
+        shapes.push_back({.kind = Shape::Kind::Line, .x0 = layout.mapLeft, .y0 = down, .x1 = right, .y1 = down, .radius = 0.5F, .colour = LatentColours::frame});
+        words(std::format("how far from what came, over {} clips · amber: predicted · blue: the last seen, again · grey: the mean of the seen", video.scored), layout.mapLeft, where.y + 4.0F, right,
+              layout.mapTop - 2.0F, CaptionPlace::Foot);
+    } else if (layout.down > 0) {
         float largest = 0.0F;
         for (const float value : video.blocks) {
             largest = std::max(largest, std::abs(value));
@@ -648,6 +769,18 @@ struct Pixels {
                                                         "kept; for the blocks, that along which those of the last of these clips varied most. What sets a prediction apart along any other direction is not drawn",
                                                         video.width, video.fitAfter));
     drawing.rows.emplace_back("Paths", std::format("the last {} clips, the newest brightest: blue, the times that were seen, the last marked; amber, those the model predicts from them", video.paths.size()));
+    if (video.scoring) {
+        std::string errors;
+        for (std::size_t time = 0; time < video.errors.size(); ++time) {
+            const AheadError& error = video.errors[time];
+            errors += std::format("{}{} frames ahead: {:.3f} predicted, {:.3f} the last seen, {:.3f} the mean of the seen, nearer than both in {}", time == 0 ? "" : "; ",
+                                  (time + 1) * video.shape.ahead / video.errors.size() * video.shape.every, error.predicted, error.persistence, error.mean, error.nearer);
+        }
+        drawing.rows.emplace_back("Error", video.scored == 0 ? std::string{"no clip scored yet: the frames that follow have to come, and an encoder for them to be put together"}
+                                                             : std::format("{}. Over {} clips, which may share frames: the mean magnitude of the differences with the tokens of what came, brought to a spread of 1. "
+                                                                           "It is in the latent space of this model, not between images",
+                                                                           errors, video.scored));
+    }
     drawing.rows.emplace_back("Picked", video.picked ? std::format("the block of column {} and row {} of {} x {}, counted from 1: green, where its own token is at each time of the last clips, and paler where the model "
                                                                    "predicts it, about the middle of where it was seen, at the scale of the mean; pick it again to let it go",
                                                                    *video.picked % video.across + 1, *video.picked / video.across + 1, video.across, video.across)
