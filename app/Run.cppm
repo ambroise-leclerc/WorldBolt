@@ -204,6 +204,9 @@ struct Run {
         run->guidance = std::make_unique<GuidanceSink>(run->scene.held,
                                                        options.guide == GuideKind::Observed ? GuidanceFrame::Observed : GuidanceFrame::Predicted,
                                                        run->scene.metresPerColumn, options.guide == GuideKind::None ? 0.0 : 1.0);
+        if (options.guide == GuideKind::Predicted) {
+            run->guidance->lookAhead(*run->chosen.model, options.anticipate);
+        }
         session.attach(*run->guidance);
     }
     if (!options.record.empty()) {
@@ -300,7 +303,11 @@ struct Run {
         text += std::format("tissue      drifts {:.1f} mm to each side in {:.1f} s\n", options.drift.first * 1e3, options.drift.second);
         text += std::format("guidance    {}\n", options.guide == GuideKind::None       ? "none: the arm is left where it is"
                                        : options.guide == GuideKind::Observed ? "by the frame just acquired, with no delay"
-                                                                                   : "by the frame the model predicts, as a system one frame late has it");
+                                       : run.guidance != nullptr && run.guidance->ahead() != 0
+                                           ? std::format("by the frame the model predicts {} frames further than the one being acquired: the arm is commanded to "
+                                                         "where the cavity is expected to be",
+                                                         run.guidance->ahead())
+                                           : std::string{"by the frame the model predicts, as a system one frame late has it"});
         text += std::format("tracking    cavity off centre by {:.2f} mm on average, {:.2f} mm at worst; found in {} of {} frames; tip {:.2f} mm out of the image plane at most\n",
                      tracked.meanAbsoluteOffsetMetres * 1e3, tracked.worstAbsoluteOffsetMetres * 1e3, tracked.guided, tracked.frames,
                      run.scene.held->farthestOutOfPlaneMetres() * 1e3);

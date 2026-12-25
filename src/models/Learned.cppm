@@ -180,17 +180,26 @@ public:
         Frame before = *previous_;
         Frame current = *last_;
         const double toNext = columnsOf(told_);
+        // What an executor holds of a prediction is that of the frame to come: a prediction asked further ahead does
+        // not take its place, or whoever shows the prediction from where it was computed would show another frame.
+        const std::optional<HeldPrediction> held = held_;
+        const auto keep = [&](Result<Frame> result) {
+            if (horizon > 1) {
+                held_ = held;
+            }
+            return result;
+        };
         for (std::uint32_t h = 0; h < horizon; ++h) {
             auto next = step(before, current, {.toLast = h == 0 ? columnsOf(ledToLast_) : toNext, .toNext = toNext});
             if (!next) {
-                return next;
+                return keep(std::move(next));
             }
             before = std::move(current);
             current = std::move(*next);
         }
         current.setSequence(last_->sequence() + horizon);
         current.setTime(last_->time() + (last_->time() - previous_->time()) * horizon);
-        return current;
+        return keep(std::move(current));
     }
 
     void reset() noexcept override {

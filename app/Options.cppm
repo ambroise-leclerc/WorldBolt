@@ -46,6 +46,9 @@ struct Options {
     std::uint64_t scene{0};
     bool robot{false}; ///< With the simulated source: a simulated arm holds the probe.
     GuideKind guide{GuideKind::Predicted}; ///< With the arm: which frame guides it.
+    /// With the arm guided by what the model predicts: how many frames further than the one being
+    /// acquired the guidance looks. 0: at that frame.
+    std::uint32_t anticipate{0};
     /// With the arm: how far the tissue drifts under it to each side, in metres, and in how many seconds.
     std::pair<double, double> drift{0.004, 4.0};
     std::uint64_t frames{300};    ///< Steps to run; 0: until the source ends.
@@ -107,6 +110,9 @@ constexpr std::string_view usage =
     "                              with --robot, what guides the arm: the frame the model predicts, as a\n"
     "                              system one frame late would have it (default); the frame just\n"
     "                              acquired; or nothing\n"
+    "  --anticipate N              with --robot guided by what the model predicts: the guidance looks at\n"
+    "                              the frame the model predicts N frames further than the one being\n"
+    "                              acquired, to command the arm to where the cavity is expected to be\n"
     "  --drift MM:SECONDS          with --robot, the tissue drifts MM millimetres to each side and back\n"
     "                              in SECONDS (default: 4:4)\n"
     "  --backend fastest|reference|avx2|vulkan|half\n"
@@ -342,6 +348,14 @@ template <typename Integer>
             }
         } else if (argument == "--robot") {
             options.robot = true;
+        } else if (argument == "--anticipate") {
+            const auto text = value();
+            if (!text) { return std::unexpected(text.error()); }
+            const auto frames = parseInteger<std::uint32_t>(*text);
+            if (!frames || *frames == 0 || *frames > 30) {
+                return fail(ErrorCode::InvalidArgument, std::format("'{}' is not a number of frames between 1 and 30", *text));
+            }
+            options.anticipate = *frames;
         } else if (argument == "--guide") {
             const auto text = value();
             if (!text) { return std::unexpected(text.error()); }
@@ -621,6 +635,9 @@ template <typename Integer>
     }
     if ((driftGiven || guideGiven) && !options.robot) {
         return fail(ErrorCode::InvalidArgument, "--guide and --drift are only used with --robot");
+    }
+    if (options.anticipate != 0 && (!options.robot || options.guide != GuideKind::Predicted)) {
+        return fail(ErrorCode::InvalidArgument, "--anticipate is only used with --robot guided by what the model predicts");
     }
     if (options.model == ModelKind::Shift && ((options.source != SourceKind::Simulated && options.source != SourceKind::Replay) || options.ui)) {
         return fail(ErrorCode::InvalidArgument, "--model shift is only used with --source simulated or --source replay, without --ui");

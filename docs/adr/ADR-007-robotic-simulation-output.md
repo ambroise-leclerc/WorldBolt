@@ -44,6 +44,30 @@ separates the best of them. And predicting the frame cannot do better than havin
 the floor of this loop, set by the arm's response and by a controller that follows what it sees
 at once. A guide that does better has to anticipate, which this record does not describe.
 
+*(added on 2026-12-25)* **A first way to anticipate was tried, and makes every guide worse.** The
+guidance can be told to look further (`--anticipate N`): at the frame the model predicts N frames
+after the one being acquired, so that the arm is commanded to where the cavity is expected to be.
+On the same 16 seeds, each guide against itself looking at the frame being acquired
+(`worldbolt-train --judge ... --anticipate`):
+
+| What guides the arm | At the frame | 1 further | 2 further | 3 further | 5 further |
+|---|---|---|---|---|---|
+| Version 5, chosen in the loop | 0.201 mm | 0.293 mm | 0.404 mm | 1.15 mm | 31 mm |
+| Version 6, trained on many scenes | 0.216 mm | 0.280 mm | 0.348 mm | 2.6 mm | 35 mm |
+| Version 7, trained three frames ahead | 0.212 mm | 0.277 mm | 0.344 mm | 7.6 mm | 40 mm |
+| Shifted persistence | 0.324 mm | 0.448 mm | 0.569 mm | 2.8 mm | 12 mm |
+| Linear extrapolation | 0.518 mm | 0.826 mm | 1.08 mm | 1.27 mm | 1.53 mm |
+
+One frame further costs a learned guide 0.065 to 0.092 mm, sixty times what a seed changes; from
+three frames the arm no longer follows the cavity, and from five it is at the end of its reach.
+Persistence predicts the same frame however far it is asked, and is unchanged. A likely reason,
+which was not measured: a model asked for a frame further ahead takes the probe to go on moving as
+it last did, and the arm is then commanded on top of a motion it is already making; with a
+controller that corrects the whole of what it sees at once, that is a correction made twice. What
+this says is that looking further with these models and this controller does not anticipate: a
+guide that does has to know what the arm will do, or a controller that corrects less, and neither
+exists.
+
 Two things in it were not expected. Guiding by the predicted frame of the simplest model costs
 little against guiding with no delay: the arm takes about three frames to settle, and that, not
 the frame of delay, is what limits it. And the model that is told the arm's motion guides *worse*
