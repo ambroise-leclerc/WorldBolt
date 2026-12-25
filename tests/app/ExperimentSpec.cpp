@@ -278,9 +278,14 @@ const speclab::Register runsAgainTheSame{"A session run again from its experimen
                                                                std::vector<std::string_view>{"--model", "persistence", "--experiment", name},
                                                                std::vector<std::string_view>{"--experiment", name, "--save-experiment", "again.wbexp"},
                                                                std::vector<std::string_view>{"--experiment", name, "--experiment", name},
+                                                               std::vector<std::string_view>{"--experiment", name, "--probe"},
+                                                               std::vector<std::string_view>{"--experiment", name, "--weights-info", "w.safetensors"},
+                                                               std::vector<std::string_view>{"--experiment", name, "--encoder-info", "e.safetensors"},
+                                                               std::vector<std::string_view>{"--experiment", name, "--ui"},
                                                                std::vector<std::string_view>{"--experiment"}}) {
                 const auto refused = optionsFromExperiment(beside);
-                Assertions::require(!refused.has_value() && refused.error().code == ErrorCode::InvalidArgument, "an option the experiment defines is not given beside it");
+                Assertions::require(!refused.has_value() && refused.error().code == ErrorCode::InvalidArgument,
+                                    "an option the experiment defines, or one that runs no session of it, is not given beside it");
             }
             const std::vector<std::string_view> none{"--frames", "3"};
             Assertions::assertTrue(optionsFromExperiment(none).has_value() && !optionsFromExperiment(none)->has_value(), "a command line that names no experiment is left as it is");

@@ -463,6 +463,11 @@ struct ExperimentRead {
         if (argument == "--save-experiment") {
             return fail(ErrorCode::InvalidArgument, "--save-experiment is not used with --experiment: the experiment is already a file");
         }
+        // What runs no session of the experiment, or one whose figures nothing would compare, is not said beside it.
+        if (argument == "--probe" || argument == "--probe-read" || argument == "--weights-info" || argument == "--encoder-info" || argument == "--encoder-heads" ||
+            argument == "--ui" || argument == "--no-browser") {
+            return fail(ErrorCode::InvalidArgument, std::format("{} is not used with --experiment: an experiment is run to its end, or shown in the native window", argument));
+        }
     }
     auto experiment = readExperiment(path);
     if (!experiment) {
