@@ -152,8 +152,13 @@ const speclab::Register saysAndDoes{"The scene of a session says what can be don
             const auto saved = readExperiment(file.path());
             Assertions::require(saved.has_value() && saved->measured.has_value() && saved->measured->frames == 4, "it is the session up to its fourth frame");
             Assertions::assertTrue(scene.saved() == std::vector<std::filesystem::path>{file.path()}, "and the scene keeps what it saved");
-            Assertions::assertTrue(lineOf("Experiment").value == std::format("{}: the 4 frames since the last start", file.path().filename().string()) &&
-                                       lineOf("Experiment").from.contains(file.path().string()) && lineOf("Experiment").from.contains("Nothing the window showed before that start is in it"),
+            Assertions::assertTrue(lineOf("Experiment").value == std::format("{}: the first 4 frames of this start", file.path().filename().string()) &&
+                                       lineOf("Experiment").from.contains(file.path().string()) && lineOf("Experiment").from.contains("nothing the window showed before that start is"),
+                                   lineOf("Experiment").value);
+            // The session goes on: the file still holds its first four frames, and the line still says four.
+            beats(*conductor, 3);
+            Assertions::assertTrue(conductor->state().steps == 7 && lineOf("Experiment").value.contains("the first 4 frames of this start") &&
+                                       lineOf("Experiment").from.contains("The frames run since the saving are not in it"),
                                    lineOf("Experiment").value);
             std::filesystem::remove(file.path());
 

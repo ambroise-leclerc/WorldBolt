@@ -81,11 +81,11 @@ public:
                                    "it measured since it was last started. Nothing the window showed before that start will be in it",
                                    saveTo_.string());
             } else if (last->start == starts) {
-                value = std::format("{}: the {} frames since the last start", last->file.filename().string(), last->frames);
+                value = std::format("{}: the first {} frames of this start", last->file.filename().string(), last->frames);
                 from = std::format("written to {} by the control that saves: what the session is made of, the SHA-256 of what it reads, and what it measured "
-                                   "over the frames run since it was last started. Nothing the window showed before that start is in it. Run again without a "
-                                   "window, it is that session up to that frame",
-                                   last->file.string());
+                                   "over the first {} frames run since it was last started. The frames run since the saving are not in it, and nothing the "
+                                   "window showed before that start is. Run again without a window, it is that session up to that frame",
+                                   last->file.string(), last->frames);
             } else {
                 // The session was started again since: what was saved is of a start before, and the session that runs is not saved.
                 value = std::format("{}: {} frames of an earlier start; the session that runs is not saved", last->file.filename().string(), last->frames);
