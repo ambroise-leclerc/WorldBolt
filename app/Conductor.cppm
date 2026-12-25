@@ -382,6 +382,12 @@ public:
     /// does not step, and only then: over, or paused with no step asked for, and no step being
     /// made. Its image then stays the one named. A step asked of a paused session takes the number
     /// away until it has run, and so does a step that was being made when the session was paused.
+    ///
+    /// What this cannot do: the page places these words when it reads them, and shows the ones it
+    /// last read until then. It reads them again as soon as a control was used (`act` in
+    /// app/ui/window.js), so that a number stays under an image that moved on for the time of that
+    /// one reading, and no longer. Holding the session until the page has answered would make the
+    /// engine wait for a view, which it never does (ADR-017, point 7). The SRS states this limit.
     [[nodiscard]] std::vector<Caption> captions(View view, std::uint32_t width, std::uint32_t height) const {
         bool still = false;
         {

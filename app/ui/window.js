@@ -311,6 +311,8 @@
         } catch (error) {
             said.textContent = String((error && error.message) || error);
         }
+        // At once, and not at the next half second: what a control changed, the number of a frame under an image that
+        // is about to move on for one, is not left on the screen longer than this reading takes.
         read(true);
     };
     const showControls = (text) => {
