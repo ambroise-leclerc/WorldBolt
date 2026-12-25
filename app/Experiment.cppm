@@ -464,6 +464,14 @@ struct ExperimentRead {
     if (!options) {
         return fail(options.error().code, std::format("'{}': {}", path.string(), options.error().message));
     }
+    // What it reads has to be said by its digest: an experiment with weights or an input and no digest of them would
+    // run on whatever is found at that path.
+    if (options->model == ModelKind::Learned && !experiment->digests.contains("weights")) {
+        return fail(ErrorCode::Format, std::format("'{}': the experiment has a learned model and no SHA-256 of its weights", path.string()));
+    }
+    if (!options->input.empty() && !experiment->digests.contains("input")) {
+        return fail(ErrorCode::Format, std::format("'{}': the experiment reads an input and holds no SHA-256 of it", path.string()));
+    }
     // The files it reads have to be those it was saved with: the same path can hold other bytes.
     for (const auto& [what, saved] : experiment->digests) {
         const std::filesystem::path& file = what == "weights" ? options->weights : options->input;

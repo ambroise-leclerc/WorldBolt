@@ -286,6 +286,25 @@ const speclab::Register runsAgainTheSame{"A session run again from its experimen
             Assertions::assertTrue(optionsFromExperiment(none).has_value() && !optionsFromExperiment(none)->has_value(), "a command line that names no experiment is left as it is");
 
             const std::string savedWith = experimentOf(options)->digests.at("weights");
+            // An experiment that names weights, or an input, and holds no digest of them is not run: it could not refuse others.
+            {
+                Experiment without = *experimentOf(options, measured);
+                without.digests.erase("weights");
+                const TempFile unsigned_{"no-digest.wbexp"};
+                Assertions::require(saveExperiment(unsigned_.path(), without).has_value(), "the file must be written");
+                const std::string unsignedName = unsigned_.path().string();
+                const std::vector<std::string_view> naming{"--experiment", unsignedName};
+                const auto refused = optionsFromExperiment(naming);
+                Assertions::require(!refused.has_value() && refused.error().code == ErrorCode::Format && refused.error().message.contains("no SHA-256 of its weights"),
+                                    "weights with no digest are not run: {}", refused ? "" : refused.error().message);
+                Experiment reading{.options = {{"--source", "replay"}, {"--input", "/data/run.wbrec"}, {"--model", "persistence"}, {"--frames", "0"}}, .digests = {}, .measured = std::nullopt};
+                const TempFile unread{"no-input-digest.wbexp"};
+                Assertions::require(saveExperiment(unread.path(), reading).has_value(), "the file must be written");
+                const std::string unreadName = unread.path().string();
+                const std::vector<std::string_view> namingInput{"--experiment", unreadName};
+                const auto refusedInput = optionsFromExperiment(namingInput);
+                Assertions::require(!refusedInput.has_value() && refusedInput.error().message.contains("holds no SHA-256 of it"), "nor is an input with no digest");
+            }
             // The weights are changed: the same path no longer holds what the experiment was saved with.
             {
                 std::fstream changed{weights.path(), std::ios::binary | std::ios::in | std::ios::out};
