@@ -3,7 +3,7 @@
 //
 // WorldBolt - the workshop application
 // Role: the machine, as a small view that floats over what a window shows (ADR-017, points 2, 4
-//       and 6). Each part has its picture: the source, the processor, host memory, the card, the
+//       and 6). Each part has its picture: the source, the processor, host memory, each card, the
 //       window, the storage of the weights. Between them, the way of the data of a step: where
 //       it enters, where the model is computed, what comes back and what goes to the window; a
 //       link as wide as the throughput measured on it; dots while bytes move; and under them the
@@ -519,7 +519,6 @@ public:
         const std::size_t accelerators = inventory.accelerators.size();
         ExecutorTotals onProcessor;
         ExecutorTotals onCards;
-        std::optional<std::size_t> busiestCard;
         std::vector<ExecutorTotals> perCard(accelerators);
         if (events_) {
             for (const auto& [executor, did] : recent.executors) {
@@ -540,21 +539,26 @@ public:
                 }
             }
         }
-        // One card has its picture: the one the engine uses, or the first there is.
+        // One card is in the row of the step: the one that hands images to the window, or else the first the engine uses,
+        // or else the first there is. The others have a smaller picture under it, with their own links.
         std::optional<std::size_t> card;
+        int usedAs = 0;
+        std::vector<std::size_t> cards;
         for (std::size_t i = 0; i < accelerators; ++i) {
             if (inventory.accelerators[i].kind == AdapterKind::Software) {
                 continue;
             }
+            cards.push_back(i);
             const ExecutorTotals& did = perCard[i];
-            const bool used = did.kernels + did.drawn + did.bytesPlaced + did.imagesHandedOver > 0;
-            if (!card || (used && !busiestCard)) {
+            const int as = did.imagesHandedOver > 0 ? 3 : did.kernels + did.drawn + did.bytesPlaced > 0 ? 2 : 1;
+            if (as > usedAs) {
                 card = i;
-            }
-            if (used && !busiestCard) {
-                busiestCard = i;
+                usedAs = as;
             }
         }
+        std::vector<std::size_t> otherCards;
+        std::ranges::copy_if(cards, std::back_inserter(otherCards), [&](std::size_t i) { return i != *card; });
+        const bool modelOnOther = std::ranges::any_of(otherCards, [&](std::size_t i) { return perCard[i].kernels > 0; });
         if (card) {
             onCards = perCard[*card];
         }
@@ -580,16 +584,22 @@ public:
         const auto fastest = [](const std::optional<Link>& link) {
             return link && !link->measures.empty() ? link->measures.back().medianBytesPerSecond() : 0.0;
         };
-        const std::optional<Link> toCard = card && survey_.cards[*card] ? std::optional<Link>{survey_.cards[*card]->toCard} : std::nullopt;
-        const std::optional<Link> fromCard = card && survey_.cards[*card] ? std::optional<Link>{survey_.cards[*card]->fromCard} : std::nullopt;
-        const std::optional<Link> toCardLoaded =
-            card && *card < survey_.cardsLoaded.size() && survey_.cardsLoaded[*card] ? std::optional<Link>{survey_.cardsLoaded[*card]->toCard} : std::nullopt;
-        const std::optional<Link> fromCardLoaded =
-            card && *card < survey_.cardsLoaded.size() && survey_.cardsLoaded[*card] ? std::optional<Link>{survey_.cardsLoaded[*card]->fromCard} : std::nullopt;
-        // Every measure that is drawn is against the one scale, those under load too: a link can measure more under load than
-        // at rest, since two measures of a link differ from one minute to the next.
-        const double scale = std::max({fastest(survey_.hostCopy), fastest(survey_.storageRead), fastest(toCard), fastest(fromCard), fastest(survey_.hostCopyLoaded),
-                                       fastest(toCardLoaded), fastest(fromCardLoaded)});
+        /// One way of the links of a card, at rest or under load, when it was measured.
+        const auto linkOf = [](const std::vector<std::optional<CardLinks>>& measured, std::optional<std::size_t> of, Link CardLinks::*side) {
+            return of && *of < measured.size() && measured[*of] ? std::optional<Link>{(*measured[*of]).*side} : std::nullopt;
+        };
+        const std::optional<Link> toCard = linkOf(survey_.cards, card, &CardLinks::toCard);
+        const std::optional<Link> fromCard = linkOf(survey_.cards, card, &CardLinks::fromCard);
+        const std::optional<Link> toCardLoaded = linkOf(survey_.cardsLoaded, card, &CardLinks::toCard);
+        const std::optional<Link> fromCardLoaded = linkOf(survey_.cardsLoaded, card, &CardLinks::fromCard);
+        // Every measure that is drawn is against the one scale, those under load and those of every card too: a link can
+        // measure more under load than at rest, since two measures of a link differ from one minute to the next.
+        double scale = std::max({fastest(survey_.hostCopy), fastest(survey_.storageRead), fastest(survey_.hostCopyLoaded)});
+        for (const std::size_t i : cards) {
+            for (const auto* measured : {&survey_.cards, &survey_.cardsLoaded}) {
+                scale = std::max({scale, fastest(linkOf(*measured, i, &CardLinks::toCard)), fastest(linkOf(*measured, i, &CardLinks::fromCard))});
+            }
+        }
         const auto wideAs = [&](const std::optional<Link>& link) {
             const double rate = fastest(link);
             return rate > 0.0 && scale > 0.0 ? std::max(thin, widest * static_cast<float>(rate / scale)) : thin;
@@ -699,8 +709,8 @@ public:
                   CaptionPlace::Middle);
             const std::string_view cardWhen = *card < survey_.cardWhen.size() ? std::string_view{survey_.cardWhen[*card]} : std::string_view{};
             const std::string_view loadedWhen = *card < survey_.cardLoadedWhen.size() ? std::string_view{survey_.cardLoadedWhen[*card]} : std::string_view{};
-            measureRow("Host memory to the card", toCard, survey_.cardNotes[*card], onCards.bytesPlaced, cardWhen, toCardLoaded, loadedWhen);
-            measureRow("The card to host memory", fromCard, survey_.cardNotes[*card], onCards.bytesFetched, cardWhen, fromCardLoaded, loadedWhen);
+            measureRow("Host memory to the card", toCard, *card < survey_.cardNotes.size() ? std::string_view{survey_.cardNotes[*card]} : std::string_view{}, onCards.bytesPlaced, cardWhen, toCardLoaded, loadedWhen);
+            measureRow("The card to host memory", fromCard, *card < survey_.cardNotes.size() ? std::string_view{survey_.cardNotes[*card]} : std::string_view{}, onCards.bytesFetched, cardWhen, fromCardLoaded, loadedWhen);
             // The card to the window: images handed over where they are.
             way(centre(3) + gapFrom, row, centre(4) - gapFrom, row, thin, plainLink, onCards.imagesHandedOver > 0);
             words(onCards.imagesHandedOver > 0 ? std::string{"no copy"} : std::string{"nothing shown"}, centre(3) + u, labelTop, centre(4) - u, labelBottom,
@@ -785,7 +795,7 @@ public:
             // The processor: a chip with its pins.
             const float x = centre(1);
             marks(x, row, modelOnProcessor, timed && (longestPart == StepPart::Sinks || longestPart == StepPart::Observe ||
-                                                      (longestPart == StepPart::Predict && modelOnProcessor && !modelOnCard)));
+                                                      (longestPart == StepPart::Predict && modelOnProcessor && !modelOnCard && !modelOnOther)));
             for (int pin = -1; pin <= 1; ++pin) {
                 const float at = static_cast<float>(pin) * 0.34F * u;
                 line(x + at, row - 0.62F * u, x + at, row - 0.92F * u, 1.8F, stroke);
@@ -832,32 +842,53 @@ public:
                                              "data to a card, and all it holds when its adapter shares host memory. The weights file as it was read, the frames of the "
                                              "session and the program itself are not counted, so that the workshop takes more here than this"));
         }
+        /// A card, `half` as high as half a picture: its board, its fan, its cooling fins, its bracket and its connector.
+        const auto board = [&](float x, float y, float half, bool computes) {
+            line(x - 0.95F * half, y - 0.74F * half, x - 0.95F * half, y + 0.62F * half, 2.6F, stroke);
+            box(x - 0.86F * half, y - 0.50F * half, x + 0.95F * half, y + 0.36F * half, 5.0F, backdrop | 0xFF000000U);
+            outline(x - 0.86F * half, y - 0.50F * half, x + 0.95F * half, y + 0.36F * half, 5.0F, 1.8F, stroke);
+            for (const float at : {-0.64F, -0.46F, -0.28F}) {
+                line(x + at * half, y - 0.30F * half, x + at * half, y + 0.16F * half, 1.8F, body | 0xFF000000U);
+            }
+            ring(x + 0.38F * half, y - 0.07F * half, 0.32F * half, 1.8F, stroke);
+            disc(x + 0.38F * half, y - 0.07F * half, 0.10F * half, computes ? computing : stroke);
+            box(x - 0.58F * half, y + 0.36F * half, x + 0.34F * half, y + 0.54F * half, 1.0F, body);
+        };
+        const auto alikeTo = [&](std::size_t i) { return std::ranges::count(inventory.accelerators, inventory.accelerators[i].name, &Accelerator::name); };
+        const auto heldOn = [&](std::size_t i) {
+            const Accelerator& accelerator = inventory.accelerators[i];
+            return heldIn([&](std::uint32_t domain, std::string_view name) {
+                if (!name.starts_with("memory of ") || !namesCard(name.substr(10), accelerator.name)) {
+                    return false;
+                }
+                // Two cards of one model bear one name: each is then known by the number of its memory, which the engine
+                // takes from the inventory as this view does. A card alone of its name is known by its name, whatever its number.
+                return alikeTo(i) == 1 || domain == accelerator.domain.value;
+            });
+        };
+        /// What a card is, for its row.
+        const auto cardLine = [&](std::size_t i) {
+            const Accelerator& accelerator = inventory.accelerators[i];
+            std::string told = std::format("{}, memory {}, {} when the window opened", accelerator.name,
+                                           accelerator.memoryBytes ? amount(static_cast<double>(*accelerator.memoryBytes)) : std::string{"unknown"},
+                                           accelerator.availableBytes ? std::format("{} available to this program", amount(static_cast<double>(*accelerator.availableBytes)))
+                                                                      : std::string{"available unknown"});
+            if (cards.size() > 1) {
+                told += std::format("; accelerator {} of this machine", i);
+            }
+            if (alikeTo(i) > 1) {
+                told += "; another bears the same name, and the engine publishes what it does by name: what either does is said of the first of them";
+            }
+            return told;
+        };
         if (card) {
-            // The card: its board, its fan, its cooling fins, its bracket and its connector.
             const float x = centre(3);
             const Accelerator& accelerator = inventory.accelerators[*card];
             marks(x, row, modelOnCard, timed && longestPart == StepPart::Predict && modelOnCard);
-            line(x - 0.95F * u, row - 0.74F * u, x - 0.95F * u, row + 0.62F * u, 2.6F, stroke);
-            box(x - 0.86F * u, row - 0.50F * u, x + 0.95F * u, row + 0.36F * u, 5.0F, backdrop | 0xFF000000U);
-            outline(x - 0.86F * u, row - 0.50F * u, x + 0.95F * u, row + 0.36F * u, 5.0F, 1.8F, stroke);
-            for (const float at : {-0.64F, -0.46F, -0.28F}) {
-                line(x + at * u, row - 0.30F * u, x + at * u, row + 0.16F * u, 1.8F, body | 0xFF000000U);
-            }
-            ring(x + 0.38F * u, row - 0.07F * u, 0.32F * u, 1.8F, stroke);
-            disc(x + 0.38F * u, row - 0.07F * u, 0.10F * u, modelOnCard ? computing : stroke);
-            box(x - 0.58F * u, row + 0.36F * u, x + 0.34F * u, row + 0.54F * u, 1.0F, body);
-            const std::optional<Held> heldByCard =
-                heldIn([&](std::uint32_t domain, std::string_view name) {
-                    if (!name.starts_with("memory of ") || !namesCard(name.substr(10), accelerator.name)) {
-                        return false;
-                    }
-                    // Two cards of one model bear one name: each is then known by the number of its memory, which the engine
-                    // takes from the inventory as this view does. A card alone of its name is known by its name, whatever its number.
-                    const auto alike = std::ranges::count(inventory.accelerators, accelerator.name, &Accelerator::name);
-                    return alike == 1 || domain == accelerator.domain.value;
-                });
+            board(x, row, u, modelOnCard);
+            const std::optional<Held> heldByCard = heldOn(*card);
             gauge(x, heldByCard, accelerator.memoryBytes);
-            words(std::format("card\n{}{}{}", accelerator.memoryBytes ? amount(static_cast<double>(*accelerator.memoryBytes)) : std::string{"memory unknown"},
+            words(std::format("{}\n{}{}{}", cards.size() > 1 ? std::format("card {}", *card) : std::string{"card"}, accelerator.memoryBytes ? amount(static_cast<double>(*accelerator.memoryBytes)) : std::string{"memory unknown"},
                               heldByCard ? std::format("\nthe engine holds {}", amount(static_cast<double>(heldByCard->now)))
                               : everything != nullptr ? std::string{"\nheld: not said"} : std::string{},
                               modelOnCard ? "\nthe model runs here" : onCards.drawn > 0 ? "\nit draws, no model" : ""),
@@ -865,12 +896,7 @@ public:
             inset.rows.emplace_back("Held on the card", heldLine(heldByCard, accelerator.memoryBytes, "the card",
                                                                  "not published: no backend on this card said what it takes there",
                                                                  "What the backend of this card took of its memory"));
-            inset.rows.emplace_back("Card",
-                                    std::format("{}, memory {}, {} when the window opened", accelerator.name,
-                                                accelerator.memoryBytes ? amount(static_cast<double>(*accelerator.memoryBytes)) : std::string{"unknown"},
-                                                accelerator.availableBytes
-                                                    ? std::format("{} available to this program", amount(static_cast<double>(*accelerator.availableBytes)))
-                                                    : std::string{"available unknown"}));
+            inset.rows.emplace_back("Card", cardLine(*card));
             // The window: a screen on its stand.
             const float screen = centre(4);
             outline(screen - 0.86F * u, row - 0.62F * u, screen + 0.86F * u, row + 0.32F * u, 4.0F, 1.8F, stroke);
@@ -883,6 +909,53 @@ public:
         } else {
             words("no card\na Vulkan driver shows", centre(3) - 0.5F * step, row - u, centre(3) + 0.5F * step, row + u, CaptionPlace::Inside);
         }
+        // The other cards, one under the other below the first, as many as there is room for above the time of a step: each
+        // with its number, its links with host memory and what the engine does there. Those without room are in the rows.
+        {
+            const float half = 0.62F * u;
+            const float x = centre(3) - 0.08F * step; // its links pass between the words of the storage and those of the first card
+            float y = std::max(below, underPictures + 66.0F + half);
+            const float lowest = where.y + where.height - 48.0F - 24.0F; // the words of the time of a step are under this
+            std::size_t drawn = 0;
+            for (const std::size_t i : otherCards) {
+                const ExecutorTotals& did = perCard[i];
+                const Accelerator& accelerator = inventory.accelerators[i];
+                const auto to = linkOf(survey_.cards, i, &CardLinks::toCard);
+                const auto from = linkOf(survey_.cards, i, &CardLinks::fromCard);
+                const auto toLoaded = linkOf(survey_.cardsLoaded, i, &CardLinks::toCard);
+                const auto fromLoaded = linkOf(survey_.cardsLoaded, i, &CardLinks::fromCard);
+                const std::optional<Held> held = heldOn(i);
+                if (y <= lowest) {
+                    const float hostX = centre(2) + 0.84F * u;
+                    const float hostY = row + 0.62F * u;
+                    const float edge = x - half - 5.0F;
+                    way(hostX + 5.0F, hostY - 4.0F, edge, y - 5.0F, wideAs(to), fastest(to) > 0.0 ? measuredLink : plainLink, did.bytesPlaced > 0, toLoaded);
+                    way(edge, y + 5.0F, hostX - 5.0F, hostY + 4.0F, wideAs(from), fastest(from) > 0.0 ? measuredLink : plainLink, did.bytesFetched > 0, fromLoaded);
+                    if (did.kernels > 0) {
+                        ring(x, y, 1.20F * half, 2.0F, computing);
+                        if (timed && longestPart == StepPart::Predict) {
+                            ring(x, y, 1.36F * half, 2.0F, slowest);
+                        }
+                    }
+                    board(x, y, half, did.kernels > 0);
+                    words(std::format("card {}, {}\nto {}\nback {}{}", i, accelerator.memoryBytes ? amount(static_cast<double>(*accelerator.memoryBytes)) : std::string{"memory unknown"},
+                                      measuredWords(to), measuredWords(from), did.kernels > 0 ? "\nthe model runs here" : did.drawn > 0 ? "\nit draws, no model" : ""),
+                          x + 1.4F * half, y - 24.0F, x + 1.4F * half + 1.05F * step, y + 32.0F, CaptionPlace::Inside);
+                    ++drawn;
+                    y += 58.0F;
+                }
+                const auto when = [&](const std::vector<std::string>& days) { return i < days.size() ? std::string_view{days[i]} : std::string_view{}; };
+                const std::string_view whyNot = i < survey_.cardNotes.size() ? std::string_view{survey_.cardNotes[i]} : std::string_view{};
+                measureRow(std::format("Host memory to card {}", i), to, whyNot, did.bytesPlaced, when(survey_.cardWhen), toLoaded, when(survey_.cardLoadedWhen));
+                measureRow(std::format("Card {} to host memory", i), from, whyNot, did.bytesFetched, when(survey_.cardWhen), fromLoaded, when(survey_.cardLoadedWhen));
+                inset.rows.emplace_back(std::format("Held on card {}", i), heldLine(held, accelerator.memoryBytes, "this card", "not published: no backend on this card said what it takes there",
+                                                                                    "What the backend of this card took of its memory"));
+                inset.rows.emplace_back(std::format("Card {}", i), cardLine(i));
+            }
+            if (drawn < otherCards.size()) {
+                inset.rows.emplace_back("Not drawn", std::format("{} of the {} cards of this machine: the view has no room for them, and a taller one does", otherCards.size() - drawn, cards.size()));
+            }
+        }
         if (hasStorage) {
             // The storage of the weights: a module with its chips, its screw and its contacts.
             const float x = storageX;
@@ -894,7 +967,7 @@ public:
             for (const float at : {0.58F, 0.70F, 0.82F}) {
                 line(x + at * u, y - 0.16F * u, x + at * u, y + 0.16F * u, 1.6F, stroke);
             }
-            words(std::format("storage of the weights\n{}", measuredWords(survey_.storageRead)), x + u + 4.0F, y - 0.30F * size, x + u + 4.0F + 1.15F * step,
+            words(std::format("storage of the weights\n{}", measuredWords(survey_.storageRead)), x + u + 4.0F, y - 0.30F * size, x + u + 4.0F + (otherCards.empty() ? 1.15F : 0.95F) * step,
                   y + 0.5F * size, CaptionPlace::Inside);
             if (survey_.storage) {
                 inset.rows.emplace_back("Storage of the weights",
