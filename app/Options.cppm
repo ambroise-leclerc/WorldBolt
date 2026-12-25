@@ -107,6 +107,7 @@ struct Options {
     /// With --encoder-info and --backend: the encoder is also shared out between that backend, which
     /// may hold at most this many bytes, and the one named here, the way measured to be the fastest.
     std::optional<std::pair<std::uint64_t, BackendKind>> encoderWithin;
+    bool encoderByParts{false}; ///< With --encoder-info: its weights are read part by part, through the lane, and never held whole.
     std::filesystem::path savePlan;    ///< With --encoder-within: write the plan that is taken to this new file.
     std::filesystem::path encoderPlan; ///< With --encoder-info: compute the encoder as this plan says, and choose nothing.
     /// With --view: a folder whose recordings, volumes and images the window offers as the source of the session. It is
@@ -254,6 +255,8 @@ constexpr std::string_view usage =
     "  --encoder-plan FILE         with --encoder-info, compute the encoder as the plan of FILE says, and\n"
     "                              choose nothing. A plan made for other weights, another device or\n"
     "                              another driver is refused with the reason\n"
+    "  --by-parts                  with --encoder-info, read the weights part by part, through the lane of\n"
+    "                              --lane, instead of whole: each block is given back once it is placed\n"
     "  --save-experiment FILE      once the session has run, write what it is made of and what it measured\n"
     "                              to FILE: its source, its model and what computes it, its arm, its\n"
     "                              frames. A file that exists is not written over. With --view, the\n"
@@ -344,6 +347,8 @@ template <typename Integer>
             const auto text = value();
             if (!text) { return std::unexpected(text.error()); }
             options.encoderInfo = *text;
+        } else if (argument == "--by-parts") {
+            options.encoderByParts = true;
         } else if (argument == "--encoder-heads") {
             const auto text = value();
             if (!text) { return std::unexpected(text.error()); }
@@ -700,7 +705,10 @@ template <typename Integer>
     if (options.backend != BackendKind::Fastest && options.weights.empty() && options.encoderInfo.empty()) {
         return fail(ErrorCode::InvalidArgument, "--backend is only used with a learned model");
     }
-    if (laneGiven && options.weights.empty()) {
+    if (options.encoderByParts && options.encoderInfo.empty()) {
+        return fail(ErrorCode::InvalidArgument, "--by-parts is used with --encoder-info: the weights of a session are read whole");
+    }
+    if (laneGiven && options.weights.empty() && !options.encoderByParts) {
         return fail(ErrorCode::InvalidArgument, "--lane is only used with a learned model");
     }
     if (options.view && options.ui) {
@@ -801,9 +809,9 @@ template <typename Integer>
         // It describes an encoder and stops: nothing of a session goes with it.
         for (const std::string_view argument : arguments) {
             if (argument.starts_with("--") && argument != "--encoder-info" && argument != "--encoder-heads" && argument != "--backend" && argument != "--adapter" &&
-                argument != "--encoder-split" && argument != "--encoder-within" && argument != "--save-plan" && argument != "--encoder-plan") {
+                argument != "--encoder-split" && argument != "--encoder-within" && argument != "--save-plan" && argument != "--encoder-plan" && argument != "--by-parts" && argument != "--lane") {
                 return fail(ErrorCode::InvalidArgument,
-                            std::format("--encoder-info is used with --encoder-heads, --encoder-split, --encoder-within, --save-plan, --encoder-plan, --backend and --adapter only, not with {}", argument));
+                            std::format("--encoder-info is used with --encoder-heads, --encoder-split, --encoder-within, --save-plan, --encoder-plan, --by-parts, --lane, --backend and --adapter only, not with {}", argument));
             }
         }
     }
@@ -815,7 +823,7 @@ template <typename Integer>
             return fail(ErrorCode::InvalidArgument, "--encoder-plan is used with --encoder-info");
         }
         for (const std::string_view argument : arguments) {
-            if (argument.starts_with("--") && argument != "--encoder-info" && argument != "--encoder-plan") {
+            if (argument.starts_with("--") && argument != "--encoder-info" && argument != "--encoder-plan" && argument != "--by-parts" && argument != "--lane") {
                 return fail(ErrorCode::InvalidArgument, std::format("--encoder-plan says who computes what, and is not used with {}", argument));
             }
         }

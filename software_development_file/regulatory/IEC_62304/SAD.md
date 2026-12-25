@@ -79,8 +79,8 @@ flowchart TB
 | `worldbolt.compute.vulkan` | The views Vulkan drivers give of adapters; transfers between host memory and an adapter | core, inventory, links; the Vulkan loader, opened at run time |
 | `worldbolt.compute.machine` | The inventory of the machine the program runs on, from the views of the system and of Vulkan | core, inventory, host, vulkan |
 | `worldbolt.compute.sha256` | The digest that identifies a weights file | standard library |
-| `worldbolt.compute.lanes` | Read lanes: how the bytes of a file reach memory, by its mapping or by direct reads, and the reader of a whole range (ADR-012) | core |
-| `worldbolt.compute.safetensors` | Reading a weights file as untrusted input, through a read lane | core, tensor, sha256, lanes |
+| `worldbolt.compute.lanes` | Read lanes: how the bytes of a file reach memory, by its mapping or by direct reads, and the reader of a range or of the whole file (ADR-012) | core |
+| `worldbolt.compute.safetensors` | Reading a weights file as untrusted input, through a read lane, whole or part by part, and the source a model takes its parts from | core, tensor, sha256, lanes |
 | `worldbolt.compute.backend` | The operations of the engine; the reference backend that defines them | core, inventory, tensor |
 | `worldbolt.compute.watched` | A backend in host memory, watched: each operation that succeeds is published as a kernel with its time | core, events, inventory, tensor, backend |
 | `worldbolt.compute.bricks` | Linear layer and two-layer perceptron, assembled into models | core, tensor, backend, safetensors |

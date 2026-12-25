@@ -335,47 +335,61 @@ struct ReadThroughOptions {
     std::uint64_t limitBytes{std::numeric_limits<std::uint64_t>::max()};
 };
 
-/// The start of the file, or all of it, read through a lane as one contiguous range in aligned
-/// memory, by requests of one chunk each, several pending at a time. The lane must have no other
-/// user meanwhile.
+/// A range of a file as a lane brought it: the lane reads whole blocks, so what was asked for
+/// starts somewhere in the first of them.
+struct FileRange {
+    AlignedBytes read;     ///< The blocks that hold the range.
+    std::size_t skip{0};   ///< Bytes of them before it.
+    std::size_t length{0}; ///< Bytes of the range.
+
+    [[nodiscard]] std::span<const std::byte> bytes() const noexcept { return read.bytes().subspan(skip, length); }
+};
+
+/// `length` bytes of the file from `offset`, read through a lane into aligned memory, by requests
+/// of one chunk each, several pending at a time; `limitBytes` is not used. The lane must have no
+/// other user meanwhile. Fails with InvalidArgument when the file ends before the range does.
 ///
 /// When a read fails, arrives short of what the file holds, or a request is refused, no further
 /// request is made, the completions of those already accepted are waited for, and the first error
 /// is returned: nothing is still being written when this function returns.
-[[nodiscard]] Result<AlignedBytes> readThrough(ReadLane& lane, const ReadThroughOptions& options = {}) {
+[[nodiscard]] Result<FileRange> readRange(ReadLane& lane, std::uint64_t offset, std::uint64_t length, const ReadThroughOptions& options = {}) {
     if (options.chunkBytes == 0 || options.inFlight == 0) {
         return fail(ErrorCode::InvalidArgument, "reading through a lane needs a chunk size and at least one request at a time");
     }
     const std::uint64_t aligned = lane.alignment();
     const std::uint64_t file = lane.fileBytes();
+    if (offset > file || length > file - offset) {
+        return fail(ErrorCode::InvalidArgument, std::format("{} bytes from {} are not in a file of {}", length, offset, file));
+    }
     const auto roundUp = [aligned](std::uint64_t bytes) {
         return bytes > std::numeric_limits<std::uint64_t>::max() - aligned ? bytes : (bytes + aligned - 1) / aligned * aligned;
     };
-    const std::uint64_t total = std::min(file, roundUp(options.limitBytes));
+    const std::uint64_t base = offset / aligned * aligned;
+    const std::uint64_t total = std::min(file - base, roundUp(offset - base + length));
     const std::uint64_t chunk = roundUp(options.chunkBytes);
     if (total > std::numeric_limits<std::size_t>::max() - aligned) {
         return fail(ErrorCode::InvalidArgument, "the range does not fit in memory addresses");
     }
     auto buffer = AlignedBytes::create(static_cast<std::size_t>(total), static_cast<std::size_t>(std::max<std::uint64_t>(aligned, 64)));
     if (!buffer) {
-        return buffer;
+        return std::unexpected(buffer.error());
     }
     const std::span<std::byte> destination = buffer->padded();
-    std::map<std::uint64_t, std::uint64_t> expected; // ticket (the offset) -> bytes the file holds in the range
+    std::map<std::uint64_t, std::uint64_t> expected; // ticket (the place in the range) -> bytes the file holds there
     std::optional<Error> failure;
     std::uint64_t next = 0;
     while (true) {
         while (!failure && next < total && expected.size() < options.inFlight) {
-            const std::uint64_t length = std::min<std::uint64_t>(chunk, destination.size() - next);
-            const auto accepted = lane.submit({.offset = next,
-                                               .destination = destination.subspan(static_cast<std::size_t>(next), static_cast<std::size_t>(length)),
+            const std::uint64_t asked = std::min<std::uint64_t>(chunk, destination.size() - next);
+            const auto accepted = lane.submit({.offset = base + next,
+                                               .destination = destination.subspan(static_cast<std::size_t>(next), static_cast<std::size_t>(asked)),
                                                .ticket = next});
             if (!accepted) {
                 failure = accepted.error();
                 break;
             }
-            expected.emplace(next, std::min(length, file - next));
-            next += length;
+            expected.emplace(next, std::min(asked, file - base - next));
+            next += asked;
         }
         if (expected.empty()) {
             break;
@@ -394,7 +408,7 @@ struct ReadThroughOptions {
                 failure = failure.value_or(completion.bytes.error());
             } else if (*completion.bytes != found->second) {
                 failure = failure.value_or(Error{ErrorCode::Io, std::format("a read of {} bytes at {} gave {} through the {} lane",
-                                                                            found->second, found->first, *completion.bytes, lane.name())});
+                                                                            found->second, base + found->first, *completion.bytes, lane.name())});
             }
             expected.erase(found);
         }
@@ -402,7 +416,20 @@ struct ReadThroughOptions {
     if (failure) {
         return std::unexpected(*failure);
     }
-    return buffer;
+    return FileRange{.read = std::move(*buffer), .skip = static_cast<std::size_t>(offset - base), .length = static_cast<std::size_t>(length)};
+}
+
+/// The start of the file, or all of it, read as `readRange` reads a range: one contiguous range in
+/// aligned memory.
+[[nodiscard]] Result<AlignedBytes> readThrough(ReadLane& lane, const ReadThroughOptions& options = {}) {
+    const std::uint64_t aligned = lane.alignment();
+    const std::uint64_t file = lane.fileBytes();
+    const std::uint64_t limit = options.limitBytes > std::numeric_limits<std::uint64_t>::max() - aligned ? options.limitBytes : (options.limitBytes + aligned - 1) / aligned * aligned;
+    auto range = readRange(lane, 0, std::min(file, limit), options);
+    if (!range) {
+        return std::unexpected(range.error());
+    }
+    return std::move(range->read);
 }
 
 } // namespace worldbolt::compute

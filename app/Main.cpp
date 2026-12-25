@@ -127,10 +127,11 @@ int main(int argc, char** argv) {
         return 0;
     }
     if (!options->encoderInfo.empty()) {
+        const auto byParts = options->encoderByParts ? std::optional{options->lane} : std::nullopt;
         const auto report =
-            !options->encoderPlan.empty() ? worldbolt::app::planReport(options->encoderInfo, options->encoderPlan)
+            !options->encoderPlan.empty() ? worldbolt::app::planReport(options->encoderInfo, options->encoderPlan, byParts)
                                            : worldbolt::app::encoderReport(options->encoderInfo, options->encoderHeads, options->backend, options->adapter, options->encoderSplit, options->encoderWithin,
-                                                                           options->savePlan);
+                                                                           options->savePlan, byParts);
         if (!report) {
             std::println(std::cerr, "worldbolt: {}: {}", worldbolt::toString(report.error().code), report.error().message);
             return 1;

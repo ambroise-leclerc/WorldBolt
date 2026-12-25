@@ -73,7 +73,10 @@ public:
     /// is missing or when the shapes do not fit each other, and with InvalidArgument when the
     /// width of a token cannot be shared out to the heads. With `split`, the encoder is computed
     /// by two backends; a split that leaves one of them no block is refused, not moved.
-    [[nodiscard]] static Result<std::unique_ptr<VisionEncoder>> create(const compute::WeightsFile& weights, VisionEncoderConfig config,
+    ///
+    /// The weights are taken part by part: what comes before the blocks, then each block, then the
+    /// last normalisation; each is given back once it is placed, before the next is taken.
+    [[nodiscard]] static Result<std::unique_ptr<VisionEncoder>> create(compute::WeightsSource weights, VisionEncoderConfig config,
                                                                        std::shared_ptr<const compute::Backend> backend, std::optional<Split> split = std::nullopt) {
         if (backend == nullptr) {
             return fail(ErrorCode::InvalidArgument, "an image encoder needs a backend to compute on");
@@ -81,8 +84,12 @@ public:
         if (split && split->backend == nullptr) {
             return fail(ErrorCode::InvalidArgument, "an image encoder that is split needs a second backend to compute on");
         }
+        auto embeddings = weights.part("embeddings.");
+        if (!embeddings) {
+            return std::unexpected(embeddings.error());
+        }
         const auto named = [&](std::string_view name, std::size_t rank) -> Result<const compute::Tensor*> {
-            const compute::Tensor* tensor = weights.find(name);
+            const compute::Tensor* tensor = (*embeddings)->find(name);
             if (tensor == nullptr) {
                 return fail(ErrorCode::Format, std::format("the weights have no tensor named '{}'", name));
             }
@@ -142,11 +149,12 @@ public:
         if (!placedAdded) {
             return std::unexpected(placedAdded.error());
         }
+        embeddings->reset();
         // The blocks: as many as the highest number a tensor of a block bears, and each of them whole. A file with a
         // tensor missing is refused, not read as a shorter encoder.
         constexpr std::string_view ofBlocks = "encoder.layer.";
         std::size_t count = 0;
-        for (const auto& [name, tensor] : weights.tensors) {
+        for (const std::string& name : weights.names()) {
             if (!name.starts_with(ofBlocks)) {
                 continue;
             }
@@ -168,7 +176,11 @@ public:
         std::vector<Block> blocks;
         for (std::size_t index = 0; index < count; ++index) {
             const std::string prefix = std::format("encoder.layer.{}", index);
-            auto block = Block::load(weights, prefix, width);
+            const auto part = weights.part(prefix + "."); // given back at the end of the turn
+            if (!part) {
+                return std::unexpected(part.error());
+            }
+            auto block = Block::load(**part, prefix, width);
             if (!block) {
                 return std::unexpected(block.error());
             }
@@ -181,7 +193,11 @@ public:
         if (blocks.empty()) {
             return fail(ErrorCode::Format, "the weights hold no block of an encoder: no tensor is named 'encoder.layer.0.' and what follows");
         }
-        auto last = Normalisation::load(weights, "layernorm", width);
+        const auto end = weights.part("layernorm.");
+        if (!end) {
+            return std::unexpected(end.error());
+        }
+        auto last = Normalisation::load(**end, "layernorm", width);
         if (!last) {
             return std::unexpected(last.error());
         }

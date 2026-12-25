@@ -346,4 +346,36 @@ const speclab::Register planIsKeptAndRun{"The plan of an encoder shared out is w
         .Execute();
 }};
 
+const speclab::Register weightsByParts{"An encoder is described, shared out and run by its plan with its weights read part by part", "app,integration", [] {
+    return speclab::Test("APP-ENCODER-006")
+        .Then("the report says the same encoder, digest and plan as when the weights are read whole, and how they were read; a plan made with weights read whole is run with weights read by parts; the direct lane is taken when it is named, or refused by the file system", [] {
+            const Sizes sizes{.width = 12, .heads = 3, .patch = 2, .across = 3, .down = 3, .hidden = 20, .blocks = 3};
+            const auto bytes = compute::encodeSafetensors(smallEncoder(sizes), {});
+            Assertions::require(bytes.has_value(), "the weights must be written");
+            const TempFile file{"by-parts.safetensors"};
+            std::ofstream{file.path(), std::ios::binary}.write(reinterpret_cast<const char*>(bytes->data()), static_cast<std::streamsize>(bytes->size()));
+            const auto whole = encoderReport(file.path(), sizes.heads, BackendKind::Reference, std::nullopt);
+            const auto parts = encoderReport(file.path(), sizes.heads, BackendKind::Reference, std::nullopt, std::nullopt, std::nullopt, {}, LaneKind::Mapping);
+            Assertions::require(whole.has_value() && parts.has_value(), "both must be described: {}", parts ? "" : parts.error().message);
+            const auto lineOf = [](const std::string& text, std::string_view label) {
+                const std::size_t at = text.find(label);
+                return at == std::string::npos ? std::string{} : text.substr(at, text.find('\n', at) - at);
+            };
+            for (const std::string_view label : {"weights sha256", "encoder ", "licence "}) {
+                Assertions::require(!lineOf(*whole, label).empty() && lineOf(*whole, label) == lineOf(*parts, label), "the line '{}' is the same", label);
+            }
+            Assertions::assertTrue(!whole->contains("part by part") && parts->contains("read        part by part through the mapping lane, never whole"), *parts);
+
+            const TempFile kept{"by-parts.wbplan"};
+            const auto shared = encoderReport(file.path(), sizes.heads, BackendKind::Reference, std::nullopt, std::nullopt, std::pair{std::uint64_t{1} << 30, BackendKind::Half}, kept.path());
+            Assertions::require(shared.has_value(), "the encoder must be shared out: {}", shared ? "" : shared.error().message);
+            const auto ran = planReport(file.path(), kept.path(), LaneKind::Mapping);
+            Assertions::require(ran.has_value() && ran->contains("it holds, and nothing was chosen again") && ran->contains("part by part"), "the plan must run: {}", ran ? *ran : ran.error().message);
+
+            const auto direct = encoderReport(file.path(), sizes.heads, BackendKind::Reference, std::nullopt, std::nullopt, std::nullopt, {}, LaneKind::Direct);
+            Assertions::assertTrue(direct ? direct->contains("through the direct lane") : direct.error().code == ErrorCode::Unsupported, "the lane that is named, and no other in its place");
+        })
+        .Execute();
+}};
+
 } // namespace

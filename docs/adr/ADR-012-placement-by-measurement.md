@@ -212,6 +212,24 @@ too when the backends say they moved other bytes than those it states. For the e
 costs here is the slower backend. A driver that is updated makes every plan be searched for again,
 which is the price of never running one that was measured on something else.
 
+*(added on 2026-12-25)* **Weights can go to a card without resting in host memory.** The image
+encoder takes its weights one block at a time, and gives each back once it is placed
+(`worldbolt --encoder-info FILE --by-parts`). The file is read twice, since its digest names the
+model and is known only at its end: a tensor that changed between the two readings is refused.
+Measured that day on the development machine, on a file of 2.3 GiB of made-up weights, twelve
+blocks, computed by the card:
+
+| | Read whole | By parts, direct lane |
+|---|---|---|
+| In a process allowed 768 MiB | killed by the system | 53 s |
+| In a process allowed what it asks | 19 s | not measured |
+| Most memory resident in the process | 6.8 GiB | 452 MiB |
+
+It is slower: the file is read four times there, once to be identified and three times as parts,
+with a digest each time. Reading whole stays the default. The bytes still pass through host
+memory, one part at a time, and the Vulkan backend keeps up to 64 MiB and a tensor more on their
+way to the card. A plan does not count any of this yet.
+
 ## Alternatives Considered
 - **One backend per run**, as ADR-006 first said. A model larger than a card's memory then does
   not run, and a unified-memory machine is treated as a small card.

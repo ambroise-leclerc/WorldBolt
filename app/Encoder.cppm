@@ -57,7 +57,7 @@ struct EncoderProgram {
     std::vector<std::pair<std::uint64_t, std::uint64_t>> weightsShared{};
 };
 
-[[nodiscard]] Result<EncoderProgram> traceEncoder(const compute::WeightsFile& weights, VisionEncoderConfig config) {
+[[nodiscard]] Result<EncoderProgram> traceEncoder(compute::WeightsSource weights, VisionEncoderConfig config) {
     const auto tracing = std::make_shared<const compute::TracingBackend>();
     const auto encoder = VisionEncoder::create(weights, config, tracing);
     if (!encoder) {
@@ -160,7 +160,7 @@ struct EncoderPrepared {
 /// up when its block ends: until then it did the work of any encoding, so what is known of it is
 /// that its whole encoding takes longer than that, and it cannot be chosen. Fails with the
 /// reason when no backend holds a plan.
-[[nodiscard]] Result<EncoderPrepared> prepareEncoder(const compute::WeightsFile& weights, VisionEncoderConfig config, BackendKind kind = BackendKind::Fastest,
+[[nodiscard]] Result<EncoderPrepared> prepareEncoder(compute::WeightsSource weights, VisionEncoderConfig config, BackendKind kind = BackendKind::Fastest,
                                                      std::optional<std::size_t> adapter = std::nullopt, std::shared_ptr<EventStream> events = nullptr) {
     using namespace compute;
     auto asked = traceEncoder(weights, config);
@@ -381,7 +381,7 @@ struct EncoderSplitMeasured {
 /// Computes the encoder with two backends, its first `firstBlocks` blocks on one and the others
 /// on the other, and measures one encoding of an image. Each backend is made new for it. A split
 /// that leaves one of the two no block is refused with its reason, not moved.
-[[nodiscard]] Result<EncoderSplitMeasured> measureSplitEncoder(const compute::WeightsFile& weights, VisionEncoderConfig config, BackendKind firstKind,
+[[nodiscard]] Result<EncoderSplitMeasured> measureSplitEncoder(compute::WeightsSource weights, VisionEncoderConfig config, BackendKind firstKind,
                                                                BackendKind secondKind, std::size_t firstBlocks, std::optional<std::size_t> adapter = std::nullopt) {
     const auto events = std::make_shared<EventStream>();
     auto first = makeBackend(firstKind, adapter, events);
@@ -499,7 +499,7 @@ struct WayToShare {
 /// backend published while it computed. A way that cannot be taken has its reason; a backend that
 /// cannot be made fails. With `expected`, the way is computed only if its plan is that one, and
 /// fails with what differs when it is not.
-[[nodiscard]] Result<SplitTried> tryWay(const compute::WeightsFile& weights, VisionEncoderConfig config, const EncoderProgram& asked, std::span<const float> image, const WayToShare& way,
+[[nodiscard]] Result<SplitTried> tryWay(compute::WeightsSource weights, VisionEncoderConfig config, const EncoderProgram& asked, std::span<const float> image, const WayToShare& way,
                                         std::optional<double> best = std::nullopt, const compute::SplitPlan* expected = nullptr) {
     SplitTried one{.firstBlocks = way.firstBlocks};
     const bool whole = way.firstBlocks == asked.blocks;
@@ -540,7 +540,7 @@ struct WayToShare {
         }
         return machine->firstVulkanAccelerator();
     };
-    compute::SplitPlan plan{.weights = weights.sha256, .program = compute::digestOf(asked.program), .blocks = asked.blocks, .heads = asked.heads};
+    compute::SplitPlan plan{.weights = weights.sha256(), .program = compute::digestOf(asked.program), .blocks = asked.blocks, .heads = asked.heads};
     if (first) {
         const auto accelerator = acceleratorOf(*first);
         if (!accelerator) {
@@ -619,7 +619,7 @@ struct WayToShare {
 /// not an estimate: a way that went over the budget is refused with that figure, having held it.
 /// A timed encoding is given up once it has taken longer than the fastest so far: it cannot be
 /// taken any more. Fails when no way holds.
-[[nodiscard]] Result<SplitThatFits> shareOutWithin(const compute::WeightsFile& weights, VisionEncoderConfig config, BackendKind firstKind, BackendKind secondKind, std::uint64_t budget,
+[[nodiscard]] Result<SplitThatFits> shareOutWithin(compute::WeightsSource weights, VisionEncoderConfig config, BackendKind firstKind, BackendKind secondKind, std::uint64_t budget,
                                                    std::optional<std::size_t> adapter = std::nullopt) {
     const auto asked = traceEncoder(weights, config);
     if (!asked) {
@@ -664,10 +664,10 @@ struct WayToShare {
 /// Computes an encoder as a plan says, without choosing anything, and times one image. A plan
 /// that does not hold is refused with its reason: other weights, another program, another device
 /// or driver, a budget that is passed, or bytes that moved and are not those it states.
-[[nodiscard]] Result<SplitTried> runPlan(const compute::WeightsFile& weights, const compute::SplitPlan& plan) {
+[[nodiscard]] Result<SplitTried> runPlan(compute::WeightsSource weights, const compute::SplitPlan& plan) {
     const auto refused = [&](std::string_view why) { return fail(ErrorCode::Unsupported, std::format("the plan {} does not hold here: {}", compute::identityOf(plan), why)); };
-    if (plan.weights != weights.sha256) {
-        return refused(std::format("it was made for the weights {}, and these are {}", plan.weights.substr(0, 12), weights.sha256.substr(0, 12)));
+    if (plan.weights != weights.sha256()) {
+        return refused(std::format("it was made for the weights {}, and these are {}", plan.weights.substr(0, 12), weights.sha256().substr(0, 12)));
     }
     const auto asked = traceEncoder(weights, {.heads = plan.heads});
     if (!asked) {
@@ -702,30 +702,76 @@ struct WayToShare {
     return one;
 }
 
+/// The weights of an encoder as a command reads them: whole, or part by part through a lane.
+class EncoderWeights {
+public:
+    [[nodiscard]] static Result<EncoderWeights> read(const std::filesystem::path& file, std::optional<LaneKind> byParts) {
+        EncoderWeights weights;
+        if (!byParts) {
+            auto whole = compute::readSafetensors(file);
+            if (!whole) {
+                return std::unexpected(whole.error());
+            }
+            weights.whole_ = std::make_unique<compute::WeightsFile>(std::move(*whole));
+            return weights;
+        }
+        auto lane = openLane(file, *byParts);
+        if (!lane) {
+            return std::unexpected(lane.error());
+        }
+        auto parts = compute::WeightsByParts::open(std::move(*lane));
+        if (!parts) {
+            return fail(parts.error().code, std::format("'{}': {}", file.string(), parts.error().message));
+        }
+        weights.parts_ = std::make_unique<compute::WeightsByParts>(std::move(*parts));
+        return weights;
+    }
+
+    [[nodiscard]] compute::WeightsSource source() const { return whole_ ? compute::WeightsSource{*whole_} : compute::WeightsSource{*parts_}; }
+    [[nodiscard]] const std::string& sha256() const { return whole_ ? whole_->sha256 : parts_->sha256(); }
+    [[nodiscard]] const std::map<std::string, std::string, std::less<>>& metadata() const { return whole_ ? whole_->metadata : parts_->metadata(); }
+
+    /// How they were read, when it was part by part, as the lines a report ends with.
+    [[nodiscard]] std::string describeReading() const {
+        if (!parts_) {
+            return {};
+        }
+        return std::format("read        part by part through the {} lane, never whole: {} identified in {:.2f} s, then {} read in {:.2f} s, each time a backend was given them\n"
+                           "            the parts and what they were read into took {} of host memory at most, together; what a backend keeps on their way to a card is not counted\n",
+                           parts_->lane(), compute::planBytes(parts_->fileBytes()), parts_->secondsToIdentify(), compute::planBytes(parts_->partBytes()), parts_->secondsToReadParts(),
+                           compute::planBytes(parts_->mostHeldBytes()));
+    }
+
+private:
+    std::unique_ptr<compute::WeightsFile> whole_;
+    std::unique_ptr<compute::WeightsByParts> parts_;
+};
+
 /// What running a plan says: the plan, the time of one image, and beside each transfer what its
 /// link gives now at that size, which is a measure of the link and not a part of that time.
-[[nodiscard]] Result<std::string> planReport(const std::filesystem::path& file, const std::filesystem::path& planFile) {
+[[nodiscard]] Result<std::string> planReport(const std::filesystem::path& file, const std::filesystem::path& planFile, std::optional<LaneKind> byParts = std::nullopt) {
     const auto plan = compute::readPlan(planFile);
     if (!plan) {
         return std::unexpected(plan.error());
     }
-    const auto weights = compute::readSafetensors(file);
+    const auto weights = EncoderWeights::read(file, byParts);
     if (!weights) {
         return std::unexpected(weights.error());
     }
-    const auto terms = termsOf(weights->metadata);
+    const auto terms = termsOf(weights->metadata());
     if (!terms) {
         return std::unexpected(terms.error());
     }
-    const auto ran = runPlan(*weights, *plan);
+    const auto ran = runPlan(weights->source(), *plan);
     if (!ran) {
         return std::unexpected(ran.error());
     }
-    std::string text = std::format("encoder     {}\nweights sha256 {}\n{}\n", file.string(), weights->sha256, describeTerms(*terms));
+    std::string text = std::format("encoder     {}\nweights sha256 {}\n{}\n", file.string(), weights->sha256(), describeTerms(*terms));
     text += compute::describe(*plan);
     text += std::format("            read from {}: it holds, and nothing was chosen again\n", planFile.string());
     text += std::format("one image   {:.3f} s, after one that was not timed{}\n", *ran->seconds,
                         ran->held ? std::format("; the first held {} at most", compute::planBytes(*ran->held)) : std::string{});
+    text += weights->describeReading();
     if (plan->transfers.empty()) {
         return text;
     }
@@ -793,44 +839,44 @@ struct WayToShare {
 [[nodiscard]] Result<std::string> encoderReport(const std::filesystem::path& file, std::size_t heads, BackendKind kind, std::optional<std::size_t> adapter,
                                                 std::optional<std::pair<std::size_t, BackendKind>> split = std::nullopt,
                                                 std::optional<std::pair<std::uint64_t, BackendKind>> within = std::nullopt,
-                                                const std::filesystem::path& savePlan = {}) {
+                                                const std::filesystem::path& savePlan = {}, std::optional<LaneKind> byParts = std::nullopt) {
     if (std::error_code ignored; !savePlan.empty() && std::filesystem::exists(std::filesystem::symlink_status(savePlan, ignored))) {
         return fail(ErrorCode::Io, std::format("cannot create '{}': a file that exists is not written over", savePlan.string())); // said before the search, not after
     }
-    const auto weights = compute::readSafetensors(file);
+    const auto weights = EncoderWeights::read(file, byParts);
     if (!weights) {
         return std::unexpected(weights.error());
     }
     // What the file states of its use, before anything is computed with it.
-    const auto terms = termsOf(weights->metadata);
+    const auto terms = termsOf(weights->metadata());
     if (!terms) {
         return std::unexpected(terms.error());
     }
     std::string text;
     if (within) {
         // Under a budget the whole encoder is computed by the first backend only if the search finds that it fits.
-        const auto asked = traceEncoder(*weights, {.heads = heads});
+        const auto asked = traceEncoder(weights->source(), {.heads = heads});
         if (!asked) {
             return std::unexpected(asked.error());
         }
-        text = describeAsked(*asked, file.string(), weights->sha256);
+        text = describeAsked(*asked, file.string(), weights->sha256());
     } else {
-        const auto prepared = prepareEncoder(*weights, {.heads = heads}, kind, adapter);
+        const auto prepared = prepareEncoder(weights->source(), {.heads = heads}, kind, adapter);
         if (!prepared) {
             return std::unexpected(prepared.error());
         }
-        text = describeEncoder(*prepared, file.string(), weights->sha256);
+        text = describeEncoder(*prepared, file.string(), weights->sha256());
     } // what it placed is given back before the split places its own
     text += describeTerms(*terms) + "\n";
     if (split) {
-        const auto measured = measureSplitEncoder(*weights, {.heads = heads}, kind, split->second, split->first, adapter);
+        const auto measured = measureSplitEncoder(weights->source(), {.heads = heads}, kind, split->second, split->first, adapter);
         if (!measured) {
             return fail(measured.error().code, std::format("the split that was asked for does not hold: {}", measured.error().message));
         }
         text += describeSplit(*measured);
     }
     if (within) {
-        const auto fits = shareOutWithin(*weights, {.heads = heads}, kind, within->second, within->first, adapter);
+        const auto fits = shareOutWithin(weights->source(), {.heads = heads}, kind, within->second, within->first, adapter);
         if (!fits) {
             return std::unexpected(fits.error());
         }
@@ -844,6 +890,7 @@ struct WayToShare {
             text += std::format("            written to {}: --encoder-plan runs it again, and chooses nothing\n", savePlan.string());
         }
     }
+    text += weights->describeReading();
     return text;
 }
 

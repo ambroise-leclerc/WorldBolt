@@ -461,26 +461,34 @@ struct WeightsRead {
     double seconds{0.0}; ///< From opening the lane to the last byte arriving. The parsing is not counted.
 };
 
+/// The lane of that kind on a file. Fails with Unsupported when the file system refuses the direct
+/// lane: the mapping is not taken in its place silently.
+[[nodiscard]] Result<std::unique_ptr<compute::ReadLane>> openLane(const std::filesystem::path& file, LaneKind kind) {
+    if (kind == LaneKind::Direct) {
+        auto direct = compute::DirectLane::open(file);
+        if (!direct) {
+            return std::unexpected(direct.error());
+        }
+        return std::unique_ptr<compute::ReadLane>{std::move(*direct)};
+    }
+    auto mapping = compute::MappedLane::open(file);
+    if (!mapping) {
+        return std::unexpected(mapping.error());
+    }
+    return std::unique_ptr<compute::ReadLane>{std::move(*mapping)};
+}
+
 /// Reads the weights file the command line names through the lane it names (ADR-012). The whole
 /// file arrives as one range, by requests of 8 MiB, four at a time. Fails with Unsupported when
 /// the file system refuses the direct lane: the mapping is not taken in its place silently.
 [[nodiscard]] Result<WeightsRead> readWeights(const Options& options) {
     using namespace worldbolt::compute;
     const auto before = std::chrono::steady_clock::now();
-    std::unique_ptr<ReadLane> lane;
-    if (options.lane == LaneKind::Direct) {
-        auto direct = DirectLane::open(options.weights);
-        if (!direct) {
-            return std::unexpected(direct.error());
-        }
-        lane = std::move(*direct);
-    } else {
-        auto mapping = MappedLane::open(options.weights);
-        if (!mapping) {
-            return std::unexpected(mapping.error());
-        }
-        lane = std::move(*mapping);
+    const auto opened = openLane(options.weights, options.lane);
+    if (!opened) {
+        return std::unexpected(opened.error());
     }
+    const std::unique_ptr<ReadLane>& lane = *opened;
     const auto file = readThrough(*lane);
     if (!file) {
         return fail(file.error().code, std::format("'{}': {}", options.weights.string(), file.error().message));

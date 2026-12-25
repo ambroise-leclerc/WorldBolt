@@ -19,6 +19,7 @@ import worldbolt.compute.vulkan;
 import worldbolt.compute.vulkan.backend;
 import worldbolt.compute.safetensors;
 import worldbolt.compute.sha256;
+import worldbolt.compute.lanes;
 import worldbolt.models.vision;
 
 #include "SmallEncoder.hpp"
@@ -623,6 +624,65 @@ const speclab::Register reproducesAPublishedModel{"The engine gives what the cod
                              backend->name(), backend->device().empty() ? std::string{} : std::format(" ({})", backend->device()), largest, spread, seconds);
                 Assertions::require(largest <= publishedTolerance, "{}: the largest difference is {}, above the tolerance of {}", backend->name(), largest, publishedTolerance);
             }
+        })
+        .Execute();
+}};
+
+const speclab::Register takesItsWeightsByParts{"An image encoder whose weights are read part by part gives the tokens of one read whole", "models,integration", [] {
+    return speclab::Test("MOD-VISION-006")
+        .Then("on the reference and on a card, whole or split between the two, the tokens are the same numbers; the weights are held one block at a time, and none once the encoder is made; a file with a tensor missing is refused as it is when it is read whole", [] {
+            const Sizes sizes{.width = 48, .heads = 3, .patch = 4, .across = 10, .down = 7, .hidden = 96, .blocks = 12};
+            Tensors tensors = smallEncoder(sizes);
+            const VisionEncoderConfig config{.heads = sizes.heads, .epsilon = 1e-6F};
+            const std::size_t width = sizes.across * sizes.patch;
+            const std::size_t height = sizes.down * sizes.patch;
+            std::vector<float> pixels(3 * width * height);
+            for (std::size_t i = 0; i < pixels.size(); ++i) {
+                pixels[i] = static_cast<float>(1.5 * patterned(i, 77));
+            }
+            const std::filesystem::path path = std::filesystem::temp_directory_path() / std::format("worldbolt-parts-{}.safetensors", std::random_device{}());
+            struct Clean {
+                std::filesystem::path path;
+                ~Clean() {
+                    std::error_code ignored;
+                    std::filesystem::remove(path, ignored);
+                }
+            } const clean{path};
+            const auto open = [&] {
+                const auto bytes = compute::encodeSafetensors(tensors, {});
+                Assertions::require(bytes.has_value(), "the weights must be written");
+                std::ofstream{path, std::ios::binary}.write(reinterpret_cast<const char*>(bytes->data()), static_cast<std::streamsize>(bytes->size()));
+                auto lane = compute::MappedLane::open(path);
+                Assertions::require(lane.has_value(), "the file must be mappable");
+                auto parts = compute::WeightsByParts::open(std::move(*lane), {.chunkBytes = 4096, .inFlight = 2});
+                Assertions::require(parts.has_value(), "the file must be opened by parts: {}", parts ? "" : parts.error().message);
+                return std::move(*parts);
+            };
+            const compute::WeightsFile whole = asFile(tensors);
+            const compute::WeightsByParts parts = open();
+            const auto same = [&](const std::shared_ptr<const compute::Backend>& backend, const std::optional<VisionEncoder::Split>& split, std::string_view where) {
+                const auto one = VisionEncoder::create(whole, config, backend, split);
+                const auto other = VisionEncoder::create(parts, config, backend, split);
+                Assertions::require(one.has_value() && other.has_value() && (*other)->blocks() == sizes.blocks, "both must be made on {}: {}", where, other ? "" : other.error().message);
+                Assertions::require(parts.heldBytes() == 0, "nothing of the file is held once the encoder is made on {}", where);
+                const auto expected = (*one)->encode(pixels, width, height);
+                const auto encoded = (*other)->encode(pixels, width, height);
+                Assertions::require(expected.has_value() && encoded.has_value() && std::ranges::equal(*encoded->tokens.floats(), *expected->tokens.floats()), "the same tokens on {}", where);
+            };
+            const auto reference = std::make_shared<const compute::ReferenceBackend>();
+            same(reference, std::nullopt, "the reference");
+            if (auto card = compute::VulkanBackend::create(0, compute::hostDomain); card) {
+                const std::shared_ptr<const compute::Backend> vulkan = std::move(*card);
+                same(vulkan, std::nullopt, "a card");
+                same(vulkan, VisionEncoder::Split{.from = 5, .backend = reference}, "a card and the reference");
+            }
+            // A block of the twelve is about a thirteenth of the file; its largest tensor is read beside it.
+            Assertions::assertTrue(parts.mostHeldBytes() < parts.fileBytes() / 6, std::format("{} of {} bytes are held at most", parts.mostHeldBytes(), parts.fileBytes()));
+
+            tensors.erase("encoder.layer.7.mlp.fc1.bias");
+            const auto missing = VisionEncoder::create(open(), config, reference);
+            const auto missingWhole = VisionEncoder::create(asFile(tensors), config, reference);
+            Assertions::assertTrue(!missing.has_value() && !missingWhole.has_value() && missing.error().message == missingWhole.error().message, "a missing tensor is refused in the same words");
         })
         .Execute();
 }};

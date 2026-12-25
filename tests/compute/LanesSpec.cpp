@@ -346,4 +346,131 @@ const speclab::Register weightsThroughLanes{"A weights file is the same whicheve
         .Execute();
 }};
 
+const speclab::Register rangesAndParts{"Weights taken part by part are those of the file, and only the parts in use are held", "compute,integration", [] {
+    return speclab::Test("CMP-LANE-005")
+        .Then("a range is read wherever it starts, through either lane; a part holds the tensors under its prefix, those of the file read whole, with the digest of the file; what is held is what the parts in use take, and never the file; a tensor written over since the file was identified is refused, as are a file the engine cannot read and a range outside the file", [] {
+            const TempFile file{"lane-ranges.bin"};
+            const std::vector<std::byte> content = writePatterned(file.path(), fileBytes);
+            const auto lanesOf = [](const std::filesystem::path& path) {
+                std::vector<std::unique_ptr<ReadLane>> lanes;
+                auto mapping = MappedLane::open(path);
+                Assertions::require(mapping.has_value(), "the file must be mappable");
+                lanes.push_back(std::move(*mapping));
+                if (auto direct = DirectLane::open(path)) {
+                    lanes.push_back(std::move(*direct));
+                } else {
+                    Assertions::require(direct.error().code == ErrorCode::Unsupported, "only a refusal of direct reads is accepted: {}", direct.error().message);
+                }
+                return lanes;
+            };
+            for (const auto& lane : lanesOf(file.path())) {
+                for (const auto& [offset, length] : {std::pair<std::uint64_t, std::uint64_t>{0, 1}, {1, 4096}, {4095, 2}, {8192, 70'001}, {fileBytes - 5, 5}, {fileBytes, 0}, {17, 0}}) {
+                    const auto range = readRange(*lane, offset, length, {.chunkBytes = 10'000, .inFlight = 3});
+                    Assertions::require(range.has_value() && std::ranges::equal(range->bytes(), std::span{content}.subspan(offset, length)), "{} bytes from {} through the {} lane", length, offset, lane->name());
+                }
+                Assertions::assertTrue(!readRange(*lane, fileBytes - 5, 6).has_value() && !readRange(*lane, fileBytes + 1, 0).has_value(), "a range that is not in the file is refused");
+            }
+
+            // Three parts: 40,000 numbers of 32 bits, as many of 16, and one small.
+            constexpr std::size_t numbers = 40'000;
+            const std::string header = std::format(R"({{"__metadata__":{{"format":"spec"}},"a.w":{{"dtype":"F32","shape":[200,200],"data_offsets":[0,{}]}},"b.w":{{"dtype":"BF16","shape":[{}],"data_offsets":[{},{}]}},"c.w":{{"dtype":"F32","shape":[2],"data_offsets":[{},{}]}}}})",
+                                                   4 * numbers, numbers, 4 * numbers, 6 * numbers, 6 * numbers, 6 * numbers + 8);
+            std::vector<float> data(numbers * 3 / 2 + 2);
+            for (std::size_t i = 0; i < data.size(); ++i) {
+                data[i] = static_cast<float>(i % 1000) * 0.25F - 100.0F;
+            }
+            const auto bytes = worldbolt::test::safetensorsBytes(header, data);
+            const TempFile weightsFile{"lane-parts.safetensors"};
+            const auto write = [&](std::span<const std::uint8_t> all) {
+                std::ofstream out{weightsFile.path(), std::ios::binary | std::ios::in | std::ios::out | (std::filesystem::exists(weightsFile.path()) ? std::ios::openmode{} : std::ios::trunc)};
+                out.write(reinterpret_cast<const char*>(all.data()), static_cast<std::streamsize>(all.size()));
+                Assertions::require(out.good(), "the weights must be written");
+            };
+            write(bytes);
+            const auto whole = parseSafetensors(bytes);
+            Assertions::require(whole.has_value(), "the file must be read whole: {}", whole ? "" : whole.error().message);
+            for (auto& lane : lanesOf(weightsFile.path())) {
+                const std::string name{lane->name()};
+                const auto parts = WeightsByParts::open(std::move(lane), {.chunkBytes = 8192, .inFlight = 2});
+                Assertions::require(parts.has_value(), "the file must be opened by parts through the {} lane: {}", name, parts ? "" : parts.error().message);
+                Assertions::assertEqual(whole->sha256, parts->sha256());
+                Assertions::assertEqual("spec", parts->metadata().at("format"));
+                Assertions::assertTrue(WeightsSource{*parts}.names() == WeightsSource{*whole}.names() && parts->heldBytes() == 0, "the same names, and nothing held once it is identified");
+                Assertions::assertTrue(parts->mostHeldBytes() <= 2 * 8192 + 4096, "identified by pieces of the size that was asked for");
+                {
+                    const auto a = parts->part("a.");
+                    Assertions::require(a.has_value() && (*a)->tensors.size() == 1 && std::ranges::equal(*(*a)->find("a.w")->floats(), *whole->find("a.w")->floats()), "the first part is that of the file");
+                    Assertions::assertEqual(std::uint64_t{4 * numbers}, parts->heldBytes());
+                }
+                Assertions::assertEqual(std::uint64_t{0}, parts->heldBytes());
+                const auto b = parts->part("b.");
+                const auto c = parts->part("c.");
+                Assertions::require(b.has_value() && c.has_value() && std::ranges::equal(*(*b)->find("b.w")->floats(), *whole->find("b.w")->floats()) &&
+                                        std::ranges::equal(*(*c)->find("c.w")->floats(), *whole->find("c.w")->floats()),
+                                    "and so are the others, widened when they are kept in 16 bits");
+                Assertions::assertEqual(std::uint64_t{4 * numbers + 8}, parts->heldBytes());
+                Assertions::assertEqual(std::uint64_t{6 * numbers + 8}, parts->partBytes());
+                // The largest part, and the blocks its 32-bit numbers were read into.
+                Assertions::assertTrue(parts->mostHeldBytes() >= 8 * numbers && parts->mostHeldBytes() <= 8 * numbers + 2 * 4096, "at most a part and what it was read into");
+                const auto none = parts->part("d.");
+                Assertions::assertTrue(none.has_value() && (*none)->tensors.empty(), "nothing under a prefix no name has");
+            }
+
+            // Written over in place, once it is identified: the part that changed is refused, the others are not.
+            auto lane = MappedLane::open(weightsFile.path());
+            Assertions::require(lane.has_value(), "the file must be mappable");
+            const auto parts = WeightsByParts::open(std::move(*lane));
+            Assertions::require(parts.has_value(), "the file must be opened by parts");
+            auto changed = bytes;
+            Assertions::require(!changed.empty(), "the file holds something");
+            changed[changed.size() - 1] ^= 1U;
+            write(changed);
+            const auto refused = parts->part("c.");
+            Assertions::require(!refused.has_value() && refused.error().message.contains("written over"), "what is computed is what was identified");
+            Assertions::assertEqual(std::uint64_t{0}, parts->heldBytes());
+            Assertions::assertTrue(parts->part("a.").has_value(), "a part that did not change is given");
+
+            // Written over between the reading of its header and the reading that identifies it: another file would be named.
+            class Rewritten final : public ReadLane {
+            public:
+                Rewritten(std::vector<std::uint8_t> before, std::vector<std::uint8_t> after, std::size_t readsBefore) : before_{std::move(before)}, after_{std::move(after)}, left_{readsBefore} {}
+                [[nodiscard]] std::string_view name() const noexcept override { return "rewritten"; }
+                [[nodiscard]] std::uint64_t fileBytes() const noexcept override { return before_.size(); }
+                [[nodiscard]] std::size_t alignment() const noexcept override { return 1; }
+                [[nodiscard]] Result<void> submit(const ReadRequest& request) override {
+                    const std::vector<std::uint8_t>& now = left_ > 0 ? before_ : after_;
+                    left_ -= left_ > 0 ? 1U : 0U;
+                    const std::size_t given = std::min<std::size_t>(request.destination.size(), now.size() - static_cast<std::size_t>(request.offset));
+                    std::ranges::copy(std::as_bytes(std::span{now}).subspan(static_cast<std::size_t>(request.offset), given), request.destination.begin());
+                    ready_.push_back({.ticket = request.ticket, .bytes = given});
+                    return {};
+                }
+                [[nodiscard]] std::vector<ReadCompletion> wait() override { return std::exchange(ready_, {}); }
+                [[nodiscard]] std::size_t pending() const override { return ready_.size(); }
+
+            private:
+                std::vector<std::uint8_t> before_;
+                std::vector<std::uint8_t> after_;
+                std::size_t left_;
+                std::vector<ReadCompletion> ready_;
+            };
+            // The same length, and another text in the metadata. The header is read by two requests, its length first.
+            std::string otherHeader = header;
+            otherHeader.replace(otherHeader.find("spec"), 4, "sold");
+            const auto renamed = worldbolt::test::safetensorsBytes(otherHeader, data);
+            Assertions::require(renamed.size() == bytes.size(), "both files are of one length");
+            const auto swapped = WeightsByParts::open(std::make_unique<Rewritten>(bytes, renamed, 2));
+            Assertions::assertTrue(!swapped.has_value() && swapped.error().message.contains("written over"), "a header of another file than the one identified is refused");
+            const auto unchanged = WeightsByParts::open(std::make_unique<Rewritten>(bytes, bytes, 2));
+            Assertions::assertTrue(unchanged.has_value() && unchanged->sha256() == whole->sha256, "and one that did not change is not");
+
+            const std::string integers = R"({"n":{"dtype":"I64","shape":[1],"data_offsets":[0,8]}})";
+            write(worldbolt::test::safetensorsBytes(integers, std::array{1.0F, 2.0F}));
+            auto other = MappedLane::open(weightsFile.path());
+            Assertions::require(other.has_value(), "the file must be mappable");
+            Assertions::assertTrue(!WeightsByParts::open(std::move(*other)).has_value() && !WeightsByParts::open(nullptr).has_value(), "a file the engine does not read is refused at once");
+        })
+        .Execute();
+}};
+
 } // namespace
