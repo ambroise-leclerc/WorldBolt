@@ -385,11 +385,16 @@
 
     // ----- Everything that changes is read twice a second, and at once after a control was used.
     // A call that fails ends the reading: the window is closing.
+    // An answer is shown only if nothing was asked since: a reading made at once, after a control, is not undone by
+    // the answer to an earlier one that comes back later.
     let again = null;
+    let asked = 0;
     async function read(now) {
         if (now) clearTimeout(again);
+        const mine = ++asked;
         try {
             const [figures, captions, controlLines, chartLines, insetLines] = await call("window.figures", which);
+            if (mine !== asked) return; // the later reading shows its own answer, and asks again
             const given = fields(figures);
             rows(changing, given.filter(([, , detail]) => detail !== "1"));
             rows(explained, given.filter(([, , detail]) => detail === "1"));
@@ -400,6 +405,7 @@
             clearTimeout(again);
             again = setTimeout(read, 500);
         } catch {
+            if (mine !== asked) return;
             // It is asked again: an answer that was only late, or lost once, does not leave the window blind for good.
             rows(changing, [["State", "the program no longer answers"]]);
             clearTimeout(again);
