@@ -40,7 +40,8 @@ of the repository, given to a program and forgotten: a sentence in a document do
 4. **Every command that uses the weights says their licence and each limit, in words.** A file that
    states nothing is said to state nothing, and one that names a licence without its limits is
    said to be one to read: a silence is never told as a freedom. A limit that this version has no
-   words for is quoted.
+   words for is quoted. In the native window they are beside the origin of the data, on every
+   window, for as long as such weights predict.
 5. **Terms that cannot be told are refused**, and the model with them: limits with no licence, a
    text that is not one line.
 6. **The workshop informs and does not judge.** It asks for no consent and refuses no use: whether
@@ -75,4 +76,5 @@ of the repository, given to a program and forgotten: a sentence in a document do
 
 ## Verification
 MOD-TERMS-001 for what is read and what is refused; MOD-TERMS-002 checks every file committed under
-`models/` against points 2 and 3; APP-TERMS-001 for what the commands say.
+`models/` against points 2 and 3; APP-TERMS-001 for what the commands say, APP-WINDOW-009 for what the
+window states.

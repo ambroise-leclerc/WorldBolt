@@ -39,6 +39,8 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- Every window states the limits of the weights that predict beside the origin of the data, when
+  their file states some; folding the panel of the session no longer hides either.
 - Weights trained on data under a restricted licence may be committed, apart from the others
   (`models/restricted/`), and state the limits of their use in their own metadata; every command
   that uses weights says those limits in words (ADR-022). None is there yet.

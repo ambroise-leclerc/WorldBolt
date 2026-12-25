@@ -66,7 +66,7 @@
         button:hover:not(:disabled), select:hover { background-color: rgb(var(--button-hover)); }
         button:disabled { color: var(--muted); cursor: default; }
         select option { background: rgb(var(--panel)); }
-        .status { padding: 6px 12px; background: rgba(var(--status), var(--veil-status)); color: var(--warn); font-weight: 600; }
+        .status { flex: none; padding: 6px 12px; background: rgba(var(--status), var(--veil-status)); color: var(--warn); font-weight: 600; }
         .rows { margin: 0; padding: 8px 12px; display: grid; gap: 4px 28px;
                 grid-template-columns: ${over ? "repeat(auto-fill, minmax(300px, 1fr))" : "1fr"}; }
         .rows:empty { display: none; }
@@ -230,7 +230,9 @@
         }));
     };
     // The origin of the data is written with the figures, each time: another source can be chosen while the window is open.
+    // What limits the use of the weights that predict is under it, for the same reason.
     const status = element("div", { className: "status", textContent: "Research workshop, not a medical device." });
+    const limits = element("div", { className: "status", hidden: true });
     const changing = element("dl", { className: "rows" });
     const inScene = element("dl", { className: "rows" });
     const fixed = element("dl", { className: "rows" });
@@ -239,10 +241,11 @@
     const said = element("div", { className: "said" });
 
     const wide = Math.max(260, innerWidth - 32);
-    makePanel("session", device ? `${device}, taken out` : "WorldBolt", heading,
+    const session = makePanel("session", device ? `${device}, taken out` : "WorldBolt", heading,
         { left: 16, top: 16, width: wide },
-        status,
         controls, said, changing, inScene);
+    // Between the heading and the body: folding the panel does not hide them.
+    session.querySelector("header").after(status, limits);
     const charts = element("div", { className: "chart" });
     if (which === "main") {
         makePanel("chart", "Over time", "", { left: Math.max(16, innerWidth - 416), top: Math.max(16, innerHeight - 200), width: 400, height: 160 }, charts);
@@ -443,10 +446,12 @@
         if (now) clearTimeout(again);
         const mine = ++asked;
         try {
-            const [origin, figures, captions, controlLines, chartLines, insetLines, facts] = await call("window.figures", which);
+            const [origin, figures, captions, controlLines, chartLines, insetLines, facts, terms] = await call("window.figures", which);
             if (mine !== asked) return; // the later reading shows its own answer, and asks again
             const statement = `Research workshop, not a medical device. Data: ${origin}.`;
             if (status.textContent !== statement) status.textContent = statement;
+            if (limits.textContent !== terms) limits.textContent = terms;
+            limits.hidden = terms === "";
             rows(fixed, fields(facts));
             const given = fields(figures);
             rows(changing, given.filter(([, , detail]) => detail !== "1"));

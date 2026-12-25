@@ -34,7 +34,8 @@
 A session in a window of the desktop (ADR-017). The scene is drawn on the card; a page laid over
 it writes every word, at the places the scene gives, and computes nothing. Every window carries
 the statement of status in its title and in its page, and the origin of the data in its page, where
-it follows the source when another is chosen.
+it follows the source when another is chosen. When the weights that predict state limits to their
+use, those are under it, in words. Folding the panel of the session leaves both in sight.
 
 | Part | What it shows | What the user does | Requirement |
 |---|---|---|---|
@@ -175,7 +176,7 @@ Three ways, and no other:
 | The arm in three dimensions | APP-DEVICE-005 | From behind on the left and facing the image plane, chosen with the pointer in the list; captures looked at. From the right was not looked at | 2026-12-25 |
 | The guided path | APP-PATH-001 to APP-PATH-003, APP-WINDOW-002 to APP-WINDOW-004 | Walked: the button that goes on, a press on a station, the fold of its lines and a press on one of them; the button that opens what a station names, pressed at the third station, which opened the bricks and the latents | 2026-12-25 |
 | The colours of the page: the contrast of its words | APP-PAGE-001, a computation on the colours of the style | Captures looked at | 2026-12-25 |
-| The statement of status and the origin of the data on every window | APP-WINDOW-001 for the origin the scene states | Looked at on captures | not recorded |
+| The statement of status, the origin of the data and the limits of the weights on every window | APP-WINDOW-001 for the origin the scene states, APP-WINDOW-009 for the limits | Looked at on captures | not recorded |
 | The page served to a browser | none | Opened in one browser (Firefox, headless) at one window size | not recorded |
 
 What the roadmap asks of the application, that someone who has never seen the workshop follows

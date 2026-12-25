@@ -138,10 +138,14 @@ constexpr std::string_view fromTheEvents =
             continue; // the lines of a whole plan are for the terminal
         }
         const std::size_t value = line.find_first_not_of(' ', space);
+        const std::string_view label = line.substr(0, space);
         // Two lines of what the engine said may bear one label: each is told from the others by its place among them.
         rows.push_back({std::string{line.substr(0, space)}, value == std::string_view::npos ? std::string{} : std::string{line.substr(value)}, true,
-                        "what the engine said when the model was assembled: the file of its weights, what computes it, and the plan it was given, "
-                        "preferred on the measured time of a whole step (ADR-012)",
+                        label == "licence" || label == "limits"
+                            ? "what the weights file states of its own use, in its metadata: quoted, not interpreted. The licence itself decides, and whoever uses the "
+                              "weights answers for it (ADR-022)"
+                            : "what the engine said when the model was assembled: the file of its weights, what computes it, and the plan it was given, "
+                              "preferred on the measured time of a whole step (ADR-012)",
                         std::format("said {}: {}", said++, line.substr(0, space))});
     }
     if (!with.robot.empty()) {

@@ -141,6 +141,9 @@ public:
     /// The origin of the data shown: "synthetic", "real" or "simulated", and "replayed" with it
     /// when it comes from a recording (ADR-010). It is on every window.
     [[nodiscard]] virtual std::string origin() const = 0;
+    /// What limits the use of what is shown, in words, such as the licence of the weights that
+    /// predict (ADR-022). It is on every window, beside the origin. Empty: nothing to say.
+    [[nodiscard]] virtual std::string terms() const { return {}; }
     /// What a view shows and does not change while it is shown: the source, the model.
     [[nodiscard]] virtual std::vector<Row> facts(const View& view) const = 0;
     /// What was measured so far, as a view tells it. Read again and again.

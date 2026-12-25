@@ -19,6 +19,7 @@ import worldbolt.sources.simulated;
 import worldbolt.app.run;
 import worldbolt.compute.vulkan.backend;
 import worldbolt.compute.measures;
+import worldbolt.compute.safetensors;
 import worldbolt.app.options;
 import worldbolt.app.engine;
 import worldbolt.app.compared;
@@ -38,6 +39,7 @@ import worldbolt.app.trainingwatch;
 
 #include "../../app/SessionScene.hpp"
 #include "../TempFile.hpp"
+#include "StatedWeights.hpp"
 
 namespace {
 
@@ -733,6 +735,55 @@ const speclab::Register hasItsArm{"The scene of a session with the simulated arm
             const auto arm = scene.figures("arm");
             Assertions::assertTrue(!arm.empty() && std::ranges::all_of(arm, [](const window::Row& row) { return !row.from.empty(); }),
                                    "the lines of the window of the arm say where they come from");
+        })
+        .Execute();
+}};
+
+const speclab::Register statesTheLimits{"Every window states what limits the use of the weights that predict", "app,integration", [] {
+    return speclab::Test("APP-WINDOW-009")
+        .Then("the limits are stated beside the origin of the data while the session computes with weights that have some, whatever weights or model are chosen, and nothing is stated otherwise", [] {
+            const TempFile folder{"weights"};
+            std::filesystem::create_directory(folder.path());
+            test::writeWeights(folder.path() / "limited.safetensors", {{"licence", "CC BY-NC-SA 4.0"}, {"licence_limits", "non-commercial, share-alike"}});
+            test::writeWeights(folder.path() / "own.safetensors", {});
+            test::writeWeights(folder.path() / "untold.safetensors", {{"licence_limits", "non-commercial"}});
+            test::writeWeights(folder.path() / "read-it.safetensors", {{"licence", "A licence"}});
+            Options options;
+            options.source = SourceKind::Simulated;
+            options.geometry = {64, 64};
+            options.frames = 0;
+            options.model = ModelKind::Learned;
+            options.weights = folder.path() / "own.safetensors";
+            options.backend = BackendKind::Reference;
+            const auto conductor = conducting(options);
+            if (!conductor) {
+                return;
+            }
+            Places places{{}};
+            const SessionScene scene{*conductor, places, nullptr, false, nullptr};
+            const auto factOf = [&](std::string_view label) {
+                const auto rows = scene.figures("");
+                const auto found = std::ranges::find(rows, label, [](const window::Row& row) { return std::string_view{row.label}; });
+                return found == rows.end() ? window::Row{} : *found;
+            };
+            Assertions::assertTrue(scene.terms().empty() && factOf("licence").value == "not stated by the weights file" && factOf("licence").from.contains("ADR-022"),
+                                   "weights that state nothing: the facts of the session say so, and nothing warns of a limit nobody stated");
+
+            scene.placeInset("experiment", true, 0.1, 0.1, 0.8, 0.8);
+            Assertions::require(scene.act("experiment:weights", "limited.safetensors").has_value(), "other weights are chosen");
+            const std::string stated = "Weights under CC BY-NC-SA 4.0: not for commercial use; what is made of them is shared under the same licence.";
+            Assertions::assertEqual(stated, scene.terms());
+            Assertions::assertTrue(factOf("limits").value == "not for commercial use; what is made of them is shared under the same licence", "the facts say them too");
+            beats(*conductor, 3);
+            Assertions::require(scene.act("restart", "").has_value() && scene.terms() == stated, "started again from the weights that were kept, the session states them still");
+
+            // Weights whose terms cannot be told are refused, and what is stated stays that of the weights that predict.
+            Assertions::assertTrue(!scene.act("experiment:weights", "untold.safetensors").has_value() && scene.terms() == stated, "a refusal changes nothing");
+            Assertions::require(scene.act("experiment:weights", "read-it.safetensors").has_value() && scene.terms() == "Weights under A licence: the file does not say what its licence limits: read it.",
+                                "a licence without its limits is one to read: {}", scene.terms());
+            Assertions::require(scene.act("model", "persistence").has_value() && scene.terms().empty(), "a predictor that has no weights has no limit to state");
+            Assertions::require(scene.act("model", "learned").has_value() && !scene.terms().empty(), "they are stated again with the learned model");
+            Assertions::require(scene.act("experiment:weights", "own.safetensors").has_value() && scene.terms().empty(), "and no longer once other weights predict");
         })
         .Execute();
 }};

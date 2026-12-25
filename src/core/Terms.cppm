@@ -124,6 +124,13 @@ struct Terms {
     return text;
 }
 
+/// What is stated beside the origin of the data, on every window, of weights whose use is limited
+/// or may be: their licence, then each limit. Nothing when the file says that nothing is limited,
+/// or states no terms: that is said among the facts of the session, and warns of nothing.
+[[nodiscard]] std::string statementOf(const std::optional<Terms>& terms) {
+    return terms && terms->restricted() ? std::format("Weights under {}: {}.", terms->licence, describeLimits(*terms)) : std::string{};
+}
+
 /// The lines a command prints of the terms of the weights it uses, each a word and what it says,
 /// without the end of the last line.
 [[nodiscard]] std::string describeTerms(const std::optional<Terms>& terms) {
