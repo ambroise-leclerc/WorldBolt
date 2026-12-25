@@ -54,14 +54,32 @@ public:
         return std::unique_ptr<RecordingSink>{new RecordingSink{std::move(*writer)}};
     }
 
-    [[nodiscard]] Result<void> consume(const Step& step) override { return writer_.write(step.observed, step.action); }
+    [[nodiscard]] Result<void> consume(const Step& step) override {
+        const auto written = writer_.write(step.observed, step.action);
+        if (written) {
+            last_ = Written{.sequence = step.observed.sequence(), .action = step.action != nullptr ? std::optional{*step.action} : std::nullopt};
+        }
+        return written;
+    }
     [[nodiscard]] Result<void> finish() override { return writer_.close(); }
     [[nodiscard]] std::uint64_t frameCount() const noexcept { return writer_.frameCount(); }
+    [[nodiscard]] std::uint64_t byteCount() const noexcept { return writer_.byteCount(); }
+    [[nodiscard]] std::uint64_t bytesOfTheLastFrame() const noexcept { return writer_.bytesOfTheLastFrame(); }
+    [[nodiscard]] bool carriesActions() const noexcept { return writer_.carriesActions(); }
+
+    /// A frame that was written: the number it carries, and the action written with it.
+    struct Written {
+        std::uint64_t sequence{0};
+        std::optional<Action> action{};
+    };
+    /// The last one, or nothing before the first.
+    [[nodiscard]] const std::optional<Written>& last() const noexcept { return last_; }
 
 private:
     explicit RecordingSink(RecordingWriter writer) : writer_{std::move(writer)} {}
 
     RecordingWriter writer_;
+    std::optional<Written> last_;
 };
 
 /// What a MetricsSink has measured so far.

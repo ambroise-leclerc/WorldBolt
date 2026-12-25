@@ -49,6 +49,10 @@ constexpr std::string_view fromTheEvents =
         return {{"Arm", arm ? std::format("{} (simulated: nothing real is moved)", arm->simulator) : std::string{"this session has none"}, false,
                  "the simulator that computes the arm, as it names itself: every figure of the arm is of that simulation, not of a robot (ADR-007)"}};
     }
+    if (view == "recorder") {
+        return {{"Recorder", state.recorder ? state.recorder->file.string() : std::string{"this session has none"}, false,
+                 "the file the session writes its frames to, as the command line named it; a recording is never committed"}};
+    }
     const StreamDescription& stream = with.stream;
     return {{"Source", std::format("{} ({}x{}, {})", stream.name, stream.geometry.width, stream.geometry.height, toString(stream.modality)), false,
              "what the source says of itself: its name, the columns and rows of its frames, and what kind of image they are; the origin of its data "
@@ -80,6 +84,17 @@ constexpr std::string_view fromTheEvents =
                 rows.push_back({std::move(label), std::move(value), false,
                                 "from the simulated arm and from the guidance, as they were at the last step of the session: where the simulation puts the "
                                 "tip and the cavity is its truth, where the guidance saw the cavity is its estimate from a frame; nothing real is moved"});
+            }
+        }
+        return rows;
+    }
+    if (view == "recorder") {
+        std::vector<Explained> rows{session};
+        if (state.recorder) {
+            for (auto& [label, value] : recorderRows(*state.recorder)) {
+                rows.push_back({std::move(label), std::move(value), false,
+                                "from the recorder of the session at its last step: it counts the frames it wrote and the bytes it gave to the file, and the storage "
+                                "of the file says what is left when the view asks it"});
             }
         }
         return rows;

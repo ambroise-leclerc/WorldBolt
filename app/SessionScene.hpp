@@ -63,6 +63,12 @@ public:
 
     /// Every line of the session comes with where its value comes from (`worldbolt.app.explained`).
     [[nodiscard]] std::vector<window::Row> figures(const window::View& view) const override {
+        if (view == "recorder") {
+            // With what the storage of the file says is left, which the session does not ask.
+            Conducted state = conductor_.state();
+            state.recorder = recorderNow(state);
+            return told(explainedFigures(state, conductor_.with(), nullptr, {}, view));
+        }
         std::vector<window::Row> rows = told(explainedFigures(conductor_, view));
         if (view.empty()) {
             std::optional<ExperimentOpened> opened;
@@ -124,6 +130,14 @@ public:
             }
             return result;
         }
+        if (view == "recorder") {
+            if (const auto recorder = recorderNow(conductor_.state()); recorder) {
+                for (Caption& caption : drawRecorder(whole(width, height), *recorder, runs(), seconds()).captions) {
+                    result.push_back(told(std::move(caption)));
+                }
+            }
+            return result;
+        }
         const bool sourceOut = view.empty() && isTakenOut("source");
         for (Caption& caption : conductor_.captions(viewOf(view, sourceOut), width, height)) {
             result.push_back(told(std::move(caption)));
@@ -148,13 +162,15 @@ public:
         std::vector<window::DetachedView> result;
         const std::lock_guard lock{mutex_};
         for (const std::string& device : takenOut_) {
+            const bool arm = device == "arm";
+            const bool recorder = device == "recorder";
             result.push_back({.view = device,
-                              .title = std::format("WorldBolt - {}, taken out", device == "arm" ? "the arm" : "the source"),
+                              .title = std::format("WorldBolt - {}, taken out", arm ? "the arm" : recorder ? "the recorder" : "the source"),
                               .heading = "a device of the experiment, taken out of the machine",
-                              .note = device == "arm" ? "The simulated arm is a sink of the session: its view can be taken out of the machine's window. "
-                                                        "Close this window, or use the control of the first one, to bring it back."
-                                                      : "The source is a device of the experiment: its image can be taken out of the machine's window. "
-                                                        "Close this window, or use the control of the first one, to bring it back."});
+                              .note = std::format("{} can be taken out of the machine's window. Close this window, or use the control of the first one, to bring it back.",
+                                                  arm        ? "The simulated arm is a sink of the session: its view"
+                                                  : recorder ? "The recorder is a sink of the session: its view"
+                                                             : "The source is a device of the experiment: its image")});
         }
         return result;
     }
@@ -184,6 +200,21 @@ public:
                 }
             }
             result.push_back(std::move(arm));
+        }
+        if (state.recorder) {
+            // So is the recorder: a sink, with its file.
+            window::Inset recorder{.id = "recorder", .title = "Recorder", .note = "the file the frames of this session are written to"};
+            if (floatingAt("recorder").open) {
+                const Area place = drawnIn("recorder", {0.0F, 0.0F, 620.0F, 240.0F});
+                DeviceDrawing drawn = isTakenOut("recorder") ? recorderTakenOut(place) : drawRecorder(place, *recorderNow(state), runs(), seconds());
+                for (Caption& caption : drawn.captions) {
+                    recorder.captions.push_back(told(std::move(caption)));
+                }
+                for (auto& [label, value] : drawn.rows) {
+                    recorder.rows.push_back({std::move(label), std::move(value), true});
+                }
+            }
+            result.push_back(std::move(recorder));
         }
         if (state.hasLatents) {
             // The latents of a learned model: followed, at a cost, only while their panel is open.
@@ -288,7 +319,7 @@ public:
     }
 
     void placeInset(const std::string& id, bool open, double x, double y, double width, double height) const override {
-        if (id == "machine" || id == "arm" || id == "latents" || id == "training" || id == "model" || id == "path" || id == "experiment") {
+        if (id == "machine" || id == "arm" || id == "latents" || id == "training" || id == "model" || id == "path" || id == "experiment" || id == "recorder") {
             const std::lock_guard lock{mutex_};
             if (open) {
                 asked_.erase(id); // it is open: the page did what was asked, or the user did
@@ -334,6 +365,9 @@ public:
                 }
                 result.push_back(std::move(eye));
             }
+        }
+        if (state.recorder) {
+            result.push_back({.id = "takeout:recorder", .label = isTakenOut("recorder") ? "Bring the recorder back" : "Take the recorder out"});
         }
         if (floatingAt("experiment").open) {
             // An experiment file of the folder the window was given.
@@ -442,7 +476,7 @@ public:
         if (id == "restart") {
             return told(conductor_.restart());
         }
-        if (id == "takeout:source" || (id == "takeout:arm" && conductor_.state().arm)) {
+        if (id == "takeout:source" || (id == "takeout:arm" && conductor_.state().arm) || (id == "takeout:recorder" && conductor_.state().recorder)) {
             const std::string device = id.substr(std::string_view{"takeout:"}.size());
             const std::lock_guard lock{mutex_};
             if (!takenOut_.erase(device)) {
@@ -741,7 +775,7 @@ private:
     /// the window of the arm, and the session in the first window, without its source when that
     /// was taken out.
     static View viewOf(const window::View& view, bool sourceOut) {
-        return view == "source" ? View::Source : view == "arm" ? View::Nothing : sourceOut ? View::SessionWithoutSource : View::Session;
+        return view == "source" ? View::Source : view == "arm" || view == "recorder" ? View::Nothing : sourceOut ? View::SessionWithoutSource : View::Session;
     }
 
     static Area whole(std::uint32_t width, std::uint32_t height) { return {0.0F, 0.0F, static_cast<float>(width), static_cast<float>(height)}; }
@@ -769,6 +803,30 @@ private:
     [[nodiscard]] DeviceDrawing armTakenOut(Area place) const {
         return drawTakenOut(place, "the arm", runs() ? "the session still commands it" : "the session commands nothing now", place.x + 8.0F, runs(),
                             seconds(), true);
+    }
+
+    /// What stands for the recorder in its panel: its link goes to the edge of the panel, towards the session.
+    [[nodiscard]] DeviceDrawing recorderTakenOut(Area place) const {
+        return drawTakenOut(place, "the recorder", runs() ? "the session still writes to it" : "the session writes nothing now", place.x + 8.0F, runs(), seconds(), true);
+    }
+
+    /// The recorder of the session with what its storage says is left, asked once a second at most: a
+    /// window draws many times between two frames. Nothing when the session is not recorded.
+    [[nodiscard]] std::optional<RecorderShown> recorderNow(const Conducted& state) const {
+        if (!state.recorder) {
+            return std::nullopt;
+        }
+        RecorderShown recorder = *state.recorder;
+        const auto now = std::chrono::steady_clock::now();
+        const std::lock_guard lock{mutex_};
+        if (!roomAsked_ || now - *roomAsked_ >= std::chrono::seconds{1}) {
+            std::error_code unknown;
+            const std::filesystem::space_info space = std::filesystem::space(recorder.file, unknown);
+            room_ = unknown ? std::nullopt : std::optional{static_cast<std::uint64_t>(space.available)};
+            roomAsked_ = now;
+        }
+        recorder.room = room_;
+        return recorder;
     }
 
     /// Where the panel of a view that floats is, as the page last said it.
@@ -839,15 +897,18 @@ private:
 
     /// The title a view that floats has in the window.
     [[nodiscard]] static std::string titleOf(std::string_view id) {
-        return id == "machine" ? "Machine" : id == "arm" ? "Arm" : id == "latents" ? "Latents" : id == "model" ? "Model" : id == "training" ? "Training"
+        return id == "machine" ? "Machine" : id == "arm" ? "Arm" : id == "recorder" ? "Recorder" : id == "latents" ? "Latents" : id == "model" ? "Model" : id == "training" ? "Training"
                : id == "experiment" ? "Experiment" : "Guided path";
     }
 
-    /// Whether the session has a view that floats: the arm with an arm, the latents and the bricks
+    /// Whether the session has a view that floats: the arm with an arm, the recorder when it is recorded, the latents and the bricks
     /// with a learned model, the machine when it was surveyed.
     [[nodiscard]] bool hasView(std::string_view id) const {
         if (id == "arm") {
             return conductor_.state().arm.has_value();
+        }
+        if (id == "recorder") {
+            return conductor_.state().recorder.has_value();
         }
         if (id == "latents") {
             return conductor_.state().hasLatents;
@@ -936,6 +997,12 @@ private:
             }
             return shapes;
         }
+        if (view == "recorder") {
+            if (const auto recorder = recorderNow(state); recorder) {
+                add(drawRecorder(whole(width, height), *recorder, runs(), seconds()).shapes);
+            }
+            return shapes;
+        }
         if (!view.empty()) {
             return shapes;
         }
@@ -954,6 +1021,14 @@ private:
                 armDrawn_ = {0.0F, 0.0F, where.width, where.height};
             }
             add(isTakenOut("arm") ? armTakenOut(where).shapes : drawArm(where, *state.arm, armEye()).shapes);
+        }
+        if (const Floating floating = floatingAt("recorder"); state.recorder && floating.open) {
+            const Area where = placeOf(floating, {8.0F, 0.66F * h - 8.0F, 0.46F * w, 0.34F * h});
+            {
+                const std::lock_guard lock{mutex_};
+                drawn_["recorder"] = {0.0F, 0.0F, where.width, where.height};
+            }
+            add(isTakenOut("recorder") ? recorderTakenOut(where).shapes : drawRecorder(where, *recorderNow(state), runs(), seconds()).shapes);
         }
         if (const Floating floating = floatingAt("latents"); state.hasLatents && floating.open) {
             if (const auto shown = conductor_.latents(); shown) {
@@ -1051,6 +1126,8 @@ private:
     mutable std::map<std::string, Area> drawn_;        ///< The size other views that float were last drawn at. Under the mutex.
     mutable std::map<std::string, Area> sceneDrawn_;   ///< The size the scene of each view was last drawn at. Under the mutex.
     mutable std::set<std::string> takenOut_;           ///< The devices that are in windows of their own. Under the mutex.
+    mutable std::optional<std::uint64_t> room_;        ///< What the storage of the recording last said is left. Under the mutex.
+    mutable std::optional<std::chrono::steady_clock::time_point> roomAsked_; ///< When it was last asked. Under the mutex.
     mutable std::map<std::uint64_t, Handed> out_;
     mutable std::uint64_t tickets_{0};
 };

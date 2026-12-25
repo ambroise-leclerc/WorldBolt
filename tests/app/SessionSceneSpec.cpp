@@ -877,4 +877,75 @@ const speclab::Register opensAnExperiment{"An experiment file is opened in the w
         .Execute();
 }};
 
+const speclab::Register hasItsRecorder{"The scene of a session that is recorded offers the recorder as a device", "app,integration", [] {
+    return speclab::Test("APP-WINDOW-010")
+        .Then("its view says what was written so far, frame by frame with the actions, and is a device that can be taken out and brought back while the session writes; the bytes it counts are those of the file once it is closed; a session that is not recorded has none", [] {
+            const TempFile file{"recorder.wbrec"};
+            Options options;
+            options.source = SourceKind::Simulated;
+            options.geometry = {64, 64};
+            options.frames = 0;
+            options.probeSweep = std::pair{0.004, 3.0};
+            {
+                const auto plain = conducting(options);
+                if (!plain) {
+                    return;
+                }
+                Places places{{}};
+                const SessionScene scene{*plain, places, nullptr, false};
+                Assertions::assertTrue(!described(scene, "takeout:recorder") && !std::ranges::contains(insetIds(scene), std::string{"recorder"}) && !scene.act("takeout:recorder", "").has_value(),
+                                       "a session that is not recorded has no recorder");
+            }
+            options.record = file.path();
+            const auto conductor = conducting(options);
+            if (!conductor) {
+                return;
+            }
+            Places places{{}};
+            const SessionScene scene{*conductor, places, nullptr, false};
+            Assertions::require(insetIds(scene).front() == "recorder" && scene.insets().front().captions.empty(), "the recorder is a view of the session, closed at first");
+            Assertions::assertTrue(controlOf(scene, "takeout:recorder").label == "Take the recorder out", "and a device that can be taken out");
+            scene.placeInset("recorder", true, 0.05, 0.6, 0.6, 0.35);
+            const auto sayIt = [](const std::vector<window::Caption>& captions, std::string_view part) {
+                return std::ranges::any_of(captions, [&](const window::Caption& caption) { return caption.text.contains(part); });
+            };
+            Assertions::require(scene.drawToHost("", 1000, 700).has_value(), "the scene must be drawn with it");
+            Assertions::assertTrue(sayIt(scene.insets().front().captions, "no frame written yet"), "nothing is written before the first step");
+            beats(*conductor, 15);
+            Assertions::require(scene.drawToHost("", 1000, 700).has_value(), "and after the steps");
+            const auto shown = conductor->state().recorder;
+            Assertions::require(shown && shown->frames == 15 && shown->withActions && shown->origin == Provenance::Simulated && shown->past.size() == RecorderShown::framesKept && shown->past.back().sequence == 14 &&
+                                    shown->past.front().sequence == 3 && shown->bytesOfAFrame == 24 + 4 * 64 * 64 && !shown->room,
+                                "the recorder is as it is after the last step");
+            Assertions::assertTrue(std::ranges::all_of(shown->past, [](const FrameWritten& frame) { return frame.movedMetres.has_value() && *frame.movedMetres != 0.0; }), "a swept probe moved to come to each");
+            const auto said = scene.insets().front().captions;
+            Assertions::assertTrue(sayIt(said, "15 frames, ") && sayIt(said, "the last 12 written, from frame 14 back to frame 3") && sayIt(said, "left where the file is, room for "), "its words say them, and the room its storage says is left");
+
+            // Taken out, it has its window, and the session goes on writing.
+            Assertions::require(scene.act("takeout:recorder", "").has_value() && scene.detached().size() == 1 && scene.detached()[0].view == "recorder" && scene.detached()[0].title == "WorldBolt - the recorder, taken out",
+                                "it is taken out into a window of its own");
+            Assertions::assertTrue(sayIt(scene.insets().front().captions, "the recorder, taken out") && sayIt(scene.insets().front().captions, "the session still writes to it"), "and leaves its link where it was");
+            beats(*conductor, 2);
+            Assertions::require(scene.drawToHost("recorder", 640, 360).has_value() && sayIt(scene.captions("recorder", 640, 360), "17 frames, "), "its window shows what was written since");
+            Assertions::assertTrue(scene.facts("recorder").front().value == file.path().string() && scene.figures("recorder").size() > 4, "and says which file");
+            Assertions::assertTrue(std::ranges::any_of(scene.figures("recorder"), [](const window::Row& row) { return row.label == "Room left" && row.value.contains(" left to this program where the file is: "); }),
+                                   "and in its lines what its storage says is left, as in its words");
+            scene.closed("recorder");
+            Assertions::assertTrue(scene.detached().empty() && controlOf(scene, "takeout:recorder").label == "Take the recorder out", "closing its window brings it back");
+
+            const std::uint64_t counted = conductor->state().recorder->bytes;
+            Assertions::require(conductor->end().has_value(), "the session ends");
+            Assertions::assertEqual(counted, static_cast<std::uint64_t>(std::filesystem::file_size(file.path())));
+            auto read = RecordingReader::open(file.path());
+            Assertions::require(read.has_value(), "the recording is read back: {}", read ? "" : read.error().message);
+            for (std::uint64_t frame = 0; frame < 17; ++frame) {
+                Assertions::require(read->next().has_value() && read->actionOfLast().has_value(), "frame {} is in it", frame);
+                if (frame >= 3 && frame < 15) {
+                    Assertions::assertTrue(read->actionOfLast()->probeLateralMetres == *shown->past[frame - 3].movedMetres, "with the action the view had drawn");
+                }
+            }
+        })
+        .Execute();
+}};
+
 } // namespace

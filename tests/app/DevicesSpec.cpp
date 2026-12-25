@@ -527,4 +527,55 @@ const speclab::Register conductsAnArm{"A conducted session keeps what its simula
         .Execute();
 }};
 
+const speclab::Register drawsTheRecorder{"The recorder is drawn with the last frames it wrote, their actions and the room it has", "app,unit", [] {
+    return speclab::Test("APP-DEVICE-006")
+        .Then("a box for each of the last frames, the newest where they enter, with a stroke where its action puts it; a bar of what the file holds in the room it had; words that say the file, the frames and the time left; and what is not known is said to be so", [] {
+            constexpr Area place{100.0F, 50.0F, 620.0F, 240.0F};
+            RecorderShown recorder{.file = "/somewhere/loop.wbrec", .origin = Provenance::Simulated, .withActions = true, .framesPerSecond = 30.0, .frames = 40, .bytes = 1ULL << 20U, .bytesOfAFrame = 1ULL << 14U, .past = {}, .room = 3ULL << 20U};
+            for (const auto& [sequence, moved] : {std::pair{37ULL, -0.002}, std::pair{38ULL, 0.0}, std::pair{39ULL, 0.001}}) {
+                recorder.past.push_back({.sequence = sequence, .movedMetres = moved});
+            }
+            const DeviceDrawing drawing = drawRecorder(place, recorder, true, 0.25);
+            for (const Shape& shape : drawing.shapes) {
+                Assertions::assertTrue(shape.x0 >= place.x && shape.x1 <= place.x + place.width && shape.y0 >= place.y && shape.y1 <= place.y + place.height, "all is in its place");
+            }
+            Assertions::assertEqual(std::string{"loop.wbrec\n40 frames, 1.0 MiB"}, wordsOf(drawing, "loop.wbrec"));
+            // The strokes of the actions, the newest first: 1 mm at half of the reach to the right, none in the middle, 2 mm at the left edge.
+            std::vector<Shape> strokes = coloured(drawing, DeviceColours::commanded);
+            Assertions::require(strokes.size() == 4 && strokes[0].kind == Shape::Kind::Line, "a stroke for each frame, and the bar");
+            const Shape bar = strokes.back();
+            strokes.pop_back();
+            std::vector<Shape> boxes = coloured(drawing, DeviceColours::line);
+            Assertions::require(boxes.size() == 3, "two boxes of older frames, and the outline of the bar");
+            const Shape outline = boxes.back();
+            const float cell = boxes[1].x0 - boxes[0].x0;
+            const float newest = middleOf(boxes[0]) - cell;
+            const float reach = middleOf(boxes[1]) - strokes[2].x0;
+            Assertions::assertTrue(reach > 0.25F * cell && strokes[2].x0 > boxes[1].x0, "the largest is at the left edge of its box, and inside it");
+            Assertions::assertNear(static_cast<double>(middleOf(boxes[0])), static_cast<double>(strokes[1].x0), 1e-3, "a probe that did not move is in the middle");
+            Assertions::assertNear(0.5 * static_cast<double>(reach), static_cast<double>(strokes[0].x0 - newest), 1e-3, "half the motion, the other way, is half as far on the other side");
+            Assertions::assertEqual(std::string{"the last 3 written, from frame 39 back to frame 37\namber: how far the probe had moved, 2.00 mm at the edge of a box"}, wordsOf(drawing, "the last 3"));
+            // 1 MiB written where 3 are left: a quarter. 192 frames more, at 30 a second.
+            Assertions::assertNear(0.25, static_cast<double>((bar.x1 - bar.x0) / (outline.x1 - outline.x0)), 1e-5, "the bar is what the file holds in the room it had");
+            Assertions::assertEqual(std::string{"3.0 MiB left where the file is, room for 6 seconds more"}, wordsOf(drawing, "3.0 MiB"));
+            Assertions::assertEqual(2U, coloured(drawing, DeviceColours::moving).size());
+            Assertions::assertTrue(rowOf(drawing, "File") == "/somewhere/loop.wbrec" && rowOf(drawing, "Its data").starts_with("simulated") && rowOf(drawing, "Room left").contains("6 seconds more at 30 frames a second"), rowOf(drawing, "Room left"));
+
+            // Without actions, without an answer of the storage, before the first frame.
+            const DeviceDrawing bare = drawRecorder(place, {.file = "a.wbrec", .framesPerSecond = 30.0}, false, 0.25);
+            Assertions::assertTrue(coloured(bare, DeviceColours::commanded).empty() && coloured(bare, DeviceColours::moving).empty() && !wordsOf(bare, "no frame written yet").empty() &&
+                                       !wordsOf(bare, "the storage of the file does not say").empty() && rowOf(bare, "Room left") == "the storage of the file does not say" && rowOf(bare, "Actions").starts_with("none"),
+                                   "nothing is drawn of what is not known");
+            recorder.withActions = false;
+            for (FrameWritten& frame : recorder.past) {
+                frame.movedMetres.reset();
+            }
+            Assertions::assertTrue(wordsOf(drawRecorder(place, recorder, true, 0.0), "the last 3").ends_with("no action is written with them") && coloured(drawRecorder(place, recorder, true, 0.0), DeviceColours::commanded).size() == 1,
+                                   "a recording without actions has no stroke");
+            const DeviceDrawing small = drawRecorder({0.0F, 0.0F, 200.0F, 100.0F}, recorder, true, 0.0);
+            Assertions::assertTrue(small.shapes.size() == 1 && small.captions.size() == 1 && small.captions[0].text.contains("too small") && !small.rows.empty(), "a view too small says so, and keeps its lines");
+        })
+        .Execute();
+}};
+
 } // namespace

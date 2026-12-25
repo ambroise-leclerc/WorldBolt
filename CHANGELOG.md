@@ -39,6 +39,8 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- A session that is recorded has its recorder in the window, a device that can be taken out: the last
+  frames written with their actions, the bytes given to the file and the room left for it.
 - The window offers the volumes and images of the folder it is given (`--recordings`) beside its
   recordings: NIfTI, MetaImage and DICOM files. What a file does not say of itself, what produced it
   and whether its data is real, is chosen there and is said of that file only.

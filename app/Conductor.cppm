@@ -71,6 +71,9 @@ struct Conducted {
     bool predictionOnAdapter{false};
     /// The simulated arm as it was at the last step, when the session has one.
     std::optional<ArmShown> arm;
+    /// The recorder of the session as it was at the last step, when the session is recorded. What is left of its
+    /// storage is not asked here: a view asks it.
+    std::optional<RecorderShown> recorder;
     /// Whether the model has latents a view can follow: it is a learned one.
     bool hasLatents{false};
 };
@@ -222,6 +225,7 @@ private:
             state_.compared = run_->compared->compared();
         }
         state_.arm = armOf(*run_, statistics.frames, past_);
+        state_.recorder = recorderOf(*run_, options_, state_.recorder ? std::move(state_.recorder->past) : std::vector<FrameWritten>{});
         state_.predictionOnAdapter = shown_->predictionWasOnTheAdapter();
         state_.over = options_.frames != 0 && state_.steps >= options_.frames;
         return true;
@@ -635,6 +639,7 @@ private:
         state_.starts = starts;
         past_.clear();
         state_.arm = armOf(*run, 0, past_);
+        state_.recorder = recorderOf(*run, options, {});
         if (run->compared) {
             state_.compared = run->compared->compared();
         }
@@ -694,6 +699,32 @@ private:
         }
         arm.past.assign(past.begin(), past.end());
         return arm;
+    }
+
+    /// The recorder of a run as it stands, or nothing without one. `past` are the frames kept before,
+    /// to which the last one written is added once.
+    [[nodiscard]] static std::optional<RecorderShown> recorderOf(const Run& run, const Options& options, std::vector<FrameWritten> past) {
+        if (run.recording == nullptr) {
+            return std::nullopt;
+        }
+        const RecordingSink& sink = *run.recording;
+        const StreamDescription& stream = run.scene.source->description();
+        RecorderShown recorder{.file = options.record,
+                               .origin = stream.origin,
+                               .withActions = sink.carriesActions(),
+                               .framesPerSecond = stream.framesPerSecond,
+                               .frames = sink.frameCount(),
+                               .bytes = sink.byteCount(),
+                               .bytesOfAFrame = sink.bytesOfTheLastFrame(),
+                               .past = std::move(past),
+                               .room = std::nullopt};
+        if (const auto& last = sink.last(); last) {
+            if (recorder.past.size() == RecorderShown::framesKept) {
+                recorder.past.erase(recorder.past.begin());
+            }
+            recorder.past.push_back({.sequence = last->sequence, .movedMetres = last->action ? std::optional{last->action->probeLateralMetres} : std::nullopt});
+        }
+        return recorder;
     }
 
     /// The adapter that draws a run: the one its model is computed on, so that its prediction is

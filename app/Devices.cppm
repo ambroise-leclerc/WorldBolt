@@ -6,7 +6,8 @@
 //       sink is a device: it has a view of its own, which can be taken out of the first window
 //       into a window of its own. This module draws the view of the simulated arm: the line of
 //       its tip with the tissue, the cavity and where the guidance saw it, now and over the last
-//       moments, and the arm seen from above; and what stands in the first window for a device
+//       moments, and the arm seen from above; that of the recorder: its file, the last frames it
+//       wrote with their actions, and the room left for it; and what stands in the first window for a device
 //       that was taken out: its picture, and the link that still joins it to the machine.
 //
 // The arm is simulated: nothing real is moved, and its view says so (ADR-007). What is drawn of
@@ -54,6 +55,29 @@ struct ArmShown {
     std::vector<ArmMoment> past;  ///< The last moments, the oldest first, the last being this one.
     double secondsBetween{0.0};   ///< Between two moments.
     std::string failure;          ///< What went wrong in the simulation, if anything did.
+};
+
+/// A frame a recorder wrote: the number it carries, and how far the probe had moved to come to it,
+/// when the recording keeps that.
+struct FrameWritten {
+    std::uint64_t sequence{0};
+    std::optional<double> movedMetres{};
+};
+
+/// The recorder of a session, a sink, as it is after the last step.
+struct RecorderShown {
+    /// How many of the last frames written are kept to be drawn.
+    static constexpr std::size_t framesKept = 12;
+
+    std::filesystem::path file{};
+    Provenance origin{Provenance::Synthetic}; ///< Of the data it writes, as the recording will say it.
+    bool withActions{false};
+    double framesPerSecond{0.0};
+    std::uint64_t frames{0};           ///< Written since the session started.
+    std::uint64_t bytes{0};            ///< Given to the file, its header included.
+    std::uint64_t bytesOfAFrame{0};    ///< The size of the last frame written, with what goes with it. 0 before the first.
+    std::vector<FrameWritten> past{};  ///< The last frames written, oldest first.
+    std::optional<std::uint64_t> room{}; ///< What the storage of the file says is left to this program, or nothing when it does not say.
 };
 
 /// What is drawn of a device: shapes for the card, words for the page in fractions of the area
@@ -500,6 +524,130 @@ struct ArmProjection {
                                            "where the tip was asked to be; white dot, where the tip is; pale band, what the image covers; brown marks, "
                                            "the tissue every 10 mm. Under the line, the same over time, enlarged again to the part of the line the two "
                                            "faint strokes come from: blue the cavity, white the tip, green where the cavity was seen");
+    return drawing;
+}
+
+/// "3.2 MiB"
+[[nodiscard]] std::string sizeInWords(std::uint64_t bytes) {
+    const double value = static_cast<double>(bytes);
+    return bytes >= (1ULL << 30U)   ? std::format("{:.1f} GiB", value / static_cast<double>(1ULL << 30U))
+           : bytes >= (1ULL << 20U) ? std::format("{:.1f} MiB", value / static_cast<double>(1ULL << 20U))
+           : bytes >= (1ULL << 10U) ? std::format("{:.1f} KiB", value / static_cast<double>(1ULL << 10U))
+                                    : std::format("{} B", bytes);
+}
+
+/// How long a recorder can go on in the room it has, at the rate of its source, or nothing when
+/// something of that is not known.
+[[nodiscard]] std::optional<std::string> timeLeft(const RecorderShown& recorder) {
+    if (!recorder.room || recorder.bytesOfAFrame == 0 || !(recorder.framesPerSecond > 0.0)) {
+        return std::nullopt;
+    }
+    const double seconds = static_cast<double>(*recorder.room / recorder.bytesOfAFrame) / recorder.framesPerSecond;
+    return seconds >= 7200.0 ? std::format("{:.0f} hours", std::floor(seconds / 3600.0)) : seconds >= 120.0 ? std::format("{:.0f} minutes", std::floor(seconds / 60.0)) : std::format("{:.0f} seconds", std::floor(seconds));
+}
+
+/// The lines of the recorder: what it writes, where, and what the recording will say.
+[[nodiscard]] std::vector<std::pair<std::string, std::string>> recorderRows(const RecorderShown& recorder) {
+    std::vector<std::pair<std::string, std::string>> rows;
+    rows.emplace_back("File", recorder.file.string());
+    rows.emplace_back("Written", std::format("{} frames, {} given to the file since the session started; a recording whose session is not over may miss its last frames", recorder.frames, sizeInWords(recorder.bytes)));
+    if (recorder.bytesOfAFrame > 0) {
+        rows.emplace_back("A frame", std::format("{}: its number, its time, its action and its pixels, in 32-bit floats", sizeInWords(recorder.bytesOfAFrame)));
+    }
+    rows.emplace_back("Actions", recorder.withActions ? "each frame is written with how far the probe had moved to come to it" : "none: nothing tells this session how its probe moves, and the recording says so");
+    rows.emplace_back("Its data", std::format("{}: the recording keeps it, and says that it is replayed when it is read back", toString(recorder.origin)));
+    const auto left = timeLeft(recorder);
+    rows.emplace_back("Room left", !recorder.room ? std::string{"the storage of the file does not say"}
+                                                  : std::format("{} left to this program where the file is{}", sizeInWords(*recorder.room), left ? std::format(": {} more at {:g} frames a second", *left, recorder.framesPerSecond) : ""));
+    return rows;
+}
+
+/// The view of the recorder in an area of a scene. On the left, a cassette that the frames enter,
+/// with dots on the way while `moves`; then the last frames written, one box each, the newest on
+/// the left where they enter, each with a stroke where its action puts it when the recording keeps
+/// actions, the largest of those shown at the edge of a box; under them, a bar of what the file
+/// holds in the room it had. The view says what it cannot draw.
+[[nodiscard]] DeviceDrawing drawRecorder(Area where, const RecorderShown& recorder, bool moves, double seconds) {
+    using Shape = compute::VulkanBackend::Shape;
+    DeviceDrawing drawing;
+    drawing.rows = recorderRows(recorder);
+    if (where.width <= 0.0F || where.height <= 0.0F) {
+        return drawing;
+    }
+    std::vector<Shape>& shapes = drawing.shapes;
+    shapes.push_back({.x0 = where.x, .y0 = where.y, .x1 = where.x + where.width, .y1 = where.y + where.height, .radius = 10.0F, .colour = DeviceColours::backdrop});
+    const auto words = [&](std::string text, float left, float top, float right, float bottom, CaptionPlace place) {
+        drawing.captions.push_back({.text = std::move(text),
+                                    .x = static_cast<double>((left - where.x) / where.width),
+                                    .y = static_cast<double>((top - where.y) / where.height),
+                                    .width = static_cast<double>((right - left) / where.width),
+                                    .height = static_cast<double>((bottom - top) / where.height),
+                                    .place = place});
+    };
+    if (where.width < 360.0F || where.height < 190.0F) {
+        words("this view is too small for the recorder: enlarge it", where.x + 8.0F, where.y + 8.0F, where.x + where.width - 8.0F, where.y + where.height - 8.0F, CaptionPlace::Inside);
+        return drawing;
+    }
+    const float pad = 16.0F;
+    const float middle = where.y + 0.36F * where.height;
+    const float size = std::min(0.13F * where.width, 0.20F * where.height);
+    // The way in, and the cassette.
+    const float cassette = where.x + pad + 34.0F;
+    const float wide = 1.5F * size;
+    shapes.push_back({.kind = Shape::Kind::Line, .x0 = where.x + pad, .y0 = middle, .x1 = cassette - 4.0F, .y1 = middle, .radius = 1.2F, .colour = DeviceColours::link});
+    if (moves) {
+        const float phase = static_cast<float>(seconds * 0.8 - std::floor(seconds * 0.8));
+        for (int dot = 0; dot < 2; ++dot) {
+            const float at = where.x + pad + (cassette - 4.0F - where.x - pad) * (static_cast<float>(dot) + phase) / 2.0F;
+            shapes.push_back({.x0 = at - 2.6F, .y0 = middle - 2.6F, .x1 = at + 2.6F, .y1 = middle + 2.6F, .radius = 2.6F, .colour = DeviceColours::moving});
+        }
+    }
+    shapes.push_back({.x0 = cassette, .y0 = middle - 0.5F * size, .x1 = cassette + wide, .y1 = middle + 0.5F * size, .radius = 6.0F, .outline = 1.8F, .colour = DeviceColours::stroke});
+    for (const float reel : {0.30F, 0.70F}) {
+        const float x = cassette + reel * wide;
+        const float radius = 0.17F * size;
+        shapes.push_back({.x0 = x - radius, .y0 = middle - radius, .x1 = x + radius, .y1 = middle + radius, .radius = radius, .outline = 1.6F, .colour = DeviceColours::stroke});
+    }
+    words(std::format("{}\n{} frames, {}", recorder.file.filename().string(), recorder.frames, sizeInWords(recorder.bytes)), where.x + pad, where.y + 6.0F, where.x + where.width - pad, where.y + 36.0F, CaptionPlace::Inside);
+    // The last frames written, the newest where they enter.
+    const float strip = cassette + wide + 14.0F;
+    const float cell = (where.x + where.width - pad - strip) / static_cast<float>(RecorderShown::framesKept);
+    const float half = std::min(0.5F * size, 0.9F * cell);
+    double largest = 0.0;
+    for (const FrameWritten& frame : recorder.past) {
+        largest = std::max(largest, std::abs(frame.movedMetres.value_or(0.0)));
+    }
+    for (std::size_t i = 0; i < recorder.past.size() && i < RecorderShown::framesKept; ++i) {
+        const FrameWritten& frame = recorder.past[recorder.past.size() - 1 - i];
+        const float left = strip + static_cast<float>(i) * cell + 2.0F;
+        const float right = left + cell - 4.0F;
+        shapes.push_back({.x0 = left, .y0 = middle - half, .x1 = right, .y1 = middle + half, .radius = 2.0F, .outline = 1.4F, .colour = i == 0 ? DeviceColours::stroke : DeviceColours::line});
+        if (frame.movedMetres) {
+            const float reach = 0.5F * (right - left) - 3.0F;
+            const float x = 0.5F * (left + right) + (largest > 0.0 ? static_cast<float>(*frame.movedMetres / largest) : 0.0F) * reach;
+            shapes.push_back({.kind = Shape::Kind::Line, .x0 = x, .y0 = middle - half + 4.0F, .x1 = x, .y1 = middle + half - 4.0F, .radius = 1.2F, .colour = DeviceColours::commanded});
+        }
+    }
+    const float under = middle + std::max(half, 0.5F * size) + 6.0F;
+    words(recorder.past.empty() ? std::string{"no frame written yet"}
+                                : std::format("the last {} written, from frame {} back to frame {}{}", recorder.past.size(), recorder.past.back().sequence, recorder.past.front().sequence,
+                                              !recorder.withActions ? std::string{"\nno action is written with them"}
+                                              : largest > 0.0       ? std::format("\namber: how far the probe had moved, {:.2f} mm at the edge of a box", largest * 1e3)
+                                                                    : std::string{"\namber: how far the probe had moved, nowhere here"}),
+          strip, under, where.x + where.width - pad, under + 44.0F, CaptionPlace::Inside);
+    // What the file holds in the room it had.
+    const float barTop = where.y + where.height - 26.0F;
+    const float left = where.x + pad;
+    const float right = where.x + where.width - pad;
+    if (recorder.room) {
+        const double whole = static_cast<double>(recorder.bytes) + static_cast<double>(*recorder.room);
+        shapes.push_back({.x0 = left, .y0 = barTop, .x1 = right, .y1 = barTop + 10.0F, .radius = 2.0F, .outline = 1.2F, .colour = DeviceColours::line});
+        shapes.push_back({.x0 = left, .y0 = barTop, .x1 = left + (whole > 0.0 ? static_cast<float>(static_cast<double>(recorder.bytes) / whole) : 0.0F) * (right - left), .y1 = barTop + 10.0F, .colour = DeviceColours::commanded});
+        const auto time = timeLeft(recorder);
+        words(std::format("{} left where the file is{}", sizeInWords(*recorder.room), time ? std::format(", room for {} more", *time) : ""), left, barTop - 20.0F, right, barTop - 4.0F, CaptionPlace::Inside);
+    } else {
+        words("the storage of the file does not say what is left", left, barTop - 20.0F, right, barTop - 4.0F, CaptionPlace::Inside);
+    }
     return drawing;
 }
 
