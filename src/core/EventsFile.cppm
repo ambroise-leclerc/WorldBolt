@@ -55,7 +55,7 @@ export namespace worldbolt {
 /// The kind a word of an events file stands for, or nothing for a word that is none.
 [[nodiscard]] std::optional<EventKind> eventKindOf(std::string_view word) noexcept {
     for (const EventKind kind : {EventKind::Placed, EventKind::Fetched, EventKind::Kernel, EventKind::Drawn, EventKind::Batch, EventKind::Reserved,
-                                 EventKind::Released, EventKind::HandedOver, EventKind::Part}) {
+                                 EventKind::Released, EventKind::HandedOver, EventKind::Part, EventKind::Read}) {
         if (toString(kind) == word) {
             return kind;
         }
@@ -99,7 +99,7 @@ public:
                 }
             }
             const bool ofADomain = event.kind == EventKind::Placed || event.kind == EventKind::Fetched || event.kind == EventKind::Reserved ||
-                                   event.kind == EventKind::Released || event.kind == EventKind::HandedOver;
+                                   event.kind == EventKind::Released || event.kind == EventKind::HandedOver || event.kind == EventKind::Read;
             if (ofADomain && domains_.insert(event.domain).second) {
                 text += std::format("d\t{}\t{}\n", event.domain, onOneLine(stream.domainName(event.domain)));
             }
@@ -162,7 +162,7 @@ struct EventsRead {
     /// What a memory domain is, in the words of the file; the host's when no event of the file was about it.
     [[nodiscard]] std::string domainName(std::uint32_t domain) const {
         const auto found = domains.find(domain);
-        return found != domains.end() ? found->second : domain == hostMemory ? std::string{"host memory"} : std::format("memory domain {}", domain);
+        return found != domains.end() ? found->second : domain == hostMemory ? std::string{"host memory"} : domain == fileEnd ? std::string{"a file"} : std::format("memory domain {}", domain);
     }
 };
 

@@ -116,6 +116,7 @@ const speclab::Register saysTheLink{"The link a transfer went over is said by it
                 Assertions::assertTrue(!linkOf({.kind = other, .domain = 3}), std::format("'{}' moves nothing from one memory to another", toString(other)));
             }
             Assertions::assertTrue(!linkOf({.kind = EventKind::Placed, .domain = 0}), "nor does what is placed where it is");
+            Assertions::assertTrue(linkOf({.kind = EventKind::Read, .domain = 0}) == LinkEnds{.from = fileEnd, .to = hostMemory} && EventStream{}.domainName(fileEnd) == "a file", "what is read comes from a file");
 
             EventStream stream;
             const auto moves = [&](EventKind kind, std::uint32_t domain, std::uint64_t bytes) { stream.publish({.kind = kind, .executor = 1, .domain = domain, .bytes = bytes}); };

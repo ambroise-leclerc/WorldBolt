@@ -16,6 +16,9 @@ import worldbolt.compute.inventory;
 import worldbolt.compute.tensor;
 import worldbolt.compute.backend;
 import worldbolt.compute.watched;
+import worldbolt.compute.avx2;
+import worldbolt.compute.host;
+import worldbolt.compute.lanes;
 import worldbolt.compute.vulkan;
 import worldbolt.compute.vulkan.backend;
 
@@ -367,6 +370,64 @@ const speclab::Register processorIsWatched{"A backend in host memory is told of 
             Assertions::assertEqual(9U, totals.executors.at(watched.executor()).kernels);
             // What is still held is what the scenario still holds: the layer, 6 x 4 floats, and the mean, 1 x 4.
             Assertions::assertEqual(std::int64_t{(24 + 4) * 4}, totals.held.at(hostDomain.value));
+        })
+        .Execute();
+}};
+
+/// A lane over bytes in memory, whose read of ticket 9 fails.
+class SomeBytes final : public ReadLane {
+public:
+    [[nodiscard]] std::string_view name() const noexcept override { return "made-up"; }
+    [[nodiscard]] std::uint64_t fileBytes() const noexcept override { return 1000; }
+    [[nodiscard]] std::size_t alignment() const noexcept override { return 1; }
+    [[nodiscard]] Result<void> submit(const ReadRequest& request) override {
+        if (auto checked = check(request); !checked) {
+            return checked;
+        }
+        if (request.ticket == 9) {
+            ready_.push_back({.ticket = 9, .bytes = fail(ErrorCode::Io, "no")});
+        } else {
+            ready_.push_back({.ticket = request.ticket, .bytes = std::min<std::size_t>(request.destination.size(), 1000 - static_cast<std::size_t>(request.offset))});
+        }
+        return {};
+    }
+    [[nodiscard]] std::vector<ReadCompletion> wait() override { return std::exchange(ready_, {}); }
+    [[nodiscard]] std::size_t pending() const override { return ready_.size(); }
+
+private:
+    std::vector<ReadCompletion> ready_;
+};
+
+const speclab::Register readsAreTold{"What a read lane brings is published, and which vector unit a backend asks for is said", "compute,unit", [] {
+    return speclab::Test("CMP-EVT-006")
+        .Then("each read that brought bytes is an event with those that arrived, over the link from a file; one refused or failed is none; the lane that is watched gives the same", [] {
+            const auto events = std::make_shared<EventStream>();
+            WatchedLane lane{std::make_unique<SomeBytes>(), events};
+            Assertions::assertTrue(lane.name() == "made-up" && lane.fileBytes() == 1000 && lane.alignment() == 1 && lane.pending() == 0, "it is the lane it watches");
+            std::vector<std::byte> room(400);
+            Assertions::assertTrue(lane.submit({.offset = 0, .destination = room, .ticket = 1}).has_value() && lane.submit({.offset = 900, .destination = room, .ticket = 1}).has_value() &&
+                                       lane.submit({.offset = 0, .destination = room, .ticket = 9}).has_value() && !lane.submit({.offset = 2000, .destination = room, .ticket = 4}).has_value(),
+                                   "three are accepted and one is refused, as the lane does");
+            Assertions::assertTrue(lane.pending() == 3 && events->published() == 0, "nothing arrived yet");
+            const auto completions = lane.wait();
+            Assertions::assertTrue(completions.size() == 3 && completions[1].bytes.value() == 100 && !completions[2].bytes.has_value(), "every completion is handed out");
+            const auto published = events->from(0);
+            Assertions::assertTrue(published.size() == 2 && published[0].kind == EventKind::Read && published[0].bytes == 400 && published[1].bytes == 100 && published[0].took.count() > 0 &&
+                                       events->nameOf(published[0].executor) == "reads (made-up lane)",
+                                   "two reads brought bytes");
+            const Totals totals = events->totals();
+            Assertions::assertTrue(totals.executors.at(lane.executor()).bytesRead == 500 && totals.links.size() == 1 && totals.links.at({.from = fileEnd, .to = hostMemory}).bytes == 500 &&
+                                       totals.links.at({.from = fileEnd, .to = hostMemory}).transfers == 2,
+                                   "they are counted over the link from a file");
+        })
+        .Then("a watched backend says in the stream what its operations ask of the processor; a backend on an adapter says nothing of it", [] {
+            const auto events = std::make_shared<EventStream>();
+            const WatchedBackend reference{std::make_shared<const ReferenceBackend>(), events};
+            Assertions::assertTrue(events->executorDescription(reference.executor()) == "no operation asks for a vector unit" && events->executorDescription(999).empty(), "the reference asks for none");
+            if (auto avx2 = Avx2Backend::create(probeProcessor().vectorUnits); avx2) {
+                const WatchedBackend watched{std::move(*avx2), events};
+                Assertions::assertTrue(events->executorDescription(watched.executor()).starts_with("the linear layer, and the products and sums of attention, ask for AVX2"), "and AVX2 says for which");
+            }
         })
         .Execute();
 }};

@@ -103,6 +103,7 @@ struct StepRead {
     case EventKind::Reserved: return std::format("reserved    {} in {}", bytes, domainOf(event.domain));
     case EventKind::Released: return std::format("given back  {} in {}", bytes, domainOf(event.domain));
     case EventKind::HandedOver: return std::format("handed over an image in {}, with no byte moved", domainOf(event.domain));
+    case EventKind::Read: return std::format("read        {} of a file into {}, by {}, in {}", bytes, domainOf(event.domain), nameOf(event.executor), took());
     case EventKind::Part: return std::format("done        {}, which took {}", nameOf(event.what), took());
     }
     return "something this version does not know";

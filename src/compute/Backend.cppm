@@ -56,6 +56,9 @@ public:
     [[nodiscard]] virtual DomainId domain() const noexcept = 0;
     /// The adapter it computes on, with the driver that reaches it. Empty for the processor.
     [[nodiscard]] virtual std::string device() const { return {}; }
+    /// Which of its operations ask for a vector unit of the processor, and which unit, in words. Empty
+    /// for a backend that does not compute on it. What a compiler makes of the others is not known.
+    [[nodiscard]] virtual std::string vectorUse() const { return {}; }
     /// Whether an operation is computed when it is asked for. A backend on an adapter records it
     /// and computes it later, with the others of its batch: the time between asking for an
     /// operation and having it back is then not the time it takes.
@@ -138,6 +141,7 @@ public:
 class ReferenceBackend final : public Backend {
 public:
     [[nodiscard]] std::string_view name() const noexcept override { return "reference"; }
+    [[nodiscard]] std::string vectorUse() const override { return "no operation asks for a vector unit"; }
     [[nodiscard]] ElementType precision() const noexcept override { return ElementType::Float32; }
     [[nodiscard]] DomainId domain() const noexcept override { return hostDomain; }
 

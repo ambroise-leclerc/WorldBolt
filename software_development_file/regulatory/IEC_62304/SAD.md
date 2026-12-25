@@ -82,7 +82,7 @@ flowchart TB
 | `worldbolt.compute.lanes` | Read lanes: how the bytes of a file reach memory, by its mapping or by direct reads, and the reader of a range or of the whole file (ADR-012) | core |
 | `worldbolt.compute.safetensors` | Reading a weights file as untrusted input, through a read lane, whole or part by part, and the source a model takes its parts from | core, tensor, sha256, lanes |
 | `worldbolt.compute.backend` | The operations of the engine; the reference backend that defines them | core, inventory, tensor |
-| `worldbolt.compute.watched` | A backend in host memory, watched: each operation that succeeds is published as a kernel with its time | core, events, inventory, tensor, backend |
+| `worldbolt.compute.watched` | A backend in host memory, watched: each operation that succeeds is published as a kernel with its time; and a read lane, watched: each read that brought bytes is published with its time | core, events, inventory, tensor, backend, lanes |
 | `worldbolt.compute.bricks` | Linear layer and two-layer perceptron, assembled into models | core, tensor, backend, safetensors |
 | `worldbolt.compute.plan` | The program a model asks of a backend, the plan that puts it on an executor of a machine, and the choice among plans by measurement (ADR-012) | core, inventory, links, tensor, sha256, backend |
 | `worldbolt.compute.splitplan` | A plan on one or two executors for a model made of blocks: who computes which, what moves at each step, its file, its identity and why it does not hold (ADR-012) | core, tensor, sha256, backend, plan |

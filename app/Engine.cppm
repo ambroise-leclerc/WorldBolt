@@ -138,6 +138,7 @@ export namespace worldbolt::app {
     for (const auto& [executor, did] : during.executors) {
         // The longest time is the stream's: an executor that only prepared the run has one and did nothing in it.
         if (did.kernels == 0 && did.drawn == 0 && did.batches == 0 && did.bytesPlaced == 0 && did.bytesFetched == 0 && did.imagesHandedOver == 0) {
+            // A read lane computes nothing: what it read is said of the link from a file, below.
             continue;
         }
         text += std::format("  {}\n", nameOf(executor));
@@ -474,29 +475,33 @@ struct WeightsRead {
 };
 
 /// The lane of that kind on a file. Fails with Unsupported when the file system refuses the direct
-/// lane: the mapping is not taken in its place silently.
-[[nodiscard]] Result<std::unique_ptr<compute::ReadLane>> openLane(const std::filesystem::path& file, LaneKind kind) {
+/// lane: the mapping is not taken in its place silently. With `events`, what it reads is published there.
+[[nodiscard]] Result<std::unique_ptr<compute::ReadLane>> openLane(const std::filesystem::path& file, LaneKind kind, const std::shared_ptr<EventStream>& events = nullptr) {
+    const auto told = [&](std::unique_ptr<compute::ReadLane> lane) -> std::unique_ptr<compute::ReadLane> {
+        return events ? std::make_unique<compute::WatchedLane>(std::move(lane), events) : std::move(lane);
+    };
     if (kind == LaneKind::Direct) {
         auto direct = compute::DirectLane::open(file);
         if (!direct) {
             return std::unexpected(direct.error());
         }
-        return std::unique_ptr<compute::ReadLane>{std::move(*direct)};
+        return told(std::move(*direct));
     }
     auto mapping = compute::MappedLane::open(file);
     if (!mapping) {
         return std::unexpected(mapping.error());
     }
-    return std::unique_ptr<compute::ReadLane>{std::move(*mapping)};
+    return told(std::move(*mapping));
 }
 
 /// Reads the weights file the command line names through the lane it names (ADR-012). The whole
 /// file arrives as one range, by requests of 8 MiB, four at a time. Fails with Unsupported when
 /// the file system refuses the direct lane: the mapping is not taken in its place silently.
-[[nodiscard]] Result<WeightsRead> readWeights(const Options& options) {
+/// With `events`, what the lane reads is published there.
+[[nodiscard]] Result<WeightsRead> readWeights(const Options& options, const std::shared_ptr<EventStream>& events = nullptr) {
     using namespace worldbolt::compute;
     const auto before = std::chrono::steady_clock::now();
-    const auto opened = openLane(options.weights, options.lane);
+    const auto opened = openLane(options.weights, options.lane, events);
     if (!opened) {
         return std::unexpected(opened.error());
     }
@@ -536,7 +541,7 @@ struct PreparedModel {
 [[nodiscard]] Result<PreparedModel> prepareLearnedModel(const Options& options, FrameGeometry geometry,
                                                         std::shared_ptr<EventStream> events = nullptr) {
     using namespace worldbolt::compute;
-    auto read = readWeights(options);
+    auto read = readWeights(options, events);
     if (!read) {
         return std::unexpected(read.error());
     }
