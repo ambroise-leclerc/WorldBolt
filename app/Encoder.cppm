@@ -290,10 +290,8 @@ struct EncoderPrepared {
     return prepared;
 }
 
-/// What `worldbolt --encoder-info` prints: what the encoder is, what it asks of a backend, the
-/// backends it was offered with the time of an encoding on each, and the plan it is given.
-[[nodiscard]] std::string describeEncoder(const EncoderPrepared& prepared, std::string_view file, std::string_view digest) {
-    const EncoderProgram& asked = prepared.asked;
+/// What an encoder is made of and asks of a backend: what is known of it before any computes it.
+[[nodiscard]] std::string describeAsked(const EncoderProgram& asked, std::string_view file, std::string_view digest) {
     std::string text = std::format("encoder     {}\n", file);
     text += std::format("weights sha256 {}\n", digest);
     text += std::format("made of     {} blocks of {} heads, tokens of {} numbers; an image of {} x {} is {} patches of {} x {}, and a token for the image\n", asked.blocks,
@@ -318,6 +316,13 @@ struct EncoderPrepared {
                         compute::planBytes(asked.program.weightBytes), compute::planBytes(asked.program.placedBytesPerStep),
                         compute::planBytes(asked.program.resultBytesPerStep), compute::planBytes(asked.program.largestTensorBytes),
                         compute::planBytes(asked.program.fetchedBytesPerStep));
+    return text;
+}
+
+/// What `worldbolt --encoder-info` prints: what the encoder is, what it asks of a backend, the
+/// backends it was offered with the time of an encoding on each, and the plan it is given.
+[[nodiscard]] std::string describeEncoder(const EncoderPrepared& prepared, std::string_view file, std::string_view digest) {
+    std::string text = describeAsked(prepared.asked, file, digest);
     text += std::format("chosen      {}\n", prepared.choice);
     for (std::size_t i = 0; i < prepared.offers.size(); ++i) {
         const EncoderOffer& offer = prepared.offers[i];
@@ -607,16 +612,19 @@ struct SplitThatFits {
         return std::unexpected(weights.error());
     }
     std::string text;
-    {
+    if (within) {
+        // Under a budget the whole encoder is computed by the first backend only if the search finds that it fits.
+        const auto asked = traceEncoder(*weights, {.heads = heads});
+        if (!asked) {
+            return std::unexpected(asked.error());
+        }
+        text = describeAsked(*asked, file.string(), weights->sha256);
+    } else {
         const auto prepared = prepareEncoder(*weights, {.heads = heads}, kind, adapter);
-        if (prepared) {
-            text = describeEncoder(*prepared, file.string(), weights->sha256);
-        } else if (within) {
-            // An encoder the first backend cannot hold whole is what a budget is for: the search below says what holds.
-            text = std::format("encoder     {}: not computed whole: {}\n", file.string(), prepared.error().message);
-        } else {
+        if (!prepared) {
             return std::unexpected(prepared.error());
         }
+        text = describeEncoder(*prepared, file.string(), weights->sha256);
     } // what it placed is given back before the split places its own
     if (split) {
         const auto measured = measureSplitEncoder(*weights, {.heads = heads}, kind, split->second, split->first, adapter);

@@ -726,6 +726,9 @@ template <typename Integer>
     if (options.encoderSplit && (options.encoderInfo.empty() || options.backend == BackendKind::Fastest)) {
         return fail(ErrorCode::InvalidArgument, "--encoder-split is used with --encoder-info and --backend: a split is between two backends that are named");
     }
+    if (options.encoderWithin && options.encoderSplit) {
+        return fail(ErrorCode::InvalidArgument, "--encoder-split and --encoder-within are two ways to share an encoder out: one says where, the other finds it");
+    }
     if (options.encoderWithin && (options.encoderInfo.empty() || options.backend == BackendKind::Fastest || options.encoderWithin->second == options.backend)) {
         return fail(ErrorCode::InvalidArgument, "--encoder-within is used with --encoder-info and --backend, and names another backend: what one may not hold goes to the other");
     }

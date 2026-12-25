@@ -274,6 +274,7 @@ const speclab::Register refusals{"A command line that cannot be honoured is refu
                 {"--encoder-info", "e.safetensors", "--backend", "vulkan", "--encoder-within", "0:avx2"},
                 {"--encoder-info", "e.safetensors", "--backend", "vulkan", "--encoder-within", "40:fastest"},
                 {"--encoder-info", "e.safetensors", "--backend", "vulkan", "--encoder-within", "40:vulkan"},
+                {"--encoder-info", "e.safetensors", "--backend", "vulkan", "--encoder-within", "40:avx2", "--encoder-split", "3:avx2"},
                 {"--frames", "3", "--encoder-within", "40:avx2"},
                 {"--encoder-info", "e.safetensors", "--view"},
                 {"--encoder-info"},

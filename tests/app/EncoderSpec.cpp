@@ -16,6 +16,7 @@ import worldbolt.compute.plan;
 import worldbolt.app.options;
 import worldbolt.app.encoder;
 
+#include "../TempFile.hpp"
 #include "../models/SmallEncoder.hpp"
 
 namespace {
@@ -26,6 +27,7 @@ using speclab::core::Assertions;
 using worldbolt::test::asFile;
 using worldbolt::test::Sizes;
 using worldbolt::test::smallEncoder;
+using worldbolt::test::TempFile;
 using worldbolt::test::Tensors;
 
 const speclab::Register asksWhatItsSizesSay{"An image encoder asks of a backend what its sizes say", "app,integration", [] {
@@ -234,6 +236,20 @@ const speclab::Register sharedOutWithinABudget{"An encoder is shared out so that
                                        said.contains("  taken     every block on the second: ") && said.contains("every block on the first: not made: its weights alone take ") &&
                                        said.contains("blocks 1 to 2 on the first, 3 to 3 on the second: not made") && !said.contains("the tokens cross"),
                                    said);
+            // The report of a file says what the encoder asks for, then what was found: under a budget no backend was given the whole before.
+            const TempFile file{"small-encoder.safetensors"};
+            {
+                const auto bytes = compute::encodeSafetensors(tensors, {});
+                Assertions::require(bytes.has_value(), "the weights must be written");
+                std::ofstream{file.path(), std::ios::binary}.write(reinterpret_cast<const char*>(bytes->data()), static_cast<std::streamsize>(bytes->size()));
+            }
+            const auto report = encoderReport(file.path(), sizes.heads, BackendKind::Reference, std::nullopt, std::nullopt, std::pair{std::uint64_t{1}, BackendKind::Half});
+            Assertions::require(report.has_value(), "the report must be made: {}", report ? "" : report.error().message);
+            Assertions::assertTrue(report->contains("made of     3 blocks of 3 heads") && report->contains("operations for an image") && !report->contains("chosen      ") && !report->contains("plan        ") &&
+                                       report->contains("every block on the first: not made: its weights alone take "),
+                                   *report);
+            const auto wholeReport = encoderReport(file.path(), sizes.heads, BackendKind::Reference, std::nullopt);
+            Assertions::assertTrue(wholeReport.has_value() && wholeReport->contains("chosen      ") && wholeReport->contains("plan        "), "without a budget it is computed, and has its plan");
             Assertions::assertTrue(!shareOutWithin(weights, {.heads = 5}, BackendKind::Reference, BackendKind::Half, 1).has_value(), "an encoder that cannot be assembled is refused");
         })
         .Execute();
