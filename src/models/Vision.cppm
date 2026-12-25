@@ -203,6 +203,21 @@ public:
     /// The numbers of a token.
     [[nodiscard]] std::size_t width() const noexcept { return width_; }
     [[nodiscard]] std::size_t blocks() const noexcept { return blocks_.size(); }
+    /// The bytes of the weights two backends would hold, the first computing `firstBlocks` blocks
+    /// and what comes before them, the second the other blocks and the last normalisation: of the
+    /// tensors the encoder places, not of those of its file, which may hold others.
+    [[nodiscard]] std::pair<std::uint64_t, std::uint64_t> weightBytes(std::size_t firstBlocks) const noexcept {
+        const auto of = [](const auto&... tensors) { return (std::uint64_t{0} + ... + (static_cast<std::uint64_t>(tensors.elementCount()) * sizeof(float))); };
+        std::pair<std::uint64_t, std::uint64_t> shared{of(embedding_.weight, embedding_.bias, added_), of(last_.weight, last_.bias)};
+        for (std::size_t index = 0; index < blocks_.size(); ++index) {
+            const Block& block = blocks_[index];
+            (index < firstBlocks ? shared.first : shared.second) +=
+                of(block.beforeAttention.weight, block.beforeAttention.bias, block.query.weight, block.query.bias, block.key.weight, block.key.bias, block.value.weight, block.value.bias,
+                   block.afterAttention.weight, block.afterAttention.bias, block.beforePerceptron.weight, block.beforePerceptron.bias, block.first.weight, block.first.bias,
+                   block.second.weight, block.second.bias);
+        }
+        return shared;
+    }
     /// The patches of an image the weights hold positions for.
     [[nodiscard]] std::size_t patches() const noexcept { return positions_ - 1; }
     [[nodiscard]] std::size_t heads() const noexcept { return config_.heads; }

@@ -61,6 +61,8 @@ const speclab::Register everyOption{"Every option is read", "app,unit", [] {
             const auto reference = parse({"--model", "learned", "--weights", "w.safetensors", "--backend", "reference"});
             const auto avx2 = parse({"--model", "learned", "--weights", "w.safetensors", "--backend", "avx2"});
             Assertions::require(reference.has_value() && avx2.has_value(), "--backend names a backend");
+            const auto within = parse({"--encoder-info", "e.safetensors", "--backend", "vulkan", "--encoder-within", "40:avx2"});
+            Assertions::require(within.has_value() && within->encoderWithin == std::pair{std::uint64_t{40} << 20, BackendKind::Avx2}, "a budget in mebibytes and a second backend");
             const auto splitAsked = parse({"--encoder-info", "e.safetensors", "--backend", "vulkan", "--encoder-split", "6:avx2"});
             Assertions::require(splitAsked.has_value() && splitAsked->encoderSplit == std::pair{std::size_t{6}, BackendKind::Avx2} && !parse({"--encoder-info", "e.safetensors"})->encoderSplit,
                                 "a split is asked as the blocks of the first backend and the name of the second");
@@ -267,6 +269,13 @@ const speclab::Register refusals{"A command line that cannot be honoured is refu
                 {"--encoder-info", "e.safetensors", "--backend", "vulkan", "--encoder-split", "0:avx2"},
                 {"--encoder-info", "e.safetensors", "--backend", "vulkan", "--encoder-split", "6:fastest"},
                 {"--frames", "3", "--encoder-split", "6:avx2"},
+                {"--encoder-info", "e.safetensors", "--encoder-within", "40:avx2"},
+                {"--encoder-info", "e.safetensors", "--backend", "vulkan", "--encoder-within", "40"},
+                {"--encoder-info", "e.safetensors", "--backend", "vulkan", "--encoder-within", "0:avx2"},
+                {"--encoder-info", "e.safetensors", "--backend", "vulkan", "--encoder-within", "40:fastest"},
+                {"--encoder-info", "e.safetensors", "--backend", "vulkan", "--encoder-within", "40:vulkan"},
+                {"--encoder-info", "e.safetensors", "--backend", "vulkan", "--encoder-within", "40:avx2", "--encoder-split", "3:avx2"},
+                {"--frames", "3", "--encoder-within", "40:avx2"},
                 {"--encoder-info", "e.safetensors", "--view"},
                 {"--encoder-info"},
                 {"--view", "--train-validation", "v.wbrec"},

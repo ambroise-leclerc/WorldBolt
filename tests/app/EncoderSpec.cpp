@@ -16,6 +16,7 @@ import worldbolt.compute.plan;
 import worldbolt.app.options;
 import worldbolt.app.encoder;
 
+#include "../TempFile.hpp"
 #include "../models/SmallEncoder.hpp"
 
 namespace {
@@ -26,6 +27,7 @@ using speclab::core::Assertions;
 using worldbolt::test::asFile;
 using worldbolt::test::Sizes;
 using worldbolt::test::smallEncoder;
+using worldbolt::test::TempFile;
 using worldbolt::test::Tensors;
 
 const speclab::Register asksWhatItsSizesSay{"An image encoder asks of a backend what its sizes say", "app,integration", [] {
@@ -142,10 +144,9 @@ const speclab::Register measuresASplit{"An image encoder is computed by two back
             const Sizes sizes{.width = 12, .heads = 3, .patch = 2, .across = 3, .down = 3, .hidden = 20, .blocks = 3};
             const Tensors tensors = smallEncoder(sizes);
             const compute::WeightsFile weights = asFile(tensors);
-            std::uint64_t all = 0;
-            for (const auto& [name, tensor] : weights.tensors) {
-                all += static_cast<std::uint64_t>(tensor.elementCount()) * sizeof(float);
-            }
+            // What is placed, by hand: 12 numbers for each of the 12 of a patch and a bias, 10 places, three blocks and the last normalisation.
+            constexpr std::uint64_t block = 2 * 24 + 4 * (144 + 12) + (240 + 20) + (240 + 12);
+            constexpr std::uint64_t all = (12 * 12 + 12 + 10 * 12 + 3 * block + 24) * 4;
             const auto split = measureSplitEncoder(weights, {.heads = sizes.heads}, BackendKind::Reference, BackendKind::Reference, 2);
             Assertions::require(split.has_value(), "the split must hold: {}", split ? "" : split.error().message);
             // 10 tokens of 12 numbers of 4 bytes cross from the first to the second.
@@ -153,8 +154,8 @@ const speclab::Register measuresASplit{"An image encoder is computed by two back
                                        split->fetchedBytes == 0 && split->seconds > 0.0 && split->aloneSeconds > 0.0,
                                    "two blocks then one, tokens of 480 bytes, and nothing published by backends that move nothing");
             Assertions::assertTrue(split->farthest == 0.0, "two reference backends give the tokens of one");
-            Assertions::assertTrue(split->weightsOfFirst + split->weightsOfSecond == all && split->weightsOfSecond > 0 && split->weightsOfFirst > split->weightsOfSecond,
-                                   "the weights are shared out as the blocks are: every tensor with one of the two, the third block and the last normalisation with the second");
+            Assertions::assertTrue(split->weightsOfFirst + split->weightsOfSecond == all && split->weightsOfSecond == (block + 24) * 4,
+                                   "the weights are shared out as the blocks are: everything that is placed with one of the two, the third block and the last normalisation with the second");
             const std::string said = describeSplit(*split);
             Assertions::assertTrue(said.starts_with("split       blocks 1 to 2 on the reference backend, on the processor; blocks 3 to 3 on the reference backend, on the processor\n") &&
                                        said.contains("the tokens are fetched from the first and placed on the second: 480 B") &&
@@ -175,6 +176,81 @@ const speclab::Register measuresASplit{"An image encoder is computed by two back
             if (const auto mixed = measureSplitEncoder(weights, {.heads = sizes.heads}, BackendKind::Reference, BackendKind::Avx2, 1); mixed) {
                 Assertions::assertTrue(mixed->farthest <= 1e-5 && mixed->second.contains("AVX2"), std::format("the reference then AVX2: {:.2e} from the reference alone", mixed->farthest));
             }
+        })
+        .Execute();
+}};
+
+const speclab::Register sharedOutWithinABudget{"An encoder is shared out so that one backend stays within a budget, the way that is measured to be the fastest", "app,integration", [] {
+    return speclab::Test("APP-ENCODER-004")
+        .Then("a way whose weights alone are over the budget is not made; every other is made, says what the first backend held, and is timed or given up; the one taken is the shortest that was timed and stays within the budget; with room for all, a backend alone can be taken; with room for no block, the second backend computes everything", [] {
+            const Sizes sizes{.width = 12, .heads = 3, .patch = 2, .across = 3, .down = 3, .hidden = 20, .blocks = 3};
+            const Tensors tensors = smallEncoder(sizes);
+            compute::WeightsFile weights = asFile(tensors);
+            // A tensor the encoder does not read, larger than all of those it does: it is in no share.
+            weights.tensors.insert_or_assign("head.unread", *compute::Tensor::fromFloats({100, 100}, std::vector<float>(10'000, 1.0F)));
+            const VisionEncoderConfig config{.heads = sizes.heads};
+            const auto traced = traceEncoder(weights, config);
+            Assertions::require(traced.has_value() && traced->weightsShared.size() == 4, "a share for each number of blocks");
+            const auto one = traced->weightsShared[1];
+            const auto two = traced->weightsShared[2];
+            // By hand: 12 numbers for each of the 12 of a patch and a bias, 10 places; in a block two normalisations, four layers of 12 by 12 and two of 12 by 20.
+            constexpr std::uint64_t before = 12 * 12 + 12 + 10 * 12;
+            constexpr std::uint64_t block = 2 * 24 + 4 * (144 + 12) + (240 + 20) + (240 + 12);
+            constexpr std::uint64_t all = (before + 3 * block + 24) * 4;
+            Assertions::require(one.first == (before + block) * 4 && two.first == (before + 2 * block) * 4 && one.first + one.second == all && two.first + two.second == all,
+                                   "the weights that are placed are shared out as the blocks are: {} and {} of {}", one.first, two.first, all);
+            const auto shared = [&](std::uint64_t budget) {
+                auto fits = shareOutWithin(weights, config, BackendKind::Reference, BackendKind::Half, budget);
+                Assertions::require(fits.has_value(), "the encoder must be shared out: {}", fits ? "" : fits.error().message);
+                Assertions::require(fits->tried.size() == 4 && fits->budget == budget && fits->blocks == 3 && fits->tokenBytes == 10 * 12 * 4, "from three blocks on the first to none");
+                for (std::size_t i = 0; i < 4; ++i) {
+                    const SplitTried& way = fits->tried[i];
+                    Assertions::assertTrue(way.firstBlocks == 3 - i && way.seconds.has_value() == way.reason.empty(), "a way was timed whole, or says why not");
+                    Assertions::assertTrue(!way.seconds || *way.seconds >= *fits->tried[fits->taken].seconds, "none that was timed is shorter than the one taken");
+                    Assertions::assertTrue(!way.seconds || way.firstBlocks == 0 || (way.held && *way.held <= budget), "and none that was over the budget, or that does not say what it held, has a time");
+                }
+                return *std::move(fits);
+            };
+            // Room for everything: each way is made, and says what the first backend held, more than its weights.
+            const SplitThatFits roomy = shared(1ULL << 30);
+            for (const SplitTried& way : roomy.tried) {
+                Assertions::assertTrue(!way.reason.starts_with("not made") && (way.firstBlocks == 0) == !way.held.has_value(), "every way is made, and the first backend says what it held when it was given something");
+                Assertions::assertTrue(!way.held || *way.held > way.weightsOfFirst / 2, "which its weights are the most of");
+            }
+            Assertions::assertTrue(roomy.tried[0].weightsOfFirst == all && roomy.tried[1].weightsOfFirst == two.first && roomy.tried[2].weightsOfFirst == one.first && roomy.tried[3].weightsOfFirst == 0,
+                                   "the weights of the first backend are those of its blocks");
+            // Room for the weights of two blocks and not of three: the third way is made on what two hold. Whether it stays within is what it says it held.
+            const SplitThatFits tight = shared(all - 1);
+            Assertions::assertTrue(tight.tried[0].reason == std::format("not made: its weights alone take {}", compute::planBytes(all)) && !tight.tried[0].held && tight.taken != 0, tight.tried[0].reason);
+            // Just the weights of one block and what comes before: it computes besides, and goes over.
+            const std::uint64_t held = *roomy.tried[2].held;
+            Assertions::require(held > one.first / 2, "one block on the first backend held {} bytes", held);
+            if (held - 1 >= one.first) {
+                const SplitThatFits over = shared(held - 1);
+                Assertions::assertTrue(over.tried[2].reason.starts_with("over the budget: it held ") && !over.tried[2].seconds && over.taken == 3, over.tried[2].reason);
+            }
+            // Room for nothing: the second backend computes every block.
+            const SplitThatFits none = shared(1);
+            const std::string said = describeFit(none);
+            Assertions::assertTrue(none.taken == 3 && none.tried[3].seconds && said.contains("may hold 1 B at most in its memory: every block on the second is taken") &&
+                                       said.contains("  taken     every block on the second: ") && said.contains("every block on the first: not made: its weights alone take ") &&
+                                       said.contains("blocks 1 to 2 on the first, 3 to 3 on the second: not made") && !said.contains("the tokens cross"),
+                                   said);
+            // The report of a file says what the encoder asks for, then what was found: under a budget no backend was given the whole before.
+            const TempFile file{"small-encoder.safetensors"};
+            {
+                const auto bytes = compute::encodeSafetensors(tensors, {});
+                Assertions::require(bytes.has_value(), "the weights must be written");
+                std::ofstream{file.path(), std::ios::binary}.write(reinterpret_cast<const char*>(bytes->data()), static_cast<std::streamsize>(bytes->size()));
+            }
+            const auto report = encoderReport(file.path(), sizes.heads, BackendKind::Reference, std::nullopt, std::nullopt, std::pair{std::uint64_t{1}, BackendKind::Half});
+            Assertions::require(report.has_value(), "the report must be made: {}", report ? "" : report.error().message);
+            Assertions::assertTrue(report->contains("made of     3 blocks of 3 heads") && report->contains("operations for an image") && !report->contains("chosen      ") && !report->contains("plan        ") &&
+                                       report->contains("every block on the first: not made: its weights alone take "),
+                                   *report);
+            const auto wholeReport = encoderReport(file.path(), sizes.heads, BackendKind::Reference, std::nullopt);
+            Assertions::assertTrue(wholeReport.has_value() && wholeReport->contains("chosen      ") && wholeReport->contains("plan        "), "without a budget it is computed, and has its plan");
+            Assertions::assertTrue(!shareOutWithin(weights, {.heads = 5}, BackendKind::Reference, BackendKind::Half, 1).has_value(), "an encoder that cannot be assembled is refused");
         })
         .Execute();
 }};

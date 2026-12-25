@@ -50,6 +50,8 @@ struct EncoderProgram {
     std::size_t blocks{0};
     std::size_t heads{0};
     std::size_t tokens{0};  ///< The token of the image and one for each patch.
+    /// The bytes of the weights two backends would hold, by the number of blocks the first computes.
+    std::vector<std::pair<std::uint64_t, std::uint64_t>> weightsShared{};
 };
 
 [[nodiscard]] Result<EncoderProgram> traceEncoder(const compute::WeightsFile& weights, VisionEncoderConfig config) {
@@ -67,13 +69,18 @@ struct EncoderProgram {
     if (const auto encoded = (*encoder)->encode(image, *side, *side); !encoded) {
         return std::unexpected(encoded.error());
     }
+    std::vector<std::pair<std::uint64_t, std::uint64_t>> shared;
+    for (std::size_t firstBlocks = 0; firstBlocks <= (*encoder)->blocks(); ++firstBlocks) {
+        shared.push_back((*encoder)->weightBytes(firstBlocks));
+    }
     return EncoderProgram{.program = tracing->program(),
                           .side = *side,
                           .patch = (*encoder)->patch(),
                           .width = (*encoder)->width(),
                           .blocks = (*encoder)->blocks(),
                           .heads = (*encoder)->heads(),
-                          .tokens = 1 + (*encoder)->patches()};
+                          .tokens = 1 + (*encoder)->patches(),
+                          .weightsShared = std::move(shared)};
 }
 
 /// An image whose every number is a formula, between -1 and 1: what an encoding is timed on.
@@ -83,6 +90,41 @@ struct EncoderProgram {
         pixels[i] = static_cast<float>(static_cast<double>((i * 2654435761ULL) % 2001) / 1000.0 - 1.0);
     }
     return pixels;
+}
+
+/// One encoding, waited for up to a bound.
+struct TimedEncoding {
+    double seconds{0.0};     ///< What it took; given up, what it had taken when it ended.
+    Result<void> encoded{};  ///< NotReady when it was given up.
+};
+
+/// Encodes an image on a thread of its own, and gives it up when its block ends once `bound`
+/// seconds have passed. Without a bound it is waited for.
+[[nodiscard]] TimedEncoding encodeWithin(const VisionEncoder& encoder, std::span<const float> image, std::size_t side, std::optional<double> bound) {
+    std::atomic<bool> stop{false};
+    std::mutex mutex;
+    std::condition_variable ended;
+    bool done = false;
+    TimedEncoding timed;
+    const auto began = std::chrono::steady_clock::now();
+    {
+        const std::jthread encoding{[&] {
+            auto tokens = encoder.encode(image, side, side, &stop);
+            const std::lock_guard lock{mutex};
+            timed.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+            if (!tokens) {
+                timed.encoded = std::unexpected(tokens.error());
+            }
+            done = true;
+            ended.notify_all();
+        }};
+        std::unique_lock lock{mutex};
+        if (bound && !ended.wait_for(lock, std::chrono::duration<double>(*bound), [&] { return done; })) {
+            stop.store(true); // it ends with its block; the thread is then joined
+        }
+        ended.wait(lock, [&] { return done; });
+    }
+    return timed;
 }
 
 /// A backend the encoder was offered, with its plan or the reason it has none, and the time of one
@@ -169,32 +211,9 @@ struct EncoderPrepared {
                     bound = std::min(bound.value_or(std::numeric_limits<double>::infinity()), 20.0 * other.offer.candidate.step->medianSeconds);
                 }
             }
-            std::atomic<bool> stop{false};
-            std::mutex mutex;
-            std::condition_variable ended;
-            bool done = false;
-            Result<void> encoded{};
-            const auto began = std::chrono::steady_clock::now();
-            double seconds = 0.0;
-            {
-                const std::jthread encoding{[&] {
-                    auto tokens = (*encoder)->encode(image, asked->side, asked->side, &stop);
-                    const std::lock_guard lock{mutex};
-                    seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
-                    if (!tokens) {
-                        encoded = std::unexpected(tokens.error());
-                    }
-                    done = true;
-                    ended.notify_all();
-                }};
-                std::unique_lock lock{mutex};
-                if (bound) {
-                    if (!ended.wait_for(lock, std::chrono::duration<double>(*bound), [&] { return done; })) {
-                        stop.store(true); // it ends with its block; the thread is then joined
-                    }
-                }
-                ended.wait(lock, [&] { return done; });
-            }
+            const TimedEncoding timed = encodeWithin(**encoder, image, asked->side, bound);
+            const Result<void>& encoded = timed.encoded;
+            const double seconds = timed.seconds;
             if (!encoded && encoded.error().code != ErrorCode::NotReady) {
                 one.offer.candidate.reason = encoded.error().message;
             } else {
@@ -271,10 +290,8 @@ struct EncoderPrepared {
     return prepared;
 }
 
-/// What `worldbolt --encoder-info` prints: what the encoder is, what it asks of a backend, the
-/// backends it was offered with the time of an encoding on each, and the plan it is given.
-[[nodiscard]] std::string describeEncoder(const EncoderPrepared& prepared, std::string_view file, std::string_view digest) {
-    const EncoderProgram& asked = prepared.asked;
+/// What an encoder is made of and asks of a backend: what is known of it before any computes it.
+[[nodiscard]] std::string describeAsked(const EncoderProgram& asked, std::string_view file, std::string_view digest) {
     std::string text = std::format("encoder     {}\n", file);
     text += std::format("weights sha256 {}\n", digest);
     text += std::format("made of     {} blocks of {} heads, tokens of {} numbers; an image of {} x {} is {} patches of {} x {}, and a token for the image\n", asked.blocks,
@@ -299,6 +316,13 @@ struct EncoderPrepared {
                         compute::planBytes(asked.program.weightBytes), compute::planBytes(asked.program.placedBytesPerStep),
                         compute::planBytes(asked.program.resultBytesPerStep), compute::planBytes(asked.program.largestTensorBytes),
                         compute::planBytes(asked.program.fetchedBytesPerStep));
+    return text;
+}
+
+/// What `worldbolt --encoder-info` prints: what the encoder is, what it asks of a backend, the
+/// backends it was offered with the time of an encoding on each, and the plan it is given.
+[[nodiscard]] std::string describeEncoder(const EncoderPrepared& prepared, std::string_view file, std::string_view digest) {
+    std::string text = describeAsked(prepared.asked, file, digest);
     text += std::format("chosen      {}\n", prepared.choice);
     for (std::size_t i = 0; i < prepared.offers.size(); ++i) {
         const EncoderOffer& offer = prepared.offers[i];
@@ -345,6 +369,11 @@ struct EncoderSplitMeasured {
     double farthest{0.0};           ///< The largest difference of a number of a token from the first backend alone.
 };
 
+/// A backend as a report names it.
+[[nodiscard]] std::string namedInAReport(const compute::Backend& backend) {
+    return backend.device().empty() ? std::format("the {} backend, on the processor", backend.name()) : std::format("the {} backend, on {}", backend.name(), backend.device());
+}
+
 /// Computes the encoder with two backends, its first `firstBlocks` blocks on one and the others
 /// on the other, and measures one encoding of an image. Each backend is made new for it. A split
 /// that leaves one of the two no block is refused with its reason, not moved.
@@ -356,9 +385,6 @@ struct EncoderSplitMeasured {
     if (!first || !second) {
         return std::unexpected(!first ? first.error() : second.error());
     }
-    const auto named = [](const compute::Backend& backend) {
-        return backend.device().empty() ? std::format("the {} backend, on the processor", backend.name()) : std::format("the {} backend, on {}", backend.name(), backend.device());
-    };
     auto split = VisionEncoder::create(weights, config, *first, VisionEncoder::Split{.from = firstBlocks, .backend = *second});
     if (!split) {
         return std::unexpected(split.error());
@@ -368,22 +394,10 @@ struct EncoderSplitMeasured {
         return std::unexpected(side.error());
     }
     const std::vector<float> image = patternedImage(*side);
-    EncoderSplitMeasured measured{.blocks = (*split)->blocks(), .firstBlocks = firstBlocks, .first = named(**first), .second = named(**second)};
+    EncoderSplitMeasured measured{.blocks = (*split)->blocks(), .firstBlocks = firstBlocks, .first = namedInAReport(**first), .second = namedInAReport(**second)};
     measured.tokenBytes = (*split)->tokenBytes();
     measured.published = !(*first)->computesAtOnce() || !(*second)->computesAtOnce();
-    // The weights of the blocks each backend computes: the tensors of a block bear its number.
-    for (const auto& [name, tensor] : weights.tensors) {
-        constexpr std::string_view ofBlocks = "encoder.layer.";
-        std::size_t number = 0;
-        const bool ofABlock = name.starts_with(ofBlocks) &&
-                              std::from_chars(name.data() + ofBlocks.size(), name.data() + name.size(), number).ec == std::errc{};
-        const std::uint64_t bytes = static_cast<std::uint64_t>(tensor.elementCount()) * sizeof(float);
-        if ((ofABlock && number >= firstBlocks) || name.starts_with("layernorm")) {
-            measured.weightsOfSecond += bytes;
-        } else {
-            measured.weightsOfFirst += bytes;
-        }
-    }
+    std::tie(measured.weightsOfFirst, measured.weightsOfSecond) = (*split)->weightBytes(firstBlocks);
     // One encoding that is not timed: a card compiles its kernels at the first.
     if (const auto warm = (*split)->encode(image, *side, *side); !warm) {
         return std::unexpected(warm.error());
@@ -444,16 +458,168 @@ struct EncoderSplitMeasured {
     return text;
 }
 
+/// A way to share an encoder out between two backends, as it was tried under a budget.
+struct SplitTried {
+    std::size_t firstBlocks{0};       ///< The blocks on the first backend: none, all, or some.
+    std::uint64_t weightsOfFirst{0};
+    std::optional<double> seconds{};  ///< One whole encoding, after one that was not timed. Absent: not measured whole.
+    std::optional<std::uint64_t> held{}; ///< The most the first backend said it held in its memory. Absent: it was not made, or said nothing.
+    std::uint64_t placedBytes{0};     ///< What both said they moved during the encoding that was timed.
+    std::uint64_t fetchedBytes{0};
+    std::string reason{};             ///< Why it cannot be taken, when it cannot.
+};
+
+/// The sharing out that was taken: the fastest measured among those the budget holds.
+struct SplitThatFits {
+    std::uint64_t budget{0}; ///< The most the first backend was allowed to hold, in bytes.
+    std::size_t blocks{0};
+    std::string first{};
+    std::string second{};
+    std::uint64_t tokenBytes{0};
+    std::size_t taken{0};          ///< Index in `tried`.
+    std::vector<SplitTried> tried{}; ///< From all the blocks on the first backend to none.
+};
+
+/// Shares an encoder out between two backends so that the first holds at most `budget` bytes in
+/// its memory, and takes the way that is measured to be the fastest, a backend alone among them.
+///
+/// Every way whose weights leave the first within its budget is made and timed, from the most
+/// blocks on the first to none; one whose weights alone are over it is not made. What a way holds
+/// is what the backend published while it computed, its tensors and what it needs besides, and
+/// not an estimate: a way that went over the budget is refused with that figure, having held it.
+/// A timed encoding is given up once it has taken longer than the fastest so far: it cannot be
+/// taken any more. Fails when no way holds.
+[[nodiscard]] Result<SplitThatFits> shareOutWithin(const compute::WeightsFile& weights, VisionEncoderConfig config, BackendKind firstKind, BackendKind secondKind, std::uint64_t budget,
+                                                   std::optional<std::size_t> adapter = std::nullopt) {
+    const auto asked = traceEncoder(weights, config);
+    if (!asked) {
+        return std::unexpected(asked.error());
+    }
+    const std::vector<float> image = patternedImage(asked->side);
+    SplitThatFits fits{.budget = budget, .blocks = asked->blocks};
+    std::optional<double> best;
+    for (std::size_t firstBlocks = asked->blocks + 1; firstBlocks-- > 0;) {
+        SplitTried one{.firstBlocks = firstBlocks};
+        const bool whole = firstBlocks == asked->blocks;
+        if (firstBlocks > 0) {
+            const auto [ofFirst, ofSecond] = asked->weightsShared[firstBlocks];
+            one.weightsOfFirst = whole ? ofFirst + ofSecond : ofFirst;
+        }
+        if (one.weightsOfFirst > budget) {
+            one.reason = std::format("not made: its weights alone take {}", compute::planBytes(one.weightsOfFirst));
+            fits.tried.push_back(std::move(one));
+            continue;
+        }
+        // Each backend tells a stream of its own what it holds, so that two in one memory are told apart.
+        const auto ofFirst = std::make_shared<EventStream>();
+        const auto ofSecond = std::make_shared<EventStream>();
+        auto first = makeBackend(firstKind, adapter, ofFirst);
+        auto second = makeBackend(secondKind, adapter, ofSecond);
+        if (!first || !second) {
+            return std::unexpected(!first ? first.error() : second.error());
+        }
+        fits.first = namedInAReport(**first);
+        fits.second = namedInAReport(**second);
+        auto encoder = firstBlocks == 0 ? VisionEncoder::create(weights, config, *second)
+                       : whole          ? VisionEncoder::create(weights, config, *first)
+                                        : VisionEncoder::create(weights, config, *first, VisionEncoder::Split{.from = firstBlocks, .backend = *second});
+        if (!encoder) {
+            one.reason = encoder.error().message;
+            fits.tried.push_back(std::move(one));
+            continue;
+        }
+        fits.tokenBytes = (*encoder)->tokenBytes();
+        // One encoding that is not timed, and is let go to its end: a card compiles its kernels at the first, and what that
+        // takes says nothing of the next.
+        TimedEncoding timed = encodeWithin(**encoder, image, asked->side, std::nullopt);
+        const auto heldByFirst = [&]() -> std::optional<std::uint64_t> {
+            const Totals said = ofFirst->totals();
+            const auto held = said.mostHeld.find((*first)->domain().value);
+            return firstBlocks > 0 && held != said.mostHeld.end() ? std::optional{static_cast<std::uint64_t>(std::max<std::int64_t>(held->second, 0))} : std::nullopt;
+        };
+        one.held = heldByFirst();
+        // What went over the budget already is not timed, nor what may have: a backend that does not say what it held is not known to be within it.
+        const bool within = firstBlocks == 0 || (one.held && *one.held <= budget);
+        if (timed.encoded && within) {
+            const Totals firstBefore = ofFirst->totals();
+            const Totals secondBefore = ofSecond->totals();
+            timed = encodeWithin(**encoder, image, asked->side, best);
+            for (const Totals& during : {since(ofFirst->totals(), firstBefore), since(ofSecond->totals(), secondBefore)}) {
+                for (const auto& [executor, did] : during.executors) {
+                    one.placedBytes += did.bytesPlaced;
+                    one.fetchedBytes += did.bytesFetched;
+                }
+            }
+            one.held = heldByFirst();
+        }
+        if (timed.encoded && firstBlocks > 0 && !one.held) {
+            one.reason = "refused: the first backend does not say what it holds";
+        } else if (one.held && *one.held > budget) {
+            one.reason = std::format("over the budget: it held {} while it computed", compute::planBytes(*one.held));
+        } else if (!timed.encoded && timed.encoded.error().code == ErrorCode::NotReady) {
+            one.reason = std::format("given up after {:.3f} s, longer than the fastest so far", timed.seconds);
+        } else if (!timed.encoded) {
+            one.reason = timed.encoded.error().message;
+        } else {
+            one.seconds = timed.seconds;
+            if (!best || timed.seconds < *best) {
+                best = timed.seconds;
+                fits.taken = fits.tried.size();
+            }
+        }
+        fits.tried.push_back(std::move(one));
+    }
+    if (!best) {
+        return fail(ErrorCode::Unsupported, std::format("no way to share this encoder out leaves the first backend within {}: {}", compute::planBytes(budget), fits.tried.back().reason));
+    }
+    return fits;
+}
+
+/// What the sharing out under a budget says, as the lines a report prints.
+[[nodiscard]] std::string describeFit(const SplitThatFits& fits) {
+    const auto shared = [&](std::size_t firstBlocks) {
+        return firstBlocks == 0             ? std::string{"every block on the second"}
+               : firstBlocks == fits.blocks ? std::string{"every block on the first"}
+                                            : std::format("blocks 1 to {} on the first, {} to {} on the second", firstBlocks, firstBlocks + 1, fits.blocks);
+    };
+    const SplitTried& taken = fits.tried[fits.taken];
+    std::string text = std::format("shared out  between {}, the first, and {}, the second\n", fits.first, fits.second);
+    text += std::format("            the first may hold {} at most in its memory: {} is taken, the fastest measured of those that stay within it\n", compute::planBytes(fits.budget), shared(taken.firstBlocks));
+    for (std::size_t i = 0; i < fits.tried.size(); ++i) {
+        const SplitTried& one = fits.tried[i];
+        std::string said = one.seconds ? std::format("{:.3f} s for one image", *one.seconds) : one.reason;
+        if (one.seconds && one.held) {
+            said += std::format("; the first held {} at most, {} of weights among them", compute::planBytes(*one.held), compute::planBytes(one.weightsOfFirst));
+        }
+        text += std::format("  {:<10}{}: {}\n", i == fits.taken ? "taken" : "", shared(one.firstBlocks), said);
+    }
+    if (taken.firstBlocks > 0 && taken.firstBlocks < fits.blocks) {
+        text += std::format("            at each image the tokens cross from the first to the second, {}; during the image that was timed the backends said they placed {} and brought back {}\n",
+                            compute::planBytes(fits.tokenBytes), compute::planBytes(taken.placedBytes), compute::planBytes(taken.fetchedBytes));
+    }
+    text += "            each was timed once, after an encoding that was not: two that are close may change places from one run to the next\n";
+    return text;
+}
+
 /// Reads a weights file, prepares its encoder and describes it. With `split`, the encoder is also
-/// computed by two backends, that of `kind` for its first blocks and the one named for the rest.
+/// computed by two backends, that of `kind` for its first blocks and the one named for the rest;
+/// with `within`, it is shared out between the two so that the first holds at most that many bytes.
 [[nodiscard]] Result<std::string> encoderReport(const std::filesystem::path& file, std::size_t heads, BackendKind kind, std::optional<std::size_t> adapter,
-                                                std::optional<std::pair<std::size_t, BackendKind>> split = std::nullopt) {
+                                                std::optional<std::pair<std::size_t, BackendKind>> split = std::nullopt,
+                                                std::optional<std::pair<std::uint64_t, BackendKind>> within = std::nullopt) {
     const auto weights = compute::readSafetensors(file);
     if (!weights) {
         return std::unexpected(weights.error());
     }
     std::string text;
-    {
+    if (within) {
+        // Under a budget the whole encoder is computed by the first backend only if the search finds that it fits.
+        const auto asked = traceEncoder(*weights, {.heads = heads});
+        if (!asked) {
+            return std::unexpected(asked.error());
+        }
+        text = describeAsked(*asked, file.string(), weights->sha256);
+    } else {
         const auto prepared = prepareEncoder(*weights, {.heads = heads}, kind, adapter);
         if (!prepared) {
             return std::unexpected(prepared.error());
@@ -466,6 +632,13 @@ struct EncoderSplitMeasured {
             return fail(measured.error().code, std::format("the split that was asked for does not hold: {}", measured.error().message));
         }
         text += describeSplit(*measured);
+    }
+    if (within) {
+        const auto fits = shareOutWithin(*weights, {.heads = heads}, kind, within->second, within->first, adapter);
+        if (!fits) {
+            return std::unexpected(fits.error());
+        }
+        text += describeFit(*fits);
     }
     return text;
 }
