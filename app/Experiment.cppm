@@ -172,8 +172,12 @@ struct Experiment {
         return fail(ErrorCode::InvalidArgument, "this session cannot be saved as an experiment: one of its motions, its pulsation or its window is a number the command line "
                                                 "does not give back to its last digit");
     }
-    if (back->source != options.source || back->model != options.model || back->frames != options.frames || back->scene != options.scene || back->secondCavity != options.secondCavity || back->robot != options.robot || back->backend != options.backend || back->bricks != options.bricks || back->anticipate != options.anticipate) {
+    if (back->source != options.source || back->model != options.model || back->frames != options.frames || back->scene != options.scene || back->secondCavity != options.secondCavity || back->robot != options.robot || back->anticipate != options.anticipate) {
         return fail(ErrorCode::InvalidArgument, "this session cannot be saved as an experiment: the command line does not give it back");
+    }
+    // What computes a learned model is of a session that has one: a window that took another model keeps it for the day the learned one is back.
+    if (options.model == ModelKind::Learned && (back->backend != options.backend || back->bricks != options.bricks)) {
+        return fail(ErrorCode::InvalidArgument, "this session cannot be saved as an experiment: the command line does not give back what computes its model");
     }
     // The size and the seed are of the sources that make their frames: a file has its own size, and no seed.
     const bool generated = options.source == SourceKind::Synthetic || options.source == SourceKind::Simulated;

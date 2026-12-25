@@ -353,6 +353,13 @@ const speclab::Register holdsWhoComputesEachBrick{"A session whose bricks are sh
             Assertions::assertTrue(std::ranges::contains(experiment->options, std::pair<std::string, std::string>{"--bricks", "reference:half:reference"}) && experiment->plan.empty() &&
                                        std::ranges::none_of(experiment->options, [](const auto& option) { return option.first == "--backend" || option.first == "--adapter"; }),
                                    "the experiment names the backend of each brick, and no other");
+            // A window that goes to a model that learned nothing keeps who computed the learned one: the session can still be saved.
+            Options persistence = options;
+            persistence.model = ModelKind::Persistence;
+            Assertions::assertTrue(givenBack(persistence).has_value(), "bricks that are not used do not prevent a saving");
+            persistence.bricks.reset();
+            persistence.backend = BackendKind::Half;
+            Assertions::assertTrue(givenBack(persistence).has_value(), "nor does a backend");
             const TempFile file{"shared.wbexp"};
             Assertions::require(saveExperiment(file.path(), *experiment).has_value(), "the experiment must be saved");
             const std::string name = file.path().string();
