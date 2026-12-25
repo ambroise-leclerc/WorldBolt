@@ -126,6 +126,7 @@ struct EncoderPrepared {
         std::optional<Error> error;
     };
     std::vector<Made> made;
+    std::optional<std::size_t> fastest; ///< Among those whose whole encoding was timed: the one that keeps its encoder.
     const bool measured = kind == BackendKind::Fastest;
     const auto offer = [&](std::string label, Result<std::shared_ptr<const Backend>> backend, std::optional<std::size_t> accelerator) {
         Made one{.offer = {.candidate = {.label = std::move(label), .plan = {}, .step = {}, .reason = {}}, .givenUp = false, .device = {}}, .backend = {}, .encoder = {}, .error = {}};
@@ -187,6 +188,19 @@ struct EncoderPrepared {
             } else {
                 one.offer.candidate.reason = seconds.error().message;
             }
+            // Only the fastest so far keeps its encoder, and what it placed where it computes: the weights of every
+            // backend offered are never held together, which the plans, each made alone, did not count.
+            const bool whole = one.offer.candidate.step && !one.offer.givenUp;
+            if (whole && (!fastest || one.offer.candidate.step->medianSeconds < made[*fastest].offer.candidate.step->medianSeconds)) {
+                if (fastest) {
+                    made[*fastest].encoder.reset();
+                    made[*fastest].backend.reset();
+                }
+                fastest = made.size();
+            } else {
+                one.encoder.reset();
+                one.backend.reset();
+            }
         }
         made.push_back(std::move(one));
     };
@@ -226,6 +240,9 @@ struct EncoderPrepared {
         }
         chosen = *best;
         choice = "by measuring one encoding";
+        if (made[chosen].encoder == nullptr) {
+            return fail(ErrorCode::Unsupported, "the backend chosen is not the one whose encoder was kept: two encodings took the same time to the last digit");
+        }
     } else if (!made.front().offer.candidate.plan) {
         return std::unexpected(*made.front().error);
     }
