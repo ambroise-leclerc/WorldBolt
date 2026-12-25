@@ -59,6 +59,18 @@ scatterers are now points at places of their own, and the same scenarios give th
    pulse, the loss with depth, the echo of each part, the displacement of tissue.
 8. Its data is `Simulated` (ADR-010), and the name of its stream names the model.
 
+9. *(added on 2026-12-24)* **A scene is drawn from a number; a seed is the grain of the tissue.**
+   The scene of points 3 to 6 is scene 0. Any other number draws another, the same for the same
+   number: where the cavity is, across and in depth, its radius (5 to 9 mm), how much it pulsates
+   (8 to 28 %), how fast (0.8 to 1.8 times a second) and where it is in its cycle at the first
+   frame; the frequency of the probe (2 to 3.5 MHz) and the width of its beam (1 to 1.8 mm); what
+   tissue takes from the wave (0.3 to 0.7 dB per cm and per MHz). Every scene keeps its cavity
+   whole in the image. A stream says which scene it is, and a run prints its figures. The seed
+   still chooses the scatterers and the noise: two seeds of one scene are the same thing looked
+   at through another grain, and a model has to be judged on scenes it never saw, not on seeds
+   (roadmap, T2). **Every scene is one cavity**: several, or another kind of tissue, are not
+   drawn.
+
 ## Alternatives Considered
 - **Making the synthetic source depend on a probe pose.** It would answer the robot's question
   with a pattern whose speckle obeys no law.

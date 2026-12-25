@@ -112,14 +112,78 @@ struct SimulatedUltrasoundConfig {
     double dynamicRangeDecibels{50.0};
 
     // The tissue: a cavity that pulsates in tissue that moves away from it and back.
-    double cavityDepthMetres{0.020};    ///< Of its centre, under the origin of the tissue.
+    double cavityLateralMetres{0.0};    ///< Of its centre, across from the origin of the tissue, to the right when positive.
+    double cavityDepthMetres{0.020};    ///< Of its centre, under the surface.
     double cavityRadiusMetres{0.008};   ///< At rest.
     double cavityPulsation{0.2};        ///< How much the radius changes, as a fraction of its value at rest.
     double cyclesPerSecond{1.2};        ///< Pulsations per second.
+    double cyclePhase{0.0};             ///< Where the pulsation is in its cycle at the first frame, as a part of a cycle from 0 to 1.
     double wallThicknessMetres{0.0025}; ///< Of the brighter tissue around the cavity, at rest.
     double wallDecibels{6.0};           ///< Its echo relative to the tissue's.
     double cavityDecibels{-30.0};       ///< The echo of what fills the cavity, relative to the tissue's.
+
+    /// The number of the scene these values were drawn from (`sceneOf`). 0: the scene of ADR-016,
+    /// or values that were set one by one. It changes nothing of what is rendered: it is what the
+    /// stream says of itself.
+    std::uint64_t scene{0};
 };
+
+/// The radius of the cavity at a time, in seconds since the first frame.
+[[nodiscard]] double cavityRadiusAt(const SimulatedUltrasoundConfig& config, double seconds) noexcept {
+    return config.cavityRadiusMetres *
+           (1.0 + config.cavityPulsation * std::sin(2.0 * std::numbers::pi * (config.cyclesPerSecond * seconds + config.cyclePhase)));
+}
+
+/// The scene of a number: what `base` describes for 0, and for any other number a scene drawn
+/// from it, the same for the same number on every machine. What is drawn: where the cavity is,
+/// across and in depth, its size, how much and how fast it pulsates and where it is in its cycle
+/// at the first frame; the frequency of the probe and the width of its beam; and what tissue
+/// takes from the wave. The geometry, the field of view, the seed of the tissue and the frame
+/// rate are those of `base`: a scene is what is looked at, a seed the grain of what it is made
+/// of. Every scene keeps its cavity whole in a field of view of 40 mm by 40 mm, at its largest.
+[[nodiscard]] SimulatedUltrasoundConfig sceneOf(std::uint64_t number, SimulatedUltrasoundConfig base = {}) {
+    if (number == 0) {
+        return base;
+    }
+    std::uint64_t drawn = 0;
+    // A number between two bounds, the same for a scene and the rank of what is drawn.
+    const auto between = [&](double low, double high) {
+        const double unit = strength(0x5CE7EULL ^ number, static_cast<std::int64_t>(drawn++), 0, 0) / 3.4641016151377544 + 0.5;
+        return low + (high - low) * unit;
+    };
+    SimulatedUltrasoundConfig scene = base;
+    scene.scene = number;
+    scene.cavityRadiusMetres = between(0.005, 0.009);
+    scene.cavityPulsation = between(0.08, 0.28);
+    scene.cyclesPerSecond = between(0.8, 1.8);
+    scene.cyclePhase = between(0.0, 1.0);
+    // The cavity at its largest, with its wall, stays 2 mm inside a field of view of 40 mm by 40 mm.
+    const double reach = scene.cavityRadiusMetres * (1.0 + scene.cavityPulsation) + scene.wallThicknessMetres + 0.002;
+    scene.cavityLateralMetres = between(-(0.020 - reach), 0.020 - reach);
+    scene.cavityDepthMetres = between(reach, 0.040 - reach);
+    scene.centreFrequencyHertz = between(2.0e6, 3.5e6);
+    scene.beamWidthMetres = between(0.0010, 0.0018);
+    scene.attenuation = between(0.3, 0.7);
+    return scene;
+}
+
+/// Whether the cavity, at its largest and with its wall, is whole in the field of view of a probe
+/// that stays over the origin of the tissue.
+[[nodiscard]] bool keepsItsCavityWhole(const SimulatedUltrasoundConfig& config) noexcept {
+    const double reach = config.cavityRadiusMetres * (1.0 + std::abs(config.cavityPulsation)) + config.wallThicknessMetres;
+    return std::abs(config.cavityLateralMetres) + reach <= config.widthMetres / 2.0 && config.cavityDepthMetres - reach >= 0.0 &&
+           config.cavityDepthMetres + reach <= config.depthMetres;
+}
+
+/// What a scene is, in words: the figures a run prints of the stream it was given.
+[[nodiscard]] std::string describeScene(const SimulatedUltrasoundConfig& config) {
+    return std::format("{}a cavity of {:.1f} mm of radius, {:+.1f} mm across and {:.1f} mm deep, whose radius changes by {:.0f} % {:.2f} times a second, "
+                       "from {:.2f} of a cycle; a probe of {:.2f} MHz with a beam of {:.2f} mm; tissue that takes {:.2f} dB per cm and per MHz",
+                       config.scene != 0 ? std::format("{}: ", config.scene) : std::string{}, config.cavityRadiusMetres * 1e3,
+                       config.cavityLateralMetres * 1e3, config.cavityDepthMetres * 1e3, config.cavityPulsation * 100.0, config.cyclesPerSecond,
+                       config.cyclePhase - std::floor(config.cyclePhase), config.centreFrequencyHertz / 1e6, config.beamWidthMetres * 1e3,
+                       config.attenuation);
+}
 
 /// A B-mode view of a pulsating cavity, computed from scatterers and a pulse.
 class SimulatedUltrasoundSource final : public Source {
@@ -134,7 +198,8 @@ public:
             return std::unexpected(checked.error());
         }
         std::unique_ptr<SimulatedUltrasoundSource> source{new SimulatedUltrasoundSource{config, std::move(motion)}};
-        source->description_ = {.name = "simulated ultrasound, linear pulse-echo model of a pulsating cavity",
+        source->description_ = {.name = config.scene != 0 ? std::format("simulated ultrasound, linear pulse-echo model of a pulsating cavity, scene {}", config.scene)
+                                                          : std::string{"simulated ultrasound, linear pulse-echo model of a pulsating cavity"},
                                 .geometry = config.geometry,
                                 .modality = Modality::Ultrasound,
                                 .provenance = Provenance::Simulated,
@@ -325,10 +390,8 @@ private:
     class Tissue {
     public:
         Tissue(const SimulatedUltrasoundConfig& config, double time, std::uint64_t frame, double dx, double dz)
-            : seed_{config.seed}, frame_{frame}, dx_{dx}, dz_{dz}, centreDepth_{config.cavityDepthMetres},
-              rest_{config.cavityRadiusMetres},
-              radius_{config.cavityRadiusMetres *
-                      (1.0 + config.cavityPulsation * std::sin(2.0 * std::numbers::pi * config.cyclesPerSecond * time))},
+            : seed_{config.seed}, frame_{frame}, dx_{dx}, dz_{dz}, centreAcross_{config.cavityLateralMetres},
+              centreDepth_{config.cavityDepthMetres}, rest_{config.cavityRadiusMetres}, radius_{cavityRadiusAt(config, time)},
               wall_{config.wallThicknessMetres}, wallGain_{std::pow(10.0, config.wallDecibels / 20.0)},
               cavityGain_{std::pow(10.0, config.cavityDecibels / 20.0)} {}
 
@@ -354,7 +417,7 @@ private:
                 for (std::int64_t j = firstSample; j <= lastSample; ++j) {
                     const double restX = (static_cast<double>(i) + within(seed_, i, j, 1)) * dx_;
                     const double restZ = (static_cast<double>(j) + within(seed_, i, j, 2)) * dz_;
-                    const double fromCentreX = restX;
+                    const double fromCentreX = restX - centreAcross_;
                     const double fromCentreZ = restZ - centreDepth_;
                     const double atRest = std::hypot(fromCentreX, fromCentreZ);
                     if (atRest < rest_) {
@@ -363,19 +426,19 @@ private:
                     const double now = std::sqrt(atRest * atRest - rest_ * rest_ + radius_ * radius_);
                     const double scale = now / atRest;
                     const double gain = atRest < rest_ + wall_ ? wallGain_ : 1.0;
-                    place(fromCentreX * scale, centreDepth_ + fromCentreZ * scale, gain * strength(seed_, i, j, 0));
+                    place(centreAcross_ + fromCentreX * scale, centreDepth_ + fromCentreZ * scale, gain * strength(seed_, i, j, 0));
                 }
             }
             // What fills the cavity, in the cells of the same grid that are inside it now.
-            const auto cavityFirstColumn = static_cast<std::int64_t>(std::floor(std::max(x0, -radius_) / dx_));
-            const auto cavityLastColumn = static_cast<std::int64_t>(std::floor(std::min(x1, radius_) / dx_));
+            const auto cavityFirstColumn = static_cast<std::int64_t>(std::floor(std::max(x0, centreAcross_ - radius_) / dx_));
+            const auto cavityLastColumn = static_cast<std::int64_t>(std::floor(std::min(x1, centreAcross_ + radius_) / dx_));
             const auto cavityFirstSample = static_cast<std::int64_t>(std::floor(std::max(z0, centreDepth_ - radius_) / dz_));
             const auto cavityLastSample = static_cast<std::int64_t>(std::floor(std::min(z1, centreDepth_ + radius_) / dz_));
             for (std::int64_t i = cavityFirstColumn; i <= cavityLastColumn; ++i) {
                 for (std::int64_t j = cavityFirstSample; j <= cavityLastSample; ++j) {
                     const double x = (static_cast<double>(i) + within(seed_ ^ 0xB100DULL, i, j, 2 * frame_ + 1)) * dx_;
                     const double z = (static_cast<double>(j) + within(seed_ ^ 0xB100DULL, i, j, 2 * frame_ + 2)) * dz_;
-                    if (std::hypot(x, z - centreDepth_) < radius_) {
+                    if (std::hypot(x - centreAcross_, z - centreDepth_) < radius_) {
                         place(x, z, cavityGain_ * strength(seed_ ^ 0xB100DULL, i, j, 2 * frame_ + 3));
                     }
                 }
@@ -392,6 +455,7 @@ private:
         std::uint64_t frame_;
         double dx_;
         double dz_;
+        double centreAcross_;
         double centreDepth_;
         double rest_;
         double radius_;
@@ -420,7 +484,8 @@ private:
             config.depthGain > 1.0 || !std::isfinite(config.noiseDecibels) || !positive(config.dynamicRangeDecibels)) {
             return fail(ErrorCode::InvalidArgument, "the attenuation, the depth gain, the noise or the dynamic range is not usable");
         }
-        if (!positive(config.cavityRadiusMetres) || !std::isfinite(config.cavityDepthMetres) || !std::isfinite(config.cavityPulsation) ||
+        if (!positive(config.cavityRadiusMetres) || !std::isfinite(config.cavityDepthMetres) || !std::isfinite(config.cavityLateralMetres) ||
+            !std::isfinite(config.cyclePhase) || !std::isfinite(config.cavityPulsation) ||
             std::abs(config.cavityPulsation) >= 1.0 || !std::isfinite(config.cyclesPerSecond) || !std::isfinite(config.wallThicknessMetres) ||
             config.wallThicknessMetres < 0.0 || !std::isfinite(config.wallDecibels) || !std::isfinite(config.cavityDecibels)) {
             return fail(ErrorCode::InvalidArgument, "the cavity of the simulated tissue is not usable");

@@ -279,6 +279,9 @@ struct Run {
     text += std::format("data        {}\n", stream.provenance == stream.origin
                                        ? std::string{toString(stream.origin)}
                                        : std::format("{}, {}", toString(stream.origin), toString(stream.provenance)));
+    if (run.scene.simulated) {
+        text += std::format("scene       {}\n", describeScene(*run.scene.simulated));
+    }
     text += std::format("model       {}\n", run.chosen.model->name());
     if (!run.chosen.engine.empty()) {
         text += std::format("{}\n", run.chosen.engine);

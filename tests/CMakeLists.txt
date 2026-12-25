@@ -162,6 +162,10 @@ if(Python3_Interpreter_FOUND)
 endif()
 
 if(WORLDBOLT_BUILD_APP)
+    # A scene of the simulated source by its number: the run says which, and what it is.
+    add_test(NAME cli.scene COMMAND worldbolt_app --source simulated --scene 3 --frames 4 --size 64x64)
+    set_tests_properties(cli.scene PROPERTIES PASS_REGULAR_EXPRESSION "pulsating cavity, scene 3 [^\n]*\n.*scene       3: a cavity of ")
+
     # The events of a run written to a file: the summary says how many, and the file is one.
     set(worldbolt_cli_events "${CMAKE_CURRENT_BINARY_DIR}/cli.wbevents")
     add_test(NAME cli.events_file COMMAND worldbolt_app --frames 6 --size 32x32 --events-file ${worldbolt_cli_events})
