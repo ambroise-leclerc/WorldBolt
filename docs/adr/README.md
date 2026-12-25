@@ -31,6 +31,7 @@ cites them.
 | [ADR-018](ADR-018-training-in-the-workshops-own-code.md) | New weights are trained by the workshop's own code, in C++, with no framework; the engine still computes inference only | Accepted |
 | [ADR-019](ADR-019-metaimage-sequences.md) | Sequences of acquired images enter through MetaImage, read by the workshop's own reader | Accepted |
 | [ADR-020](ADR-020-data-sets-from-fetched-files.md) | A published data set is imported from files already fetched, against a manifest | Proposed |
+| [ADR-021](ADR-021-the-engine-does-not-learn-yet.md) | The engine does not learn yet; training stays in the workshop's own trainer | Proposed |
 
 To add a record: copy [`template.md`](template.md), take the next number, add a line to this table,
 and update the documents of the regulatory file that the decision changes in the same commit.
