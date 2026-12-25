@@ -68,6 +68,17 @@ enum class MetaElement : std::uint8_t { Unsigned8, Signed8, Unsigned16, Signed16
     return 0.0;
 }
 
+/// Where a value is between the black and the white of a window, from 0 to 1. Halves are taken
+/// before the difference: the span of two finite values is then finite, whatever they are. A
+/// value that is not a number is shown black, and so is everything when the window has no span.
+[[nodiscard]] float shownIn(double value, double low, double high) noexcept {
+    const double span = high * 0.5 - low * 0.5;
+    if (std::isnan(value) || !(span > 0.0)) {
+        return 0.0F;
+    }
+    return static_cast<float>(std::clamp((value * 0.5 - low * 0.5) / span, 0.0, 1.0));
+}
+
 [[nodiscard]] std::string_view trimmed(std::string_view text) {
     const auto first = text.find_first_not_of(" \t\r");
     if (first == std::string_view::npos) {
@@ -157,11 +168,11 @@ public:
                 dimensions = static_cast<std::size_t>(*count);
             } else if (key == "DimSize") {
                 extents.clear();
-                for (const auto part : std::views::split(value, ' ')) {
-                    const std::string_view text = trimmed(std::string_view{part.begin(), part.end()});
-                    if (text.empty()) {
-                        continue;
-                    }
+                // Sizes separated by spaces or tabulations, as many as there are.
+                for (std::size_t at = value.find_first_not_of(" \t"); at != std::string_view::npos;) {
+                    const std::size_t end = value.find_first_of(" \t", at);
+                    const std::string_view text = value.substr(at, end == std::string_view::npos ? end : end - at);
+                    at = end == std::string_view::npos ? end : value.find_first_not_of(" \t", end);
                     const auto extent = whole(text);
                     if (!extent || *extent == 0 || *extent > 0xFFFF'FFFFULL) {
                         return wrong(ErrorCode::Format, std::format("declares a dimension of '{}'", text));
@@ -255,12 +266,9 @@ public:
             return frame;
         }
         const auto pixels = frame->pixels();
-        const double span = high_ - low_;
         const std::size_t size = bytesOf(element_);
         for (std::size_t i = 0; i < pixels.size(); ++i) {
-            const double value = elementOf(buffer_.data() + i * size, element_, bigEndian_);
-            // A value that is not a number is shown black.
-            pixels[i] = std::isnan(value) ? 0.0F : static_cast<float>(std::clamp((value - low_) / span, 0.0, 1.0));
+            pixels[i] = flat_ ? 0.0F : shownIn(elementOf(buffer_.data() + i * size, element_, bigEndian_), low_, high_);
         }
         ++index_;
         return frame;
@@ -303,8 +311,15 @@ private:
             // The span is that of the smallest value its neighbours are apart by: one, or more for a value so large
             // that adding one to it changes nothing.
             // A file of one value, or with no finite value: shown black, over a span that divides.
+            // The window is given a span, so that it can be said: of one, or of what separates a large value from the
+            // next; under the largest value there is, when the value is that one. Everything is then at its black.
             low_ = std::isfinite(low) ? low : 0.0;
             high_ = std::max(low_ + 1.0, std::nextafter(low_, std::numeric_limits<double>::infinity()));
+            if (!std::isfinite(high_)) {
+                high_ = low_;
+                low_ = std::nextafter(high_, -std::numeric_limits<double>::infinity());
+                flat_ = true;
+            }
             return {};
         }
         low_ = low;
@@ -321,6 +336,7 @@ private:
     bool bigEndian_;
     double low_{0.0};
     double high_{1.0};
+    bool flat_{false}; ///< The file holds one value, the largest there is: it is shown black, under its window.
     std::vector<std::uint8_t> buffer_;
     std::uint64_t index_{0};
 };

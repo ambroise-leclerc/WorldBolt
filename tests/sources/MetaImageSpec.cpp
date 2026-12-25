@@ -91,7 +91,7 @@ const speclab::Register readsFrames{"A MetaImage file is read frame by frame, it
             // Two dimensions: one frame. Lines that end with a carriage return, spaces, and lines the reader ignores.
             const TempFile single{"single.mha"};
             write(single.path(),
-                  "ObjectType = Image\r\nNDims = 2\r\n  DimSize  =  2   2 \r\nElementType = MET_UCHAR\r\nUltrasoundImageOrientation = MF\r\n"
+                  "ObjectType = Image\r\nNDims = 2\r\n  DimSize  =  2 \t  2 \r\nElementType = MET_UCHAR\r\nUltrasoundImageOrientation = MF\r\n"
                   "Seq_Frame0000_ProbeToTrackerTransform = 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1\r\nAnyOtherKey = any = value\r\n\r\nElementDataFile = LOCAL\r\n",
                   integers({0, 51, 102, 255}, 1));
             auto one = MetaImageSource::open(single.path());
@@ -168,6 +168,31 @@ const speclab::Register readsEveryType{"A MetaImage file is read in each of the 
             Assertions::require(ofLarge.has_value(), "a file of one large value must open");
             Assertions::assertTrue((*ofLarge)->window().first < (*ofLarge)->window().second, "its window has a span");
             Assertions::assertTrue(std::ranges::all_of(pixelsOf(**ofLarge), [](float pixel) { return pixel == 0.0F; }), "one large value is shown black too");
+            // The largest and the smallest values a 64-bit float has, and nothing between: a range whose span is more than
+            // a 64-bit float holds. Black, the middle and white are where they should be. And one value, the largest: black.
+            const auto doublesOf = [](std::initializer_list<double> numbers) {
+                std::vector<std::uint8_t> bytes;
+                for (const double number : numbers) {
+                    const auto bits = std::bit_cast<std::uint64_t>(number);
+                    for (std::size_t i = 0; i < 8; ++i) {
+                        bytes.push_back(static_cast<std::uint8_t>(bits >> (8 * i)));
+                    }
+                }
+                return bytes;
+            };
+            const double most = std::numeric_limits<double>::max();
+            const TempFile wide{"wide.mha"};
+            write(wide.path(), "NDims = 2\nDimSize = 3 1\nElementType = MET_DOUBLE\nElementDataFile = LOCAL\n", doublesOf({-most, 0.0, most}));
+            auto ofWide = MetaImageSource::open(wide.path());
+            Assertions::require(ofWide.has_value(), "a file of the widest range must open");
+            Assertions::assertTrue(pixelsOf(**ofWide) == std::vector<float>{0.0F, 0.5F, 1.0F}, "the widest range there is still has its black, its middle and its white");
+            const TempFile top{"top.mha"};
+            write(top.path(), "NDims = 2\nDimSize = 2 1\nElementType = MET_DOUBLE\nElementDataFile = LOCAL\n", doublesOf({most, most}));
+            auto ofTop = MetaImageSource::open(top.path());
+            Assertions::require(ofTop.has_value(), "a file of the largest value must open");
+            Assertions::assertTrue(std::isfinite((*ofTop)->window().first) && std::isfinite((*ofTop)->window().second) && (*ofTop)->window().first < (*ofTop)->window().second &&
+                                       std::ranges::all_of(pixelsOf(**ofTop), [](float pixel) { return pixel == 0.0F; }),
+                                   "one value, the largest there is, is black under a window that is finite");
         })
         .Execute();
 }};
