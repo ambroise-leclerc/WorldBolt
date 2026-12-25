@@ -651,6 +651,11 @@ public:
                 }
             } else {
                 text = std::format("not measured: {}", whyNot.empty() ? std::string_view{"unknown"} : whyNot);
+                // What moves is known from the events, whether or not the link was measured: there is only nothing to set it against.
+                if (events_ && span > 0.0 && moved > 0) {
+                    text += std::format("; now {}{}", throughput(static_cast<double>(moved) / span),
+                                        went.transfers != 0 ? std::format(", most of it {} at a time", amount(static_cast<double>(went.usualBytes()))) : std::string{});
+                }
             }
             inset.rows.emplace_back(std::move(name), std::move(text));
         };

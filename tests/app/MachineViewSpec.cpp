@@ -218,6 +218,14 @@ const speclab::Register drawsWhatWasMeasured{"The machine is drawn from what was
             Assertions::assertTrue(rowOf(inset, "Host memory to the card").ends_with("; now 2.0 MiB/s, 0.05 % of that measure, most of it 1.0 MiB at a time") &&
                                        rowOf(inset, "The card to host memory").ends_with("; now nothing moves"),
                                    "what moves is set against what the link was measured at");
+            // A link that was not measured has nothing to set it against, and what moves over it is said all the same.
+            MachineSurvey unmeasured = chosen();
+            unmeasured.cards = {std::nullopt, std::nullopt};
+            unmeasured.cardNotes[0] = "the driver refused";
+            const MachineInset without = MachineView{unmeasured, events}.drawWith(area, 0.2, recent, 1.0, 30.0);
+            Assertions::require(rowOf(without, "Host memory to the card") == "not measured: the driver refused; now 2.0 MiB/s, most of it 1.0 MiB at a time" &&
+                                    rowOf(without, "The card to host memory") == "not measured: the driver refused",
+                                "{}", rowOf(without, "Host memory to the card"));
 
             // Dots where something moves: the frames that enter, the bytes to the card, the images to the window; none back from the card.
             const auto links = coloured(inset, MachineView::measuredLink);
