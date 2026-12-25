@@ -50,6 +50,12 @@ struct BricksShown {
     [[nodiscard]] std::size_t decoderWeights() const noexcept { return weightsOf(bricks.latent, bricks.decoderHidden, bricks.pixels); }
 };
 
+/// What the stages of a prediction are called on a view, in the order of `PatchPredictor::stageNames`,
+/// where the operations are computed when they are asked and where they are only written down.
+[[nodiscard]] constexpr std::array<std::string_view, 7> stageWords(bool computedAtOnce) noexcept {
+    return {"frames cut", "patches placed", computedAtOnce ? "computed" : "written down", "handed over", "waited for", "brought back", "put back as an image"};
+}
+
 /// What each brick of a model took, as the model said it in the stream of the engine: the mean
 /// over the times it ran for a prediction.
 struct BrickTimes {
@@ -60,8 +66,13 @@ struct BrickTimes {
     /// the two can be compared; when something else asked the model to predict, they cannot.
     std::uint64_t predictions{0};
     double wholeSeconds{0.0};
+    /// Where the time of a prediction goes, in the order of `PatchPredictor::stageNames`: the mean
+    /// over as many predictions as the runs. Nothing when that was not said of each of them.
+    std::optional<std::array<double, PatchPredictor::stageNames.size()>> stages{};
 
     [[nodiscard]] double bricks() const noexcept { return seconds[0] + seconds[1] + seconds[2]; }
+    /// The stages follow each other without a gap: together they are the prediction.
+    [[nodiscard]] double allStages() const noexcept { return stages ? std::accumulate(stages->begin(), stages->end(), 0.0) : 0.0; }
     [[nodiscard]] bool ofThePredictions() const noexcept { return runs > 0 && predictions == runs; }
 };
 
@@ -82,6 +93,18 @@ struct BrickTimes {
         times.seconds[brick] = std::chrono::duration<double>(found->second.total).count() / static_cast<double>(found->second.times);
     }
     times.runs = runs;
+    std::array<double, PatchPredictor::stageNames.size()> stages{};
+    const bool staged = std::ranges::all_of(std::views::iota(std::size_t{0}, stages.size()), [&](std::size_t stage) {
+        const auto found = during.parts.find(events.name(PatchPredictor::stageNames[stage]));
+        if (found == during.parts.end() || found->second.times != runs) {
+            return false;
+        }
+        stages[stage] = std::chrono::duration<double>(found->second.total).count() / static_cast<double>(runs);
+        return true;
+    });
+    if (staged) {
+        times.stages = stages;
+    }
     if (const auto whole = during.parts.find(events.name("predict")); whole != during.parts.end() && whole->second.times > 0) {
         times.predictions = whole->second.times;
         times.wholeSeconds = std::chrono::duration<double>(whole->second.total).count() / static_cast<double>(whole->second.times);
@@ -219,6 +242,8 @@ struct ModelColours {
     static constexpr std::uint32_t nothing = 0xFF1B2430U;   ///< In a map of what passes: a patch of which it is zero.
     static constexpr std::uint32_t darker = 0xFFB392F0U;    ///< In the map of the change: a patch that darkens, violet.
     static constexpr std::uint32_t lighter = 0xFF56D364U;   ///< And one that lightens: green, as the decoder.
+    /// The stages of a prediction, in the order of `PatchPredictor::stageNames`.
+    static constexpr std::array<std::uint32_t, 7> stages{0xFF6A7A8AU, 0xFF58A6FFU, 0xFFF2CC60U, 0xFFFFA657U, 0xFF56D364U, 0xFFB392F0U, 0xFFC9D4E0U};
 };
 
 /// The view of a model in an area of a scene, from left to right: the two frames, each through
@@ -297,6 +322,25 @@ struct ModelColours {
                                                     "time around one brick is not the time it takes; and it does not write the time of a part on its own clock"}
                                       : std::string{"not measured: the model said nothing of its bricks yet, or was given no stream to say it in"});
     }
+    if (timed && times->stages) {
+        const auto& stage = *times->stages;
+        drawing.rows.emplace_back(
+            "Where the time goes",
+            shown.computedAtOnce
+                ? std::format("a prediction takes {}, read by the model on the clock of the machine: {} to displace the frames and cut them into patches, {} to compute its operations one after the "
+                              "other, {} to put the predicted patches back as an image; nothing is moved, since they are computed where the program reads",
+                              took(times->allStages()), took(stage[0]), took(stage[2]), took(stage[6]))
+                : std::format("a prediction takes {}, read by the model on the clock of the machine: {} to displace the frames and cut them into patches, {} to place them in memory shared with the "
+                              "card, {} to write down its operations and reserve the memory of their results, {} until the card has them, {} to wait until it is done, {} to give back that memory and copy the result to "
+                              "the program, {} to put it back as an image. "
+                              "{}",
+                              took(times->allStages()), took(stage[0]), took(stage[1]), took(stage[2]), took(stage[3]), took(stage[4]), took(stage[5]), took(stage[6]),
+                              shown.timedByAdapter
+                                  ? std::format("While it was waited for, the card spent {} on the three bricks, by its own clock: the rest of the wait is the copies in and out, the sum and its "
+                                                "bounds, and what it takes to start and to be told that it is over",
+                                                took(times->bricks()))
+                                  : std::string{"What the card did meanwhile is not known: it keeps no time of a part"}));
+    }
     // What passes is drawn when it is of these patches: a trace may still hold what another geometry gave.
     const bool passes = passing != nullptr && patches != 0 && passing->patches() == patches && passing->across == across;
     if (passes) {
@@ -333,7 +377,36 @@ struct ModelColours {
     const float gap = std::max(46.0F, (passes ? 0.09F : 0.07F) * where.width); // room for the words of a link, and for a map
     const float boxWidth = (where.width - 2.0F * pad - 4.0F * gap) / 5.0F;
     const float top = where.y + pad;
-    const float bottom = where.y + where.height - pad;
+    // Under the bricks, when the view has the room, the time of a prediction: a bar as wide as the view, its stages from left to right.
+    const bool staged = timed && times->stages && times->allStages() > 0.0 && where.height >= 280.0F;
+    const float footRoom = staged ? 44.0F : 0.0F;
+    if (staged) {
+        const float x0 = where.x + pad;
+        const float x1 = where.x + where.width - pad;
+        const float y1 = where.y + where.height - pad;
+        const float y0 = y1 - 10.0F;
+        const auto names = stageWords(shown.computedAtOnce);
+        const double whole = times->allStages();
+        std::string said = std::format("a prediction, {}: ", took(whole));
+        double before = 0.0;
+        bool first = true;
+        for (std::size_t stage = 0; stage < names.size(); ++stage) {
+            const double seconds = (*times->stages)[stage];
+            const float from = x0 + (x1 - x0) * static_cast<float>(before / whole);
+            before += seconds;
+            const float to = x0 + (x1 - x0) * static_cast<float>(before / whole);
+            if (to - from >= 0.5F) {
+                shapes.push_back({.x0 = from, .y0 = y0, .x1 = to, .y1 = y1, .radius = 0.0F, .colour = ModelColours::stages[stage]});
+            }
+            // One that is a hundredth of it or less is in the line below the view, and not among the words of the bar.
+            if (seconds > 0.01 * whole) {
+                said += std::format("{}{} {:.3f}", first ? "" : ", ", names[stage], seconds * 1e3);
+                first = false;
+            }
+        }
+        words(std::move(said), x0, y0 - 24.0F, x1, y0 - 3.0F, CaptionPlace::Foot);
+    }
+    const float bottom = where.y + where.height - pad - footRoom;
     const float rowGap = 12.0F;
     const float rowHeight = (bottom - top - rowGap) / 2.0F;
     const auto left = [&](std::size_t column) { return where.x + pad + static_cast<float>(column) * (boxWidth + gap); };

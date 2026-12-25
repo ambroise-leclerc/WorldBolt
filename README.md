@@ -94,14 +94,16 @@ source and the arm taken out from the first window.</sub>
 the panel of the latents unfolded, and a patch of the cavity picked with the pointer: green, its
 frame and the path of its own latent. Simulated data.</sub>
 
-![The panel of the bricks of a learned model: two frames through one encoder, the predictor, the decoder and the frame predicted, with a map of the patches on each link for what passed at the last prediction](docs/images/bricks-on-a-card.png)
+![The panel of the bricks of a learned model: two frames through one encoder, the predictor, the decoder and the frame predicted, with a map of the patches on each link, and under them a bar for where the time of a prediction goes](docs/images/where-a-prediction-goes.png)
 
 <sub>Version 6 of the patch predictor as its bricks, for frames of 128 x 128: 256 patches of 64
 numbers. Each map has one number for each patch, for the prediction just scored: how large its
 latent is, or how the decoder changes it, green where it lightens and violet where it darkens. The
-model computes that prediction a second time for this, only while the panel is open. The times are
-those of the card, on its own clock: 0.16 ms for the three bricks, of the 2.0 ms the session waited
-for a prediction. Simulated data.</sub>
+model computes that prediction a second time for this, only while the panel is open. The times of
+the bricks are those of the card, on its own clock: 0.17 ms for the three. The bar is the whole
+prediction, 1.43 ms, on the clock of the machine: the card was waited for 0.34 ms, and most of the
+rest is the processor reserving memory, writing the operations down and giving the memory back.
+Measured in this session, on the development machine. Simulated data.</sub>
 
 ![The guided path of a session with the simulated arm, at its fifth station, with the lines it speaks of and where one of them comes from](docs/images/guided-path.png)
 

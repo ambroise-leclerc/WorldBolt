@@ -39,6 +39,7 @@ void VulkanBackend::dropPart() const {}
 std::string VulkanBackend::device() const { return {}; }
 Result<Tensor> VulkanBackend::place(Tensor) const { return std::unexpected(absent()); }
 Result<Tensor> VulkanBackend::fetch(Tensor) const { return std::unexpected(absent()); }
+Result<Tensor> VulkanBackend::fetchTimed(Tensor, FetchTook&) const { return std::unexpected(absent()); }
 Result<Tensor> VulkanBackend::linear(const Tensor&, const Tensor&, const Tensor&) const { return std::unexpected(absent()); }
 Result<Tensor> VulkanBackend::gelu(const Tensor&) const { return std::unexpected(absent()); }
 Result<Tensor> VulkanBackend::add(const Tensor&, const Tensor&) const { return std::unexpected(absent()); }

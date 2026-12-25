@@ -950,6 +950,22 @@ const speclab::Register saysWhatItsBricksTook{"The patch predictor says what eac
                 Assertions::require(part != during.parts.end() && part->second.times == 1 && part->second.total > std::chrono::nanoseconds{0}, "'{}' is said once, with a time", name);
                 bricks += part->second.total;
             }
+            // Where its time goes: the stages follow each other, and are the whole prediction but the call around it. Nothing is brought back here.
+            const auto stagesOf = [](const Totals& of, EventStream& in) {
+                std::array<std::chrono::nanoseconds, PatchPredictor::stageNames.size()> stages{};
+                for (std::size_t stage = 0; stage < stages.size(); ++stage) {
+                    const auto part = of.parts.find(in.name(PatchPredictor::stageNames[stage]));
+                    Assertions::require(part != of.parts.end() && part->second.times == 1 && part->second.total >= std::chrono::nanoseconds{0}, "'{}' is said once",
+                                        PatchPredictor::stageNames[stage]);
+                    stages[stage] = part->second.total;
+                }
+                return stages;
+            };
+            const auto stages = stagesOf(during, *events);
+            const auto all = std::accumulate(stages.begin(), stages.end(), std::chrono::nanoseconds{0});
+            Assertions::assertTrue(all <= whole && bricks <= stages[2] && stages[3].count() == 0 && stages[4].count() == 0,
+                                   std::format("the operations are computed when they are asked, and nothing is waited for: {} ns in stages of {} ns", all.count(),
+                                               std::chrono::duration_cast<std::chrono::nanoseconds>(whole).count()));
             // Every kernel of the prediction but the sum and the bounds at its end is inside a brick.
             std::chrono::nanoseconds kernels{0};
             std::uint64_t count = 0;
@@ -1023,6 +1039,21 @@ const speclab::Register saysWhatItsBricksTook{"The patch predictor says what eac
                 }
             }
             Assertions::assertTrue(onItsClock <= took, "the bricks took no more than the prediction they are parts of");
+            // Where the time of a prediction goes when it is computed on a card: the bricks are between the submission and the end of the wait.
+            const auto onTheCard = stagesOf(of, *cardEvents);
+            const auto inAll = std::accumulate(onTheCard.begin(), onTheCard.end(), std::chrono::nanoseconds{0});
+            Assertions::assertTrue(inAll <= took && onTheCard[4] > std::chrono::nanoseconds{0} && onItsClock <= onTheCard[3] + onTheCard[4],
+                                   std::format("the card computes while it is waited for: {} ns of bricks, {} ns waited", onItsClock.count(), onTheCard[4].count()));
+            std::string where;
+            for (std::size_t stage = 0; stage < onTheCard.size(); ++stage) {
+                where += std::format("{}{} {:.3f} ms", where.empty() ? "" : ", ", PatchPredictor::stageNames[stage], std::chrono::duration<double, std::milli>(onTheCard[stage]).count());
+            }
+            std::println("one prediction on {}, {:.3f} ms: {}", (*card)->device(), std::chrono::duration<double, std::milli>(took).count(), where);
+            // A prediction that fails says no stage: a frame of another size cannot follow the last one.
+            const Totals beforeFailure = cardEvents->totals();
+            Assertions::assertTrue(!(*onCard)->step(synthetic(100, 3), synthetic(100, 4, {64, 64})).has_value(), "two frames of two sizes predict nothing");
+            const Totals ofFailure = since(cardEvents->totals(), beforeFailure);
+            Assertions::assertTrue(ofFailure.parts.at(cardEvents->name(PatchPredictor::stageNames[0])).times == 0, "and nothing is said of its time");
         })
         .Execute();
 }};

@@ -27,6 +27,19 @@ namespace worldbolt::compute {
 
 export namespace worldbolt::compute {
 
+/// Where the time of a fetch went, on the clock of the machine, from when it was asked to when the
+/// program could read the values: three spans that follow each other without a gap.
+struct FetchTook {
+    /// Whether there was anything to say: a backend that computes in host memory the program reads
+    /// brings nothing back.
+    bool known{false};
+    std::chrono::nanoseconds handingOver{0}; ///< Until the adapter has the batch: its turn, the memory to read from, the last commands, the submission.
+    std::chrono::nanoseconds waiting{0};     ///< Until the adapter says it is done with the batch.
+    std::chrono::nanoseconds bringingBack{0}; ///< Until the values are in the memory of the program, what the batch kept given back before.
+
+    bool operator==(const FetchTook&) const = default;
+};
+
 /// What a backend computes. Operands and results are tensors of 32-bit floats; a matrix has one
 /// row per token and one column per feature.
 class Backend {
@@ -76,6 +89,11 @@ public:
             return fail(ErrorCode::InvalidArgument, "another executor holds this tensor: fetch it through its own backend");
         }
         return tensor;
+    }
+    /// The same, with where its time went. A backend that brings nothing back says that nothing is known.
+    [[nodiscard]] virtual Result<Tensor> fetchTimed(Tensor tensor, FetchTook& took) const {
+        took = {};
+        return fetch(std::move(tensor));
     }
 
     /// `input` [rows, in] times the transpose of `weight` [out, in], plus `bias` [out]: [rows, out].

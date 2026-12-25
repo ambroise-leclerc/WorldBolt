@@ -338,6 +338,9 @@ public:
     bool recording{false};
     std::uint32_t kernelsRecorded{0};
     std::uint64_t stagedBytes{0};
+    /// When the last batch was submitted, and when the adapter was done with it, on the clock of the machine.
+    std::chrono::steady_clock::time_point submittedAt{};
+    std::chrono::steady_clock::time_point doneAt{};
     /// A piece of a part between two times the adapter writes, the first at `2 * piece` in `times`.
     struct Piece {
         std::uint32_t part{0}; ///< The number of the part's name in the stream.
@@ -564,13 +567,15 @@ Result<void> VulkanBackend::Device::handOver() {
     submission.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
     submission.commandBufferCount = 1;
     submission.pCommandBuffers = &commands;
-    const bool done = api.EndCommandBuffer(commands) == VK_SUCCESS && api.ResetFences(device, 1, &fence) == VK_SUCCESS &&
-                      api.QueueSubmit(queue, 1, &submission, fence) == VK_SUCCESS &&
-                      api.WaitForFences(device, 1, &fence, VK_TRUE, patience) == VK_SUCCESS;
+    const bool submitted = api.EndCommandBuffer(commands) == VK_SUCCESS && api.ResetFences(device, 1, &fence) == VK_SUCCESS &&
+                           api.QueueSubmit(queue, 1, &submission, fence) == VK_SUCCESS;
+    submittedAt = std::chrono::steady_clock::now();
+    const bool done = submitted && api.WaitForFences(device, 1, &fence, VK_TRUE, patience) == VK_SUCCESS;
     if (!done) {
         api.DeviceWaitIdle(device); // nothing of the batch may still run when its buffers go
     }
-    const auto waited = std::chrono::steady_clock::now() - handedAt;
+    doneAt = std::chrono::steady_clock::now();
+    const auto waited = doneAt - handedAt;
     api.ResetDescriptorPool(device, descriptors, 0);
     publish({.kind = EventKind::Batch,
              .count = kernelsRecorded,
@@ -1018,6 +1023,13 @@ Result<Tensor> VulkanBackend::place(Tensor tensor) const {
 }
 
 Result<Tensor> VulkanBackend::fetch(Tensor tensor) const {
+    FetchTook unasked;
+    return fetchTimed(std::move(tensor), unasked);
+}
+
+Result<Tensor> VulkanBackend::fetchTimed(Tensor tensor, FetchTook& took) const {
+    const auto asked = std::chrono::steady_clock::now();
+    took = {};
     Device& d = *device_;
     if (tensor.heldElements() == nullptr) {
         return tensor; // the program can read it already
@@ -1053,6 +1065,11 @@ Result<Tensor> VulkanBackend::fetch(Tensor tensor) const {
         return result;
     }
     std::memcpy(result->floats()->data(), (*readback)->mapped, static_cast<std::size_t>((*source)->bytes));
+    const auto in = [](std::chrono::steady_clock::duration span) { return std::chrono::duration_cast<std::chrono::nanoseconds>(span); };
+    took = {.known = true,
+            .handingOver = in(d.submittedAt - asked),
+            .waiting = in(d.doneAt - d.submittedAt),
+            .bringingBack = in(std::chrono::steady_clock::now() - d.doneAt)};
     d.activity.bytesFetched += (*source)->bytes;
     d.publish({.kind = EventKind::Fetched, .domain = d.domain.value, .bytes = (*source)->bytes});
     return result;
