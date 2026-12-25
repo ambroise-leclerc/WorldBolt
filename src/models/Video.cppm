@@ -7,7 +7,9 @@
 //       token looks at all the others. No position is added to a token: the queries and the keys of
 //       each attention are turned by the time, the row and the column of their tokens.
 //
-// It is the encoder of a world model, and not yet one: it predicts nothing. Its weights are read
+// With its predictor it is a world model of the latent space: from the tokens of what was seen, the
+// tokens of what was not. It is not a `WorldModel` of the workshop, which predicts images and is
+// scored on them: what this one gives is no image (ADR-006, point 9). Its weights are read
 // under the names their publisher gave them, those of the models published with the `transformers`
 // library under the name V-JEPA 2: nothing here is specific to one set of weights but those names.
 
@@ -36,6 +38,25 @@ struct VideoShape {
     std::size_t height{0};
     bool operator==(const VideoShape&) const = default;
 };
+
+/// The names their publisher gives the layers of an attention in the encoder and in the predictor.
+inline constexpr BlockNames videoBlockNames{.query = "attention.query", .key = "attention.key", .value = "attention.value", .afterAttention = "attention.proj"};
+
+/// The places of the tokens of `times` blocks of frames, from `firstTime` on, each of `down` rows of
+/// `across` patches: in the order an encoder gives them, the times one after the other and for each
+/// its rows.
+[[nodiscard]] std::vector<compute::TokenPlace> placesOf(std::size_t times, std::size_t down, std::size_t across, std::size_t firstTime = 0) {
+    std::vector<compute::TokenPlace> places;
+    places.reserve(times * down * across);
+    for (std::size_t time = firstTime; time < firstTime + times; ++time) {
+        for (std::size_t row = 0; row < down; ++row) {
+            for (std::size_t column = 0; column < across; ++column) {
+                places.push_back({.time = time, .row = row, .column = column});
+            }
+        }
+    }
+    return places;
+}
 
 class VideoEncoder {
 public:
@@ -112,14 +133,7 @@ public:
         }
         embeddings->reset();
 
-        std::vector<compute::TokenPlace> places;
-        for (std::size_t time = 0; time < shape.frames / together; ++time) {
-            for (std::size_t row = 0; row < shape.height / patch; ++row) {
-                for (std::size_t column = 0; column < shape.width / patch; ++column) {
-                    places.push_back({.time = time, .row = row, .column = column});
-                }
-            }
-        }
+        const std::vector<compute::TokenPlace> places = placesOf(shape.frames / together, shape.height / patch, shape.width / patch);
         auto turns = compute::PlaceTurns::of(places, width / config.heads);
         if (!turns) {
             return std::unexpected(turns.error());
@@ -129,30 +143,9 @@ public:
             return std::unexpected(placedTurns.error());
         }
 
-        const auto count = countBlocks(weights.names(), "encoder.layer.");
-        if (!count) {
-            return std::unexpected(count.error());
-        }
-        if (*count == 0) {
-            return fail(ErrorCode::Format, "the weights hold no block of an encoder: no tensor is named 'encoder.layer.0.' and what follows");
-        }
-        const BlockNames names{.query = "attention.query", .key = "attention.key", .value = "attention.value", .afterAttention = "attention.proj"};
-        std::vector<TransformerBlock> blocks;
-        for (std::size_t index = 0; index < *count; ++index) {
-            const std::string prefix = std::format("encoder.layer.{}", index);
-            const auto part = weights.part(prefix + "."); // given back at the end of the turn
-            if (!part) {
-                return std::unexpected(part.error());
-            }
-            auto block = TransformerBlock::load(**part, prefix, names, width);
-            if (!block) {
-                return std::unexpected(block.error());
-            }
-            auto placed = std::move(*block).placedOn(compute);
-            if (!placed) {
-                return std::unexpected(placed.error());
-            }
-            blocks.push_back(std::move(*placed));
+        auto blocks = placedBlocks(weights, "encoder.layer.", videoBlockNames, width, compute);
+        if (!blocks) {
+            return std::unexpected(blocks.error());
         }
         const auto end = weights.part("encoder.layernorm.");
         if (!end) {
@@ -166,7 +159,7 @@ public:
         if (!placedLast) {
             return std::unexpected(placedLast.error());
         }
-        return std::unique_ptr<VideoEncoder>{new VideoEncoder{config, shape, width, together, patch, std::move(*embedding), std::move(*placedTurns), std::move(blocks),
+        return std::unique_ptr<VideoEncoder>{new VideoEncoder{config, shape, width, together, patch, std::move(*embedding), std::move(*placedTurns), std::move(*blocks),
                                                               std::move(*placedLast), std::move(backend)}};
     }
 
@@ -258,6 +251,205 @@ private:
     compute::PlaceTurns turns_;
     std::vector<TransformerBlock> blocks_;
     Normalisation last_;
+    std::shared_ptr<const compute::Backend> backend_;
+};
+
+/// What the weights of a video predictor do not say of it, and its publisher does.
+struct VideoPredictorConfig {
+    std::size_t heads{12};    ///< Of each attention.
+    float epsilon{1e-6F};     ///< Added to the variance of a row where rows are normalised.
+    std::size_t maskToken{1}; ///< Which of the rows the weights hold stands for a token that is wanted.
+};
+
+/// The predictor of a video world model: from the tokens an encoder gave of what was seen, the
+/// tokens it would give of places that were not. It predicts in the latent space: what it gives is
+/// no image, and nothing here turns it into one.
+///
+/// Its publisher's code sorts the tokens by their places before the blocks and puts them back
+/// after. This does not: an attention gives a token the same thing whatever the order of the
+/// others, up to the rounding of its sums, and each token is told its place.
+class VideoPredictor {
+public:
+    /// Assembles the predictor for places that are `seen` and places that are `wanted`, in the order
+    /// their tokens are given and will be given. Fails with InvalidArgument when either has none, when
+    /// a place is there twice, for that would be to predict what was seen, or when the configuration
+    /// does not fit the weights; and with Format when a tensor is missing or does not fit.
+    [[nodiscard]] static Result<std::unique_ptr<VideoPredictor>> create(compute::WeightsSource weights, VideoPredictorConfig config, std::span<const compute::TokenPlace> seen,
+                                                                        std::span<const compute::TokenPlace> wanted, std::shared_ptr<const compute::Backend> backend) {
+        if (backend == nullptr) {
+            return fail(ErrorCode::InvalidArgument, "a video predictor needs a backend to compute on");
+        }
+        if (seen.empty() || wanted.empty()) {
+            return fail(ErrorCode::InvalidArgument, "a video predictor needs places that were seen and places that are wanted");
+        }
+        std::vector<compute::TokenPlace> places(seen.begin(), seen.end());
+        places.insert(places.end(), wanted.begin(), wanted.end());
+        std::set<std::array<std::size_t, 3>> once;
+        for (const compute::TokenPlace& place : places) {
+            if (!once.insert({place.time, place.row, place.column}).second) {
+                return fail(ErrorCode::InvalidArgument, std::format("the place of time {}, row {} and column {} is given twice", place.time, place.row, place.column));
+            }
+        }
+        const compute::Backend& compute = *backend;
+        auto embeddings = weights.part("predictor.embeddings.");
+        if (!embeddings) {
+            return std::unexpected(embeddings.error());
+        }
+        auto embedding = compute::Linear::load(**embeddings, "predictor.embeddings.predictor_embeddings");
+        if (!embedding) {
+            return std::unexpected(embedding.error());
+        }
+        constexpr std::string_view maskName = "predictor.embeddings.mask_tokens";
+        const compute::Tensor* masks = (*embeddings)->find(maskName);
+        const std::size_t width = embedding->outputs();
+        if (masks == nullptr || masks->rank() != 4 || masks->shape()[1] != 1 || masks->shape()[2] != 1 || masks->shape()[3] != width) {
+            return fail(ErrorCode::Format, std::format("the weights have no '{}' of {} numbers each", maskName, width));
+        }
+        if (config.maskToken >= masks->shape()[0]) {
+            return fail(ErrorCode::InvalidArgument, std::format("the weights hold {} rows for a token that is wanted: there is no row {}", masks->shape()[0], config.maskToken));
+        }
+        if (config.heads == 0 || width % config.heads != 0) {
+            return fail(ErrorCode::InvalidArgument, std::format("tokens of {} numbers cannot be shared out to {} heads", width, config.heads));
+        }
+        const auto held = masks->floats();
+        const auto bias = std::as_const(embedding->bias).floats();
+        if (!held || !bias) {
+            return std::unexpected(!held ? held.error() : bias.error());
+        }
+        // The layer is given zeros for a token that is wanted, and gives its bias: what is added makes of it the row that
+        // stands for such a token. Nothing is added to a token that was seen.
+        auto added = compute::Tensor::create({places.size(), width});
+        if (!added) {
+            return std::unexpected(added.error());
+        }
+        const auto into = *added->floats();
+        std::ranges::fill(into, 0.0F);
+        for (std::size_t token = seen.size(); token < places.size(); ++token) {
+            for (std::size_t i = 0; i < width; ++i) {
+                into[token * width + i] = static_cast<float>(static_cast<double>((*held)[config.maskToken * width + i]) - static_cast<double>((*bias)[i]));
+            }
+        }
+        const std::size_t given = embedding->inputs();
+        auto placedEmbedding = std::move(*embedding).placedOn(compute);
+        auto placedAdded = compute.place(std::move(*added));
+        if (!placedEmbedding || !placedAdded) {
+            return std::unexpected(!placedEmbedding ? placedEmbedding.error() : placedAdded.error());
+        }
+        embeddings->reset();
+        auto turns = compute::PlaceTurns::of(places, width / config.heads);
+        if (!turns) {
+            return std::unexpected(turns.error());
+        }
+        auto placedTurns = std::move(*turns).placedOn(compute);
+        if (!placedTurns) {
+            return std::unexpected(placedTurns.error());
+        }
+        auto blocks = placedBlocks(weights, "predictor.layer.", videoBlockNames, width, compute);
+        if (!blocks) {
+            return std::unexpected(blocks.error());
+        }
+        const auto end = weights.part("predictor.layernorm.");
+        if (!end) {
+            return std::unexpected(end.error());
+        }
+        auto last = Normalisation::load(**end, "predictor.layernorm", width);
+        const auto out = weights.part("predictor.proj.");
+        if (!last || !out) {
+            return std::unexpected(!last ? last.error() : out.error());
+        }
+        auto projection = compute::Linear::load(**out, "predictor.proj");
+        if (!projection) {
+            return std::unexpected(projection.error());
+        }
+        if (projection->inputs() != width || projection->outputs() != given) {
+            return fail(ErrorCode::Format, std::format("the last layer of the predictor does not turn {} numbers into the {} of a token", width, given));
+        }
+        auto placedLast = std::move(*last).placedOn(compute);
+        auto placedProjection = std::move(*projection).placedOn(compute);
+        if (!placedLast || !placedProjection) {
+            return std::unexpected(!placedLast ? placedLast.error() : placedProjection.error());
+        }
+        return std::unique_ptr<VideoPredictor>{new VideoPredictor{config, seen.size(), wanted.size(), given, std::move(*placedEmbedding), std::move(*placedAdded), std::move(*placedTurns),
+                                                                  std::move(*blocks), std::move(*placedLast), std::move(*placedProjection), std::move(backend)}};
+    }
+
+    /// The numbers of a token, as the encoder gives them and as the predictor does.
+    [[nodiscard]] std::size_t width() const noexcept { return width_; }
+    [[nodiscard]] std::size_t blocks() const noexcept { return blocks_.size(); }
+    [[nodiscard]] std::size_t seen() const noexcept { return seen_; }
+    [[nodiscard]] std::size_t wanted() const noexcept { return wanted_; }
+
+    /// The tokens of the places that are wanted, [wanted, width], from those of the places that were
+    /// seen, [seen, width], in host memory both. Fails with ShapeMismatch when they are not as many.
+    [[nodiscard]] Result<compute::Tensor> predict(const compute::Tensor& tokens) const {
+        if (tokens.rank() != 2 || tokens.shape()[0] != seen_ || tokens.shape()[1] != width_) {
+            return fail(ErrorCode::ShapeMismatch, std::format("the predictor was made for {} tokens of {} numbers", seen_, width_));
+        }
+        const auto values = tokens.floats();
+        if (!values) {
+            return std::unexpected(values.error());
+        }
+        auto rows = compute::Tensor::create({seen_ + wanted_, width_});
+        if (!rows) {
+            return std::unexpected(rows.error());
+        }
+        const auto into = *rows->floats();
+        std::ranges::fill(std::ranges::copy(*values, into.begin()).out, into.end(), 0.0F);
+        const compute::Backend& compute = *backend_;
+        auto placed = compute.place(std::move(*rows));
+        if (!placed) {
+            return std::unexpected(placed.error());
+        }
+        const auto embedded = embedding_.apply(compute, *placed);
+        if (!embedded) {
+            return std::unexpected(embedded.error());
+        }
+        auto hidden = compute.add(*embedded, added_);
+        if (!hidden) {
+            return std::unexpected(hidden.error());
+        }
+        for (const TransformerBlock& block : blocks_) {
+            auto next = block.apply(compute, *hidden, config_.heads, config_.epsilon, &turns_);
+            if (!next) {
+                return std::unexpected(next.error());
+            }
+            hidden = std::move(next);
+        }
+        const auto normalised = last_.apply(compute, *hidden, config_.epsilon);
+        if (!normalised) {
+            return std::unexpected(normalised.error());
+        }
+        auto projected = projection_.apply(compute, *normalised);
+        if (!projected) {
+            return std::unexpected(projected.error());
+        }
+        const auto readable = compute.fetch(std::move(*projected));
+        if (!readable) {
+            return std::unexpected(readable.error());
+        }
+        const auto all = readable->floats();
+        if (!all) {
+            return std::unexpected(all.error());
+        }
+        return compute::Tensor::fromFloats({wanted_, width_}, all->subspan(seen_ * width_));
+    }
+
+private:
+    VideoPredictor(VideoPredictorConfig config, std::size_t seen, std::size_t wanted, std::size_t width, compute::Linear embedding, compute::Tensor added, compute::PlaceTurns turns,
+                   std::vector<TransformerBlock> blocks, Normalisation last, compute::Linear projection, std::shared_ptr<const compute::Backend> backend)
+        : config_{config}, seen_{seen}, wanted_{wanted}, width_{width}, embedding_{std::move(embedding)}, added_{std::move(added)}, turns_{std::move(turns)},
+          blocks_{std::move(blocks)}, last_{std::move(last)}, projection_{std::move(projection)}, backend_{std::move(backend)} {}
+
+    VideoPredictorConfig config_;
+    std::size_t seen_;
+    std::size_t wanted_;
+    std::size_t width_;
+    compute::Linear embedding_;
+    compute::Tensor added_;
+    compute::PlaceTurns turns_;
+    std::vector<TransformerBlock> blocks_;
+    Normalisation last_;
+    compute::Linear projection_;
     std::shared_ptr<const compute::Backend> backend_;
 };
 

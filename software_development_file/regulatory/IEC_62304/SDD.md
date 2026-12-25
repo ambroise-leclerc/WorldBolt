@@ -40,7 +40,7 @@
 | `worldbolt.models` | `src/models/Models.cppm` | `models_spec` |
 | `worldbolt.models.learned` | `src/models/Learned.cppm` | `models_spec`, `cli.learned` |
 | `worldbolt.models.vision` | `src/models/Vision.cppm` | `models_spec` (MOD-VISION-001 to MOD-VISION-006) |
-| `worldbolt.models.video` | `src/models/Video.cppm` | `models_spec` (MOD-VIDEO-001 to MOD-VIDEO-004) |
+| `worldbolt.models.video` | `src/models/Video.cppm` | `models_spec` (MOD-VIDEO-001 to MOD-VIDEO-007) |
 | `worldbolt.models.transformer` | `src/models/Transformer.cppm` | `models_spec`, by the two encoders made of it (MOD-VISION-001, MOD-VIDEO-001) |
 | `worldbolt.sources.metaimage` | `src/sources/MetaImage.cppm` | `sources_spec` (SRC-MHA-001 to SRC-MHA-003) |
 | `worldbolt.training` | `src/training/Training.cppm` | `training_spec` |
@@ -324,6 +324,12 @@ with an angle for each pair: the published model it enters the engine for (roadm
 two columns of a pair two angles, which is not a rotation. Written with one angle the engine would
 compute another model. `PlaceTurns` makes the cosines and the sines in 64-bit floats and rounds
 them once; they are placed once, and serve every block.
+
+**What the video predictor does otherwise than its publisher's code.** That code sorts the tokens
+by their places before the blocks and puts them back after; `VideoPredictor` does not, since an
+attention gives a token the same sum whatever the order of the others, up to rounding. It also
+brings every token back to the width of the encoder, and keeps those that were asked for: the last
+layer computes the others for nothing, which spares an operation that cuts rows out of a matrix.
 
 **In 16-bit floats.** Each kernel that reads or writes tensors is compiled a second time with
 `WORLDBOLT_HALF` (`shaders/precision.glsl`), for buffers of 16-bit floats; the kernels for 32-bit
