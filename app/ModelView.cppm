@@ -140,8 +140,10 @@ struct ModelColours {
     const std::string patchesSaid = std::format("{} x {}", patches, b.pixels);
     const std::string latentsSaid = std::format("{} x {}", patches, b.latent);
 
-    box(0, firstTop, firstBottom, ModelColours::frame, std::format("the frame before\n{} x {}", shown.geometry.width, shown.geometry.height));
-    box(0, secondTop, secondBottom, ModelColours::frame, std::format("the last frame\n{} x {}", shown.geometry.width, shown.geometry.height));
+    // A model told the motion sees both frames displaced as the probe moved, as from where the next frame is taken.
+    const std::string_view displaced = b.toldTheMotion ? "\n\ndisplaced as the probe moved" : "";
+    box(0, firstTop, firstBottom, ModelColours::frame, std::format("the frame before\n{} x {}{}", shown.geometry.width, shown.geometry.height, displaced));
+    box(0, secondTop, secondBottom, ModelColours::frame, std::format("the last frame\n{} x {}{}", shown.geometry.width, shown.geometry.height, displaced));
     box(1, firstTop, firstBottom, ModelColours::encoder, std::format("encoder\n{} > {} > {}", b.pixels, b.encoderHidden, b.latent));
     box(1, secondTop, secondBottom, ModelColours::encoder, std::format("encoder\nthe same weights"));
     box(2, firstTop, secondBottom, ModelColours::predictor,
@@ -149,7 +151,8 @@ struct ModelColours {
                     b.toldTheMotion ? std::format(", and the motion told, {} numbers", b.motionFeatures) : std::string{}));
     box(3, firstTop, secondBottom, ModelColours::decoder, std::format("decoder\n{} > {} > {}", b.latent, b.decoderHidden, b.pixels));
     box(4, firstTop, secondBottom, ModelColours::frame,
-        std::format("the frame predicted\n{} x {}\n\nthe last frame plus the change, kept between 0 and 1", shown.geometry.width, shown.geometry.height));
+        std::format("the frame predicted\n{} x {}\n\nthe last frame{} plus the change, kept between 0 and 1", shown.geometry.width, shown.geometry.height,
+                    b.toldTheMotion ? ", displaced," : ""));
     link(0, firstMiddle, patchesSaid);
     link(0, secondMiddle, patchesSaid);
     link(1, firstMiddle, latentsSaid);

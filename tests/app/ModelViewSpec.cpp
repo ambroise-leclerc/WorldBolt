@@ -120,6 +120,10 @@ const speclab::Register drawsBricks{"The view of a model joins its bricks as the
             Assertions::assertTrue(says("encoder\n16 > 20 > 10") && says("encoder\nthe same weights") && says("predictor\n44 > 30 > 10") && says("decoder\n10 > 24 > 16") &&
                                        says("the motion told, 4 numbers") && says("the frame predicted\n32 x 24"),
                                    "each brick says its sizes");
+            // Told the motion, the model sees its frames displaced, and adds the change to the last frame displaced.
+            Assertions::assertTrue(count("the frame before\n32 x 24\n\ndisplaced as the probe moved") == 1 && count("the last frame\n32 x 24\n\ndisplaced as the probe moved") == 1 &&
+                                       says("the last frame, displaced, plus the change"),
+                                   "a model told the motion says that its frames are displaced, where they go in and where the change is added");
             const auto row = [&](const DeviceDrawing& drawn, std::string_view label) {
                 const auto found = std::ranges::find_if(drawn.rows, [&](const auto& line) { return line.first == label; });
                 return found != drawn.rows.end() ? found->second : std::string{};
@@ -139,7 +143,8 @@ const speclab::Register drawsBricks{"The view of a model joins its bricks as the
             untold.bricks.motionFeatures = 0;
             untold.bricks.predictorInputs = 40;
             const DeviceDrawing plain = drawModel(where, untold);
-            Assertions::assertTrue(std::ranges::none_of(plain.captions, [](const Caption& caption) { return caption.text.contains("motion"); }) &&
+            Assertions::assertTrue(std::ranges::none_of(plain.captions, [](const Caption& caption) { return caption.text.contains("motion") || caption.text.contains("displaced"); }) &&
+                                       std::ranges::any_of(plain.captions, [](const Caption& caption) { return caption.text.contains("the last frame plus the change"); }) &&
                                        !row(plain, "Predictor").contains("displaced") && !row(plain, "Predicted frame").contains("displaced"),
                                    "a model told nothing says nothing of a motion");
             // A predictor that is not given four latents is not this model: nothing is joined.
