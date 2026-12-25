@@ -112,6 +112,7 @@ flowchart TB
 | `worldbolt.app.conductor` | Conducts a session a window shows: its beats, its pause, its single steps, its restarts with the same model or another; keeps what is shown and the errors of the last steps | run, shown, engine |
 | `worldbolt.app.places` | Where the panels of a window were left, kept in a file of the user's configuration | core |
 | `worldbolt.app.devices` | The devices of an experiment as a window shows them: the view of the simulated arm, and what stands in the first window for a device that was taken out into a window of its own | core, robot, compute, shown |
+| `worldbolt.app.experiment` | An experiment as data: what defines a session as options of the command line, its file, the digests of what it reads and what it measured; a session run again from it | core, sinks, compute (sha256), options |
 | `worldbolt.app.encoder` | Where an image encoder is computed on this machine: what it asks of a backend, a plan on each backend offered, and the choice on the measured time of one encoding | core, events, models.vision, compute, options, engine |
 | `worldbolt.app.explained` | The facts and the figures of a session as a window lists them, each with where it comes from: what counted or measured it, and when | core, events, sinks, engine, shown, devices, conductor |
 | `worldbolt.app.trainingwatch` | A training that is watched: the trainer's own training on a thread of its own, started and stopped by whoever watches, what it tells as it goes, and its drawing | core, training, compute, shown, devices, train |

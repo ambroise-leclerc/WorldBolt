@@ -72,6 +72,40 @@ const speclab::Register digests{"A digest is the published SHA-256 of the bytes"
         .Execute();
 }};
 
+const speclab::Register digestsPieceByPiece{"A SHA-256 digest computed piece by piece is that of the whole", "compute,unit", [] {
+    return speclab::Test("CMP-SHA-002")
+        .Then("bytes given in pieces of every size, the empty piece among them, have the digest of the same bytes given at once, which is the published one; and more can be added after a digest was asked", [] {
+            // A published test vector of the standard: a million letters 'a'.
+            const std::string million(1'000'000, 'a');
+            const std::string published = "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0";
+            Assertions::assertEqual(published, digestOf(million));
+            const auto bytesOf = [](std::string_view text) { return std::span{reinterpret_cast<const std::uint8_t*>(text.data()), text.size()}; };
+            for (const std::size_t piece : {std::size_t{1}, std::size_t{63}, std::size_t{64}, std::size_t{65}, std::size_t{1000}, std::size_t{65536}}) {
+                Sha256 hashed;
+                for (std::size_t at = 0; at < million.size(); at += piece) {
+                    hashed.add(bytesOf(std::string_view{million}.substr(at, piece)));
+                    hashed.add({});
+                }
+                Assertions::require(hashed.digest() == published, "in pieces of {} bytes the digest is that of the whole", piece);
+            }
+            // Pieces of sizes that change, around the size of a block.
+            const std::string text = "The quick brown fox jumps over the lazy dog, and then over another, and another, until a block and more are filled with it.";
+            Sha256 uneven;
+            for (std::size_t at = 0, piece = 1; at < text.size(); at += piece, piece = piece * 3 % 71 + 1) {
+                uneven.add(bytesOf(std::string_view{text}.substr(at, piece)));
+            }
+            Assertions::assertEqual(digestOf(text), uneven.digest());
+            // Nothing added is the digest of nothing; a digest asked does not end the hashing.
+            Sha256 growing;
+            Assertions::assertEqual(std::string{"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}, growing.digest());
+            growing.add(bytesOf("ab"));
+            Assertions::assertEqual(digestOf("ab"), growing.digest());
+            growing.add(bytesOf("c"));
+            Assertions::assertEqual(std::string{"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}, growing.digest());
+        })
+        .Execute();
+}};
+
 const speclab::Register readsWeights{"A weights file gives its tensors, its metadata and its digest", "compute,unit", [] {
     return speclab::Test("CMP-ST-001")
         .Then("tensors are found by name with their shapes and values, in whatever order the file lists them", [] {

@@ -39,6 +39,9 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- An experiment as a file: `--save-experiment FILE` writes what a session is made of and what it
+  measured; `--experiment FILE` runs it again and says whether the figures are the same. Weights
+  or an input that changed since are refused, by their SHA-256.
 - `--anticipate N`: the guidance of the simulated arm looks at the frame the model predicts N
   frames further. Tried as a way to anticipate, and measured: it makes every guide worse, by
   0.07 to 0.09 mm at one frame, and from three frames the arm no longer follows the cavity.

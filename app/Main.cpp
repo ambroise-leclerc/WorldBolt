@@ -19,6 +19,7 @@ import worldbolt.app.options;
 import worldbolt.app.engine;
 import worldbolt.app.run;
 import worldbolt.app.probe;
+import worldbolt.app.experiment;
 import worldbolt.app.encoder;
 import worldbolt.robot;
 
@@ -38,7 +39,19 @@ int report(const Error& error) {
     return 1;
 }
 
-int runHeadless(const app::Options& options) {
+int runHeadless(const app::Options& options, const app::Experiment* experiment) {
+    // A session that is to be saved as an experiment says what it reads before it runs, and again after.
+    std::optional<app::Experiment> before;
+    if (!options.saveExperiment.empty()) {
+        if (const auto writable = app::givenBack(options); !writable) {
+            return report(writable.error());
+        }
+        auto found = app::experimentOf(options);
+        if (!found) {
+            return report(found.error());
+        }
+        before = std::move(*found);
+    }
     // With --events the engine is given a stream to tell what it does in; without, it tells nobody.
     auto run = app::prepareRun(options, options.events ? std::make_shared<EventStream>() : nullptr);
     if (!run) {
@@ -48,6 +61,21 @@ int runHeadless(const app::Options& options) {
         return report(steps.error());
     }
     std::print("{}", app::summary(**run, options));
+    const app::ExperimentMeasured measured = app::measuredOf((*run)->metrics.statistics(), (*run)->chosen.engine);
+    if (experiment != nullptr) {
+        // Run again from its file: are the figures those it was saved with?
+        std::print("{}", app::compareWithSaved(options.experiment, *experiment, measured));
+    }
+    if (!options.saveExperiment.empty()) {
+        const auto experimentNow = app::experimentAfter(options, *before, measured);
+        if (!experimentNow) {
+            return report(experimentNow.error());
+        }
+        if (const auto saved = app::saveExperiment(options.saveExperiment, *experimentNow); !saved) {
+            return report(saved.error());
+        }
+        std::println("experiment  saved to {}, with what this session measured", options.saveExperiment.string());
+    }
     // What the run gives back when it goes is still to be written to the file of its events, when it has one.
     if (const auto down = app::takeDown(std::move(*run)); !down) {
         return report(down.error());
@@ -62,7 +90,13 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) {
         arguments.emplace_back(argv[i]);
     }
-    const auto options = worldbolt::app::parseOptions(arguments);
+    // An experiment read from a file gives its options; the command line then says only how it is run.
+    const auto read = worldbolt::app::optionsFromExperiment(arguments);
+    if (!read) {
+        std::println(std::cerr, "worldbolt: {}", read.error().message);
+        return 2;
+    }
+    const auto options = *read ? worldbolt::Result<worldbolt::app::Options>{(*read)->options} : worldbolt::app::parseOptions(arguments);
     if (!options) {
         std::println(std::cerr, "worldbolt: {}\n\n{}", options.error().message, worldbolt::app::usage);
         return 2;
@@ -114,5 +148,5 @@ int main(int argc, char** argv) {
         return 2;
 #endif
     }
-    return runHeadless(*options);
+    return runHeadless(*options, *read ? &(*read)->experiment : nullptr);
 }
