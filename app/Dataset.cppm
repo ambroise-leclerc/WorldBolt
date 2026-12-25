@@ -296,7 +296,7 @@ struct Imported {
         const std::filesystem::path path = from / file.path;
         const std::filesystem::path resolved = std::filesystem::weakly_canonical(path, ignored);
         const std::filesystem::path inside = resolved.lexically_relative(folder);
-        if (ignored || inside.empty() || inside.native().starts_with("..")) {
+        if (ignored || inside.empty() || *inside.begin() == "..") {
             return fail(ErrorCode::InvalidArgument, std::format("'{}' is not in the folder of the set once its links are followed: nothing is imported", path.string()));
         }
         const auto digest = digestOf(path);
@@ -378,6 +378,11 @@ struct Imported {
         }
         if (const auto closed = writer->close(); !closed) {
             return failed(closed.error());
+        }
+        // The file is hashed again once it was read: what the recording holds is of the bytes the manifest states only
+        // if they were those bytes before and after.
+        if (const auto after = digestOf(from / file.path); !after || *after != file.sha256) {
+            return failed(Error{ErrorCode::InvalidArgument, "it changed while it was imported: its recording would not be of the file the manifest states"});
         }
         const auto digest = digestOf(recording);
         if (!digest) {

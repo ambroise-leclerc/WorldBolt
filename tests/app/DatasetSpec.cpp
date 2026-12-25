@@ -247,6 +247,18 @@ const speclab::Register setBecomesRecordings{"A set is imported as recordings th
                                         "a file reached through a link that leaves the folder is refused");
                 }
             }
+            // A file whose name begins with two dots is a file of the folder like any other.
+            {
+                writeSequence(fetched.path() / "..dotted.mha", 2, 60);
+                Dataset dotted = set;
+                dotted.files = {{.path = "..dotted.mha", .sha256 = *digestOf(fetched.path() / "..dotted.mha"), .modality = Modality::Unknown}};
+                const TempFile dottedInto{"imported-dotted"};
+                std::filesystem::remove_all(dottedInto.path());
+                const auto taken = importDataset(dotted, fetched.path(), dottedInto.path(), quiet);
+                Assertions::require(taken.has_value() && taken->size() == 1 && taken->front().frames == 2, "a name that begins with two dots does not leave the folder: {}",
+                                    taken ? "" : taken.error().message);
+                std::filesystem::remove_all(dottedInto.path());
+            }
             // A set whose name would be a path has an index that is in the folder all the same.
             Dataset slashed = set;
             slashed.name = "../a/set";
