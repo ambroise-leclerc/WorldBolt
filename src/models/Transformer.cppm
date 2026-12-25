@@ -219,17 +219,37 @@ struct TransformerBlock {
     }
 };
 
+/// The bytes of the weights of a block, in 32-bit floats.
+[[nodiscard]] std::uint64_t weightBytesOf(const TransformerBlock& block) noexcept {
+    const auto of = [](const auto&... tensors) { return (std::uint64_t{0} + ... + (static_cast<std::uint64_t>(tensors.elementCount()) * sizeof(float))); };
+    return of(block.beforeAttention.weight, block.beforeAttention.bias, block.query.weight, block.query.bias, block.key.weight, block.key.bias, block.value.weight, block.value.bias,
+              block.afterAttention.weight, block.afterAttention.bias, block.beforePerceptron.weight, block.beforePerceptron.bias, block.first.weight, block.first.bias, block.second.weight,
+              block.second.bias);
+}
+
+/// The blocks from `from` on are placed on another backend than those before them.
+struct LaterBlocks {
+    std::size_t from{0};
+    const compute::Backend* backend{nullptr};
+};
+
 /// The blocks a file holds under `prefix`, placed where `backend` computes, each given back to its
-/// source once it is placed. Fails with Format when there is none, or when one is missing or does
+/// source once it is placed. With `later`, those from its first on are placed on its backend, and never on the other;
+/// fails with InvalidArgument when one of the two would compute none. Fails with Format when there is none, or when one is missing or does
 /// not fit tokens of `width` numbers.
 [[nodiscard]] Result<std::vector<TransformerBlock>> placedBlocks(const compute::WeightsSource& weights, std::string_view prefix, const BlockNames& names, std::size_t width,
-                                                                 const compute::Backend& backend) {
+                                                                 const compute::Backend& backend, std::optional<LaterBlocks> later = std::nullopt) {
     const auto count = countBlocks(weights.names(), prefix);
     if (!count) {
         return std::unexpected(count.error());
     }
     if (*count == 0) {
         return fail(ErrorCode::Format, std::format("the weights hold no block: no tensor is named '{}0.' and what follows", prefix));
+    }
+    if (later && (later->from == 0 || later->from >= *count)) {
+        return fail(ErrorCode::InvalidArgument, std::format("an encoder of {} blocks is split before its block 2 to {}: before block {} one of its two backends "
+                                                            "would compute none",
+                                                            *count, *count, later->from + 1));
     }
     std::vector<TransformerBlock> blocks;
     for (std::size_t index = 0; index < *count; ++index) {
@@ -242,7 +262,7 @@ struct TransformerBlock {
         if (!block) {
             return std::unexpected(block.error());
         }
-        auto placed = std::move(*block).placedOn(backend);
+        auto placed = std::move(*block).placedOn(later && index >= later->from ? *later->backend : backend);
         if (!placed) {
             return std::unexpected(placed.error());
         }

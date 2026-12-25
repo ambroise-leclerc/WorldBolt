@@ -79,6 +79,15 @@ public:
         }
     };
 
+    /// An encoder computed by two backends, one after the other, as that of images is: its blocks
+    /// from `from` on, and its last normalisation, by `backend`; what comes before by the backend
+    /// it is created on. At each encoding the tokens are fetched from the first and placed on the
+    /// second. The turns of the attentions are placed on both.
+    struct Split {
+        std::size_t from{0}; ///< The first block the second backend computes, counted from 0. Between 1 and the last.
+        std::shared_ptr<const compute::Backend> backend;
+    };
+
     /// Assembles the encoder of videos of one shape from the content of a weights file. The weights
     /// hold no position: the shape is what the turns of the attentions are made for, once. Fails
     /// with Format when a tensor is missing or when the shapes do not fit each other, and with
@@ -87,9 +96,12 @@ public:
     ///
     /// The weights are taken part by part, each given back once it is placed.
     [[nodiscard]] static Result<std::unique_ptr<VideoEncoder>> create(compute::WeightsSource weights, VideoEncoderConfig config, VideoShape shape,
-                                                                      std::shared_ptr<const compute::Backend> backend) {
+                                                                      std::shared_ptr<const compute::Backend> backend, std::optional<Split> split = std::nullopt) {
         if (backend == nullptr) {
             return fail(ErrorCode::InvalidArgument, "a video encoder needs a backend to compute on");
+        }
+        if (split && split->backend == nullptr) {
+            return fail(ErrorCode::InvalidArgument, "a video encoder that is split needs a second backend to compute on");
         }
         const compute::Backend& compute = *backend;
         auto embeddings = weights.part("encoder.embeddings.");
@@ -133,17 +145,26 @@ public:
         }
         embeddings->reset();
 
+        const compute::Backend& later = split ? *split->backend : compute;
         const std::vector<compute::TokenPlace> places = placesOf(shape.frames / together, shape.height / patch, shape.width / patch);
         auto turns = compute::PlaceTurns::of(places, width / config.heads);
         if (!turns) {
             return std::unexpected(turns.error());
+        }
+        std::optional<compute::PlaceTurns> laterTurns;
+        if (split) {
+            auto placed = compute::PlaceTurns{*turns}.placedOn(later);
+            if (!placed) {
+                return std::unexpected(placed.error());
+            }
+            laterTurns = std::move(*placed);
         }
         auto placedTurns = std::move(*turns).placedOn(compute);
         if (!placedTurns) {
             return std::unexpected(placedTurns.error());
         }
 
-        auto blocks = placedBlocks(weights, "encoder.layer.", videoBlockNames, width, compute);
+        auto blocks = placedBlocks(weights, "encoder.layer.", videoBlockNames, width, compute, split ? std::optional{LaterBlocks{.from = split->from, .backend = &later}} : std::nullopt);
         if (!blocks) {
             return std::unexpected(blocks.error());
         }
@@ -155,12 +176,18 @@ public:
         if (!last) {
             return std::unexpected(last.error());
         }
-        auto placedLast = std::move(*last).placedOn(compute);
+        auto placedLast = std::move(*last).placedOn(later);
         if (!placedLast) {
             return std::unexpected(placedLast.error());
         }
-        return std::unique_ptr<VideoEncoder>{new VideoEncoder{config, shape, width, together, patch, std::move(*embedding), std::move(*placedTurns), std::move(*blocks),
-                                                              std::move(*placedLast), std::move(backend)}};
+        std::unique_ptr<VideoEncoder> encoder{new VideoEncoder{config, shape, width, together, patch, std::move(*embedding), std::move(*placedTurns), std::move(*blocks),
+                                                               std::move(*placedLast), std::move(backend)}};
+        if (split) {
+            encoder->splitFrom_ = split->from;
+            encoder->second_ = std::move(split->backend);
+            encoder->laterTurns_ = std::move(laterTurns);
+        }
+        return encoder;
     }
 
     /// The side of a patch, in pixels.
@@ -175,6 +202,22 @@ public:
     [[nodiscard]] const compute::Backend& backend() const noexcept { return *backend_; }
     /// The tokens a video gives.
     [[nodiscard]] std::size_t tokens() const noexcept { return shape_.frames / together_ * (shape_.height / patch_) * (shape_.width / patch_); }
+
+    /// The bytes of the tokens of a video: what goes from the first backend to the second at each
+    /// encoding of a split encoder.
+    [[nodiscard]] std::uint64_t tokenBytes() const noexcept { return static_cast<std::uint64_t>(tokens()) * width_ * sizeof(float); }
+    /// The first block the second backend computes, counted from 0, when the encoder is split.
+    [[nodiscard]] std::optional<std::size_t> splitFrom() const noexcept { return second_ ? std::optional{splitFrom_} : std::nullopt; }
+    /// The bytes of the weights two backends would hold, the first computing `firstBlocks` blocks
+    /// and what comes before them. The turns are no weights, and are not among them.
+    [[nodiscard]] std::pair<std::uint64_t, std::uint64_t> weightBytes(std::size_t firstBlocks) const noexcept {
+        const auto of = [](const compute::Tensor& tensor) { return static_cast<std::uint64_t>(tensor.elementCount()) * sizeof(float); };
+        std::pair<std::uint64_t, std::uint64_t> shared{of(embedding_.weight) + of(embedding_.bias), of(last_.weight) + of(last_.bias)};
+        for (std::size_t index = 0; index < blocks_.size(); ++index) {
+            (index < firstBlocks ? shared.first : shared.second) += weightBytesOf(blocks_[index]);
+        }
+        return shared;
+    }
 
     /// Encodes a video given frame after frame, each as its three channels one after the other,
     /// each `height` rows of `width` numbers, already brought to the scale its publisher trained
@@ -221,8 +264,23 @@ public:
         if (!encoded) {
             return std::unexpected(encoded.error());
         }
+        const compute::Backend* computing = &compute;
+        const compute::PlaceTurns* turning = &turns_;
         for (std::size_t index = 0; index < blocks_.size(); ++index) {
-            auto next = blocks_[index].apply(compute, *encoded, config_.heads, config_.epsilon, &turns_);
+            if (second_ && index == splitFrom_) {
+                // Fetched to be read, then placed where the second computes: neither backend moves them by itself.
+                auto fetched = compute.fetch(std::move(*encoded));
+                if (!fetched) {
+                    return std::unexpected(fetched.error());
+                }
+                encoded = second_->place(std::move(*fetched));
+                if (!encoded) {
+                    return std::unexpected(encoded.error());
+                }
+                computing = second_.get();
+                turning = &*laterTurns_;
+            }
+            auto next = blocks_[index].apply(*computing, *encoded, config_.heads, config_.epsilon, turning);
             if (!next) {
                 return std::unexpected(next.error());
             }
@@ -231,11 +289,11 @@ public:
                 return fail(ErrorCode::NotReady, std::format("given up after {} of {} blocks", index + 1, blocks_.size()));
             }
         }
-        auto normalised = last_.apply(compute, *encoded, config_.epsilon);
+        auto normalised = last_.apply(*computing, *encoded, config_.epsilon);
         if (!normalised) {
             return std::unexpected(normalised.error());
         }
-        auto readable = compute.fetch(std::move(*normalised));
+        auto readable = computing->fetch(std::move(*normalised));
         if (!readable) {
             return std::unexpected(readable.error());
         }
@@ -258,6 +316,9 @@ private:
     std::vector<TransformerBlock> blocks_;
     Normalisation last_;
     std::shared_ptr<const compute::Backend> backend_;
+    std::size_t splitFrom_{0};
+    std::shared_ptr<const compute::Backend> second_{};
+    std::optional<compute::PlaceTurns> laterTurns_{};
 };
 
 /// What the weights of a video predictor do not say of it, and its publisher does.

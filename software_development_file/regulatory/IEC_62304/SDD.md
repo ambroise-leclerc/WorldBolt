@@ -53,7 +53,7 @@
 | `worldbolt.app.guided` | `app/GuidedPath.cppm` | `app_spec` (APP-PATH-001 to APP-PATH-003) |
 | `worldbolt.app.experimentview` | `app/ExperimentView.cppm` | `app_spec` (APP-EXPVIEW-001, APP-EXPVIEW-002, APP-EXPVIEW-003, APP-EXPVIEW-004, APP-WINDOW-006, APP-WINDOW-007, APP-WINDOW-012) |
 | `worldbolt.app.compared` | `app/Compared.cppm` | `app_spec` (APP-COMPARE-001, APP-COMPARE-002) |
-| `worldbolt.app.encoder` | `app/Encoder.cppm` | `app_spec` (APP-ENCODER-001 to APP-ENCODER-008) |
+| `worldbolt.app.encoder` | `app/Encoder.cppm` | `app_spec` (APP-ENCODER-001 to APP-ENCODER-009) |
 | `worldbolt.app.eventsread` | `app/EventsRead.cppm` | `app_spec` (APP-EVREAD-001, APP-EVREAD-002) |
 | `worldbolt.app.eventsview` | `app/EventsView.cppm` | `app_spec` (APP-EVVIEW-001, APP-WINDOW-013) |
 | `worldbolt.app.linksview` | `app/LinksView.cppm` | `app_spec` (APP-LINKS-001, APP-WINDOW-014) |

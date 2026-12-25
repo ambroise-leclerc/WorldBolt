@@ -510,6 +510,7 @@ struct EncoderSplitMeasured {
     std::uint64_t weightsOfFirst{0}; ///< The bytes of the weights of the blocks each computes.
     std::uint64_t weightsOfSecond{0};
     double farthest{0.0};           ///< The largest difference of a number of a token from the first backend alone.
+    std::string_view of{"image"};   ///< What one encoding is of.
 };
 
 /// A backend as a report names it.
@@ -523,39 +524,48 @@ struct EncoderSplitMeasured {
     return kind == BackendKind::VulkanHalf ? bytes / sizeof(float) * compute::elementSize(compute::ElementType::Float16) : bytes;
 }
 
+/// How an encoder is made, split or not, and the tokens of one encoding of it.
+template <typename Encoder>
+struct SplitMade {
+    std::function<Result<std::unique_ptr<Encoder>>(std::shared_ptr<const compute::Backend>, std::optional<typename Encoder::Split>)> on;
+    std::function<Result<std::vector<float>>(const Encoder&)> pixels; ///< What is encoded, made once and before anything is timed.
+    std::function<Result<compute::Tensor>(const Encoder&, std::span<const float> pixels)> tokens;
+    std::string_view of; ///< What one encoding is of: "image", "video".
+};
+
 /// Computes the encoder with two backends, its first `firstBlocks` blocks on one and the others
-/// on the other, and measures one encoding of an image. Each backend is made new for it. A split
-/// that leaves one of the two no block is refused with its reason, not moved.
-[[nodiscard]] Result<EncoderSplitMeasured> measureSplitEncoder(compute::WeightsSource weights, VisionEncoderConfig config, BackendKind firstKind,
-                                                               BackendKind secondKind, std::size_t firstBlocks, std::optional<std::size_t> adapter = std::nullopt) {
+/// on the other, and measures one encoding. Each backend is made new for it. A split that leaves
+/// one of the two no block is refused with its reason, not moved.
+template <typename Encoder>
+[[nodiscard]] Result<EncoderSplitMeasured> measureSplitFrom(const SplitMade<Encoder>& make, BackendKind firstKind, BackendKind secondKind, std::size_t firstBlocks,
+                                                            std::optional<std::size_t> adapter) {
     const auto events = std::make_shared<EventStream>();
     auto first = makeBackend(firstKind, adapter, events);
     auto second = makeBackend(secondKind, adapter, events);
     if (!first || !second) {
         return std::unexpected(!first ? first.error() : second.error());
     }
-    auto split = VisionEncoder::create(weights, config, *first, VisionEncoder::Split{.from = firstBlocks, .backend = *second});
+    auto split = make.on(*first, typename Encoder::Split{.from = firstBlocks, .backend = *second});
     if (!split) {
         return std::unexpected(split.error());
     }
-    const auto side = sideOf(**split);
-    if (!side) {
-        return std::unexpected(side.error());
+    const auto pixels = make.pixels(**split);
+    if (!pixels) {
+        return std::unexpected(pixels.error());
     }
-    const std::vector<float> image = patternedImage(*side);
-    EncoderSplitMeasured measured{.blocks = (*split)->blocks(), .firstBlocks = firstBlocks, .first = namedInAReport(**first), .second = namedInAReport(**second)};
+    EncoderSplitMeasured measured{.blocks = (*split)->blocks(), .firstBlocks = firstBlocks, .first = namedInAReport(**first), .second = namedInAReport(**second), .of = make.of};
     measured.tokenBytes = (*split)->tokenBytes();
     measured.published = !(*first)->computesAtOnce() || !(*second)->computesAtOnce();
     std::tie(measured.weightsOfFirst, measured.weightsOfSecond) = (*split)->weightBytes(firstBlocks);
     measured.weightsOfFirst = heldBy(firstKind, measured.weightsOfFirst);
     measured.weightsOfSecond = heldBy(secondKind, measured.weightsOfSecond);
     // One encoding that is not timed: a card compiles its kernels at the first.
-    if (const auto warm = (*split)->encode(image, *side, *side); !warm) {
+    if (const auto warm = make.tokens(**split, *pixels); !warm) {
         return std::unexpected(warm.error());
     }
     const Totals before = events->totals();
     const auto began = std::chrono::steady_clock::now();
-    const auto encoded = (*split)->encode(image, *side, *side);
+    const auto encoded = make.tokens(**split, *pixels);
     measured.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
     if (!encoded) {
         return std::unexpected(encoded.error());
@@ -565,27 +575,27 @@ struct EncoderSplitMeasured {
         measured.placedBytes += did.bytesPlaced;
         measured.fetchedBytes += did.bytesFetched;
     }
-    // Against the first backend alone, made new: the same image.
+    // Against the first backend alone, made new: the same encoding.
     split->reset();
     auto alone = makeBackend(firstKind, adapter);
     if (!alone) {
         return std::unexpected(alone.error());
     }
-    auto whole = VisionEncoder::create(weights, config, *alone);
+    auto whole = make.on(*alone, std::nullopt);
     if (!whole) {
         return std::unexpected(whole.error());
     }
-    if (const auto warm = (*whole)->encode(image, *side, *side); !warm) {
+    if (const auto warm = make.tokens(**whole, *pixels); !warm) {
         return std::unexpected(warm.error());
     }
     const auto aloneBegan = std::chrono::steady_clock::now();
-    const auto expected = (*whole)->encode(image, *side, *side);
+    const auto expected = make.tokens(**whole, *pixels);
     measured.aloneSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - aloneBegan).count();
     if (!expected) {
         return std::unexpected(expected.error());
     }
-    const auto wanted = *expected->tokens.floats();
-    const auto computed = *encoded->tokens.floats();
+    const auto wanted = *expected->floats();
+    const auto computed = *encoded->floats();
     for (std::size_t i = 0; i < wanted.size() && i < computed.size(); ++i) {
         const double apart = std::abs(static_cast<double>(wanted[i]) - static_cast<double>(computed[i]));
         measured.farthest = apart > measured.farthest || std::isnan(apart) ? apart : measured.farthest;
@@ -593,13 +603,59 @@ struct EncoderSplitMeasured {
     return measured;
 }
 
+/// The same for the image encoder of a weights file and the square image its positions are for.
+[[nodiscard]] Result<EncoderSplitMeasured> measureSplitEncoder(compute::WeightsSource weights, VisionEncoderConfig config, BackendKind firstKind,
+                                                               BackendKind secondKind, std::size_t firstBlocks, std::optional<std::size_t> adapter = std::nullopt) {
+    const SplitMade<VisionEncoder> make{.on = [=](std::shared_ptr<const compute::Backend> first, std::optional<VisionEncoder::Split> split) {
+                                            return VisionEncoder::create(weights, config, std::move(first), std::move(split));
+                                        },
+                                        .pixels = [](const VisionEncoder& encoder) -> Result<std::vector<float>> {
+                                            const auto side = sideOf(encoder);
+                                            if (!side) {
+                                                return std::unexpected(side.error());
+                                            }
+                                            return patternedImage(*side);
+                                        },
+                                        .tokens = [](const VisionEncoder& encoder, std::span<const float> pixels) -> Result<compute::Tensor> {
+                                            const auto side = sideOf(encoder);
+                                            if (!side) {
+                                                return std::unexpected(side.error());
+                                            }
+                                            auto encoded = encoder.encode(pixels, *side, *side);
+                                            if (!encoded) {
+                                                return std::unexpected(encoded.error());
+                                            }
+                                            return std::move(encoded->tokens);
+                                        },
+                                        .of = "image"};
+    return measureSplitFrom<VisionEncoder>(make, firstKind, secondKind, firstBlocks, adapter);
+}
+
+/// And for its video encoder and videos of `shape`.
+[[nodiscard]] Result<EncoderSplitMeasured> measureSplitVideoEncoder(compute::WeightsSource weights, VideoEncoderConfig config, VideoShape shape, BackendKind firstKind,
+                                                                    BackendKind secondKind, std::size_t firstBlocks, std::optional<std::size_t> adapter = std::nullopt) {
+    const SplitMade<VideoEncoder> make{.on = [=](std::shared_ptr<const compute::Backend> first, std::optional<VideoEncoder::Split> split) {
+                                           return VideoEncoder::create(weights, config, shape, std::move(first), std::move(split));
+                                       },
+                                       .pixels = [=](const VideoEncoder&) -> Result<std::vector<float>> { return patternedVideo(shape); },
+                                       .tokens = [](const VideoEncoder& encoder, std::span<const float> pixels) -> Result<compute::Tensor> {
+                                           auto encoded = encoder.encode(pixels);
+                                           if (!encoded) {
+                                               return std::unexpected(encoded.error());
+                                           }
+                                           return std::move(encoded->tokens);
+                                       },
+                                       .of = "video"};
+    return measureSplitFrom<VideoEncoder>(make, firstKind, secondKind, firstBlocks, adapter);
+}
+
 /// What a measured split says, as the lines a report prints.
 [[nodiscard]] std::string describeSplit(const EncoderSplitMeasured& split) {
     std::string text = std::format("split       blocks 1 to {} on {}; blocks {} to {} on {}\n", split.firstBlocks, split.first, split.firstBlocks + 1, split.blocks, split.second);
-    text += std::format("            one image: {:.3f} s, where the first backend alone takes {:.3f} s; each measured once, after an encoding that was not timed\n", split.seconds,
+    text += std::format("            one {}: {:.3f} s, where the first backend alone takes {:.3f} s; each measured once, after an encoding that was not timed\n", split.of, split.seconds,
                         split.aloneSeconds);
-    text += std::format("            between the two, at each image, the tokens are fetched from the first and placed on the second: {}\n", compute::planBytes(split.tokenBytes));
-    text += split.published ? std::format("            during that image the backend on an adapter said it placed {} and brought back {}: what it was given, and what was read from it\n",
+    text += std::format("            between the two, at each {}, the tokens are fetched from the first and placed on the second: {}\n", split.of, compute::planBytes(split.tokenBytes));
+    text += split.published ? std::format("            during that {} the backend on an adapter said it placed {} and brought back {}: what it was given, and what was read from it\n", split.of,
                                           compute::planBytes(split.placedBytes), compute::planBytes(split.fetchedBytes))
                             : std::string{"            both compute in host memory the program reads: nothing moves, and nothing is published of a transfer\n"};
     text += std::format("            weights: {} with the first, {} with the second; those of one never go to the other\n", compute::planBytes(split.weightsOfFirst),
@@ -979,9 +1035,10 @@ private:
     return text;
 }
 
-/// Reads a weights file, prepares its video encoder for videos of `shape` and describes it.
+/// Reads a weights file, prepares its video encoder for videos of `shape` and describes it. With
+/// `split`, the encoder is also computed by two backends, that of `kind` for its first blocks.
 [[nodiscard]] Result<std::string> videoEncoderReport(const std::filesystem::path& file, std::size_t heads, VideoShape shape, BackendKind kind, std::optional<std::size_t> adapter,
-                                                     std::optional<LaneKind> byParts = std::nullopt) {
+                                                     std::optional<LaneKind> byParts = std::nullopt, std::optional<std::pair<std::size_t, BackendKind>> split = std::nullopt) {
     const auto weights = EncoderWeights::read(file, byParts);
     if (!weights) {
         return std::unexpected(weights.error());
@@ -993,11 +1050,20 @@ private:
     if (!encodesVideos(weights->source())) {
         return fail(ErrorCode::Unsupported, std::format("'{}' holds no video encoder: --encoder-video is for one", file.string()));
     }
-    const auto prepared = prepareVideoEncoder(weights->source(), {.heads = heads}, shape, kind, adapter);
-    if (!prepared) {
+    std::string text;
+    if (const auto prepared = prepareVideoEncoder(weights->source(), {.heads = heads}, shape, kind, adapter); prepared) {
+        text = describeEncoder(*prepared, file.string(), weights->sha256()) + describeTerms(*terms) + "\n";
+    } else {
         return std::unexpected(prepared.error());
+    } // what it placed is given back before the split places its own
+    if (split) {
+        const auto measured = measureSplitVideoEncoder(weights->source(), {.heads = heads}, shape, kind, split->second, split->first, adapter);
+        if (!measured) {
+            return fail(measured.error().code, std::format("the split that was asked for does not hold: {}", measured.error().message));
+        }
+        text += describeSplit(*measured);
     }
-    return describeEncoder(*prepared, file.string(), weights->sha256()) + describeTerms(*terms) + "\n" + weights->describeReading();
+    return text + weights->describeReading();
 }
 
 /// Reads a weights file, prepares its encoder and describes it. With `split`, the encoder is also

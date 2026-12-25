@@ -151,41 +151,14 @@ public:
             return std::unexpected(placedAdded.error());
         }
         embeddings->reset();
-        // The blocks: as many as the highest number a tensor of a block bears, and each of them whole. A file with a
-        // tensor missing is refused, not read as a shorter encoder.
-        const auto counted = countBlocks(weights.names(), "encoder.layer.");
-        if (!counted) {
-            return std::unexpected(counted.error());
-        }
-        const std::size_t count = *counted;
-        if (split && (split->from == 0 || split->from >= count)) {
-            return fail(ErrorCode::InvalidArgument, std::format("an encoder of {} blocks is split before its block 2 to {}: before block {} one of its two backends "
-                                                                "would compute none",
-                                                                count, count, split->from + 1));
-        }
-        // Each block is placed where it is computed: the weights of the second backend never go to the first.
+        // Each block is placed where it is computed: the weights of the second backend never go to the first. A file with
+        // a tensor missing is refused, not read as a shorter encoder.
         const compute::Backend& later = split ? *split->backend : compute;
-        std::vector<TransformerBlock> blocks;
-        const BlockNames names{.query = "attention.attention.query", .key = "attention.attention.key", .value = "attention.attention.value",
-                               .afterAttention = "attention.output.dense"};
-        for (std::size_t index = 0; index < count; ++index) {
-            const std::string prefix = std::format("encoder.layer.{}", index);
-            const auto part = weights.part(prefix + "."); // given back at the end of the turn
-            if (!part) {
-                return std::unexpected(part.error());
-            }
-            auto block = TransformerBlock::load(**part, prefix, names, width);
-            if (!block) {
-                return std::unexpected(block.error());
-            }
-            auto placed = std::move(*block).placedOn(split && index >= split->from ? later : compute);
-            if (!placed) {
-                return std::unexpected(placed.error());
-            }
-            blocks.push_back(std::move(*placed));
-        }
-        if (blocks.empty()) {
-            return fail(ErrorCode::Format, "the weights hold no block of an encoder: no tensor is named 'encoder.layer.0.' and what follows");
+        constexpr BlockNames names{.query = "attention.attention.query", .key = "attention.attention.key", .value = "attention.attention.value",
+                                   .afterAttention = "attention.output.dense"};
+        auto blocks = placedBlocks(weights, "encoder.layer.", names, width, compute, split ? std::optional{LaterBlocks{.from = split->from, .backend = &later}} : std::nullopt);
+        if (!blocks) {
+            return std::unexpected(blocks.error());
         }
         const auto end = weights.part("layernorm.");
         if (!end) {
@@ -200,7 +173,7 @@ public:
             return std::unexpected(placedLast.error());
         }
         std::unique_ptr<VisionEncoder> encoder{new VisionEncoder{config, width, patch, positionCount, std::move(*embedding), std::move(*placedAdded),
-                                                                 std::move(blocks), std::move(*placedLast), std::move(backend)}};
+                                                                 std::move(*blocks), std::move(*placedLast), std::move(backend)}};
         if (split) {
             encoder->splitFrom_ = split->from;
             encoder->second_ = std::move(split->backend);
@@ -220,11 +193,7 @@ public:
         const auto of = [](const auto&... tensors) { return (std::uint64_t{0} + ... + (static_cast<std::uint64_t>(tensors.elementCount()) * sizeof(float))); };
         std::pair<std::uint64_t, std::uint64_t> shared{of(embedding_.weight, embedding_.bias, added_), of(last_.weight, last_.bias)};
         for (std::size_t index = 0; index < blocks_.size(); ++index) {
-            const TransformerBlock& block = blocks_[index];
-            (index < firstBlocks ? shared.first : shared.second) +=
-                of(block.beforeAttention.weight, block.beforeAttention.bias, block.query.weight, block.query.bias, block.key.weight, block.key.bias, block.value.weight, block.value.bias,
-                   block.afterAttention.weight, block.afterAttention.bias, block.beforePerceptron.weight, block.beforePerceptron.bias, block.first.weight, block.first.bias,
-                   block.second.weight, block.second.bias);
+            (index < firstBlocks ? shared.first : shared.second) += weightBytesOf(blocks_[index]);
         }
         return shared;
     }
