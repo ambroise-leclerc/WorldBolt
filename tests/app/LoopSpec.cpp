@@ -171,7 +171,8 @@ const speclab::Register judgesAGuide{"A model is judged as the guide of the simu
                 lines += text.contains(std::format("  {}", guide)) ? 1U : 0U;
             }
             Assertions::assertEqual(5U, lines);
-            Assertions::assertTrue(std::ranges::count(text, '\n') == 7 && text.contains("against persistence, give or take"), "one line a guide, each compared with persistence");
+            Assertions::assertTrue(text.starts_with("terms       not stated by 1 of the 1 weights files\n"), "the terms of the weights come first (APP-TERMS-001)");
+            Assertions::assertTrue(std::ranges::count(text, '\n') == 8 && text.contains("against persistence, give or take"), "one line a guide, each compared with persistence");
         })
         .Execute();
 }};

@@ -27,6 +27,7 @@ export module worldbolt.models.learned;
 import std;
 import worldbolt.core;
 import worldbolt.events;
+import worldbolt.terms;
 import worldbolt.models;
 import worldbolt.compute.tensor;
 import worldbolt.compute.backend;
@@ -65,7 +66,8 @@ public:
     }
 
     /// Assembles the model from the content of a weights file. Fails with Format when the file is
-    /// not of this model or when its layers do not fit each other. `metresPerColumn` is what one
+    /// not of this model, when its layers do not fit each other, or when it states terms of use
+    /// that cannot be told. `metresPerColumn` is what one
     /// column of the frames covers across: what turns the motion of the probe a model is told into
     /// a displacement of its frames. With 0, a model told a motion displaces nothing.
     [[nodiscard]] static Result<std::unique_ptr<PatchPredictor>> create(const compute::WeightsFile& weights,
@@ -95,6 +97,10 @@ public:
         if (patch == 0 || patch > 256) {
             return fail(ErrorCode::Format, "the weights do not state a usable patch size");
         }
+        auto terms = termsOf(weights.metadata);
+        if (!terms) {
+            return std::unexpected(terms.error());
+        }
         auto encoder = compute::Mlp::load(weights, "encoder");
         auto predictor = compute::Mlp::load(weights, "predictor");
         auto decoder = compute::Mlp::load(weights, "decoder");
@@ -115,9 +121,10 @@ public:
             return std::unexpected(!placedEncoder ? placedEncoder.error()
                                    : !placedPredictor ? placedPredictor.error() : placedDecoder.error());
         }
-        return std::unique_ptr<PatchPredictor>{new PatchPredictor{std::move(*placedEncoder), std::move(*placedPredictor),
-                                                                  std::move(*placedDecoder), patch, weights.sha256,
-                                                                  std::move(backend), withActions, metresPerColumn}};
+        std::unique_ptr<PatchPredictor> model{new PatchPredictor{std::move(*placedEncoder), std::move(*placedPredictor), std::move(*placedDecoder), patch,
+                                                                 weights.sha256, std::move(backend), withActions, metresPerColumn}};
+        model->terms_ = std::move(*terms);
+        return model;
     }
 
     /// Reads a weights file and assembles the model.
@@ -145,6 +152,8 @@ public:
 
     /// The SHA-256 digest of the weights file: what identifies this model.
     [[nodiscard]] const std::string& weightsDigest() const noexcept { return digest_; }
+    /// The terms the weights file states for its use, or nothing when it states none (ADR-022).
+    [[nodiscard]] const std::optional<Terms>& terms() const noexcept { return terms_; }
     [[nodiscard]] const compute::Backend& backend() const noexcept { return *backend_; }
     [[nodiscard]] std::size_t patch() const noexcept { return patch_; }
 
@@ -634,6 +643,7 @@ private:
     compute::Mlp decoder_;
     std::size_t patch_;
     std::string digest_;
+    std::optional<Terms> terms_{};
     std::shared_ptr<EventStream> bricksTo_;           ///< Where the bricks say what they took. Nothing: nowhere.
     std::array<std::uint32_t, 3> brickNumbers_{};     ///< The numbers of their names there.
     std::shared_ptr<const compute::Backend> backend_;

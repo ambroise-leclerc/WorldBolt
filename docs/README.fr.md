@@ -194,5 +194,7 @@ physiques qui les écrivent et en répondent.
 
 ## Licence
 
-[EUPL-1.2](../LICENSE) ([ADR-001](adr/ADR-001-licence-eupl-1-2.md)).
+[EUPL-1.2](../LICENSE) ([ADR-001](adr/ADR-001-licence-eupl-1-2.md)), sauf les poids placés sous
+[`models/restricted`](../models/restricted/README.md), chacun soumis aux conditions qu'il énonce :
+il n'y en a encore aucun ([ADR-022](adr/ADR-022-weights-under-restricted-terms.md)).
 Copyright (c) 2026 Ambroise Leclerc et les contributeurs de WorldBolt.

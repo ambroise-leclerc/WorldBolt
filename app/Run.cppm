@@ -11,6 +11,7 @@ export module worldbolt.app.run;
 import std;
 import worldbolt.core;
 import worldbolt.events;
+import worldbolt.terms;
 import worldbolt.events.file;
 import worldbolt.sources;
 import worldbolt.models;
@@ -130,8 +131,8 @@ struct ChosenModel {
         if (!prepared) {
             return std::unexpected(prepared.error());
         }
-        std::string engine = std::format("weights sha256 {}\nread        {}\nengine      {}\nplan        {}\nchosen      {}",
-                                         prepared->model->weightsDigest(), prepared->weightsRead,
+        std::string engine = std::format("weights sha256 {}\n{}\nread        {}\nengine      {}\nplan        {}\nchosen      {}",
+                                         prepared->model->weightsDigest(), describeTerms(prepared->model->terms()), prepared->weightsRead,
                                          describeEngine(*prepared->backend), compute::summarise(prepared->plan),
                                          prepared->choice);
         if (options.plan) {

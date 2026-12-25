@@ -29,6 +29,12 @@ as their record. Versions 4 to 7 by `worldbolt-train`, the workshop's own traine
 framework ([ADR-018](../docs/adr/ADR-018-training-in-the-workshops-own-code.md)): new weights are
 trained that way.
 
+**Weights trained on data under a restricted licence** go in [restricted](restricted/README.md),
+apart, and state the limits of their use themselves
+([ADR-022](../docs/adr/ADR-022-weights-under-restricted-terms.md)); none is there yet. Versions 1 to 7
+were committed before a file stated its terms: the workshop says that theirs state none, and the
+table above does.
+
 **Weights published by others** are not here and are never committed; what the code of their
 publisher gave of one of them, once, is kept as an example the engine is compared with
 ([published](published/README.md)): `tools/weights/` finds and

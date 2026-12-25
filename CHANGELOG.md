@@ -39,6 +39,9 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- Weights trained on data under a restricted licence may be committed, apart from the others
+  (`models/restricted/`), and state the limits of their use in their own metadata; every command
+  that uses weights says those limits in words (ADR-022). None is there yet.
 - The time of each brick of a learned model on a card, written by the card on its own clock
   (`Backend::startPart`, `endPart`): in the view of the bricks, and in what `--events` prints. A
   drawing asked meanwhile by the window is not in it.

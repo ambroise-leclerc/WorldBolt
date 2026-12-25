@@ -323,5 +323,7 @@ write and answer for them.
 
 ## Licence
 
-[EUPL-1.2](LICENSE) ([ADR-001](docs/adr/ADR-001-licence-eupl-1-2.md)).
+[EUPL-1.2](LICENSE) ([ADR-001](docs/adr/ADR-001-licence-eupl-1-2.md)), except the weights under
+[`models/restricted`](models/restricted/README.md), each under the terms it states: none is there
+yet ([ADR-022](docs/adr/ADR-022-weights-under-restricted-terms.md)).
 Copyright (c) 2026 Ambroise Leclerc and the WorldBolt contributors.
