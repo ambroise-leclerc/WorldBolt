@@ -377,12 +377,13 @@ public:
     }
 
     /// The words under the images of a view. The observed image names its frame while the session
-    /// does not step, paused or over, and only then: its image then stays the one named.
+    /// does not step, and only then: over, or paused with no step asked for. Its image then stays
+    /// the one named. A step asked of a paused session takes the number away until it has run.
     [[nodiscard]] std::vector<Caption> captions(View view, std::uint32_t width, std::uint32_t height) const {
         bool still = false;
         {
             const std::lock_guard lock{mutex_};
-            still = state_.paused || state_.over;
+            still = state_.over || (state_.paused && !single_);
         }
         return showing().first->captions(view, width, height, still);
     }

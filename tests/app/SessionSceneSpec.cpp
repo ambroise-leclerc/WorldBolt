@@ -141,8 +141,11 @@ const speclab::Register saysAndDoes{"The scene of a session says what can be don
             beats(*conductor, 2);
             Assertions::assertEqual(3U, conductor->state().steps);
             Assertions::require(scene.act("step", "").has_value(), "the control of one step");
+            // A step was asked: the image is about to change, and names no frame until the step has run.
+            Assertions::assertEqual(std::string{"observed"}, scene.captions("", 800, 300).front().text);
             beats(*conductor, 2);
             Assertions::assertEqual(4U, conductor->state().steps);
+            Assertions::assertEqual(std::string{"observed, frame 3"}, scene.captions("", 800, 300).front().text);
             Assertions::require(scene.act("run", "").has_value() && !conductor->state().paused, "and it runs again");
 
             // The experiment: saved to the file it was given, and the control then names it.

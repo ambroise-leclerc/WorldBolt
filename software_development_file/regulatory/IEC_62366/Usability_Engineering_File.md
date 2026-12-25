@@ -186,7 +186,8 @@ one experiment from disk to arm with no other help, was not tried.
 - A figure can be of an earlier frame than the images beside it (H-40): the line of the frames
   names the frame the figures are of, and no image is numbered while the session runs; that an
   image can be of a later frame is said only where the line is pressed, and no bound on the
-  difference is enforced. Pausing is the way to read figures and images of one frame.
+  difference is enforced. Pausing is the way to read figures and images of one frame; after a control was used, the
+  words on the screen are the ones last read, until the page has read them again.
 - A page whose answer did not come asks again every second, where it used to stay blind: in the
   GNOME Shell without a screen an answer was lost once at a start slowed by the session itself.
 - A window that opens for a device comes over the first one, and its place is the window
