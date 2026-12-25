@@ -219,6 +219,27 @@ const speclab::Register setBecomesRecordings{"A set is imported as recordings th
             Assertions::require(!unread.has_value() && unread.error().message.contains("Nothing of the set is kept") && !std::filesystem::exists(into.path() / "first.wbrec") &&
                                     !std::filesystem::exists(into.path() / "second.wbrec") && !std::filesystem::exists(into.path() / indexNameOf(set)),
                                 "a file that cannot be read leaves no recording, not even of the files before it: {}", unread ? "" : unread.error().message);
+            // A link in the folder of the set that leads out of it: the file it names is not of the set.
+            {
+                const TempFile outside{"outside.mha"};
+                writeSequence(outside.path(), 2, 40);
+                std::error_code refusedLink;
+                std::filesystem::create_symlink(outside.path(), fetched.path() / "linked.mha", refusedLink);
+                if (!refusedLink) {
+                    Dataset linked = set;
+                    linked.files = {{.path = "linked.mha", .sha256 = *digestOf(outside.path()), .modality = Modality::Unknown}};
+                    const auto escaped = importDataset(linked, fetched.path(), into.path(), quiet);
+                    Assertions::require(!escaped.has_value() && escaped.error().message.contains("is not in the folder of the set once its links are followed") &&
+                                            !std::filesystem::exists(into.path() / "linked.wbrec"),
+                                        "a file reached through a link that leaves the folder is refused");
+                }
+            }
+            // A set whose name would be a path has an index that is in the folder all the same.
+            Dataset slashed = set;
+            slashed.name = "../a/set";
+            slashed.version = "v/1";
+            Assertions::assertTrue(indexNameOf(slashed) == "_._a_set v_1.imported" && !indexNameOf(slashed).contains('/') && indexNameOf(set) == "Test loops v1.2.imported",
+                                   indexNameOf(slashed));
             // Two files that would make one recording are not a set to import.
             Dataset twice = set;
             twice.files[1].path = "loops/../first.mha";

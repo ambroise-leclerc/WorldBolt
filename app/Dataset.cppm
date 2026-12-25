@@ -263,8 +263,23 @@ struct Imported {
     std::pair<double, double> window{}; ///< The values of the file shown as black and as white.
 };
 
-/// The name of the index of a set that was imported, in the folder its recordings are in.
-[[nodiscard]] std::string indexNameOf(const Dataset& set) { return std::format("{} {}.imported", set.name, set.version); }
+/// The name of the index of a set that was imported, in the folder its recordings are in: the
+/// name and the version of the set, with whatever is not a letter, a digit, a space, a dot, a
+/// dash or an underscore replaced, so that a name is never a path.
+[[nodiscard]] std::string indexNameOf(const Dataset& set) {
+    std::string name = std::format("{} {}", set.name, set.version);
+    for (char& character : name) {
+        const bool kept = (character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z') || (character >= '0' && character <= '9') || character == ' ' ||
+                          character == '.' || character == '-' || character == '_';
+        if (!kept) {
+            character = '_';
+        }
+    }
+    if (name.starts_with('.')) {
+        name[0] = '_';
+    }
+    return name + ".imported";
+}
 
 /// Brings a set into the workshop: checks every file of `set` under `from` against its digest,
 /// all of them before anything is written; then makes of each a recording in `into`, named as
@@ -272,9 +287,18 @@ struct Imported {
 /// that exists stops the import before it writes anything. What was done is said in `out`.
 [[nodiscard]] Result<std::vector<Imported>> importDataset(const Dataset& set, const std::filesystem::path& from, const std::filesystem::path& into, std::ostream& out) {
     std::error_code ignored;
-    // 1. Every file is the one the manifest states, or nothing is done.
+    // 1. Every file is in the folder of the set, links followed, and is the one the manifest states, or nothing is done.
+    const std::filesystem::path folder = std::filesystem::canonical(from, ignored);
+    if (ignored) {
+        return fail(ErrorCode::Io, std::format("'{}' is not a folder that can be read: nothing is imported", from.string()));
+    }
     for (const DatasetFile& file : set.files) {
         const std::filesystem::path path = from / file.path;
+        const std::filesystem::path resolved = std::filesystem::weakly_canonical(path, ignored);
+        const std::filesystem::path inside = resolved.lexically_relative(folder);
+        if (ignored || inside.empty() || inside.native().starts_with("..")) {
+            return fail(ErrorCode::InvalidArgument, std::format("'{}' is not in the folder of the set once its links are followed: nothing is imported", path.string()));
+        }
         const auto digest = digestOf(path);
         if (!digest) {
             return fail(ErrorCode::Io, std::format("'{}' cannot be read: the set is not whole, and nothing is imported", path.string()));
@@ -370,10 +394,15 @@ struct Imported {
                             done.sha256, done.frames, done.geometry.width, done.geometry.height, done.source, done.sourceSha256, done.window.first, done.window.second);
     }
     std::ofstream written{index, std::ios::binary | std::ios::noreplace};
+    if (!written) {
+        // It was not created by this import, which created nothing there: it is left as it is.
+        undo();
+        return fail(ErrorCode::Io, std::format("cannot create '{}': it may have appeared during the import, and is not written over. Nothing of the set is kept", index.string()));
+    }
     written << text;
     written.close();
     if (!written) {
-        std::filesystem::remove(index, ignored);
+        std::filesystem::remove(index, ignored); // what this import created, and could not write whole
         undo();
         return fail(ErrorCode::Io, std::format("cannot write '{}': nothing of the set is kept", index.string()));
     }
