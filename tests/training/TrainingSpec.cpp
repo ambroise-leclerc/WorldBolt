@@ -24,6 +24,14 @@ using namespace worldbolt;
 using namespace worldbolt::training;
 using speclab::core::Assertions;
 
+/// The larger of a largest difference so far and one more, which has to be a number: a maximum
+/// alone would let a result that is not a number through, since nothing compares with it.
+template <std::floating_point Real>
+Real widened(Real largest, Real difference) {
+    Assertions::require(std::isfinite(difference), "a difference between what was computed and what was expected is not a number");
+    return std::max(largest, difference);
+}
+
 /// A model small enough for every one of its weights to be moved by hand.
 Shape smallShape(bool actions) {
     return {.patch = 2, .latent = 3, .encoderHidden = 4, .predictorHidden = 5, .decoderHidden = 4, .actions = actions};
@@ -93,7 +101,7 @@ const speclab::Register gradientOfStepsAhead{"The gradient of a prediction carri
                         const double below = lossOf(weights, target, batch).total();
                         (*values[array])[i] = kept;
                         const double shown = (above - below) / (2.0 * little);
-                        largest = std::max(largest, std::abs(shown - (*slopes[array])[i]));
+                        largest = widened(largest, std::abs(shown - (*slopes[array])[i]));
                         Assertions::require(std::abs(shown - (*slopes[array])[i]) < 1e-8, "weight {} of array {}: the trainer says {}, the loss shows {}", i,
                                             array, (*slopes[array])[i], shown);
                         ++checked;
@@ -147,7 +155,7 @@ const speclab::Register gradientIsRight{"The gradient the trainer computes is th
                         const double below = lossOf(weights, target, batch).total();
                         (*values[array])[i] = kept;
                         const double shown = (above - below) / (2.0 * little);
-                        largest = std::max(largest, std::abs(shown - (*slopes[array])[i]));
+                        largest = widened(largest, std::abs(shown - (*slopes[array])[i]));
                         Assertions::require(std::abs(shown - (*slopes[array])[i]) < 1e-8, "weight {} of array {}: the trainer says {}, the loss shows {}", i,
                                             array, (*slopes[array])[i], shown);
                         ++checked;
@@ -446,7 +454,7 @@ const speclab::Register agreesWithTheEngine{"The trainer and the engine compute 
                 float largest = 0.0F;
                 float moved = 0.0F;
                 for (std::size_t i = 0; i < trainer.pixels().size(); ++i) {
-                    largest = std::max(largest, std::abs(trainer.pixels()[i] - engine->pixels()[i]));
+                    largest = widened(largest, std::abs(trainer.pixels()[i] - engine->pixels()[i]));
                     moved = std::max(moved, std::abs(trainer.pixels()[i] - last.pixels()[i]));
                 }
                 std::println("the same weights in the trainer and in the engine, {}: the largest difference of a pixel is {:.2e}",

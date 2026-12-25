@@ -39,6 +39,9 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- A published model reproduced: assembled from the fetched weights of DINOv2 small, the image
+  encoder gives what the code of its publisher gives of one image, within 7e-5 on every backend
+  among numbers up to 13. The example is kept under `models/published/`; the weights are not.
 - The first operations of a transformer in the engine, on the reference, AVX2 and Vulkan backends:
   the normalisation of the rows of a matrix and attention with several heads, each backend within a
   stated tolerance of the reference; and the model they enter for, an image

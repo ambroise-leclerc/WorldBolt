@@ -52,6 +52,9 @@ public:
     /// in 64-bit floats, gives it to the largest: no tolerance holds there, and no result is not
     /// a number.
     static constexpr double attentionTolerance = 2e-6;
+    /// The multiplications of the first kernel of an attention (heads times queries times keys
+    /// times the columns of a head) from which it is handed to the adapter at once.
+    static constexpr std::uint64_t largeAttention = 1ULL << 26;
     // Sums of two tensors, concatenations, repetitions and clamps are expected to be the
     // reference's, except that Vulkan lets a driver give 0 for a value too small to be a normal
     // 32-bit float.
@@ -220,7 +223,9 @@ public:
     /// One kernel, an invocation for each row.
     [[nodiscard]] Result<Tensor> normaliseRows(const Tensor& input, const Tensor& weight, const Tensor& bias, float epsilon) const override;
     /// Three kernels, each on what the one before left on the adapter: the products of each head,
-    /// their softmax row by row, and the values added with those weights.
+    /// their softmax row by row, and the values added with those weights. An attention of
+    /// `largeAttention` multiplications or more is handed to the adapter at once, with what was
+    /// asked before it, and waited for: the blocks of a model are then not one batch.
     [[nodiscard]] Result<Tensor> attention(const Tensor& queries, const Tensor& keys, const Tensor& values, std::size_t heads) const override;
 
     [[nodiscard]] Activity activity() const;

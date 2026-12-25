@@ -105,3 +105,8 @@ elsewhere" of the decision:
 5. **A result computed with such weights names them by their digest**, as for the project's own.
    Committing weights derived from them (fine-tuned, converted) needs the record this ADR asks:
    their licence, and that of what they were trained on.
+6. *(added on 2026-12-24)* **What the publisher's code gave of published weights, once, may be
+   kept**, under `models/published/`: it is not weights, it is an example, a few thousand numbers
+   with the digest of the weights, the version of the code, the day, and the formula of its input.
+   The engine is compared with it where the weights were fetched (roadmap, W3). The script that
+   computed it is kept as its record and is not part of the workshop.
