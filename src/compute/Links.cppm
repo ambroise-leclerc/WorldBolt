@@ -86,29 +86,26 @@ struct Link {
 /// nothing.
 class Busy {
 public:
-    explicit Busy(std::uint32_t threads) {
-        workers_.reserve(threads);
-        for (std::uint32_t thread = 0; thread < threads; ++thread) {
-            workers_.emplace_back([this, thread](const std::stop_token& stop) {
-                std::vector<float> first(elements);
-                std::vector<float> second(elements);
+    /// Starts the load, or says why it cannot be: the arrays of every thread are taken before any
+    /// thread starts, so that a machine without the memory for them is told so, and computes
+    /// nothing.
+    [[nodiscard]] static Result<std::unique_ptr<Busy>> start(std::uint32_t threads) {
+        try {
+            std::vector<std::array<std::vector<float>, 2>> arrays(threads);
+            for (std::uint32_t thread = 0; thread < threads; ++thread) {
+                for (std::vector<float>& array : arrays[thread]) {
+                    array.resize(elements);
+                }
                 for (std::size_t i = 0; i < elements; ++i) {
-                    first[i] = static_cast<float>((i * 7 + thread) % 1013) / 1013.0F;
-                    second[i] = static_cast<float>((i * 13 + 5) % 997) / 997.0F;
+                    arrays[thread][0][i] = static_cast<float>((i * 7 + thread) % 1013) / 1013.0F;
+                    arrays[thread][1][i] = static_cast<float>((i * 13 + 5) % 997) / 997.0F;
                 }
-                started_.fetch_add(1);
-                while (!stop.stop_requested()) {
-                    float sum = 0.0F;
-                    for (std::size_t i = 0; i < elements; ++i) {
-                        sum += first[i] * second[i];
-                    }
-                    first[passes_.fetch_add(1) % elements] = sum / static_cast<float>(elements);
-                }
-            });
-        }
-        // The load is there once every thread has its arrays and computes.
-        while (started_.load() != threads) {
-            std::this_thread::yield();
+            }
+            return std::unique_ptr<Busy>{new Busy{std::move(arrays)}};
+        } catch (const std::bad_alloc&) {
+            return fail(ErrorCode::Unsupported, std::format("the machine has not the memory for a load of {} threads, 8 MiB each", threads));
+        } catch (const std::system_error& error) {
+            return fail(ErrorCode::Unsupported, std::format("the threads of the load could not be started: {}", error.what()));
         }
     }
 
@@ -122,7 +119,30 @@ public:
     }
 
 private:
+    explicit Busy(std::vector<std::array<std::vector<float>, 2>> arrays) : arrays_{std::move(arrays)} {
+        workers_.reserve(arrays_.size());
+        for (std::size_t thread = 0; thread < arrays_.size(); ++thread) {
+            workers_.emplace_back([this, thread](const std::stop_token& stop) {
+                std::vector<float>& first = arrays_[thread][0];
+                const std::vector<float>& second = arrays_[thread][1];
+                started_.fetch_add(1);
+                while (!stop.stop_requested()) {
+                    float sum = 0.0F;
+                    for (std::size_t i = 0; i < elements; ++i) {
+                        sum += first[i] * second[i];
+                    }
+                    first[passes_.fetch_add(1) % elements] = sum / static_cast<float>(elements);
+                }
+            });
+        }
+        // The load is there once every thread computes.
+        while (started_.load() != workers_.size()) {
+            std::this_thread::yield();
+        }
+    }
+
     static constexpr std::size_t elements = std::size_t{1} << 20;
+    std::vector<std::array<std::vector<float>, 2>> arrays_; ///< Two arrays a thread, taken before any thread starts.
     std::atomic<std::uint64_t> passes_{0};
     std::atomic<std::uint32_t> started_{0};
     std::vector<std::jthread> workers_; ///< Last: they stop and join before what they use is gone.

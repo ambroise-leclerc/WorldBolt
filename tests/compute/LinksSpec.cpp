@@ -104,7 +104,9 @@ const speclab::Register measuredWhileComputing{"A link is measured while the mac
             std::uint64_t passesWhileMeasured = 0;
             std::optional<Link> loaded;
             {
-                const Busy busy{2};
+                const auto started = Busy::start(2);
+                Assertions::require(started.has_value(), "a load of two threads must start: {}", started ? "" : started.error().message);
+                const Busy& busy = **started;
                 Assertions::assertEqual(2U, busy.threads());
                 const std::uint64_t before = busy.passes();
                 auto measured = measureHostCopy(options);
@@ -124,8 +126,8 @@ const speclab::Register measuredWhileComputing{"A link is measured while the mac
             std::println("copies of 4 MiB in host memory: {:.2f} GiB/s at rest, {:.2f} GiB/s while 2 other threads compute", atRest->measures[1].medianBytesPerSecond() / (1ULL << 30),
                          loaded->measures[1].medianBytesPerSecond() / (1ULL << 30));
             // A load of no thread is no load, and ends at once.
-            const Busy none{0};
-            Assertions::assertTrue(none.threads() == 0 && none.passes() == 0, "no thread, no pass");
+            const auto none = Busy::start(0);
+            Assertions::assertTrue(none.has_value() && (*none)->threads() == 0 && (*none)->passes() == 0, "no thread, no pass");
         })
         .Execute();
 }};

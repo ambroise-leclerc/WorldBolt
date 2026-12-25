@@ -319,14 +319,19 @@ void describeLanes(std::string& out, const std::filesystem::path& file, std::uin
     // Under load: every logical processor but the one that copies computes.
     const std::uint32_t others = processor.logicalProcessors > 1 ? processor.logicalProcessors - 1 : 0;
     const bool loaded = underLoad && others > 0;
+    std::string noLoad; // why the machine could not be loaded, when it could not
     if (loaded) {
-        const Busy busy{others};
-        auto busied = measureHostCopy(one);
-        if (!busied) {
-            return std::unexpected(busied.error());
+        if (const auto busy = Busy::start(others); busy) {
+            auto busied = measureHostCopy(one);
+            if (!busied) {
+                return std::unexpected(busied.error());
+            }
+            (*busy)->mark(*busied);
+            describeLink(out, *busied, one.sizes);
+        } else {
+            noLoad = busy.error().message;
+            out += std::format("  host -> host, while {} other threads compute: unknown ({})\n", others, noLoad);
         }
-        busy.mark(*busied);
-        describeLink(out, *busied, one.sizes);
     }
     if (processor.logicalProcessors > 1) {
         HostCopyOptions all = one;
@@ -360,15 +365,19 @@ void describeLanes(std::string& out, const std::filesystem::path& file, std::uin
         describeLink(out, links->toCard, transfers.sizes);
         describeLink(out, links->fromCard, transfers.sizes);
         if (loaded) {
-            const Busy busy{others};
+            const auto busy = Busy::start(others);
+            if (!busy) {
+                out += std::format("  host <-> accelerator {}, while {} other threads compute: unknown ({})\n", i, others, busy.error().message);
+                continue;
+            }
             auto busied = measureCardLinks(*vulkanView, transfers);
             if (!busied) {
                 out += std::format("  host <-> accelerator {}, while {} other threads compute: unknown ({})\n", i, others, busied.error().message);
                 continue;
             }
             busied->toCard.to = busied->fromCard.from = std::format("accelerator {}", i);
-            busy.mark(busied->toCard);
-            busy.mark(busied->fromCard);
+            (*busy)->mark(busied->toCard);
+            (*busy)->mark(busied->fromCard);
             describeLink(out, busied->toCard, transfers.sizes);
             describeLink(out, busied->fromCard, transfers.sizes);
         }
