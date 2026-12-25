@@ -28,7 +28,8 @@ target_sources(worldbolt_app_support
             Loop.cppm
             Latents.cppm
             Train.cppm
-            TrainingWatch.cppm)
+            TrainingWatch.cppm
+            Dataset.cppm)
 target_link_libraries(worldbolt_app_support PUBLIC WorldBolt::WorldBolt)
 worldbolt_set_warnings(worldbolt_app_support)
 
@@ -36,6 +37,12 @@ add_executable(worldbolt_app Main.cpp)
 set_target_properties(worldbolt_app PROPERTIES OUTPUT_NAME worldbolt)
 target_link_libraries(worldbolt_app PRIVATE WorldBolt::WorldBolt worldbolt_app_support)
 worldbolt_set_warnings(worldbolt_app)
+
+# The import of a published set (ADR-020): it needs neither the interface nor a card, and fetches nothing.
+add_executable(worldbolt_data DataMain.cpp)
+set_target_properties(worldbolt_data PROPERTIES OUTPUT_NAME worldbolt-data)
+target_link_libraries(worldbolt_data PRIVATE WorldBolt::WorldBolt worldbolt_app_support)
+worldbolt_set_warnings(worldbolt_data)
 
 # The workshop's own trainer (ADR-018): it needs neither the interface nor a card.
 add_executable(worldbolt_train TrainMain.cpp)
