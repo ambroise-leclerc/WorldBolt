@@ -192,6 +192,9 @@ build-gcc/app/worldbolt-train --help
 # Ask the latents of weights what they hold: can the phase of the cavity's cycle be told from them?
 build-gcc/app/worldbolt-train --latents models/patch-predictor-v4.safetensors
 
+# And while the probe goes 5 mm to each side and back in 4 seconds
+build-gcc/app/worldbolt-train --latents models/patch-predictor-v6.safetensors --probe-sweep 5:4
+
 # Judge weights by what they are used for: each guides the simulated arm on 16 seeds, beside the
 # reference predictors. Nothing real is moved
 build-gcc/app/worldbolt-train --judge models/patch-predictor-v4.safetensors models/patch-predictor-v5.safetensors --loop-runs 16

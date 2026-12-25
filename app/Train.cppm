@@ -71,6 +71,9 @@ struct TrainOptions {
     std::size_t horizon{4};
     /// Weights files whose latents are asked what they hold, instead of training.
     std::vector<std::filesystem::path> latents;
+    /// With them: they are also asked under a probe that goes this far to each side, in metres, there and back in this
+    /// many seconds.
+    std::optional<std::pair<double, double>> latentsSweep;
     bool help{false};
 };
 
@@ -128,11 +131,12 @@ constexpr std::string_view trainUsage =
     "move: the mean squared error of the frame each predicts 1 to N frames ahead, carried in the\n"
     "latent space, and carried through its own predicted images, beside that of the last frame.\n"
     "\n"
-    "       worldbolt-train --latents WEIGHTS...\n"
+    "       worldbolt-train --latents WEIGHTS... [--probe-sweep MM:SECONDS]\n"
     "\n"
     "Says what the latents of weights hold: whether the phase of the cavity's cycle can be told\n"
     "from them by a straight line, on runs of the simulated source the line was not fitted on,\n"
-    "beside what the same line tells from the pixels.\n";
+    "beside what the same line tells from the pixels. With --probe-sweep, also while the probe goes MM\n"
+    "millimetres to each side and back in SECONDS, for a model told so and for the same told nothing.\n";
 
 [[nodiscard]] Result<TrainOptions> parseTrainOptions(std::span<const std::string_view> arguments) {
     TrainOptions options;
@@ -186,6 +190,21 @@ constexpr std::string_view trainUsage =
                 return std::unexpected(text.error());
             }
             (argument == "--validation" ? options.validation : options.output) = *text;
+        } else if (argument == "--probe-sweep") {
+            const auto text = value();
+            if (!text) {
+                return std::unexpected(text.error());
+            }
+            const auto separator = text->find(':');
+            double millimetres = 0.0;
+            double seconds = 0.0;
+            const char* const end = text->data() + text->size();
+            const bool parsed = separator != std::string_view::npos && std::from_chars(text->data(), text->data() + separator, millimetres).ptr == text->data() + separator &&
+                                std::from_chars(text->data() + separator + 1, end, seconds).ptr == end;
+            if (!parsed || !(millimetres > 0.0) || !(millimetres <= 1000.0) || !(seconds > 0.0) || !std::isfinite(seconds)) {
+                return fail(ErrorCode::InvalidArgument, std::format("'{}' is not a motion such as 5:4 (millimetres to each side, then seconds)", *text));
+            }
+            options.latentsSweep = std::pair{millimetres / 1000.0, seconds};
         } else if (argument == "--anticipate") {
             const auto text = value();
             if (!text) {
@@ -257,6 +276,9 @@ constexpr std::string_view trainUsage =
     }
     if (options.half && !scoring && !judging) {
         return fail(ErrorCode::InvalidArgument, "--half is only used with --score or --judge");
+    }
+    if (options.latentsSweep && !asking) {
+        return fail(ErrorCode::InvalidArgument, "--probe-sweep is only used with --latents: a training is told how the probe moves by its recordings");
     }
     if (!options.anticipate.empty() && !judging) {
         return fail(ErrorCode::InvalidArgument, "--anticipate is only used with --judge");
@@ -904,27 +926,49 @@ struct AheadMeasured {
         const auto weights = std::make_shared<const compute::WeightsFile>(std::move(*read));
         const auto backend = std::make_shared<const compute::ReferenceBackend>();
         const LearnedMaker maker = [weights, backend] { return PatchPredictor::create(*weights, backend); };
-        if (const auto checked = maker(); !checked) {
+        const auto checked = maker();
+        if (!checked) {
             return fail(checked.error().code, std::format("'{}': {}", path.string(), checked.error().message));
         }
         const auto measured = measureLatents(maker, conditions);
         if (!measured) {
             return std::unexpected(measured.error());
         }
+        const auto say = [&](std::string_view of, const LatentsMeasured& told) {
+            // The pixels are those the latents of this model are made from: its own patches, beside its own latents.
+            out << std::format("  {:<34} the mean latent of one frame {:.1f} degrees, of two frames {:.1f} degrees; the latent predicted for the next frame {:.1f} "
+                               "degrees; from its pixels, the mean patch of one frame {:.1f} degrees, of two frames {:.1f} degrees\n",
+                               of, told.oneFrame.degrees, told.twoFrames.degrees, told.predicted.degrees, told.pixelsOne.degrees, told.pixelsTwo.degrees)
+                << std::flush;
+        };
         if (first) {
             out << std::format("latents     asked for the phase of the cavity's cycle, by a straight line fitted on {} runs of {} frames of the simulated source "
                                "(seeds {} to {}) and tried on {} others (seeds {} to {}): {} rows fitted, {} tried\n",
                                conditions.fitRuns, conditions.frames, conditions.fitSeed, conditions.fitSeed + conditions.fitRuns - 1, conditions.testRuns,
                                conditions.testSeed, conditions.testSeed + conditions.testRuns - 1, measured->fitted, measured->tested);
+            if (options.latentsSweep) {
+                out << std::format("            then while the probe goes {:g} mm to each side and back in {:g} s, each run starting elsewhere in the cycle\n",
+                                   options.latentsSweep->first * 1e3, options.latentsSweep->second);
+            }
             out << "            how far what the line tells is from the phase, on average; a line that tells nothing is 90 degrees away\n";
             first = false;
         }
-        // The pixels are those the latents of this model are made from: its own patches, beside its own latents.
-        out << std::format("  {:<34} the mean latent of one frame {:.1f} degrees, of two frames {:.1f} degrees; the latent predicted for the next frame {:.1f} "
-                           "degrees; from its pixels, the mean patch of one frame {:.1f} degrees, of two frames {:.1f} degrees\n",
-                           path.filename().string(), measured->oneFrame.degrees, measured->twoFrames.degrees, measured->predicted.degrees,
-                           measured->pixelsOne.degrees, measured->pixelsTwo.degrees)
-            << std::flush;
+        say(path.filename().string(), *measured);
+        if (options.latentsSweep) {
+            LatentConditions swept = conditions;
+            swept.probeSweepMetres = options.latentsSweep->first;
+            swept.probeSweepSeconds = options.latentsSweep->second;
+            // A model that is told nothing of the motion gives the same latents told or not: it is asked once.
+            const bool canBeTold = (*checked)->bricks().toldTheMotion;
+            for (const bool told : canBeTold ? std::vector<bool>{true, false} : std::vector<bool>{false}) {
+                swept.tellMotion = told;
+                const auto moving = measureLatents(maker, swept);
+                if (!moving) {
+                    return std::unexpected(moving.error());
+                }
+                say(told ? "  the probe moves, and it is told" : canBeTold ? "  the probe moves, untold" : "  the probe moves", *moving);
+            }
+        }
     }
     return {};
 }

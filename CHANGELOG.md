@@ -39,6 +39,8 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- `worldbolt-train --latents --probe-sweep MM:SECONDS`: the latents are asked for the phase of the
+  cavity's cycle while the probe moves too. They tell it as well as when it stays (`models/README.md`).
 - The view of the bricks of a learned model shows what passes between them: at each prediction, a map
   of the patches on each link, for the latents of both frames, those predicted, and the change the
   decoder makes of them (`PatchPredictor::passesOfPrediction`).

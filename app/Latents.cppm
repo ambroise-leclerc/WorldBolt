@@ -148,6 +148,12 @@ struct LatentConditions {
     std::size_t testRuns{4};
     std::uint64_t frames{100};   ///< In a run: four cycles of the cavity at the pace of the simulated source.
     unsigned workers{1};
+    /// The probe goes this far to each side, there and back in this many seconds. 0: it stays over the cavity. While it
+    /// moves each run has its cavity start elsewhere in its cycle: were the place of the probe and the phase the same at
+    /// each frame of every run, a line that reads the place would be said to tell the phase.
+    double probeSweepMetres{0.0};
+    double probeSweepSeconds{4.0};
+    bool tellMotion{true}; ///< Whether a model that can be told how the probe moves is.
 };
 
 /// How well the phase of the cavity's cycle is told from one kind of rows, on runs the line was
@@ -173,7 +179,7 @@ struct LatentsMeasured {
 using LearnedMaker = std::function<Result<std::unique_ptr<PatchPredictor>>()>;
 
 /// Asks the latents of the models `make` gives for the phase of the cavity's cycle, on runs of the
-/// simulated source with its probe still.
+/// simulated source, with its probe still or moving.
 [[nodiscard]] Result<LatentsMeasured> measureLatents(const LearnedMaker& make, const LatentConditions& conditions) {
     if (conditions.fitRuns == 0 || conditions.testRuns == 0 || conditions.frames < 4) {
         return fail(ErrorCode::InvalidArgument, "latents are measured on one run to fit, one to try, and four frames a run at least");
@@ -186,6 +192,10 @@ using LearnedMaker = std::function<Result<std::unique_ptr<PatchPredictor>>()>;
     if (conditions.fitSeed < conditions.testSeed + conditions.testRuns && conditions.testSeed < conditions.fitSeed + conditions.fitRuns) {
         return fail(ErrorCode::InvalidArgument, "the runs a line is tried on are not among those it is fitted on: their seeds overlap");
     }
+    if (!std::isfinite(conditions.probeSweepMetres) || conditions.probeSweepMetres < 0.0 || !std::isfinite(conditions.probeSweepSeconds) || !(conditions.probeSweepSeconds > 0.0)) {
+        return fail(ErrorCode::InvalidArgument, "a probe that moves goes a positive distance in a positive time");
+    }
+    const bool moving = conditions.probeSweepMetres > 0.0;
     constexpr std::size_t kinds = 5;
     struct Run {
         std::optional<Error> error;
@@ -199,13 +209,23 @@ using LearnedMaker = std::function<Result<std::unique_ptr<PatchPredictor>>()>;
         SimulatedUltrasoundConfig config;
         config.frameCount = conditions.frames;
         config.seed = index < conditions.fitRuns ? conditions.fitSeed + index : conditions.testSeed + (index - conditions.fitRuns);
-        auto source = SimulatedUltrasoundSource::create(config);
+        std::shared_ptr<const ProbeMotion> probe;
+        if (moving) {
+            // The golden ratio spreads the starts evenly, however many runs there are.
+            config.cyclePhase = std::fmod(static_cast<double>(index) * std::numbers::phi, 1.0);
+            probe.reset(new SweepingProbe{conditions.probeSweepMetres, conditions.probeSweepSeconds});
+        }
+        auto source = SimulatedUltrasoundSource::create(config, probe);
         auto model = make();
         if (!source || !model) {
             run.error = !source ? source.error() : model.error();
             return;
         }
         const std::size_t patch = (*model)->patch();
+        // How far the probe goes from a frame to the next, in columns of the image.
+        const auto movedFrom = [&](std::uint64_t frame) {
+            return conditions.tellMotion ? ((*source)->poseAt(frame + 1).lateralMetres - (*source)->poseAt(frame).lateralMetres) / (*source)->description().metresPerColumn : 0.0;
+        };
         const auto meanOfRows = [](const compute::Tensor& tensor) {
             const auto values = *tensor.floats();
             const std::size_t rows = tensor.shape()[0];
@@ -235,7 +255,7 @@ using LearnedMaker = std::function<Result<std::unique_ptr<PatchPredictor>>()>;
             return first;
         };
         const auto phaseOf = [&](std::uint64_t frame) {
-            return 2.0 * std::numbers::pi * config.cyclesPerSecond * static_cast<double>(frame) / config.framesPerSecond;
+            return 2.0 * std::numbers::pi * (config.cyclesPerSecond * static_cast<double>(frame) / config.framesPerSecond + config.cyclePhase);
         };
         std::optional<Frame> previous;
         for (std::uint64_t index_ = 0;; ++index_) {
@@ -247,7 +267,7 @@ using LearnedMaker = std::function<Result<std::unique_ptr<PatchPredictor>>()>;
                 return;
             }
             if (previous) {
-                const auto latents = (*model)->latents(*previous, *frame);
+                const auto latents = (*model)->latents(*previous, *frame, {.toLast = movedFrom(index_ - 1), .toNext = movedFrom(index_)});
                 if (!latents) {
                     run.error = latents.error();
                     return;
