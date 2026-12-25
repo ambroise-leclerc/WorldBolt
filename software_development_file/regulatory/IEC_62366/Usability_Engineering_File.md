@@ -163,6 +163,7 @@ Three ways, and no other:
 | A line that says where its value comes from | APP-EXPLAIN-001 | Pressed | 2026-12-25 |
 | The experiment saved from the window | APP-EXPER-004, APP-WINDOW-001 | Pressed once: a session at its frame 488, computed on the graphics card; its file, run again without a window on the same machine, gave the same error to its last digit and the same plan | 2026-12-25 |
 | The guided path | APP-PATH-001 to APP-PATH-003, APP-WINDOW-002 to APP-WINDOW-004 | Walked: the button that goes on, a press on a station, the fold of its lines and a press on one of them; the button that opens what a station names, pressed at the third station, which opened the bricks and the latents | 2026-12-25 |
+| The colours of the page: the contrast of its words | APP-PAGE-001, a computation on the colours of the style | Captures looked at | 2026-12-25 |
 | The statement of status and the origin of the data on every window | APP-WINDOW-001 for the origin the scene states | Looked at on captures | not recorded |
 | The page served to a browser | none | Opened in one browser (Firefox, headless) at one window size | not recorded |
 
@@ -173,9 +174,14 @@ one experiment from disk to arm with no other help, was not tried.
 
 **Of the whole window.**
 - English only. The French README is the only translated document.
-- Nobody was observed using it. Its contrast was not measured, and it was not tried with a screen
-  reader; the choice of a model is drawn by the page and not by the toolkit. State is not conveyed
-  by colour alone.
+- Nobody was observed using it. It was not tried with a screen reader; the choice of a model is
+  drawn by the page and not by the toolkit. State is not conveyed by colour alone.
+- The contrast of its words is computed from the colours of its style, for a white image under a
+  panel: 4.5 to 1 at least (REQ-UI-18). It was not measured on a screen. Before this was computed,
+  the labels of the lines had 2.9 to 1 over a white image, the reason of a refusal 2.9 and the
+  statement of status 3.6: the panels now let less of the scene through, 18 parts in a hundred
+  where they let 26, and the labels are paler. Words written over a shape of a view other than
+  its backdrop and the mark of a station are not computed, nor is the size of any word.
 - Over the scene, the panels cover part of the images until they are moved or folded.
 - The views that float are folded when the window opens, one under the other, and nothing says
   what each holds but its title and a few words.

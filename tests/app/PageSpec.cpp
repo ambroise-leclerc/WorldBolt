@@ -1,0 +1,197 @@
+// SPDX-License-Identifier: EUPL-1.2
+// Author: Ambroise Leclerc
+//
+// WorldBolt - tests/app
+// Role: a scenario for the colours of the page of the native window: the contrast of its words
+//       against what is behind them, computed from the style as it is written, for the worst
+//       the scene can draw under a panel. It is a computation on colours, not a measure on a
+//       screen: no scenario looks at the window.
+
+import std;
+import speclab;
+import worldbolt.core;
+import worldbolt.app.shown;
+import worldbolt.app.devices;
+import worldbolt.app.modelview;
+import worldbolt.app.conductor;
+import worldbolt.app.explained;
+import worldbolt.app.guided;
+
+namespace {
+
+using namespace worldbolt;
+using namespace worldbolt::app;
+using speclab::core::Assertions;
+
+/// A colour, each part between 0 and 255.
+struct Colour {
+    double red{0.0};
+    double green{0.0};
+    double blue{0.0};
+};
+
+/// The relative luminance of a colour of a screen, as the accessibility guidelines for web
+/// content define it (WCAG 2.1): each part made linear, then weighed.
+double luminance(Colour colour) {
+    const auto linear = [](double part) {
+        const double c = part / 255.0;
+        return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4);
+    };
+    return 0.2126 * linear(colour.red) + 0.7152 * linear(colour.green) + 0.0722 * linear(colour.blue);
+}
+
+/// The contrast of two colours, between 1 and 21, by the same guidelines.
+double contrast(Colour one, Colour other) {
+    const double a = luminance(one);
+    const double b = luminance(other);
+    return (std::max(a, b) + 0.05) / (std::min(a, b) + 0.05);
+}
+
+/// A colour seen through another laid over it: `veil` of the one above, the rest of the one under.
+Colour over(Colour above, double veil, Colour under) {
+    return {veil * above.red + (1.0 - veil) * under.red, veil * above.green + (1.0 - veil) * under.green, veil * above.blue + (1.0 - veil) * under.blue};
+}
+
+/// A colour as a word reads: opacity, red, green, blue. Its opacity is given apart.
+std::pair<Colour, double> ofWord(std::uint32_t word) {
+    return {Colour{static_cast<double>((word >> 16) & 0xFFU), static_cast<double>((word >> 8) & 0xFFU), static_cast<double>(word & 0xFFU)},
+            static_cast<double>(word >> 24) / 255.0};
+}
+
+/// The values the style of the page names at its root, by their names.
+std::map<std::string, std::string> rootValues(std::string_view page) {
+    std::map<std::string, std::string> values;
+    const std::size_t root = page.find(":root {");
+    Assertions::require(root != std::string_view::npos, "the style of the page names its colours at its root");
+    const std::size_t end = page.find('}', root);
+    std::string_view block = page.substr(root + 7, end - root - 7);
+    while (true) {
+        const std::size_t name = block.find("--");
+        if (name == std::string_view::npos) {
+            break;
+        }
+        const std::size_t colon = block.find(':', name);
+        const std::size_t stop = block.find(';', colon);
+        Assertions::require(colon != std::string_view::npos && stop != std::string_view::npos, "a value of the root is a name, a colon, a value and a semicolon");
+        std::string value{block.substr(colon + 1, stop - colon - 1)};
+        value.erase(0, value.find_first_not_of(" \n"));
+        values.emplace(std::string{block.substr(name, colon - name)}, value);
+        block.remove_prefix(stop + 1);
+    }
+    return values;
+}
+
+/// A value of the root as a colour: "#rrggbb", or "r, g, b".
+Colour colourOf(const std::map<std::string, std::string>& values, const std::string& name) {
+    const auto found = values.find(name);
+    Assertions::require(found != values.end(), "the style names {}", name);
+    const std::string& text = found->second;
+    if (text.starts_with('#') && text.size() == 7) {
+        const auto part = [&](std::size_t at) { return static_cast<double>(std::stoi(text.substr(at, 2), nullptr, 16)); };
+        return {part(1), part(3), part(5)};
+    }
+    Colour colour;
+    char comma = 0;
+    std::istringstream parts{text};
+    parts >> colour.red >> comma >> colour.green >> comma >> colour.blue;
+    Assertions::require(!parts.fail() && comma == ',', "{} is three numbers with commas between them, not '{}'", name, text);
+    return colour;
+}
+
+double numberOf(const std::map<std::string, std::string>& values, const std::string& name) {
+    const auto found = values.find(name);
+    Assertions::require(found != values.end(), "the style names {}", name);
+    const double number = std::stod(found->second);
+    Assertions::require(number > 0.0 && number <= 1.0, "{} is a part of what is under it, between 0 and 1", name);
+    return number;
+}
+
+const speclab::Register wordsStandOut{"The words of the window stand out from what is behind them, whatever the scene draws there", "app,unit", [] {
+    return speclab::Test("APP-PAGE-001")
+        .Then("computed from the colours and the veils the style of the page names, and from the colours the scene draws, every word has a contrast of at least 4.5 to 1 against its ground laid over a white image and over the ground of the scene, and the line of a chart at least 3 to 1; the style has no colour of a ground that it does not name", [] {
+            const std::filesystem::path file = std::filesystem::path{WORLDBOLT_APP_DIR} / "ui" / "window.js";
+            std::ifstream in{file};
+            Assertions::require(in.good(), "the page of the window must be read: {}", file.string());
+            const std::string page{std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
+            const auto values = rootValues(page);
+
+            // What is measured is what is used: each ground is written with the names of the root, and no veil is a bare number.
+            for (const std::string_view rule : {"background: rgba(var(--panel), var(--veil));", "background: rgba(var(--panel), var(--veil-caption));",
+                                                "background: rgba(var(--link-ground), var(--veil-link));", "background: rgba(var(--panel), var(--veil-more));",
+                                                "background: rgba(var(--status), var(--veil-status));", "background-color: rgb(var(--button));",
+                                                "background-color: rgb(var(--button-hover));", "color: var(--muted);", "color: var(--text);", "color: var(--warn);",
+                                                "color: var(--alert);", "stroke: var(--accent);"}) {
+                Assertions::require(page.contains(rule), "the style uses what its root names: {}", rule);
+            }
+            const std::string_view style = std::string_view{page}.substr(page.find(":root {"), page.find("` }));") - page.find(":root {"));
+            const std::string_view afterRoot = style.substr(style.find('}'));
+            Assertions::assertTrue(!afterRoot.contains("rgba(var(--panel), 0") && !afterRoot.contains("rgba(2") && !afterRoot.contains("rgba(1") && !afterRoot.contains("#"),
+                                   "after its root, the style writes no colour of words or of a ground by its numbers");
+
+            const Colour text = colourOf(values, "--text");
+            const Colour muted = colourOf(values, "--muted");
+            const Colour warn = colourOf(values, "--warn");
+            const Colour alert = colourOf(values, "--alert");
+            const Colour accent = colourOf(values, "--accent");
+            const Colour panel = colourOf(values, "--panel");
+            const Colour white{255.0, 255.0, 255.0};
+            const Colour ground = ofWord(ShownSession::ground).first;
+            const auto [backdrop, backdropVeil] = ofWord(DeviceColours::backdrop);
+
+            // The grounds words are written on, each over the brightest and over the darkest the scene draws under it.
+            struct Ground {
+                std::string name;
+                Colour colour;
+            };
+            std::vector<Ground> grounds;
+            double least = 21.0;
+            std::string worst;
+            const auto holds = [&](std::string_view what, Colour words, const Ground& on, double atLeast) {
+                const double ratio = contrast(words, on.colour);
+                if (atLeast > 4.0 && ratio < least) { // of the words: a line that is drawn is held to less
+                    least = ratio;
+                    worst = std::format("{} on {}", what, on.name);
+                }
+                Assertions::require(ratio >= atLeast, "{} on {} has a contrast of {:.2f} to 1, under {:.1f}", what, on.name, ratio, atLeast);
+            };
+            for (const auto& [under, said] : {std::pair{white, "a white image"}, std::pair{ground, "the ground of the scene"}}) {
+                const Ground ofPanel{std::format("a panel over {}", said), over(panel, numberOf(values, "--veil"), under)};
+                holds("the value of a line", text, ofPanel, 4.5);
+                holds("the label of a line, and where a value comes from", muted, ofPanel, 4.5);
+                holds("the reason something was refused", alert, ofPanel, 4.5);
+                holds("the line of a chart", accent, ofPanel, 3.0);
+                holds("the statement of status", warn, {std::format("its band on a panel over {}", said), over(colourOf(values, "--status"), numberOf(values, "--veil-status"), ofPanel.colour)}, 4.5);
+                holds("the words of a button", text, {std::format("a button on a panel over {}", said), colourOf(values, "--button")}, 4.5);
+                holds("the words of a button under the pointer", text, {"a button under the pointer", colourOf(values, "--button-hover")}, 4.5);
+                holds("the words under an image", text, {std::format("their ground over {}", said), over(panel, numberOf(values, "--veil-caption"), under)}, 4.5);
+                const Ground ofView{std::format("the backdrop of a view over {}", said), over(backdrop, backdropVeil, under)};
+                holds("the first line of the words of a view", text, ofView, 4.5);
+                holds("the other lines of the words of a view", muted, ofView, 4.5);
+                holds("the words of a link of a view", muted,
+                      {std::format("their ground over the backdrop of a view over {}", said), over(colourOf(values, "--link-ground"), numberOf(values, "--veil-link"), ofView.colour)}, 4.5);
+                // The station of the path that is explained is marked by a tint under its words.
+                const auto [mark, markVeil] = ofWord(PathColours::filled);
+                const Ground ofMark{std::format("the mark of a station over the backdrop of a view over {}", said), over(mark, markVeil, ofView.colour)};
+                holds("the name of the station that is explained", text, ofMark, 4.5);
+                holds("the figure of the station that is explained", muted, ofMark, 4.5);
+                const Ground ofMore{std::format("the fold of a view over its backdrop over {}", said), over(panel, numberOf(values, "--veil-more"), ofView.colour)};
+                holds("the value of a line of a view", text, ofMore, 4.5);
+                holds("the label of a line of a view", muted, ofMore, 4.5);
+            }
+            // Where a device was taken out, the words are on the ground of the scene itself.
+            holds("the words of a device that was taken out", text, {"the ground of the scene", ground}, 4.5);
+            holds("their other lines", muted, {"the ground of the scene", ground}, 4.5);
+            std::println("the least contrast of the words of the window, computed from its style: {:.2f} to 1, {}", least, worst);
+
+            // The computation itself, on the two ends of its scale and on a pair whose contrast is published.
+            Assertions::assertTrue(std::abs(contrast(white, {0.0, 0.0, 0.0}) - 21.0) < 1e-9 && std::abs(contrast(white, white) - 1.0) < 1e-12, "white on black is 21 to 1, a colour on itself 1 to 1");
+            Assertions::assertTrue(std::abs(contrast({118.0, 118.0, 118.0}, white) - 4.54) < 0.01, "the grey 767676 on white is 4.54 to 1, as the guidelines give it");
+            // The words that were there before this scenario did not hold, over a white image: the scenario sees it.
+            const Colour before = over(panel, 0.74, white);
+            Assertions::assertTrue(contrast({154.0, 164.0, 175.0}, before) < 3.0 && contrast(muted, over(panel, numberOf(values, "--veil"), white)) > 4.5,
+                                   "the labels as they were, 9aa4af through a veil of 0.74, were under 3 to 1");
+        })
+        .Execute();
+}};
+
+} // namespace

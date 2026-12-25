@@ -36,14 +36,19 @@
     document.title = device ? `WorldBolt - ${which}, taken out` : "WorldBolt";
     document.documentElement.style.colorScheme = "normal";
     document.head.append(element("style", { textContent: `
-        :root { --panel: 22, 27, 34; --line: rgba(255, 255, 255, 0.14); --text: #e6edf3; --muted: #9aa4af;
-                --accent: #58a6ff; --warn: #f2cc60; --alert: #ff7b72; }
+        /* The colours of the words and of what is behind them, and how much of the scene each ground lets through
+           (1 less its veil): a scenario computes from these the contrast of every word against the worst the scene can
+           draw under it, a white image (APP-PAGE-001). A colour or a veil written elsewhere than here is not measured. */
+        :root { --panel: 22, 27, 34; --link-ground: 14, 17, 22; --button: 48, 56, 68; --button-hover: 64, 74, 90; --status: 242, 204, 96;
+                --veil: 0.82; --veil-caption: 0.82; --veil-link: 0.78; --veil-more: 0.92; --veil-status: 0.12;
+                --line: rgba(255, 255, 255, 0.14); --text: #e6edf3; --muted: #b6bfc9;
+                --accent: #58a6ff; --warn: #f2cc60; --alert: #ffa198; }
         * { box-sizing: border-box; }
         html, body { margin: 0; padding: 0; min-height: 0; display: block; text-align: start; height: 100%;
                      background: ${over ? "transparent" : "rgb(14, 17, 22)"}; color: var(--text);
                      font: 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; overflow: ${over ? "hidden" : "auto"}; }
         .panel { border: 1px solid var(--line); user-select: none; -webkit-user-select: none; display: flex; flex-direction: column;
-                 ${over ? "position: fixed; min-width: 220px; min-height: 34px; max-width: 100%; max-height: 100%; border-radius: 12px; background: rgba(var(--panel), 0.74); box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45); resize: both; overflow: hidden;"
+                 ${over ? "position: fixed; min-width: 220px; min-height: 34px; max-width: 100%; max-height: 100%; border-radius: 12px; background: rgba(var(--panel), var(--veil)); box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45); resize: both; overflow: hidden;"
                         : "background: rgb(var(--panel)); border-width: 0 0 1px 0;"} }
         .panel.folded { resize: none; height: auto !important; }
         .panel.folded > .body { display: none; }
@@ -54,14 +59,14 @@
         .panel > header button { margin-left: auto; }
         .panel > .body { overflow: auto; flex: 1; min-height: 0; }
         /* The toolkit would draw a choice with its own colours: it is drawn as the buttons are. */
-        button, select { font: inherit; color: var(--text); background-color: rgb(48, 56, 68); border: 1px solid var(--line);
+        button, select { font: inherit; color: var(--text); background-color: rgb(var(--button)); border: 1px solid var(--line);
                          border-radius: 6px; padding: 3px 10px; cursor: pointer; appearance: none; -webkit-appearance: none; }
         select { padding-right: 26px; background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%);
                  background-position: calc(100% - 14px) 55%, calc(100% - 9px) 55%; background-size: 5px 5px, 5px 5px; background-repeat: no-repeat; }
-        button:hover:not(:disabled), select:hover { background-color: rgb(64, 74, 90); }
+        button:hover:not(:disabled), select:hover { background-color: rgb(var(--button-hover)); }
         button:disabled { color: var(--muted); cursor: default; }
         select option { background: rgb(var(--panel)); }
-        .status { padding: 6px 12px; background: rgba(242, 204, 96, 0.16); color: var(--warn); font-weight: 600; }
+        .status { padding: 6px 12px; background: rgba(var(--status), var(--veil-status)); color: var(--warn); font-weight: 600; }
         .rows { margin: 0; padding: 8px 12px; display: grid; gap: 4px 28px;
                 grid-template-columns: ${over ? "repeat(auto-fill, minmax(300px, 1fr))" : "1fr"}; }
         .rows:empty { display: none; }
@@ -83,17 +88,17 @@
         .chart { display: flex; flex-direction: column; height: 100%; min-height: 90px; padding: 6px 12px 8px; gap: 2px; color: var(--muted); }
         .chart svg { flex: 1; min-height: 40px; width: 100%; border-left: 1px solid var(--line); border-bottom: 1px solid var(--line); }
         .chart polyline { fill: none; stroke: var(--accent); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
-        .caption { position: fixed; z-index: 0; pointer-events: none; padding: 3px 9px; border-radius: 0 6px 0 0; background: rgba(var(--panel), 0.72);
+        .caption { position: fixed; z-index: 0; pointer-events: none; padding: 3px 9px; border-radius: 0 6px 0 0; background: rgba(var(--panel), var(--veil-caption));
                    color: var(--text); pointer-events: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         /* The words of a box of a diagram are inside it, its first line as its title; those of a link are around its middle. */
         .caption.inside { background: none; border-radius: 0; padding: 12px 14px 0; white-space: pre-line; text-overflow: clip; color: var(--muted); }
         .caption.inside::first-line { color: var(--text); font-weight: 600; }
-        .caption.middle { background: rgba(14, 17, 22, 0.78); border-radius: 6px; padding: 4px 8px; white-space: pre-line; text-overflow: clip;
+        .caption.middle { background: rgba(var(--link-ground), var(--veil-link)); border-radius: 6px; padding: 4px 8px; white-space: pre-line; text-overflow: clip;
                           text-align: center; font-size: 12px; transform: translate(-50%, -50%); color: var(--muted); }
         .caption.middle::first-line { color: var(--text); }
         /* A view that floats: the scene draws it under the stage of its panel, which is clear; the page writes its words there. */
         .panel.floating { background: none; min-width: 360px; }
-        .panel.floating > header { background: rgba(var(--panel), 0.74); border-radius: 11px 11px 0 0; }
+        .panel.floating > header { background: rgba(var(--panel), var(--veil)); border-radius: 11px 11px 0 0; }
         .panel.floating.folded > header { border-radius: 11px; }
         .panel.floating.folded { width: 320px !important; }
         .panel.floating:not(.folded) > .body { display: flex; flex-direction: column; overflow: hidden; }
@@ -104,7 +109,7 @@
         .stage > .middle { text-align: center; transform: translate(-50%, -50%); }
         .stage > .told { font-size: 12.5px; line-height: 1.45; overflow-y: auto; pointer-events: auto; scrollbar-width: thin; }
         .stage > .told::first-line { font-weight: 600; }
-        .more { background: rgba(var(--panel), 0.92); border-top: 1px solid var(--line); max-height: 45%; overflow-y: auto; flex: none; }
+        .more { background: rgba(var(--panel), var(--veil-more)); border-top: 1px solid var(--line); max-height: 45%; overflow-y: auto; flex: none; }
         .more > summary { padding: 4px 12px; color: var(--muted); cursor: pointer; }
         .more .rows { grid-template-columns: 1fr; }
     ` }));
