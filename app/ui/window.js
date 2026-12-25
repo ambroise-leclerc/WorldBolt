@@ -67,6 +67,11 @@
         .rows:empty { display: none; }
         .rows + .rows, .controls + .rows, .rows + .controls { border-top: 1px solid var(--line); }
         .rows > div { display: grid; grid-template-columns: minmax(96px, auto) 1fr; gap: 12px; }
+        .rows > div.explains { cursor: help; }
+        .rows > div.explains:hover dt { color: var(--text); }
+        .rows > div > .from { grid-column: 1 / -1; margin: 0 0 4px; padding-left: 10px; border-left: 2px solid var(--line); color: var(--muted);
+                              white-space: normal; }
+        .rows > div > .from[hidden] { display: none; }
         dt { color: var(--muted); white-space: pre; }
         dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
         .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; }
@@ -182,10 +187,28 @@
         return panel;
     };
 
-    // A row is a label and its value; its third field says whether it is a detail.
+    // A row is a label and its value; its third field says whether it is a detail, and its fourth, when it has one,
+    // where its value comes from: words the program wrote, shown under the row when the row is pressed, and
+    // kept shown while the rows are read again. Its fifth field is what the program tells it from the other rows
+    // of its list by: two rows may bear one label. What was asked is kept for each list apart.
+    const askedOf = new WeakMap();
     const rows = (list, given) => {
-        list.replaceChildren(...given.map(([label, value]) =>
-            element("div", {}, element("dt", { textContent: label }), element("dd", { textContent: value ?? "" }))));
+        if (!askedOf.has(list)) askedOf.set(list, new Set());
+        const asked = askedOf.get(list);
+        list.replaceChildren(...given.map(([label, value, , from, id]) => {
+            const row = element("div", {}, element("dt", { textContent: label }), element("dd", { textContent: value ?? "" }));
+            if (!from) return row;
+            const which = id || label;
+            const origin = element("p", { className: "from", textContent: from, hidden: !asked.has(which) });
+            row.classList.add("explains");
+            row.title = "Press to see where this comes from";
+            row.append(origin);
+            row.addEventListener("click", () => {
+                if (!asked.delete(which)) asked.add(which);
+                origin.hidden = !asked.has(which);
+            });
+            return row;
+        }));
     };
     const changing = element("dl", { className: "rows" });
     const inScene = element("dl", { className: "rows" });

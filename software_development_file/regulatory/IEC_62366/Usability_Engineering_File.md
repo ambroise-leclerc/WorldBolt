@@ -139,6 +139,15 @@ each slows the other, which nothing on the screen says; the window cannot choose
 which are given on the command line; and closing the window stops a training that runs, with
 nothing written and no question asked.
 
+A line of the panel of the session says where its value comes from when it is pressed: words
+appear under it, and stay while the figures are read again. It was pressed with a real pointer in
+the GNOME Shell without a screen, on the development machine, on 2026-12-25: no person used it.
+Known problems: nothing on the screen says that a line can be pressed, but the shape of the
+pointer over it and a word when the pointer rests; the words of one line widen its whole row of
+the panel, which leaves a gap beside it; and the lines of the panels that float, the machine, the
+latents and a training, are not explained this way: their own fold says what they say and from
+what.
+
 Known problems: over the scene, the panels cover part of the images until they are moved or
 folded; choosing the learned model for the first time stops the panel from answering while
 the model is prepared, a time that was not measured; a session started again shows the figures of the last

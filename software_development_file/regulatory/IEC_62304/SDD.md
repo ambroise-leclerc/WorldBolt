@@ -41,6 +41,7 @@
 | `worldbolt.app.train`, `worldbolt-train` | `app/Train.cppm`, `app/TrainMain.cpp` | `app_spec` (APP-TRAIN-001, APP-LOOP-001, APP-LOOP-002) |
 | `worldbolt.app.latentview` | `app/LatentView.cppm` | `app_spec` (APP-LATENTVIEW-001 to APP-LATENTVIEW-003) |
 | `worldbolt.app.trainingwatch` | `app/TrainingWatch.cppm` | `app_spec` (APP-TRAINWATCH-001, APP-TRAINWATCH-002) |
+| `worldbolt.app.explained` | `app/Explained.cppm` | `app_spec` (APP-EXPLAIN-001) |
 | `worldbolt.app.loop` | `app/Loop.cppm` | `app_spec` (APP-LOOP-001 to APP-LOOP-003) |
 | `worldbolt.app.latents` | `app/Latents.cppm` | `app_spec` (APP-LATENT-001, APP-LATENT-002) |
 | Training tool of versions 1 to 3 | `tools/train/train_patch_predictor.py` | by its golden examples, reproduced by `MOD-LEARNED-001` and `MOD-LEARNED-007`; kept as a record, not extended (ADR-018) |

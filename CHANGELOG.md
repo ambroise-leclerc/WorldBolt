@@ -39,6 +39,9 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- Each line of the panel of a session says where its value comes from: what counted or measured
+  it, and when. The words are written by the program beside the figure, and the page shows them
+  under a line that is pressed.
 - A published model reproduced: assembled from the fetched weights of DINOv2 small, the image
   encoder gives what the code of its publisher gives of one image, within 7e-5 on every backend
   among numbers up to 13. The example is kept under `models/published/`; the weights are not.

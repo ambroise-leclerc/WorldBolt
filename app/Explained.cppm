@@ -1,0 +1,180 @@
+// SPDX-License-Identifier: EUPL-1.2
+// Author: Ambroise Leclerc
+//
+// WorldBolt - the workshop application
+// Role: the facts and the figures of a session as a window lists them, each with where it comes
+//       from (ADR-017; roadmap, A9). A figure on a screen is believed more than it should be
+//       when nothing says what measured it: here every line says what it is, what counted or
+//       measured it, and when. The words are written here; a page only places them.
+//
+// What a line says of where it comes from is a statement about the code, not a measure: it is
+// kept beside the line it explains so that changing one without the other is seen, and a
+// scenario compares the figures themselves with a session run without a window.
+
+export module worldbolt.app.explained;
+
+import std;
+import worldbolt.core;
+import worldbolt.events;
+import worldbolt.sinks;
+import worldbolt.app.engine;
+import worldbolt.app.shown;
+import worldbolt.app.devices;
+import worldbolt.app.conductor;
+
+export namespace worldbolt::app {
+
+/// A line of a panel: what is told, its value, whether it explains rather than is watched, and
+/// where it comes from.
+struct Explained {
+    std::string label;
+    std::string value;
+    bool detail{false};
+    std::string from;
+    /// What tells this line from every other of its list, when its label does not: the lines of
+    /// two executors, or of two memories, bear the same labels. Empty: its label does.
+    std::string id{};
+};
+
+/// Where the figures the engine published come from, for every line made of them.
+constexpr std::string_view fromTheEvents =
+    "counted from the events the engine published since the session was last started: each kernel, each batch and each byte moved is an "
+    "event it wrote into a stream; this view reads that stream, and the engine never does (ADR-017, point 7)";
+
+/// What a session is, for a view of the window: the whole session, its source alone, or its arm.
+[[nodiscard]] std::vector<Explained> explainedFacts(const Conducted& state, const ConductedWith& with, std::string_view view) {
+    if (view == "arm") {
+        const auto& arm = state.arm;
+        return {{"Arm", arm ? std::format("{} (simulated: nothing real is moved)", arm->simulator) : std::string{"this session has none"}, false,
+                 "the simulator that computes the arm, as it names itself: every figure of the arm is of that simulation, not of a robot (ADR-007)"}};
+    }
+    const StreamDescription& stream = with.stream;
+    return {{"Source", std::format("{} ({}x{}, {})", stream.name, stream.geometry.width, stream.geometry.height, toString(stream.modality)), false,
+             "what the source says of itself: its name, the columns and rows of its frames, and what kind of image they are; the origin of its data "
+             "is stated above, and is the stream's own statement too (ADR-010)"}};
+}
+
+/// Where a session stands and what it measured, for a view of the window, each line with where it
+/// comes from. `events` is the stream the engine published into, or nothing; `during` what it
+/// published since the session was last started.
+[[nodiscard]] std::vector<Explained> explainedFigures(const Conducted& state, const ConductedWith& with, const EventStream* events, const Totals& during,
+                                                      std::string_view view) {
+    const std::string running = !state.stopped.empty() ? "stopped: " + state.stopped
+                                : state.over           ? std::string{"over: the last step stays shown"}
+                                : state.paused         ? std::string{"paused"}
+                                                       : std::string{"running"};
+    const Explained session{"Session", running, false,
+                            "where the session stands, as its conductor says: running at the rate of its source, paused, over when its frames are run or "
+                            "its source ended, or stopped by a step that failed, with the reason"};
+    if (view == "source") {
+        // The window of the source: what it gave, and whether the session takes it.
+        return {{"Frames", std::format("{} given to the session", state.statistics.frames), false,
+                 "counted by the session: one for each frame it took from the source since it was last started"},
+                session};
+    }
+    if (view == "arm") {
+        std::vector<Explained> rows{session};
+        if (state.arm) {
+            for (auto& [label, value] : drawArm({0.0F, 0.0F, 620.0F, 400.0F}, *state.arm).rows) {
+                rows.push_back({std::move(label), std::move(value), false,
+                                "from the simulated arm and from the guidance, as they were at the last step of the session: where the simulation puts the "
+                                "tip and the cavity is its truth, where the guidance saw the cavity is its estimate from a frame; nothing real is moved"});
+            }
+        }
+        return rows;
+    }
+    const PredictionStatistics& measured = state.statistics;
+    std::vector<Explained> rows{
+        {"Model", state.model, false, "the name the model gives itself; choosing another starts the session again from its first frame"},
+        {"Frames", std::format("{} observed, {} scored", measured.frames, measured.scoredFrames), false,
+         "counted by the session since it was last started: a frame is observed when the source gave it, and scored when the model had predicted it "
+         "before; the first frames have no prediction to be compared with"}};
+    if (measured.scoredFrames > 0) {
+        rows.push_back({"Error of the last step", std::format("{:.6f} (mean squared)", measured.lastSquaredError), false,
+                        "the mean, over the pixels of the last frame, of the square of the difference between the frame the model had predicted and the frame "
+                        "the source then gave, intensities between 0 and 1; computed by the session in host memory, before the model observes that "
+                        "frame (ADR-005)"});
+        rows.push_back({"Mean error", std::format("{:.6f} (mean squared)", measured.meanSquaredError), false,
+                        "the mean of the error of a step over the frames scored since the session was last started: every model is compared on this, "
+                        "next to a predictor that learns nothing"});
+        rows.push_back({"To predict", std::format("{:.3f} ms a step (mean), {:.3f} ms at worst", measured.meanPredictionSeconds * 1e3,
+                                                  measured.worstPredictionSeconds * 1e3),
+                        false,
+                        "the time the model took to give its prediction, read by the session on the clock of the machine around that call alone: the "
+                        "mean and the largest over the frames scored. Drawing and the source are not in it"});
+    }
+    rows.push_back(session);
+    if (state.starts > 1) {
+        rows.push_back({"Started", std::format("{} times: the figures are of the last", state.starts), false,
+                        "counted by the conductor: once when the window opened, and once more each time the session was started again or its model changed"});
+    }
+
+    // What explains: the engine of a learned model, then what the engine published since the
+    // session was last started.
+    std::size_t said = 0;
+    for (const auto part : std::views::split(std::string_view{with.engine}, '\n')) {
+        const std::string_view line{part};
+        const std::size_t space = line.find(' ');
+        if (line.empty() || line.starts_with(' ') || space == std::string_view::npos) {
+            continue; // the lines of a whole plan are for the terminal
+        }
+        const std::size_t value = line.find_first_not_of(' ', space);
+        // Two lines of what the engine said may bear one label: each is told from the others by its place among them.
+        rows.push_back({std::string{line.substr(0, space)}, value == std::string_view::npos ? std::string{} : std::string{line.substr(value)}, true,
+                        "what the engine said when the model was assembled: the file of its weights, what computes it, and the plan it was given, "
+                        "preferred on the measured time of a whole step (ADR-012)",
+                        std::format("said {}: {}", said++, line.substr(0, space))});
+    }
+    if (!with.robot.empty()) {
+        rows.push_back({"Robot", std::format("{} (simulated: nothing real is moved)", with.robot), true,
+                        "the simulator that computes the arm, as it names itself (ADR-007)"});
+    }
+    rows.push_back({"Prediction drawn", state.predictionOnAdapter ? "from the card, where the model computed it" : "after being placed on the card", true,
+                    "whether the frame drawn as the prediction was left on the card by the model that computed it there, or computed in host memory and "
+                    "placed on the card to be drawn: told by what shows the session, at the last step"});
+    if (events != nullptr) {
+        for (const auto& [executor, did] : during.executors) {
+            if (did.kernels == 0 && did.drawn == 0 && did.bytesPlaced == 0 && did.imagesHandedOver == 0) {
+                continue;
+            }
+            const std::string who{events->nameOf(executor)};
+            rows.push_back({"Engine", who, true, std::format("who computed, as it names itself in the stream of the engine; {}", fromTheEvents), "engine: " + who});
+            rows.push_back({"  computed",
+                            did.batches != 0 ? std::format("{} kernels in {} batches", did.kernels, did.batches) : std::format("{} kernels", did.kernels), true,
+                            std::string{fromTheEvents}, "computed: " + who});
+            rows.push_back({"  longest", std::format("{} for one kernel or one batch, since the engine started", milliseconds(std::chrono::duration<double>(did.longest).count())),
+                            true, std::format("the longest time one event of this executor says it took; {}", fromTheEvents), "longest: " + who});
+            if (did.bytesPlaced != 0 || did.bytesFetched != 0) {
+                rows.push_back({"  moved",
+                                std::format("{} placed, {} brought back", byteCount(static_cast<std::int64_t>(did.bytesPlaced)),
+                                            byteCount(static_cast<std::int64_t>(did.bytesFetched))),
+                                true, std::format("the bytes of the operands placed where this executor computes and of the results fetched back; {}", fromTheEvents),
+                                "moved: " + who});
+            }
+            if (did.imagesHandedOver != 0) {
+                rows.push_back({"  shown", std::format("{} images handed over, no byte moved, made of {} images and shapes drawn", did.imagesHandedOver, did.drawn), true,
+                                std::format("the images this executor drew and gave to a window as they were, with no copy; {}", fromTheEvents), "shown: " + who});
+            }
+        }
+        for (const auto& [domain, held] : events->totals().held) {
+            rows.push_back({"Held", std::format("{} in {}", byteCount(held), events->domainName(domain)), true,
+                            "the bytes the engine holds in this memory now: what it said it took less what it said it gave back, since it started. It is "
+                            "the engine's own count, not a reading of the card",
+                            std::format("held: {}", events->domainName(domain))});
+        }
+    }
+    return rows;
+}
+
+/// The facts of a conducted session.
+[[nodiscard]] std::vector<Explained> explainedFacts(const Conductor& conductor, std::string_view view) {
+    return explainedFacts(conductor.state(), conductor.with(), view);
+}
+
+/// The figures of a conducted session, with what its engine published since it was last started.
+[[nodiscard]] std::vector<Explained> explainedFigures(const Conductor& conductor, std::string_view view) {
+    const auto& events = conductor.events();
+    return explainedFigures(conductor.state(), conductor.with(), events.get(), events ? conductor.publishedSinceStart() : Totals{}, view);
+}
+
+} // namespace worldbolt::app

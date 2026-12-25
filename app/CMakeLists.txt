@@ -17,6 +17,7 @@ target_sources(worldbolt_app_support
             Devices.cppm
             LatentView.cppm
             Conductor.cppm
+            Explained.cppm
             Places.cppm
             MachineView.cppm
             Workbench.cppm

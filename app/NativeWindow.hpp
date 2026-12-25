@@ -59,6 +59,12 @@ struct Row {
     std::string value;
     /// True for what explains rather than what is watched: a page over the scene folds it away.
     bool detail{false};
+    /// Where the value comes from: what counted or measured it, and when. A page shows it when
+    /// the line is asked. Empty: the line says nothing of it.
+    std::string from{};
+    /// What tells the line from every other of its list when its label does not. Empty: its
+    /// label does.
+    std::string id{};
 };
 
 /// Where the words of a caption go in its rectangle: at its foot, as under an image; inside it
