@@ -44,6 +44,9 @@ struct Options {
     std::optional<double> pulsation{};
     /// With the simulated source: the number of the scene, 0 for the one of ADR-016.
     std::uint64_t scene{0};
+    /// With the simulated source: the scene has a second cavity, drawn from its number, which does
+    /// not pulsate and is carried by the tissue.
+    bool secondCavity{false};
     bool robot{false}; ///< With the simulated source: a simulated arm holds the probe.
     GuideKind guide{GuideKind::Predicted}; ///< With the arm: which frame guides it.
     /// With the arm guided by what the model predicts: how many frames further than the one being
@@ -161,6 +164,9 @@ constexpr std::string_view usage =
     "                              size, how it pulsates, the probe and the tissue are drawn from N, the\n"
     "                              same for the same N (default: 0, the scene of ADR-016). A seed changes\n"
     "                              the grain of the tissue, a scene what is looked at\n"
+    "  --second-cavity             with --source simulated, the scene has a second cavity, drawn from its\n"
+    "                              number: it does not pulsate, and the tissue carries it as the first\n"
+    "                              does. A scene with no room for one is refused\n"
     "  --pulsation FRACTION        with --source simulated, how much the radius of the cavity changes,\n"
     "                              from 0, tissue that stays in place, to 0.5 (default: 0.2, or what the\n"
     "                              scene draws)\n"
@@ -492,6 +498,8 @@ template <typename Integer>
                 return fail(ErrorCode::InvalidArgument, std::format("'{}' is not the number of a scene", *text));
             }
             options.scene = *scene;
+        } else if (argument == "--second-cavity") {
+            options.secondCavity = true;
         } else if (argument == "--seed") {
             const auto text = value();
             if (!text) { return std::unexpected(text.error()); }
@@ -686,6 +694,12 @@ template <typename Integer>
     }
     if (options.scene != 0 && options.robot) {
         return fail(ErrorCode::InvalidArgument, "--scene is not used with --robot: the arm is guided over the scene of ADR-007, whose cavity is under its resting place");
+    }
+    if (options.secondCavity && options.source != SourceKind::Simulated) {
+        return fail(ErrorCode::InvalidArgument, "--second-cavity is only used with --source simulated");
+    }
+    if (options.secondCavity && options.robot) {
+        return fail(ErrorCode::InvalidArgument, "--second-cavity is not used with --robot: the guidance of the arm looks for one cavity, and was never tried with two");
     }
     if (options.probeSweep && options.source != SourceKind::Simulated) {
         return fail(ErrorCode::InvalidArgument, "--probe-sweep is only used with --source simulated");

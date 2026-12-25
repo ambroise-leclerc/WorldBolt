@@ -190,6 +190,13 @@ export namespace worldbolt::app {
                                     *options.pulsation, options.scene, sceneOf(options.scene).cavityPulsation));
         }
     }
+    if (options.secondCavity) {
+        // Drawn once the pulsation is known: the second is clear of the first at its largest.
+        config = withSecondCavity(config);
+        if (config.secondRadiusMetres <= 0.0) {
+            return fail(ErrorCode::InvalidArgument, std::format("scene {} has no room for a second cavity clear of its first: take another scene", options.scene));
+        }
+    }
     return config;
 }
 

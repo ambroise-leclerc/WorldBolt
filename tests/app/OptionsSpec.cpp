@@ -122,6 +122,9 @@ const speclab::Register everyOption{"Every option is read", "app,unit", [] {
             Assertions::assertTrue(!parse({"--source", "simulated"})->probeSweep, "without a sweep the probe stays where it is");
             Assertions::assertTrue(!parse({"--source", "simulated"})->pulsation.has_value() && parse({"--source", "simulated"})->scene == 0,
                                    "without them the scene and its pulsation are those of ADR-016");
+            const auto twoCavities = parse({"--source", "simulated", "--scene", "7", "--second-cavity"});
+            Assertions::require(twoCavities.has_value() && twoCavities->secondCavity && twoCavities->scene == 7 && !parse({"--source", "simulated"})->secondCavity,
+                                "a scene is asked a second cavity, and has none unless it is asked");
             const auto seventh = parse({"--source", "simulated", "--scene", "7", "--pulsation", "0.1"});
             Assertions::require(seventh.has_value() && seventh->scene == 7 && seventh->pulsation == 0.1, "a scene is asked for by its number, and its pulsation can be set");
             const auto inPlace = parse({"--source", "simulated", "--pulsation", "0", "--probe-sweep", "5:4"});
@@ -256,6 +259,8 @@ const speclab::Register refusals{"A command line that cannot be honoured is refu
                 {"--scene", "3"},
                 {"--source", "simulated", "--scene", "third"},
                 {"--source", "simulated", "--robot", "--scene", "3"},
+                {"--second-cavity"},
+                {"--source", "simulated", "--robot", "--second-cavity"},
                 {"--measure-again"},
                 {"--ui", "--events-file", "events.txt"},
                 {"--view", "--train", "a.wbrec", "--train-validation", "v.wbrec", "--train-output", "o.safetensors", "--events-file", "a.wbrec"},

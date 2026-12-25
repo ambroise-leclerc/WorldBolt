@@ -69,8 +69,15 @@ scatterers are now points at places of their own, and the same scenarios give th
    whole in the image. A stream says which scene it is, and a run prints its figures. The seed
    still chooses the scatterers and the noise: two seeds of one scene are the same thing looked
    at through another grain, and a model has to be judged on scenes it never saw, not on seeds
-   (roadmap, T2). **Every scene is one cavity**: several, or another kind of tissue, are not
-   drawn.
+   (roadmap, T2). **Every scene is one cavity**, unless a second is asked for (point 10): more,
+   or another kind of tissue, are not drawn.
+
+10. *(added on 2026-12-25)* **A scene can have a second cavity, which does not pulsate.** It is a
+    hole of the tissue at rest, with a wall, and the tissue carries it as the first cavity changes,
+    by the same law that keeps the area of the tissue: it moves away from the first and back, and
+    keeps its own area. Two cavities that both pulsate are not drawn: the law is that of one
+    centre, and two such laws do not compose into one that keeps areas. The second is drawn from
+    the number of the scene when it is asked for (`--second-cavity`), where the scene has room.
 
 ## Alternatives Considered
 - **Making the synthetic source depend on a probe pose.** It would answer the robot's question

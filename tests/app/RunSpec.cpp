@@ -175,6 +175,56 @@ const speclab::Register scenesStayWhole{"A scene is run with the pulsation it wa
         .Execute();
 }};
 
+const speclab::Register scenesHaveASecondCavity{"A scene is run with a second cavity when it is asked for, or refused when it has no room for one", "app,unit", [] {
+    return speclab::Test("APP-SCENE-002")
+        .Then("the stream and the run say that the scene has a second cavity that does not pulsate, with its figures; the frames are other frames than without it; a scene with no room for one is refused with the reason; and with another pulsation the second is still clear of the first", [] {
+            Options options;
+            options.source = SourceKind::Simulated;
+            options.geometry = {64, 64};
+            options.frames = 3;
+            options.scene = 3;
+            auto without = prepareRun(options, nullptr);
+            Assertions::require(without.has_value() && drive(**without, 3).has_value(), "the scene without a second cavity must run");
+            options.secondCavity = true;
+            auto with = prepareRun(options, nullptr);
+            Assertions::require(with.has_value(), "the scene with a second cavity must be preparable: {}", with ? "" : with.error().message);
+            Assertions::assertTrue((*with)->scene.source->description().name == "simulated ultrasound, linear pulse-echo model of a pulsating cavity, scene 3, with a second cavity that does not pulsate" &&
+                                       (*with)->scene.source->description().provenance == Provenance::Simulated,
+                                   "the stream says that it has a second cavity, and that its data is simulated");
+            const std::string said = summary(**with, options);
+            Assertions::assertTrue(said.contains("a second cavity of 3.3 mm of radius, +14.8 mm across and 32.0 mm deep at rest, which does not pulsate and is carried by the tissue") &&
+                                       !summary(**without, options).contains("a second cavity"),
+                                   "the run gives its figures, and says nothing of one where there is none");
+            Assertions::require(drive(**with, 3).has_value(), "and it runs");
+            Assertions::assertTrue((*with)->metrics.statistics().meanSquaredError != (*without)->metrics.statistics().meanSquaredError, "its frames are other frames than those without it");
+
+            // Among the first scenes, one with no room for a second cavity: it is refused, and says to take another.
+            std::optional<std::uint64_t> full;
+            for (std::uint64_t number = 1; number <= 200 && !full; ++number) {
+                if (withSecondCavity(sceneOf(number)).secondRadiusMetres == 0.0) {
+                    full = number;
+                }
+            }
+            Assertions::require(full.has_value(), "one of the first two hundred scenes has no room for a second cavity");
+            options.scene = *full;
+            const auto refused = prepareRun(options, nullptr);
+            Assertions::require(!refused.has_value() && refused.error().code == ErrorCode::InvalidArgument &&
+                                    refused.error().message == std::format("scene {} has no room for a second cavity clear of its first: take another scene", *full),
+                                "a scene with no room is refused with the reason");
+            // With a larger pulsation, the second is drawn clear of the first at that pulsation.
+            options.scene = 3;
+            options.pulsation = 0.4;
+            const auto config = simulatedConfig(options);
+            Assertions::require(config.has_value(), "scene 3 keeps its cavity whole at a pulsation of 0.4: {}", config ? "" : config.error().message);
+            if (config->secondRadiusMetres > 0.0) {
+                const double apart = std::hypot(config->secondLateralMetres - config->cavityLateralMetres, config->secondDepthMetres - config->cavityDepthMetres);
+                Assertions::assertTrue(apart >= config->cavityRadiusMetres * 1.4 + 2.0 * config->wallThicknessMetres + config->secondRadiusMetres + 0.001 - 1e-12,
+                                       "the second is clear of the first at its largest, with the pulsation that was asked");
+            }
+        })
+        .Execute();
+}};
+
 const speclab::Register writesItsEvents{"A run writes the events of the engine to a file", "app,integration", [] {
     return speclab::Test("APP-EVENTS-001")
         .Then("every event the stream published up to the end of the session is in the file, in its order, and replays to the same totals; and what the run prints says how many", [] {

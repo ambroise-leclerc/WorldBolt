@@ -148,6 +148,46 @@ What these figures say and do not say:
   hand: one cavity each, the same first-order model. Nothing was measured outside those ranges,
   and how many scenes are needed was not measured either.
 
+## With a second cavity
+
+No version was trained on a scene with more than one cavity. The simulated source can now draw a
+second one, which does not pulsate and is carried by the tissue (ADR-016, point 10). Do the
+models hold on it? The unseen scenes 102 to 108, each recorded with the probe still and swept,
+with and without a second cavity, the same seeds: 14 recordings each way. Scene 101 has no room
+for a second cavity. Mean squared error, on the reference backend (`worldbolt-train --score`).
+Measured on 2026-12-25.
+
+| | Persistence | v4 | v6 | v7 |
+|---|---|---|---|---|
+| One cavity: mean over the 14 recordings | 0.003780 | 0.002430 | 0.002322 | 0.002368 |
+| With a second cavity | 0.003919 | 0.002523 | 0.002424 | 0.002478 |
+| What the second cavity adds, recording by recording, on average | +4.5 % | +4.5 % | +5.6 % | +5.7 % |
+| At least and at most | +1.6 to +12.6 % | +1.8 to +8.7 % | +1.6 to +12.8 % | +2.2 to +12.2 % |
+| One cavity: recordings below both persistences, of 14 | | 10 | 14 | 14 |
+| With a second cavity | | 11 | 14 | 14 |
+
+What these figures say and do not say:
+- **Versions 6 and 7 stay below both persistences on every recording**, with a second cavity as
+  without. Version 6 is under the better of the two persistences by 22.3 % on average without it
+  and by 21.8 % with it; by 5.0 % and 4.5 % on the recording where it is nearest.
+- **A second cavity makes every predictor a little worse, persistence included**: there is more
+  edge in the image, and filling that changes at each frame. The learned models lose about one
+  point more than persistence does.
+- It is one kind of second structure: a hole that does not pulsate, of 3 to 5 mm, of the same
+  first-order model. A model that predicts patch by patch has seen dark patches with a bright
+  edge; it has not seen two things that move differently, and here the second barely moves.
+- Nothing was trained on these scenes, and the loop of the arm was not tried with two cavities:
+  its guidance looks for one.
+
+```bash
+for n in 102 103 104 105 106 107 108; do
+    build-gcc/app/worldbolt --source simulated --scene $n --seed $n --frames 200 --second-cavity --record two$n.wbrec > /dev/null
+    build-gcc/app/worldbolt --source simulated --scene $n --seed $n --frames 200 --probe-sweep 5:4 --second-cavity --record twosweep$n.wbrec > /dev/null
+done
+build-gcc/app/worldbolt-train --score models/patch-predictor-v4.safetensors models/patch-predictor-v6.safetensors models/patch-predictor-v7.safetensors \
+    --on two10[2-8].wbrec twosweep10[2-8].wbrec
+```
+
 ## At two precisions
 
 What does a model lose when its numbers are kept in 16-bit floats? The half-precision backend is

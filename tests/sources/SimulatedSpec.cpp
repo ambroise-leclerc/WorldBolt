@@ -384,6 +384,174 @@ const speclab::Register cavityIsWhereItIsPut{"The cavity is where the scene puts
         .Execute();
 }};
 
+/// What is dark in a part of the image, given in metres across from its middle and in depth: its
+/// area and where its middle is, from blocks of four pixels by four.
+Dark darkIn(const SimulatedUltrasoundConfig& config, std::uint64_t index, double left, double right, double top, double bottom) {
+    const std::size_t width = config.geometry.width;
+    const std::size_t height = config.geometry.height;
+    const double pixelAcross = config.widthMetres / static_cast<double>(width);
+    const double pixelDeep = config.depthMetres / static_cast<double>(height);
+    const auto envelope = envelopeOf(config, index);
+    const double tissue = meanOver(envelope, width, 0, 4, width, 16);
+    const auto column = [&](double metres) { return static_cast<std::size_t>(std::clamp(metres / pixelAcross + static_cast<double>(width) / 2.0, 0.0, static_cast<double>(width - 4))) / 4 * 4; };
+    const auto row = [&](double metres) { return static_cast<std::size_t>(std::clamp(metres / pixelDeep, 0.0, static_cast<double>(height - 4))) / 4 * 4; };
+    Dark dark;
+    std::size_t blocks = 0;
+    for (std::size_t y = row(top); y < row(bottom); y += 4) {
+        for (std::size_t x = column(left); x < column(right); x += 4) {
+            if (meanOver(envelope, width, x, y, x + 4, y + 4) < tissue / 3.0) {
+                ++blocks;
+                dark.across += (static_cast<double>(x) + 2.0 - static_cast<double>(width) / 2.0) * pixelAcross;
+                dark.depth += (static_cast<double>(y) + 2.0) * pixelDeep;
+            }
+        }
+    }
+    Assertions::require(blocks > 0, "something is dark in that part of the image");
+    dark.area = static_cast<double>(blocks) * 16.0 * pixelAcross * pixelDeep;
+    dark.across /= static_cast<double>(blocks);
+    dark.depth /= static_cast<double>(blocks);
+    return dark;
+}
+
+const speclab::Register secondCavityIsCarried{"A second cavity does not pulsate, and the tissue carries it as the first does", "sources,unit", [] {
+    return speclab::Test("SRC-SIM-010")
+        .Then("its middle is where tissue that keeps its area puts it at each end of the cycle of the first, it keeps its own area while the first's nearly triples, its wall is bright, and a second cavity that would be in the first is refused", [] {
+            SimulatedUltrasoundConfig config;
+            config.geometry = {256, 256};
+            config.attenuation = 0.0;
+            config.noiseDecibels = -200.0;
+            config.framesPerSecond = 48.0;
+            config.cyclesPerSecond = 1.0;
+            config.cavityRadiusMetres = 0.006;
+            config.cavityPulsation = 0.25;
+            config.cavityLateralMetres = -0.006;
+            config.cavityDepthMetres = 0.020;
+            // 4 mm of radius, 16 mm to the right of the first at rest, at the same depth.
+            config.secondRadiusMetres = 0.004;
+            config.secondLateralMetres = 0.010;
+            config.secondDepthMetres = 0.020;
+            // What the physics predicts, by hand: tissue keeps its area, so a point 16 mm from the middle of the first at
+            // rest is at sqrt(16^2 - 6^2 + R^2) mm of it when its radius is R. R = 7.5 mm at its largest: 16.62 mm.
+            // R = 4.5 mm at its smallest: 15.50 mm. The second is then 10.62 mm and 9.50 mm across, and never moves in depth.
+            SimulatedUltrasoundConfig largest = config;
+            largest.cyclePhase = 0.25;
+            SimulatedUltrasoundConfig smallest = config;
+            smallest.cyclePhase = 0.75;
+            // What is dark in a part of the image, as the mean over eight grains of the tissue: the ragged edge of a dark
+            // region in speckle moves its middle by a fraction of a millimetre from one grain to the next.
+            const auto over = [&](SimulatedUltrasoundConfig of, double left, double right, double top, double bottom) {
+                Dark mean;
+                for (std::uint64_t seed = 1; seed <= 8; ++seed) {
+                    of.seed = seed;
+                    const Dark one = darkIn(of, 0, left, right, top, bottom);
+                    mean.area += one.area / 8.0;
+                    mean.across += one.across / 8.0;
+                    mean.depth += one.depth / 8.0;
+                }
+                return mean;
+            };
+            // The part of the image the second is in, away from the first: from 3 mm across to the right edge.
+            const auto second = [&](const SimulatedUltrasoundConfig& of) { return over(of, 0.003, 0.020, 0.010, 0.030); };
+            const auto first = [&](const SimulatedUltrasoundConfig& of) { return over(of, -0.020, 0.002, 0.008, 0.032); };
+            const Dark atRest = second(config);
+            const Dark pushed = second(largest);
+            const Dark drawn = second(smallest);
+            std::println("a second cavity 10.0 mm across at rest, of 4 mm of radius ({:.1f} mm2): found {:+.2f} mm at rest, {:+.2f} mm with the first at its largest (10.62), "
+                         "{:+.2f} mm at its smallest (9.50); areas {:.1f}, {:.1f} and {:.1f} mm2, while the first has {:.1f} and {:.1f} mm2",
+                         std::numbers::pi * 16.0, atRest.across * 1e3, pushed.across * 1e3, drawn.across * 1e3, atRest.area * 1e6, pushed.area * 1e6, drawn.area * 1e6,
+                         first(largest).area * 1e6, first(smallest).area * 1e6);
+            Assertions::assertNear(0.010, atRest.across, 0.0003, "at rest the second cavity is where it was put");
+            Assertions::assertNear(0.01062, pushed.across, 0.0003, "the first at its largest pushes it 0.62 mm further");
+            Assertions::assertNear(0.00950, drawn.across, 0.0003, "the first at its smallest draws it 0.50 mm nearer");
+            for (const Dark& found : {atRest, pushed, drawn}) {
+                Assertions::assertNear(0.020, found.depth, 0.0003, "it stays at its depth: the first is beside it");
+            }
+            Assertions::assertTrue(pushed.across - drawn.across > 0.0008, "from one end of the cycle to the other it moves by more than what locating it can miss");
+            // It does not pulsate: tissue that keeps its area keeps the area of a hole in it.
+            const double disc = std::numbers::pi * 0.004 * 0.004;
+            for (const Dark& found : {atRest, pushed, drawn}) {
+                Assertions::assertNear(disc, found.area, 2.0 * std::numbers::pi * 0.004 * 0.0006, "its area is that of its radius, at every instant");
+            }
+            Assertions::assertTrue(std::abs(pushed.area - drawn.area) < 0.2 * disc && first(largest).area > 2.2 * first(smallest).area,
+                                   "it keeps its area from one end of the cycle to the other, while the first's nearly triples: 7.5^2 / 4.5^2 = 2.8");
+            // The way the source carries a point is the one a reader can ask for, and is this one.
+            const auto [across, depth] = carried(largest, 0.0, 0.010, 0.020);
+            Assertions::assertTrue(std::abs(across - 0.0106208) < 1e-6 && std::abs(depth - 0.020) < 1e-12, "a point 16 mm from the first is carried to 16.62 mm of it");
+            const auto [inside, insideDepth] = carried(largest, 0.0, -0.005, 0.020);
+            Assertions::assertTrue(inside == -0.005 && insideDepth == 0.020, "a point inside the first cavity at rest is not tissue, and is not carried");
+
+            // Its wall is bright, as the first's: 6 dB, twice the echo of the tissue, over 2.5 mm around it.
+            {
+                const auto envelope = envelopeOf(config, 0);
+                const double pixel = config.widthMetres / 256.0;
+                double wall = 0.0;
+                double far = 0.0;
+                std::size_t inWall = 0;
+                std::size_t inTissue = 0;
+                for (std::size_t y = 0; y < 256; ++y) {
+                    for (std::size_t x = 0; x < 256; ++x) {
+                        const double fromSecond = std::hypot((static_cast<double>(x) + 0.5 - 128.0) * pixel - 0.010, (static_cast<double>(y) + 0.5) * pixel - 0.020);
+                        if (fromSecond > 0.0048 && fromSecond < 0.0058) {
+                            wall += static_cast<double>(envelope[y * 256 + x]);
+                            ++inWall;
+                        } else if (fromSecond > 0.0075 && fromSecond < 0.0095 && static_cast<double>(x) > 150.0) {
+                            far += static_cast<double>(envelope[y * 256 + x]);
+                            ++inTissue;
+                        }
+                    }
+                }
+                const double ratio = (wall / static_cast<double>(inWall)) / (far / static_cast<double>(inTissue));
+                std::println("the wall of the second cavity against the tissue beyond it: {:.2f} times its echo (2.00 for 6 dB)", ratio);
+                Assertions::assertTrue(ratio > 1.5 && ratio < 2.5, "the wall of the second cavity is brighter than the tissue, by about what 6 dB are");
+            }
+
+            // Without a second cavity, nothing is dark where it was.
+            SimulatedUltrasoundConfig alone = config;
+            alone.secondRadiusMetres = 0.0;
+            const auto envelope = envelopeOf(alone, 0);
+            const double tissue = meanOver(envelope, 256, 0, 4, 256, 16);
+            Assertions::assertTrue(meanOver(envelope, 256, 180, 116, 204, 140) > 0.6 * tissue, "a scene without a second cavity has tissue there");
+
+            // A second cavity in the first, or in its wall, is not a scene.
+            SimulatedUltrasoundConfig inside2 = config;
+            inside2.secondLateralMetres = 0.006; // 12 mm from the first: 6 + 4 + 2 x 2.5 = 15 mm are needed
+            const auto refused = SimulatedUltrasoundSource::create(inside2);
+            Assertions::require(!refused.has_value() && refused.error().code == ErrorCode::InvalidArgument && refused.error().message.contains("they would be in each other"),
+                                "two cavities that would be in each other are refused");
+            SimulatedUltrasoundConfig negative = config;
+            negative.secondRadiusMetres = -0.004;
+            Assertions::assertTrue(!SimulatedUltrasoundSource::create(negative).has_value(), "and so is a radius that is none");
+
+            // A scene is given a second cavity from its number: the same each time, whole in the field of view, clear of the first.
+            std::size_t given = 0;
+            for (std::uint64_t number = 1; number <= 200; ++number) {
+                const SimulatedUltrasoundConfig scene = withSecondCavity(sceneOf(number));
+                const SimulatedUltrasoundConfig again = withSecondCavity(sceneOf(number));
+                Assertions::require(scene.secondRadiusMetres == again.secondRadiusMetres && scene.secondLateralMetres == again.secondLateralMetres &&
+                                        scene.secondDepthMetres == again.secondDepthMetres,
+                                    "the second cavity of scene {} is the same each time", number);
+                if (scene.secondRadiusMetres == 0.0) {
+                    continue; // no room in this scene
+                }
+                ++given;
+                const double reach = scene.secondRadiusMetres;
+                Assertions::require(scene.secondRadiusMetres >= 0.003 && scene.secondRadiusMetres <= 0.005 && std::abs(scene.secondLateralMetres) + reach <= 0.019 + 1e-12 &&
+                                        scene.secondDepthMetres - reach >= 0.001 - 1e-12 && scene.secondDepthMetres + reach <= 0.039 + 1e-12,
+                                    "the second cavity of scene {} is whole in the field of view, with 1 mm to spare", number);
+                const double apart = std::hypot(scene.secondLateralMetres - scene.cavityLateralMetres, scene.secondDepthMetres - scene.cavityDepthMetres);
+                Assertions::require(apart >= scene.cavityRadiusMetres * (1.0 + scene.cavityPulsation) + 2.0 * scene.wallThicknessMetres + scene.secondRadiusMetres + 0.001 - 1e-12 &&
+                                        SimulatedUltrasoundSource::create(scene).has_value(),
+                                    "the second cavity of scene {} is clear of the first at its largest, and the scene can be rendered", number);
+            }
+            std::println("of the scenes 1 to 200, {} have room for a second cavity", given);
+            Assertions::assertTrue(given >= 150, "most scenes have room for a second cavity");
+            const std::string words = describeScene(withSecondCavity(sceneOf(3)));
+            Assertions::assertTrue(words.contains("a second cavity of") && words.contains("which does not pulsate and is carried by the tissue") && !describeScene(sceneOf(3)).contains("a second cavity"),
+                                   words);
+        })
+        .Execute();
+}};
+
 const speclab::Register scenesAreDrawn{"A scene is drawn from its number, the same each time, and holds its cavity whole", "sources,unit", [] {
     return speclab::Test("SRC-SIM-009")
         .Then("scene 0 is the scene of today; every other number gives one scene, different from the others, within the ranges stated, that the source accepts", [] {
