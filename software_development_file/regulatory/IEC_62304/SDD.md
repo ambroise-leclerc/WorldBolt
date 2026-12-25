@@ -42,7 +42,7 @@
 | `worldbolt.models.vision` | `src/models/Vision.cppm` | `models_spec` (MOD-VISION-001, MOD-VISION-002) |
 | `worldbolt.sources.metaimage` | `src/sources/MetaImage.cppm` | `sources_spec` (SRC-MHA-001 to SRC-MHA-003) |
 | `worldbolt.training` | `src/training/Training.cppm` | `training_spec` |
-| `worldbolt.app.train`, `worldbolt-train` | `app/Train.cppm`, `app/TrainMain.cpp` | `app_spec` (APP-TRAIN-001, APP-TRAIN-002, APP-LOOP-001, APP-LOOP-002) |
+| `worldbolt.app.train`, `worldbolt-train` | `app/Train.cppm`, `app/TrainMain.cpp` | `app_spec` (APP-TRAIN-001, APP-TRAIN-002, APP-TRAIN-003, APP-TRAIN-004, APP-LOOP-001, APP-LOOP-002) |
 | `worldbolt.app.dataset`, `worldbolt-data` | `app/Dataset.cppm`, `app/DataMain.cpp` | `app_spec` (APP-DATA-001, APP-DATA-002) |
 | `worldbolt.app.latentview` | `app/LatentView.cppm` | `app_spec` (APP-LATENTVIEW-001 to APP-LATENTVIEW-003) |
 | `worldbolt.app.trainingwatch` | `app/TrainingWatch.cppm` | `app_spec` (APP-TRAINWATCH-001, APP-TRAINWATCH-002) |

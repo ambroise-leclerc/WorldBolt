@@ -401,6 +401,21 @@ const speclab::Register drawsATraining{"The view of a training draws its loss, i
                 const auto found = std::ranges::find_if(drawn.rows, [&](const auto& line) { return line.first == label; });
                 return found != drawn.rows.end() ? found->second : std::string{};
             };
+            // Chosen on recordings kept for it: the same ring, and words that say what it is there.
+            TrainingWatched choosing = watched;
+            choosing.unseen = 4;
+            for (CandidateWatched& candidate : choosing.candidates) {
+                candidate.offsetMetres.reset();
+                candidate.persistenceOffsetMetres.reset();
+                candidate.onUnseen = OnUnseen{.part = 0.9, .below = 3};
+                candidate.best = candidate.step == 50;
+            }
+            const DeviceDrawing chosenOn = drawTraining(where, choosing);
+            Assertions::assertTrue(ringsOf(chosenOn).size() == 1 && std::ranges::any_of(chosenOn.captions, [](const Caption& caption) { return caption.text.contains("ringed, the best so far on 4 others (0.9000 of persistence for the newest)"); }) &&
+                                       rowOf(chosenOn, "Chosen").contains("over 4 recordings it does not learn from") &&
+                                       rowOf(chosenOn, "Candidate of step 50").contains("on the 4 recordings it is chosen on, 0.9000 of the best persistence, below both on 3: the best so far among those below both") &&
+                                       rowOf(chosenOn, "Candidate of step 20").ends_with(": not counted") && rowOf(drawing, "Chosen").empty(),
+                                   rowOf(chosenOn, "Candidate of step 50"));
             Assertions::assertTrue(rowOf(ahead, "Steps").contains("each 3 frames ahead where the probe stays in place") &&
                                        rowOf(ahead, "Loss of the last batch").contains("0.020000 on the frames after it") &&
                                        rowOf(ahead, "Candidate of step 50").contains("the cavity 0.201 mm off centre, against 0.208 mm with the last frame: the best so far among those below both") &&

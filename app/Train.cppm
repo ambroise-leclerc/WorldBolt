@@ -45,6 +45,9 @@ struct TrainOptions {
     /// Judge each candidate of a training as a guide of the simulated arm, and choose on both the
     /// image error and that (roadmap, T4).
     bool loop{false};
+    /// Recordings none of the training is on, of scenes it does not see: the weights written are
+    /// those of the candidate that does best on them, against the best persistence of each.
+    std::vector<std::filesystem::path> chooseOn;
     /// Keep each candidate of a training as a weights file of its own, beside the one the training
     /// writes at its end: the weights as they were at each step they were measured at.
     bool keepCandidates{false};
@@ -103,6 +106,12 @@ constexpr std::string_view trainUsage =
     "                      error on the validation recording is below both persistences. The\n"
     "                      candidates are compared on seeds kept apart from those the chosen one is\n"
     "                      then judged on. Needs a build with the simulator of the arm\n"
+    "  --choose-on FILE    a recording of a scene the training does not see, as many times as there\n"
+    "                      are: at each of those steps the candidate is also measured on them, and the\n"
+    "                      weights written are those of the step whose error is the smallest part of\n"
+    "                      the best persistence, on average over them, among those whose error on the\n"
+    "                      validation recording is below both persistences. Not with --loop, which is\n"
+    "                      another rule\n"
     "  --candidates        keep the weights of each step they are measured at as a file of its own,\n"
     "                      OUTPUT-stepN beside OUTPUT, with what was measured of it: a candidate can\n"
     "                      then be chosen by hand. None is written over, and those kept before a\n"
@@ -186,6 +195,12 @@ constexpr std::string_view trainUsage =
             scoringOn = false;
         } else if (argument == "--on") {
             scoringOn = true;
+        } else if (argument == "--choose-on") {
+            const auto text = value();
+            if (!text) {
+                return std::unexpected(text.error());
+            }
+            options.chooseOn.emplace_back(*text);
         } else if (argument == "--validation" || argument == "--output") {
             const auto text = value();
             if (!text) {
@@ -287,6 +302,12 @@ constexpr std::string_view trainUsage =
     }
     if (options.keepCandidates && (lookingAhead || scoring || scoringOn || asking || judging)) {
         return fail(ErrorCode::InvalidArgument, "--candidates is only used with a training: it keeps the weights of the steps a training measures");
+    }
+    if (!options.chooseOn.empty() && (lookingAhead || scoring || scoringOn || asking || judging)) {
+        return fail(ErrorCode::InvalidArgument, "--choose-on is only used with a training: it chooses among the weights of the steps a training measures");
+    }
+    if (!options.chooseOn.empty() && options.loop) {
+        return fail(ErrorCode::InvalidArgument, "--choose-on and --loop are two rules to choose the weights of a training: give one");
     }
     if (lookingAhead) {
         if (options.ahead.empty() || options.aheadOn.empty() || scoring || asking || judging || !options.recordings.empty() || !options.validation.empty() ||
@@ -473,10 +494,31 @@ struct LoadedStream {
 }
 
 /// Whether a candidate of a training is chosen over the best so far: on both measures (roadmap,
-/// T4). It has to predict better than both persistences, and then to leave the cavity nearer the
-/// centre of the frames than the best so far did. `best` is null when none was chosen yet.
-[[nodiscard]] bool chosenOver(const training::Measured& measured, double offsetMetres, const double* bestOffsetMetres) noexcept {
-    return predictsBetterThanBothPersistences(measured) && (bestOffsetMetres == nullptr || offsetMetres < *bestOffsetMetres);
+/// T4 and A8). It has to predict better than both persistences, and then to do better than the
+/// best so far on what it is chosen by, where less is better: how far off centre it leaves the
+/// cavity, or its part of the best persistence on scenes the training does not see. `best` is null
+/// when none was chosen yet; at the same figure, the one chosen first stays.
+[[nodiscard]] bool chosenOver(const training::Measured& measured, double figure, const double* best) noexcept {
+    return predictsBetterThanBothPersistences(measured) && (best == nullptr || figure < *best);
+}
+
+/// What a candidate does on the recordings it is chosen on.
+struct OnUnseen {
+    /// Its error as a part of that of the best persistence, the last frame or the last frame
+    /// displaced as the probe moved, on average over the recordings: each counts the same, whatever
+    /// its noise. Below 1, it is better than both, on average.
+    double part{0.0};
+    std::size_t below{0}; ///< On how many of them it is below both persistences.
+};
+
+[[nodiscard]] OnUnseen measureOnUnseen(const training::Weights<float>& weights, std::span<const training::Stream> unseen, unsigned workers) {
+    OnUnseen found;
+    for (const training::Stream& stream : unseen) {
+        const training::Measured measured = training::measure(weights, stream, workers);
+        found.part += measured.learned / std::min(measured.persistence, measured.shifted) / static_cast<double>(unseen.size());
+        found.below += predictsBetterThanBothPersistences(measured) ? 1U : 0U;
+    }
+    return found;
 }
 
 /// The seed of the first run the candidates of a training are compared on, given the seed of the
@@ -1027,6 +1069,7 @@ struct TrainingFollowed {
         std::size_t recordings{0};
         std::size_t frames{0};
         std::size_t validationFrames{0};
+        std::size_t unseen{0}; ///< The recordings the weights are chosen on.
         unsigned threads{0};
     };
     /// After each step: its losses, and the three frames of the first sample of its batch.
@@ -1044,7 +1087,8 @@ struct TrainingFollowed {
         std::optional<double> offsetMetres; ///< In the loop of the simulated arm, with `--loop`.
         /// With `--loop`: what persistence leaves on the same runs of the arm, the reference of a guide.
         std::optional<double> persistenceOffsetMetres;
-        bool best{false};                   ///< With `--loop`: the best so far on both measures.
+        std::optional<OnUnseen> onUnseen;   ///< On the recordings of `--choose-on`, when there are some.
+        bool best{false};                   ///< With `--loop` or `--choose-on`: the best so far on both measures.
         std::filesystem::path file;         ///< The file it was kept in, when candidates are kept. Empty: it was not.
     };
     std::function<void(const Begun&)> begun;
@@ -1129,6 +1173,32 @@ struct TrainingFollowed {
     if (const auto fit = training::fits({.actions = options.actions}, validation->stream); !fit) {
         return fail(fit.error().code, std::format("'{}': {}", options.validation.string(), fit.error().message));
     }
+    // What the weights are chosen on is none of what they learn from or are measured on, and is there once.
+    std::vector<training::Stream> unseen;
+    std::set<std::string> known{validation->sha256};
+    std::string chosenOnDigests;
+    for (const auto digest : std::views::split(std::string_view{digests}, ',')) {
+        known.emplace(std::string_view{digest});
+    }
+    for (const std::filesystem::path& path : options.chooseOn) {
+        auto loaded = loadStream(path);
+        if (!loaded) {
+            return std::unexpected(loaded.error());
+        }
+        if (!known.insert(loaded->sha256).second) {
+            return fail(ErrorCode::InvalidArgument, std::format("'{}' is already a recording of this training: what its weights are chosen on is none of what it learns from or is measured on, and is given once", path.string()));
+        }
+        if (const auto fit = training::fits({.actions = options.actions}, loaded->stream); !fit) {
+            return fail(fit.error().code, std::format("'{}': {}", path.string(), fit.error().message));
+        }
+        if (const training::Measured still = training::measure(training::Weights<float>::sized({.actions = options.actions}), loaded->stream, 1); !(std::min(still.persistence, still.shifted) > 0.0)) {
+            return fail(ErrorCode::InvalidArgument, std::format("'{}' cannot choose anything: repeating its last frame has no error on it", path.string()));
+        }
+        unseen.push_back(std::move(loaded->stream));
+        // Its terms count too: which weights are kept is made of its data.
+        stated.push_back(std::move(loaded->terms));
+        chosenOnDigests += std::format("{}{}", chosenOnDigests.empty() ? "" : ",", loaded->sha256);
+    }
     // The terms of all the data together. The recording kept apart counts: the example of the file holds frames of it.
     stated.push_back(validation->terms);
     const auto terms = termsTogether(stated);
@@ -1197,6 +1267,9 @@ struct TrainingFollowed {
         out << std::format("  from      {}\n", stream);
     }
     out << std::format("validation  {}, {} frames\n", validation->described, validation->stream.frames.size());
+    if (!unseen.empty()) {
+        out << std::format("choice      among the steps measured, on {} recordings the training does not learn from: that they are of scenes it does not see is yours to know\n", unseen.size());
+    }
     if (*terms) {
         out << std::format("terms       the weights will state {}: {}\n", (*terms)->licence, describeLimits(**terms));
         if ((*terms)->restricted()) {
@@ -1207,7 +1280,7 @@ struct TrainingFollowed {
         out << std::format("terms       not stated by {} of the {} recordings\n", silent, stated.size());
     }
     if (followed != nullptr && followed->begun) {
-        followed->begun({.recordings = streams.size(), .frames = frames, .validationFrames = validation->stream.frames.size(), .threads = threads});
+        followed->begun({.recordings = streams.size(), .frames = frames, .validationFrames = validation->stream.frames.size(), .unseen = unseen.size(), .threads = threads});
     }
     // With --loop, the candidates are compared as guides on seeds that are not those the chosen one is judged on.
     const auto comparisonSeed = firstComparisonSeed(options.loopSeed, options.loopRuns);
@@ -1232,7 +1305,8 @@ struct TrainingFollowed {
         training::Weights<float> weights;
         std::uint64_t step{0};
         training::Measured measured;
-        LoopMeasured guided;
+        double figure{0.0}; ///< What it was chosen by: metres off centre, or a part of the best persistence.
+        std::optional<OnUnseen> onUnseen;
     };
     std::optional<Chosen> chosen;
     const auto started = std::chrono::steady_clock::now();
@@ -1256,6 +1330,7 @@ struct TrainingFollowed {
         if (measuredAt(step)) {
             measured = training::measure(training->weights(), validation->stream, threads);
             std::optional<double> offset;
+            std::optional<OnUnseen> onUnseen;
             bool bestSoFar = false;
             out << std::format("step {:6}  image loss {:.6f}  latent loss {:.6f}  {}validation MSE {:.6f}  (persistence {:.6f}, shifted persistence {:.6f})",
                                step, losses.image, losses.latent, options.latentSteps > 1 ? std::format("ahead loss {:.6f}  ", losses.ahead) : std::string{},
@@ -1271,14 +1346,23 @@ struct TrainingFollowed {
                 }
                 // Chosen on both: a candidate has to predict better than both persistences before how it guides counts.
                 const bool predicts = predictsBetterThanBothPersistences(measured);
-                const bool best = chosenOver(measured, guided->offset, chosen ? &chosen->guided.offset : nullptr);
+                const bool best = chosenOver(measured, guided->offset, chosen ? &chosen->figure : nullptr);
                 out << std::format("  in the loop {:.3f} mm{}", guided->offset * 1e3,
                                    best ? ": the best so far" : predicts ? "" : ": not counted, its image error is not below both persistences");
                 if (best) {
-                    chosen = Chosen{.weights = training->weights(), .step = step, .measured = measured, .guided = *guided};
+                    chosen = Chosen{.weights = training->weights(), .step = step, .measured = measured, .figure = guided->offset, .onUnseen = std::nullopt};
                 }
                 offset = guided->offset;
                 bestSoFar = best;
+            }
+            if (!unseen.empty()) {
+                onUnseen = measureOnUnseen(training->weights(), unseen, threads);
+                bestSoFar = chosenOver(measured, onUnseen->part, chosen ? &chosen->figure : nullptr);
+                out << std::format("  on the scenes it does not see {:.4f} of the best persistence, below both on {} of {}{}", onUnseen->part, onUnseen->below, unseen.size(),
+                                   bestSoFar ? ": the best so far" : predictsBetterThanBothPersistences(measured) ? "" : ": not counted, its validation error is not below both persistences");
+                if (bestSoFar) {
+                    chosen = Chosen{.weights = training->weights(), .step = step, .measured = measured, .figure = onUnseen->part, .onUnseen = onUnseen};
+                }
             }
             out << std::endl;
             std::filesystem::path keptIn;
@@ -1290,6 +1374,10 @@ struct TrainingFollowed {
                 about["candidate"] = std::format("the weights of step {} of a training of {}, kept when they were measured, before the training ended", step, options.steps);
                 if (offset) {
                     about["candidate_loop_offset_mm"] = std::format("{:.4f}", *offset * 1e3);
+                }
+                if (onUnseen) {
+                    about["candidate_part_of_best_persistence"] = std::format("{:.6f}", onUnseen->part);
+                    about["choice_recordings_sha256"] = chosenOnDigests; // what that figure was measured on
                 }
                 const auto candidate = weightsFile(training->weights(), validation->stream, std::move(about));
                 if (!candidate) {
@@ -1307,13 +1395,14 @@ struct TrainingFollowed {
                                      .measured = measured,
                                      .offsetMetres = offset,
                                      .persistenceOffsetMetres = persistenceCompared ? std::optional<double>{persistenceCompared->offset} : std::nullopt,
+                                     .onUnseen = onUnseen,
                                      .best = bestSoFar,
                                      .file = keptIn});
             }
         }
     }
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
-    if (options.loop && !chosen) {
+    if ((options.loop || !unseen.empty()) && !chosen) {
         return fail(ErrorCode::Unsupported, "no candidate had an image error below both persistences on the validation recording: nothing is written");
     }
     const training::Weights<float>& kept = chosen ? chosen->weights : training->weights();
@@ -1321,7 +1410,18 @@ struct TrainingFollowed {
         measured = chosen->measured;
     }
     std::map<std::string, std::string, std::less<>> metadata = provenance(measured);
-    if (chosen) {
+    if (chosen && chosen->onUnseen) {
+        out << std::format("chosen      the weights of step {}, whose error is the smallest part of the best persistence on the {} recordings: {:.4f}, and below both on {}. They were chosen on "
+                           "these: score them on others to know what they do on a scene never seen\n",
+                           chosen->step, unseen.size(), chosen->onUnseen->part, chosen->onUnseen->below);
+        metadata["chosen_step"] = std::to_string(chosen->step);
+        metadata["chosen_on"] = std::format("the smallest error as a part of that of the best persistence, on average over {} recordings the training did not learn from; among the steps whose "
+                                            "validation error is below both persistences",
+                                            unseen.size());
+        metadata["choice_recordings_sha256"] = chosenOnDigests;
+        metadata["choice_part_of_best_persistence"] = std::format("{:.6f}", chosen->onUnseen->part);
+        metadata["choice_below_both_persistences"] = std::format("{} of {}", chosen->onUnseen->below, unseen.size());
+    } else if (chosen) {
         // The chosen candidate is judged on seeds none was compared on, beside persistence on the same.
         const auto maker = makerOf(chosen->weights);
         if (!maker) {

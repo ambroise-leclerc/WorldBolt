@@ -86,6 +86,7 @@ struct Options {
     std::size_t trainAhead{1};
     bool trainActions{false};
     bool trainLoop{false}; ///< Judge each candidate as a guide of the simulated arm, and choose the weights on both.
+    std::vector<std::filesystem::path> trainChooseOn; ///< Recordings it does not learn from, on which the weights written are chosen.
     bool trainCandidates{false}; ///< Keep each candidate as a weights file of its own, which the window can put in the session.
     std::uint64_t closeAfter{0}; ///< With --view: seconds after which the windows close by themselves. 0: when the user closes them.
     bool events{false};    ///< Print what the engine published of the run: what moved, what was computed, what each part of a step took.
@@ -190,6 +191,9 @@ constexpr std::string_view usage =
     "  --train-steps N             its steps (default: 6000)\n"
     "  --train-ahead N             the frames ahead it is trained on, 1 to 16 (default: 1, the next frame)\n"
     "  --train-actions             train the model that is told how the probe moved\n"
+    "  --train-choose-on RECORDING a recording that training does not learn from, as many times as there\n"
+    "                              are: the weights written are those that do best on them, among those\n"
+    "                              better than both persistences on the recording kept apart\n"
     "  --train-loop                judge each candidate of that training as a guide of the simulated arm,\n"
     "                              and write the weights of the best among those that predict better than\n"
     "                              both persistences. Nothing real is moved\n"
@@ -611,6 +615,11 @@ template <typename Integer>
         } else if (argument == "--train-actions") {
             options.trainActions = true;
             trainingTuned = true;
+        } else if (argument == "--train-choose-on") {
+            const auto text = value();
+            if (!text) { return std::unexpected(text.error()); }
+            options.trainChooseOn.emplace_back(*text);
+            trainingTuned = true;
         } else if (argument == "--train-loop") {
             options.trainLoop = true;
             trainingTuned = true;
@@ -704,7 +713,10 @@ template <typename Integer>
         return fail(ErrorCode::InvalidArgument, "--train is only used with --view: without a window, worldbolt-train trains");
     }
     if (options.trainOn.empty() && (!options.trainValidation.empty() || !options.trainOutput.empty() || trainingTuned)) {
-        return fail(ErrorCode::InvalidArgument, "--train-validation, --train-output, --train-steps, --train-ahead, --train-actions and --train-loop are only used with --train");
+        return fail(ErrorCode::InvalidArgument, "--train-validation, --train-output, --train-steps, --train-ahead, --train-actions, --train-loop and --train-choose-on are only used with --train");
+    }
+    if (options.trainLoop && !options.trainChooseOn.empty()) {
+        return fail(ErrorCode::InvalidArgument, "--train-choose-on and --train-loop are two rules to choose the weights of a training: give one");
     }
     if (!options.trainOn.empty() && (options.trainValidation.empty() || options.trainOutput.empty())) {
         return fail(ErrorCode::InvalidArgument, "--train needs --train-validation, the recording kept apart, and --train-output, the weights file to write");
