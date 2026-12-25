@@ -548,6 +548,7 @@ struct PreparedModel {
             return;
         }
         made.model = std::move(*model);
+        made.model->tellBricks(events); // with a stream, its bricks say what each took
         if (measured) {
             // A candidate whose first step alone is twenty times slower than the best so far is
             // not tried further: it cannot be chosen, and its other steps would only cost time.

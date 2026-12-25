@@ -121,6 +121,7 @@ struct ChosenModel {
         }
         PatchPredictor* const learned = again->get();
         learned->seesColumnsOf(metresPerColumn);
+        learned->tellBricks(events);
         return ChosenModel{std::move(*again), kept->engine, learned, *kept};
     }
     if (options.model == ModelKind::Learned) {

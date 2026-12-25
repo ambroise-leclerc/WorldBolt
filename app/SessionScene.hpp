@@ -206,7 +206,8 @@ public:
             // The learned model as its bricks: sizes, which change only when the session is started again.
             window::Inset model{.id = "model", .title = "Model", .note = "the bricks of the learned model, and what passes between them"};
             if (floatingAt("model").open) {
-                DeviceDrawing drawn = drawModel(drawnIn("model", {0.0F, 0.0F, 760.0F, 300.0F}), *bricks);
+                const std::optional<BrickTimes> times = brickTimesNow();
+                DeviceDrawing drawn = drawModel(drawnIn("model", {0.0F, 0.0F, 760.0F, 300.0F}), *bricks, times ? &*times : nullptr);
                 for (Caption& caption : drawn.captions) {
                     model.captions.push_back(told(std::move(caption)));
                 }
@@ -676,6 +677,16 @@ private:
         return closed;
     }
 
+    /// What the bricks of the model took since the session was last started, as the model said it
+    /// in the stream of the engine; nothing without a stream.
+    [[nodiscard]] std::optional<BrickTimes> brickTimesNow() const {
+        const auto& events = conductor_.events();
+        if (!events) {
+            return std::nullopt;
+        }
+        return brickTimes(conductor_.publishedSinceStart(), *events);
+    }
+
     /// The station of the path that is explained.
     [[nodiscard]] std::size_t pathAt() const {
         const std::lock_guard lock{mutex_};
@@ -761,7 +772,8 @@ private:
                     const std::lock_guard lock{mutex_};
                     drawn_["model"] = {0.0F, 0.0F, where.width, where.height};
                 }
-                add(drawModel(where, *bricks).shapes);
+                const std::optional<BrickTimes> times = brickTimesNow();
+                add(drawModel(where, *bricks, times ? &*times : nullptr).shapes);
             }
         }
         if (const Floating floating = floatingAt("path"); floating.open) {

@@ -207,6 +207,8 @@ public:
     [[nodiscard]] DomainId domain() const noexcept override;
     /// "AMD Radeon ... (radv Mesa 26.2.4)": the adapter and the driver that computes.
     [[nodiscard]] std::string device() const override;
+    /// Its kernels are recorded, handed over together and waited for once.
+    [[nodiscard]] bool computesAtOnce() const noexcept override { return false; }
 
     /// Copies the values to the adapter. The copy is made with the next batch of commands.
     [[nodiscard]] Result<Tensor> place(Tensor tensor) const override;

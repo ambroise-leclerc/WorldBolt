@@ -484,7 +484,8 @@ private:
             with_.bricks = BricksShown{.bricks = learned->bricks(),
                                        .geometry = with_.stream.geometry,
                                        .computedBy = backend.device().empty() ? std::format("the {} backend, on the processor", backend.name())
-                                                                              : std::format("the {} backend, on {}", backend.name(), backend.device())};
+                                                                              : std::format("the {} backend, on {}", backend.name(), backend.device()),
+                                       .computedAtOnce = backend.computesAtOnce()};
         }
         shiftOffered_ = run->scene.metresPerColumn > 0.0;
         beforeStart_ = run->beforeRun;
