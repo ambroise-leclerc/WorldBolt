@@ -514,7 +514,11 @@ private:
             // The adapter times it, if it can, and its backend says it.
             backend_->startPart(brickNames[brick]);
             Result<compute::Tensor> recorded = std::forward<Brick>(compute)();
-            backend_->endPart();
+            if (recorded) {
+                backend_->endPart();
+            } else {
+                backend_->dropPart();
+            }
             return recorded;
         }
         const auto before = std::chrono::steady_clock::now();

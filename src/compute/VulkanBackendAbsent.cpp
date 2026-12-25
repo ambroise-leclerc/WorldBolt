@@ -35,6 +35,7 @@ DomainId VulkanBackend::domain() const noexcept { return hostDomain; }
 bool VulkanBackend::timesParts() const noexcept { return false; }
 void VulkanBackend::startPart(std::string_view) const {}
 void VulkanBackend::endPart() const {}
+void VulkanBackend::dropPart() const {}
 std::string VulkanBackend::device() const { return {}; }
 Result<Tensor> VulkanBackend::place(Tensor) const { return std::unexpected(absent()); }
 Result<Tensor> VulkanBackend::fetch(Tensor) const { return std::unexpected(absent()); }

@@ -58,6 +58,8 @@ public:
     virtual void startPart(std::string_view name) const { static_cast<void>(name); }
     /// The part ends with what was asked last. Without one that is open, nothing.
     virtual void endPart() const {}
+    /// The part that is open ends, unsaid: something of it failed, and its time would be that of less than the part.
+    virtual void dropPart() const {}
 
     /// A tensor this backend can compute on, with the values of `tensor`, which the program can
     /// read. Every operand of an operation must have been placed, or produced by this backend. A

@@ -56,6 +56,7 @@ public:
     [[nodiscard]] bool timesParts() const noexcept override { return watched_->timesParts(); }
     void startPart(std::string_view name) const override { watched_->startPart(name); }
     void endPart() const override { watched_->endPart(); }
+    void dropPart() const override { watched_->dropPart(); }
 
     [[nodiscard]] Result<Tensor> place(Tensor tensor) const override {
         auto placed = watched_->place(std::move(tensor));

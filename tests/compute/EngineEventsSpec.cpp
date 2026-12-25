@@ -256,6 +256,7 @@ const speclab::Register adapterTimesParts{"An adapter writes the time of a part 
                 }
                 // A part left open by another is not said, nor is what it had taken given to the other.
                 {
+                    const std::uint64_t from = events->published();
                     const Totals before = events->totals();
                     vulkan.startPart("left");
                     const auto one = vulkan.linear(*large, *large, *bias);
@@ -266,12 +267,22 @@ const speclab::Register adapterTimesParts{"An adapter writes the time of a part 
                     vulkan.startPart("never ended");
                     const auto three = vulkan.gelu(*small);
                     Assertions::require(three.has_value() && vulkan.fetch(*three).has_value(), "the adapter must compute");
+                    // One that failed is dropped, in the batch it started in and once that batch is done.
+                    vulkan.startPart("dropped");
+                    const auto five = vulkan.gelu(*small);
+                    vulkan.dropPart();
+                    vulkan.dropPart(); // nothing is open: nothing happens
+                    vulkan.startPart("dropped later");
+                    const auto six = vulkan.linear(*large, *large, *bias);
+                    Assertions::require(five.has_value() && six.has_value() && vulkan.fetch(*six).has_value(), "the adapter must compute");
+                    vulkan.dropPart();
                     vulkan.startPart("after it");
                     const auto four = vulkan.gelu(*small);
                     vulkan.endPart();
                     Assertions::require(four.has_value() && vulkan.fetch(*four).has_value(), "the adapter must compute");
                     const auto parts = partsSince(before).first;
-                    Assertions::assertTrue(parts.size() == 2 && parts.contains("kept") && parts.contains("after it"), "a part that was not ended is not said");
+                    Assertions::assertTrue(parts.size() == 2 && parts.contains("kept") && parts.contains("after it"), "a part that was not ended, or that was dropped, is not said");
+                    Assertions::assertTrue(4 * parts.at("after it").total < waited(from).first, "and what it had taken, two products of large matrices, is given to no other");
                 }
                 // More parts than a batch times: the first are said, the others are not, and nothing fails.
                 {

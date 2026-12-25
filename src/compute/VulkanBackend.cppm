@@ -215,6 +215,7 @@ public:
     /// at which the part is. A part cut by the end of a batch is said once, its pieces added.
     void startPart(std::string_view name) const override;
     void endPart() const override;
+    void dropPart() const override;
 
     /// Copies the values to the adapter. The copy is made with the next batch of commands.
     [[nodiscard]] Result<Tensor> place(Tensor tensor) const override;

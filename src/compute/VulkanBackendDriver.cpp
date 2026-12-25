@@ -255,6 +255,13 @@ public:
     void markStart();
     void markEnd(bool last);
     void sayParts(bool done);
+    /// The part that is open, if one is, ends unsaid.
+    void dropOpen() {
+        if (openPart && !recording) {
+            tookBefore = 0.0; // in a batch, its piece without an end says so
+        }
+        openPart.reset();
+    }
     /// While it lasts, what is recorded is not of the part that is open: a window may ask for a drawing, from a thread of
     /// its own, while a model asks for a part of a prediction. Taken and let go under the mutex.
     class PartAside {
@@ -920,10 +927,7 @@ void VulkanBackend::startPart(std::string_view name) const {
     Device& d = *device_;
     const std::uint32_t part = d.events->name(name);
     const std::lock_guard lock{d.mutex};
-    if (d.openPart && !d.recording) {
-        d.tookBefore = 0.0; // the part that was open ends here, unsaid; in a batch, its piece without an end says so
-    }
-    d.openPart.reset();
+    d.dropOpen();
     // A batch that cannot be started is refused again to the next operation, which says so.
     if (d.begin()) {
         d.openPart = part;
@@ -947,6 +951,15 @@ void VulkanBackend::endPart() const {
     }
     d.openPart.reset();
 }
+
+void VulkanBackend::dropPart() const {
+    if (!timesParts()) {
+        return;
+    }
+    const std::lock_guard lock{device_->mutex};
+    device_->dropOpen();
+}
+
 std::string VulkanBackend::device() const { return device_->description; }
 std::uint64_t VulkanBackend::largestTensorBytes() const noexcept { return device_->largestBuffer; }
 
