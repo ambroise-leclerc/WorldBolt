@@ -910,6 +910,14 @@ const speclab::Register saysWhatItsBricksTook{"The patch predictor says what eac
             Assertions::assertTrue(ahead.parts.at(events->name("brick encoder")).times == 3 && ahead.parts.at(events->name("brick decoder")).times == 3,
                                    "a prediction further ahead is the model fed its own predictions: each step of the way has its bricks");
 
+            // The latents computed again for a view are not a prediction: nothing is said of their bricks.
+            const Totals beforeLatents = events->totals();
+            Assertions::require(model.latentsOfPrediction().has_value(), "the latents of the step must be given");
+            const Totals forAView = since(events->totals(), beforeLatents);
+            Assertions::assertTrue(forAView.parts.at(events->name("brick encoder")).times == 0 && forAView.parts.at(events->name("brick predictor")).times == 0 &&
+                                       std::ranges::any_of(forAView.executors, [](const auto& did) { return did.second.kernels > 0; }),
+                                   "kernels ran, and no brick of a prediction was said");
+
             // On a card, kernels are recorded and computed together: the model says nothing of its bricks there.
             const auto adapters = compute::enumerateVulkanAdapters();
             if (!adapters || adapters->empty()) {

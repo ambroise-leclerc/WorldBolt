@@ -249,12 +249,12 @@ public:
     /// A model told the motion of the probe first displaces both frames by `motion`, as seen from
     /// where the next frame is taken; a model that is not ignores `motion`.
     [[nodiscard]] Result<Frame> step(const Frame& previous, const Frame& last, Motion motion = {}) const {
-        auto ahead = lookAhead(previous, last, motion);
+        auto ahead = lookAhead(previous, last, motion, true);
         if (!ahead) {
             return std::unexpected(ahead.error());
         }
         const compute::Backend& compute = *backend_;
-        const auto change = timed(2, [&] { return decoder_.apply(compute, ahead->latentNext); });
+        const auto change = timed(2, true, [&] { return decoder_.apply(compute, ahead->latentNext); });
         if (!change) {
             return std::unexpected(change.error());
         }
@@ -291,7 +291,7 @@ public:
         if (steps == 0) {
             return frames;
         }
-        auto first = lookAhead(previous, last, motion);
+        auto first = lookAhead(previous, last, motion, true);
         if (!first) {
             return std::unexpected(first.error());
         }
@@ -302,7 +302,7 @@ public:
         compute::Tensor changed = std::move(first->current); // the last frame and every change so far, not clamped
         frames.reserve(steps);
         for (std::size_t step = 0; step < steps; ++step) {
-            const auto change = timed(2, [&] { return decoder_.apply(compute, latentCurrent); });
+            const auto change = timed(2, true, [&] { return decoder_.apply(compute, latentCurrent); });
             if (!change) {
                 return std::unexpected(change.error());
             }
@@ -417,8 +417,10 @@ private:
         compute::Tensor latentNext;
     };
 
-    /// The part of a step `step` and `latents` have in common.
-    [[nodiscard]] Result<Ahead> lookAhead(const Frame& previous, const Frame& last, Motion motion) const {
+    /// The part of a step `step` and `latents` have in common. With `ofAPrediction`, what its bricks
+    /// take is said: the latents computed again for a view are not a prediction, and are not
+    /// counted as one.
+    [[nodiscard]] Result<Ahead> lookAhead(const Frame& previous, const Frame& last, Motion motion, bool ofAPrediction = false) const {
         if (previous.geometry() != last.geometry()) {
             return fail(ErrorCode::ShapeMismatch, "the two frames do not have the same geometry");
         }
@@ -443,14 +445,14 @@ private:
         const std::size_t count = current->shape()[0];
         // Both frames go through the one encoder: its part is the two together.
         Result<compute::Tensor> latentBefore = fail(ErrorCode::NotReady, "not encoded");
-        auto latentCurrent = timed(0, [&] {
+        auto latentCurrent = timed(0, ofAPrediction, [&] {
             latentBefore = encoder_.apply(compute, *before);
             return encoder_.apply(compute, *current);
         });
         if (!latentBefore || !latentCurrent) {
             return std::unexpected(!latentBefore ? latentBefore.error() : latentCurrent.error());
         }
-        auto latentNext = timed(1, [&] { return predictedFrom(*latentBefore, *latentCurrent, count, motion); });
+        auto latentNext = timed(1, ofAPrediction, [&] { return predictedFrom(*latentBefore, *latentCurrent, count, motion); });
         if (!latentNext) {
             return std::unexpected(latentNext.error());
         }
@@ -461,11 +463,11 @@ private:
                      .latentNext = std::move(*latentNext)};
     }
 
-    /// Computes a brick, and says what it took when the model was given a stream and its backend
-    /// computes at once. A brick that fails is not said.
+    /// Computes a brick, and says what it took when it is of a prediction, the model was given a
+    /// stream and its backend computes at once. A brick that fails is not said.
     template <typename Brick>
-    [[nodiscard]] Result<compute::Tensor> timed(std::size_t brick, Brick&& compute) const {
-        if (!bricksTo_ || !backend_->computesAtOnce()) {
+    [[nodiscard]] Result<compute::Tensor> timed(std::size_t brick, bool ofAPrediction, Brick&& compute) const {
+        if (!ofAPrediction || !bricksTo_ || !backend_->computesAtOnce()) {
             return std::forward<Brick>(compute)();
         }
         const auto before = std::chrono::steady_clock::now();
