@@ -502,6 +502,9 @@ private:
         : options_{options}, events_{std::move(events)}, eventsPath_{options.eventsFile}, saveExperimentTo_{options.saveExperiment},
           recorded_{!options.record.empty()} {
         options_.eventsFile.clear(); // no session makes a file of its own
+        if (options.source == SourceKind::Replay) {
+            options_.openedOn = options.input;
+        }
     }
 
     /// Makes a session with a model of `kind` and puts it in the place of the one that runs. With

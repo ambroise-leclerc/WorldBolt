@@ -96,14 +96,21 @@ struct FilesOffered {
     return weights.empty() ? FilesOffered{} : filesOffered(weights.parent_path(), ".safetensors", weights.filename().string());
 }
 
-/// Whether the session replays a file of the folder of recordings it was given.
-[[nodiscard]] bool replaysOneOf(const Options& options) {
-    if (options.source != SourceKind::Replay || options.recordings.empty()) {
+/// The answer of the choice of a recording that is the file the window was opened on, when it is
+/// not of the folder: no file that is offered has this name, which does not end as they do.
+constexpr std::string_view asOpenedOn = "as opened";
+
+/// Whether a file is of the folder of recordings the window was given.
+[[nodiscard]] bool isOfTheRecordings(const Options& options, const std::filesystem::path& file) {
+    if (file.empty() || options.recordings.empty()) {
         return false;
     }
     std::error_code ignored;
-    return std::filesystem::equivalent(options.input.has_parent_path() ? options.input.parent_path() : std::filesystem::path{"."}, options.recordings, ignored);
+    return std::filesystem::equivalent(file.has_parent_path() ? file.parent_path() : std::filesystem::path{"."}, options.recordings, ignored);
 }
+
+/// Whether the session replays a file of the folder of recordings it was given.
+[[nodiscard]] bool replaysOneOf(const Options& options) { return options.source == SourceKind::Replay && isOfTheRecordings(options, options.input); }
 
 [[nodiscard]] std::vector<ExperimentChoice> experimentChoices(const Options& options) {
     std::vector<ExperimentChoice> choices;
@@ -111,18 +118,23 @@ struct FilesOffered {
     const bool generated = options.source == SourceKind::Synthetic || options.source == SourceKind::Simulated;
     if (generated || (options.source == SourceKind::Replay && !options.recordings.empty())) {
         // The two sources that make their frames; and, given a folder of recordings, one of them. A session on another file
-        // stays on it: nothing here would find that file again.
+        // stays on it when no folder was given.
         ExperimentChoice source{.id = "source", .label = "Source", .answers = {{"synthetic", "Synthetic test pattern"}, {"simulated", "Simulated ultrasound"}}, .value = {}};
         if (!generated) {
             source.answers.emplace_back("replay", "A recording");
         }
         source.value = options.source == SourceKind::Synthetic ? "synthetic" : options.source == SourceKind::Simulated ? "simulated" : "replay";
         choices.push_back(std::move(source));
-        if (!recordings.names.empty()) {
+        const bool apart = !options.openedOn.empty() && !isOfTheRecordings(options, options.openedOn);
+        if (!options.recordings.empty() && (apart || !recordings.names.empty())) {
             const bool ofTheFolder = replaysOneOf(options);
-            ExperimentChoice recording{.id = "recording", .label = labelledWithCount("Recording", recordings), .answers = {}, .value = ofTheFolder ? options.input.filename().string() : std::string{}};
-            if (!ofTheFolder) {
-                recording.answers.emplace_back("", generated ? std::string{"none"} : std::string{"another, as the command line asked"});
+            const bool asOpened = apart && !generated && options.input == options.openedOn;
+            ExperimentChoice recording{.id = "recording", .label = labelledWithCount("Recording", recordings), .answers = {}, .value = ofTheFolder ? options.input.filename().string() : asOpened ? std::string{asOpenedOn} : std::string{}};
+            if (!ofTheFolder && !asOpened) {
+                recording.answers.emplace_back("", generated ? "none" : "another file");
+            }
+            if (apart) {
+                recording.answers.emplace_back(std::string{asOpenedOn}, "the one the window was opened on");
             }
             for (const std::string& name : recordings.names) {
                 recording.answers.emplace_back(name, name);
@@ -215,7 +227,7 @@ struct FilesOffered {
         }
         withoutSimulation();
         options.source = SourceKind::Replay;
-        options.input = options.recordings / value;
+        options.input = value == asOpenedOn ? options.openedOn : options.recordings / value;
     } else if (id == "arm") {
         const Options plain;
         options.robot = !options.robot;

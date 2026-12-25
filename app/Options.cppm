@@ -98,6 +98,9 @@ struct Options {
     /// With --view: a folder whose recordings the window offers as the source of the session. It is
     /// how a session is run, and no part of an experiment, which names the file it read.
     std::filesystem::path recordings;
+    /// The file the window was opened on, when it replays one: set by the conductor, so that the
+    /// window can come back to it when it is not of that folder. No option gives it.
+    std::filesystem::path openedOn;
     /// The experiment file the session is that of: its options came from it (`worldbolt.app.experiment`).
     std::filesystem::path experiment;
     /// Write the experiment of the session, with what it measured, to this file once it has run.

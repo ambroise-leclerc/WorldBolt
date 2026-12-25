@@ -227,8 +227,17 @@ const speclab::Register offersRecordings{"The recordings of a folder are offered
             Options elsewhere = options;
             elsewhere.source = SourceKind::Replay;
             elsewhere.input = "/nonexistent/c.wbrec";
-            Assertions::assertTrue(choiceOf(elsewhere, "recording")->answers.front() == std::pair<std::string, std::string>{"", "another, as the command line asked"} && choiceOf(elsewhere, "source")->value == "replay",
+            Assertions::assertTrue(choiceOf(elsewhere, "recording")->answers.front() == std::pair<std::string, std::string>{"", "another file"} && choiceOf(elsewhere, "source")->value == "replay",
                                    "a recording of another folder is said to be another");
+            // The one the window was opened on can be left, and come back to.
+            elsewhere.openedOn = elsewhere.input;
+            Assertions::assertTrue(choiceOf(elsewhere, "recording")->value == asOpenedOn && choiceOf(elsewhere, "recording")->answers.size() == 3, "the one the window was opened on is in force");
+            for (const auto& [id, value] : {std::pair{"source", "simulated"}, std::pair{"recording", "a.wbrec"}}) {
+                const auto left = chosenIn(elsewhere, id, value);
+                Assertions::require(left.has_value() && left->input != elsewhere.input && choiceOf(*left, "recording")->value != asOpenedOn, "it is left for {}", value);
+                const auto returned = chosenIn(*left, "recording", asOpenedOn);
+                Assertions::assertTrue(returned.has_value() && returned->source == SourceKind::Replay && returned->input == elsewhere.input, "and come back to from there");
+            }
             elsewhere.recordings.clear();
             Assertions::assertTrue(!choiceOf(elsewhere, "source") && !choiceOf(elsewhere, "recording"), "and without a folder, a session on a file stays on it");
             // Too many to offer: it is said.
