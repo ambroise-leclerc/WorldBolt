@@ -81,12 +81,12 @@ public:
             compared_.otherError = otherSum_ / static_cast<double>(compared_.frames);
             compared_.lastModelError = *ofModel;
             compared_.lastOtherError = *ofOther;
-            for (auto* errors : {&compared_.modelErrors, &compared_.otherErrors}) {
-                if (errors->size() == keep_) {
-                    errors->erase(errors->begin());
-                }
-            }
             if (keep_ > 0) {
+                for (auto* errors : {&compared_.modelErrors, &compared_.otherErrors}) {
+                    if (errors->size() == keep_) {
+                        errors->erase(errors->begin());
+                    }
+                }
                 compared_.modelErrors.push_back(static_cast<float>(*ofModel));
                 compared_.otherErrors.push_back(static_cast<float>(*ofOther));
             }

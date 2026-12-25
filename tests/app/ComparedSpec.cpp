@@ -93,6 +93,27 @@ const speclab::Register comparesOnTheSameFrames{"Two predictors are compared on 
             Options with = options;
             with.compare = ModelKind::Linear;
             Assertions::assertTrue(experimentArguments(with) == experimentArguments(options), "an experiment does not hold what it was compared with");
+            // Two predictors of a stream that does not change have no error: it is said, and not taken for nothing predicted.
+            {
+                const auto still = Frame::create({4, 4}, 0, Timestamp{});
+                Assertions::require(still.has_value(), "a frame must be creatable");
+                for (const std::size_t keep : {std::size_t{0}, std::size_t{2}}) {
+                    ComparedModel silent{std::make_unique<PersistenceModel>(), keep};
+                    for (int frame = 0; frame < 5; ++frame) {
+                        Assertions::require(silent.consume({.observed = *still, .predicted = &*still}).has_value(), "a step must be compared");
+                    }
+                    Assertions::assertTrue(silent.compared().frames == 4 && silent.compared().otherErrors.size() == keep && silent.compared().modelErrors.size() == keep,
+                                           "no more errors are kept than was asked, none when none is");
+                    Conducted state;
+                    state.compared = silent.compared();
+                    state.statistics.frames = 5;
+                    state.statistics.scoredFrames = 4;
+                    const auto rows = explainedFigures(state, ConductedWith{}, nullptr, Totals{}, "");
+                    const auto row = std::ranges::find(rows, std::string_view{"Compared with"}, [](const Explained& line) { return std::string_view{line.label}; });
+                    Assertions::require(row != rows.end() && row->value == "persistence: 0.000000, no error to compare with" && describe(silent.compared()).contains("nothing to compare with an error of zero"),
+                                        "an error of zero is said as one: {}", row != rows.end() ? row->value : std::string{});
+                }
+            }
             // A predictor above another is said so, and nothing is compared before both predicted.
             Compared above{.name = "linear", .frames = 4, .closer = 0, .modelError = 0.003, .otherError = 0.002};
             Assertions::assertTrue(describe(above).contains("the model is 50.0 % above it") && describe(Compared{.name = "linear"}) == "linear: no frame both had predicted yet" &&

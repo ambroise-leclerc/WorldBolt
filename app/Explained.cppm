@@ -107,7 +107,8 @@ constexpr std::string_view fromTheEvents =
         if (state.compared) {
             const Compared& other = *state.compared;
             const auto under = other.under();
-            rows.push_back({"Compared with", !under ? std::format("{}: no frame both had predicted yet", other.name)
+            rows.push_back({"Compared with", other.frames == 0 ? std::format("{}: no frame both had predicted yet", other.name)
+                                             : !under ? std::format("{}: {:.6f}, no error to compare with", other.name, other.otherError)
                                                     : std::format("{}: {:.6f}, the model {:.1f} % {}", other.name, other.otherError, 100.0 * std::abs(*under), *under >= 0.0 ? "under" : "above"),
                             false,
                             std::format("a second predictor, which learns nothing, run on the same frames beside the model and scored as it is, before it sees them: the means are over "
