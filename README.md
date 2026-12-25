@@ -119,6 +119,9 @@ build-gcc/app/worldbolt --frames 120
 # The same with the other reference predictor
 build-gcc/app/worldbolt --frames 120 --model linear
 
+# Every event the engine published during the run, in a text file: what moved, each kernel, each part of a step
+build-gcc/app/worldbolt --frames 120 --model learned --weights models/patch-predictor-v3.safetensors --events-file run.events
+
 # The learned predictor: the summary names its weights, the backend and the time to predict a step
 build-gcc/app/worldbolt --frames 120 --model learned --weights models/patch-predictor-v3.safetensors
 build-gcc/app/worldbolt --frames 120 --model learned --weights models/patch-predictor-v3.safetensors --backend reference

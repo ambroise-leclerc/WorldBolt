@@ -15,6 +15,7 @@ target_sources(worldbolt
         FILES
             core/Core.cppm
             core/Events.cppm
+            core/EventsFile.cppm
             compute/Inventory.cppm
             compute/Links.cppm
             compute/Host.cppm

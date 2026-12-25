@@ -107,6 +107,24 @@ const speclab::Register everyOption{"Every option is read", "app,unit", [] {
             Assertions::assertEqual(0.2, parse({"--source", "simulated"})->pulsation);
             const auto inPlace = parse({"--source", "simulated", "--pulsation", "0", "--probe-sweep", "5:4"});
             Assertions::require(inPlace.has_value() && inPlace->pulsation == 0.0, "tissue that stays in place under a swept probe is valid");
+            // Nothing is written in the folder a series of images is read from: one of its images could be emptied.
+            const std::filesystem::path series = std::filesystem::temp_directory_path() / "worldbolt-options-series";
+            std::filesystem::create_directories(series / "deeper");
+            const std::string folder = series.string();
+            const std::string among = (series / "image-3.dcm").string();
+            const std::string below = (series / "deeper" / "events.txt").string();
+            const std::string beside = (series.parent_path() / "worldbolt-options-events.txt").string();
+            for (const std::string_view option : {"--events-file", "--record"}) {
+                for (const std::string& inside : {among, below, folder + "/./image-3.dcm"}) {
+                    const auto refused = parse({"--source", "dicom", "--input", folder, option, inside});
+                    Assertions::require(!refused.has_value() && refused.error().message.contains("in the folder --input reads"),
+                                        "{} in the folder of the series is refused", option);
+                }
+                Assertions::assertTrue(parse({"--source", "dicom", "--input", folder, option, beside}).has_value(), "and beside that folder it is not");
+            }
+            std::filesystem::remove_all(series);
+            const auto written = parse({"--events-file", "events.txt"});
+            Assertions::require(written.has_value() && written->eventsFile == "events.txt" && !written->events, "a file of events is asked for by its own option");
             const auto shiftOnReplay = parse({"--source", "replay", "--input", "in.wbrec", "--model", "shift"});
             Assertions::require(shiftOnReplay.has_value() && shiftOnReplay->model == ModelKind::Shift, "shifted persistence is accepted on a recording");
 
@@ -175,6 +193,12 @@ const speclab::Register refusals{"A command line that cannot be honoured is refu
                 {"--source", "simulated", "--model", "shift", "--ui"},
                 {"--source", "nifti", "--input", "volume.nii", "--model", "shift"},
                 {"--pulsation", "0"},
+                {"--view", "--events-file", "events.txt"},
+                {"--source", "replay", "--input", "run.wbrec", "--events-file", "run.wbrec"},
+                {"--model", "learned", "--weights", "w.safetensors", "--events-file", "./w.safetensors"},
+                {"--record", "out.wbrec", "--events-file", "out.wbrec"},
+                {"--source", "replay", "--input", "run.wbrec", "--record", "run.wbrec"},
+                {"--events-file"},
                 {"--source", "simulated", "--pulsation", "0.6"},
                 {"--source", "simulated", "--pulsation", "-0.1"},
                 {"--source", "simulated", "--pulsation", "still"},

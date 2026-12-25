@@ -54,6 +54,7 @@ struct Options {
     bool detachSource{false}; ///< With --view: a second window for the source.
     std::uint64_t closeAfter{0}; ///< With --view: seconds after which the windows close by themselves. 0: when the user closes them.
     bool events{false};    ///< Print what the engine published of the run: what moved, what was computed, what each part of a step took.
+    std::filesystem::path eventsFile; ///< Write every event the engine publishes during the run to this file. Empty: to none.
     bool probe{false};     ///< Print the inventory of the machine and its measured links, then stop.
     std::filesystem::path probeRead; ///< With the probe: a file whose storage is read directly.
     std::filesystem::path weightsInfo; ///< Print what this weights file holds, then stop.
@@ -102,6 +103,8 @@ constexpr std::string_view usage =
     "  --close-after S             with --view, close the windows after S seconds (default: when you close them)\n"
     "  --events                    print what the engine published of the run: bytes moved, kernels and\n"
     "                              batches, memory held, and the time of each part of a step\n"
+    "  --events-file FILE          write every event the engine publishes during the run to FILE, as\n"
+    "                              text, one event a line\n"
     "  --frames N                  steps to run, 0 until the source ends (default: 300)\n"
     "  --size WIDTHxHEIGHT         geometry of the synthetic or simulated source (default: 128x128)\n"
     "  --seed N                    seed of the synthetic or simulated source (default: 1)\n"
@@ -154,6 +157,10 @@ template <typename Integer>
             options.plan = true;
         } else if (argument == "--events") {
             options.events = true;
+        } else if (argument == "--events-file") {
+            const auto text = value();
+            if (!text) { return std::unexpected(text.error()); }
+            options.eventsFile = *text;
         } else if (argument == "--view") {
             options.view = true;
         } else if (argument == "--beside") {
@@ -412,6 +419,45 @@ template <typename Integer>
     }
     if (options.events && options.ui) {
         return fail(ErrorCode::InvalidArgument, "--events is not used with --ui");
+    }
+    // A file that is written is not one that is read, nor the other file that is written: it would be emptied.
+    const auto same = [](const std::filesystem::path& first, const std::filesystem::path& second) {
+        if (first.empty() || second.empty()) {
+            return false;
+        }
+        std::error_code ignored;
+        if (std::filesystem::equivalent(first, second, ignored)) {
+            return true;
+        }
+        return std::filesystem::weakly_canonical(std::filesystem::absolute(first, ignored), ignored) ==
+               std::filesystem::weakly_canonical(std::filesystem::absolute(second, ignored), ignored);
+    };
+    for (const auto& [other, what] : {std::pair{&options.input, "--input"}, std::pair{&options.weights, "--weights"}, std::pair{&options.record, "--record"},
+                                      std::pair{&options.probeRead, "--probe-read"}, std::pair{&options.weightsInfo, "--weights-info"}}) {
+        if (same(options.eventsFile, *other)) {
+            return fail(ErrorCode::InvalidArgument, std::format("--events-file and {} name the same file: writing the events would empty it", what));
+        }
+    }
+    if (same(options.record, options.input) || same(options.record, options.weights)) {
+        return fail(ErrorCode::InvalidArgument, "--record names a file the run reads: recording would empty it");
+    }
+    // The input can be a folder, that of a series of images: nothing is written among what it holds.
+    const auto within = [](const std::filesystem::path& file, const std::filesystem::path& folder) {
+        std::error_code ignored;
+        if (file.empty() || folder.empty() || !std::filesystem::is_directory(folder, ignored)) {
+            return false;
+        }
+        const auto inside = std::filesystem::weakly_canonical(std::filesystem::absolute(file, ignored), ignored)
+                                .lexically_relative(std::filesystem::weakly_canonical(std::filesystem::absolute(folder, ignored), ignored));
+        return !inside.empty() && *inside.begin() != "..";
+    };
+    for (const auto& [written, what] : {std::pair{&options.eventsFile, "--events-file"}, std::pair{&options.record, "--record"}}) {
+        if (within(*written, options.input)) {
+            return fail(ErrorCode::InvalidArgument, std::format("{} names a file in the folder --input reads: writing it could empty one of its images", what));
+        }
+    }
+    if (!options.eventsFile.empty() && (options.ui || options.view)) {
+        return fail(ErrorCode::InvalidArgument, "--events-file is not used with --ui or --view: a session of a window is started again, and its file would be");
     }
     if (options.plan && (options.model != ModelKind::Learned || options.ui)) {
         return fail(ErrorCode::InvalidArgument, "--plan is only used with --model learned, without --ui");

@@ -11,6 +11,7 @@ export module worldbolt.app.run;
 import std;
 import worldbolt.core;
 import worldbolt.events;
+import worldbolt.events.file;
 import worldbolt.sources;
 import worldbolt.models;
 import worldbolt.models.learned;
@@ -25,6 +26,57 @@ import worldbolt.app.options;
 import worldbolt.app.engine;
 
 export namespace worldbolt::app {
+
+/// The file the events of a run are written to, and the stream they are read from. Whoever
+/// drives the run adds to it between two steps, outside what the session measures: the session
+/// does not know its events are written down, and measures the same with the file as without.
+/// It is the first thing a run holds and so the last it lets go of.
+class EventsFile {
+public:
+    [[nodiscard]] static Result<std::shared_ptr<EventsFile>> create(const std::filesystem::path& path, std::shared_ptr<const EventStream> events) {
+        auto writer = EventsWriter::create(path);
+        if (!writer) {
+            return std::unexpected(writer.error());
+        }
+        return std::shared_ptr<EventsFile>{new EventsFile{std::move(*writer), std::move(events)}};
+    }
+
+    EventsFile(const EventsFile&) = delete;
+    EventsFile& operator=(const EventsFile&) = delete;
+    ~EventsFile() {
+        // A file nobody closed: nobody is left to tell of a failure, and it then misses its last events.
+        if (!closed_) {
+            static_cast<void>(close());
+        }
+    }
+
+    /// Adds to the file what the stream published since the last time, and lets it be read.
+    [[nodiscard]] Result<void> drain() {
+        if (const auto drained = writer_.drain(*events_); !drained) {
+            return drained;
+        }
+        return writer_.flush();
+    }
+
+    /// Adds what is left and closes the file. What the stream publishes after that is not written.
+    [[nodiscard]] Result<void> close() {
+        closed_ = true;
+        if (const auto drained = writer_.drain(*events_); !drained) {
+            return drained;
+        }
+        return writer_.close();
+    }
+
+    [[nodiscard]] const EventsWriter& writer() const noexcept { return writer_; }
+
+private:
+    EventsFile(EventsWriter writer, std::shared_ptr<const EventStream> events) : writer_{std::move(writer)}, events_{std::move(events)} {}
+
+    EventsWriter writer_;
+    std::shared_ptr<const EventStream> events_;
+    bool closed_{false};
+};
+
 
 /// A learned model once prepared: what another model of the same weights is made from, without
 /// reading the weights or choosing a backend again.
@@ -104,6 +156,9 @@ struct Run {
     Run(const Run&) = delete;
     Run& operator=(const Run&) = delete;
 
+    /// The file of the events of the run, when one was asked for. Declared first: destroyed last,
+    /// after the model and its backend gave back what they held, which is then written too.
+    std::shared_ptr<EventsFile> eventsFile;
     Scene scene;
     ChosenModel chosen;
     std::optional<Session> session;
@@ -125,7 +180,8 @@ struct Run {
         return std::unexpected(scene.error());
     }
     run->scene = std::move(*scene);
-    run->events = std::move(events);
+    // A file of events needs a stream for the engine to tell what it does in, asked for otherwise or not.
+    run->events = !events && !options.eventsFile.empty() ? std::make_shared<EventStream>() : std::move(events);
     if (options.model == ModelKind::Shift && options.source == SourceKind::Replay && run->scene.actions() == nullptr) {
         // Told nothing, shifted persistence is persistence: on a recording it would be measured under a name it does not earn.
         return fail(ErrorCode::Unsupported, "this recording does not tell how the probe moved: --model shift would be persistence");
@@ -159,8 +215,58 @@ struct Run {
         run->recording = std::move(*created);
         session.attach(*run->recording);
     }
+    if (!options.eventsFile.empty()) {
+        auto created = EventsFile::create(options.eventsFile, run->events);
+        if (!created) {
+            return std::unexpected(created.error());
+        }
+        run->eventsFile = std::move(*created);
+    }
     run->beforeRun = run->events ? run->events->totals() : Totals{};
     return run;
+}
+
+/// Drives a run: steps until its source ends or `maxSteps` were run (0: no limit), then finishes
+/// its session. The events of each step are written to their file, when the run has one, between
+/// that step and the next: outside what the session measures. Gives the number of steps run.
+[[nodiscard]] Result<std::uint64_t> drive(Run& run, std::uint64_t maxSteps = 0) {
+    std::uint64_t done = 0;
+    while (maxSteps == 0 || done < maxSteps) {
+        const auto more = run.session->step();
+        if (!more) {
+            return std::unexpected(more.error());
+        }
+        if (run.eventsFile) {
+            if (const auto written = run.eventsFile->drain(); !written) {
+                return std::unexpected(written.error());
+            }
+        }
+        if (!*more) {
+            break;
+        }
+        ++done;
+    }
+    if (const auto finished = run.session->finish(); !finished) {
+        return std::unexpected(finished.error());
+    }
+    if (run.eventsFile) {
+        if (const auto written = run.eventsFile->drain(); !written) {
+            return std::unexpected(written.error());
+        }
+    }
+    return done;
+}
+
+/// Takes a run down and closes the file of its events, when it has one: what the model and its
+/// backend give back when they go is published then, and is written before the file is closed.
+/// A failure to write it is told, where a run that is only dropped would tell nobody.
+[[nodiscard]] Result<void> takeDown(std::unique_ptr<Run> run) {
+    if (run == nullptr) {
+        return {};
+    }
+    const std::shared_ptr<EventsFile> file = std::move(run->eventsFile);
+    run.reset();
+    return file ? file->close() : Result<void>{};
 }
 
 /// What a run measured, as the lines printed when it is over.
@@ -214,7 +320,13 @@ struct Run {
         text += std::format("recording   {} frames in {}{}\n", run.recording->frameCount(), options.record.string(),
                             run.scene.actions() != nullptr ? ", each with the action that led to it" : ", without actions: nothing told how the probe moved");
     }
-    if (run.events) {
+    if (run.eventsFile) {
+        // What the engine gives back when the run is taken down is written after this is printed.
+        const EventsWriter& writer = run.eventsFile->writer();
+        text += std::format("events      {} written to {} by the end of the session{}\n", writer.written(), options.eventsFile.string(),
+                            writer.lost() != 0 ? std::format("; {} lost: the stream no longer kept them when they were to be written", writer.lost()) : std::string{});
+    }
+    if (run.events && options.events) {
         text += eventsReport(*run.events, run.beforeRun, run.events->totals());
     }
     return text;
