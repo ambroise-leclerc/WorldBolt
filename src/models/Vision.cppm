@@ -188,12 +188,12 @@ public:
     /// many patches as the weights hold positions for: positions are not stretched to another
     /// size.
     ///
-    /// With `giveUpAfterSeconds`, an encoding that has taken longer than that when a block ends is
-    /// given up there, with NotReady and how far it went: what measures a backend that is far
-    /// slower than another need not wait for it. A block is not interrupted.
-    [[nodiscard]] Result<Encoded> encode(std::span<const float> pixels, std::size_t width, std::size_t height,
-                                         std::optional<double> giveUpAfterSeconds = std::nullopt) const {
-        const auto began = std::chrono::steady_clock::now();
+    /// With `stop`, an encoding is given up when a block ends and `stop` is set, with NotReady and
+    /// how far it went: what measures a backend that is far slower than another need not wait
+    /// for it. Nothing else differs: until it is given up, it does the work of any encoding. A
+    /// block is not interrupted, and a backend that computes only when its result is asked for is
+    /// not either.
+    [[nodiscard]] Result<Encoded> encode(std::span<const float> pixels, std::size_t width, std::size_t height, const std::atomic<bool>* stop = nullptr) const {
         if (width == 0 || height == 0 || width % patch_ != 0 || height % patch_ != 0 || pixels.size() != channels * width * height) {
             return fail(ErrorCode::ShapeMismatch, std::format("an image of {}x{} given as {} numbers is not three channels whose sides are multiples of {}", width,
                                                               height, pixels.size(), patch_));
@@ -243,16 +243,8 @@ public:
                 return std::unexpected(next.error());
             }
             tokens = std::move(next);
-            if (giveUpAfterSeconds && index + 1 < blocks_.size()) {
-                // A backend that holds its tensors computes when it is asked for them: the time of a block is known
-                // once its result is brought back.
-                if (const auto reached = compute.fetch(*tokens); !reached) {
-                    return std::unexpected(reached.error());
-                }
-                const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
-                if (seconds > *giveUpAfterSeconds) {
-                    return fail(ErrorCode::NotReady, std::format("given up after {} of {} blocks, which took {:.2f} s", index + 1, blocks_.size(), seconds));
-                }
+            if (stop != nullptr && index + 1 < blocks_.size() && stop->load()) {
+                return fail(ErrorCode::NotReady, std::format("given up after {} of {} blocks", index + 1, blocks_.size()));
             }
         }
         auto normalised = last_.apply(compute, *tokens, config_.epsilon);

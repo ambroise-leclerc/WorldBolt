@@ -108,11 +108,13 @@ const speclab::Register plannedAndChosen{"An image encoder is given a plan, and 
                     Assertions::assertTrue(candidate.step->medianSeconds >= taken.step->medianSeconds, std::format("{} is no faster than the one taken", candidate.label));
                 }
                 if (offer.givenUp) {
-                    Assertions::assertTrue(candidate.reason.contains("given up between two blocks"), "one that was given up says so");
+                    Assertions::assertTrue(candidate.reason.contains("given up after") && candidate.reason.contains("not ended after twenty times the shortest so far"),
+                                           "one that was given up says so");
                 }
             }
             Assertions::assertTrue(reference, "the reference is always offered");
-            Assertions::assertTrue(chosen->encoder != nullptr && chosen->backend != nullptr, "the one taken kept its encoder: the others gave theirs back as they were passed");
+            Assertions::assertTrue(chosen->encoder != nullptr && chosen->backend != nullptr && &chosen->encoder->backend() == chosen->backend.get(),
+                                   "the one taken was made again, alone, on its backend");
             Assertions::assertTrue(chosen->plan.executor.name == chosen->backend->name(), "the plan is that of the backend taken");
             const std::string measuredText = describeEncoder(*chosen, "small.safetensors", weights.sha256);
             Assertions::assertTrue(measuredText.contains("chosen      by measuring one encoding") && measuredText.contains("  taken     ") && measuredText.contains(" s for one image"),

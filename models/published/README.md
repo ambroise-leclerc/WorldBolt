@@ -53,9 +53,10 @@ only where nothing faster exists.
 `worldbolt --encoder-info` gives the encoder a plan on this machine and chooses its backend by
 measuring one encoding. On the development machine, on 2026-12-25: 147 operations for an image,
 84.1 MiB of weights placed once, 3.1 MiB placed and 2.0 MiB brought back for an image; the card
-taken at 0.173 s for one image, and the software rasteriser, AVX2 and the reference each given up
-when their first block had taken twenty times that, after about 3.7 s. The whole choice took
-12.6 s.
+taken at 0.181 s for one image; the software rasteriser, AVX2 and the reference each told to stop
+when they had not ended after twenty times that, and given up when their block ended: after 5, 9
+and 2 of their 12 blocks, in 4.2, 3.7 and 6.9 s. The whole choice took 16.7 s. Each backend is
+measured alone, its encoder given back before the next is made.
 
 ```bash
 build-gcc/app/worldbolt --encoder-info .cache/weights/huggingface/facebook/dinov2-small/ed25f3a31f01632728cabb09d1542f84ab7b0056/model.safetensors

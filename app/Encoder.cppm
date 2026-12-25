@@ -104,10 +104,16 @@ struct EncoderPrepared {
 };
 
 /// The encoder of a weights file on the backend the options ask for; left to choose, on the
-/// backend where one encoding of an image is measured to be the fastest. A backend whose
-/// encoding, its tokens brought back when each block ends, takes more than twenty times that of
-/// the fastest so far brought back the same way is given up between two blocks, and cannot be
-/// chosen. Fails with the reason when no backend holds a plan.
+/// backend where one whole encoding of an image is measured to be the fastest.
+///
+/// Each backend is measured alone: its encoder is made, timed, and given back with what it
+/// placed before the next is made, so that the weights are never held once for each backend,
+/// which the plans, each made alone, do not count. The one chosen is made again at the end.
+///
+/// An encoding that has not ended after twenty times the shortest whole encoding so far is given
+/// up when its block ends: until then it did the work of any encoding, so what is known of it is
+/// that its whole encoding takes longer than that, and it cannot be chosen. Fails with the
+/// reason when no backend holds a plan.
 [[nodiscard]] Result<EncoderPrepared> prepareEncoder(const compute::WeightsFile& weights, VisionEncoderConfig config, BackendKind kind = BackendKind::Fastest,
                                                      std::optional<std::size_t> adapter = std::nullopt, std::shared_ptr<EventStream> events = nullptr) {
     using namespace compute;
@@ -120,121 +126,104 @@ struct EncoderPrepared {
         return std::unexpected(machine.error());
     }
     const std::vector<float> image = patternedImage(asked->side);
+    using Maker = std::function<Result<std::shared_ptr<const Backend>>()>;
     struct Made {
         EncoderOffer offer;
-        std::shared_ptr<const Backend> backend;
-        std::unique_ptr<VisionEncoder> encoder;
+        Maker backend; ///< Makes the backend again: nothing of it is kept while the others are measured.
         std::optional<Error> error;
-        /// The time of an encoding whose tokens were brought back when each block ended: what a bound is made from.
-        std::optional<double> blockByBlockSeconds;
     };
     std::vector<Made> made;
-    std::optional<std::size_t> fastest; ///< Among those whose whole encoding was timed: the one that keeps its encoder.
     const bool measured = kind == BackendKind::Fastest;
-    const auto offer = [&](std::string label, Result<std::shared_ptr<const Backend>> backend, std::optional<std::size_t> accelerator) {
-        Made one{.offer = {.candidate = {.label = std::move(label), .plan = {}, .step = {}, .reason = {}}, .givenUp = false, .device = {}},
-                 .backend = {},
-                 .encoder = {},
-                 .error = {},
-                 .blockByBlockSeconds = {}};
+    const auto offer = [&](std::string label, Maker maker, std::optional<std::size_t> accelerator) {
+        Made one{.offer = {.candidate = {.label = std::move(label), .plan = {}, .step = {}, .reason = {}}, .givenUp = false, .device = {}}, .backend = std::move(maker), .error = {}};
         const auto refuse = [&](const Error& error) {
             one.offer.candidate.plan.reset();
             one.offer.candidate.reason = error.message;
             one.error = error;
             made.push_back(std::move(one));
         };
+        const auto backend = one.backend();
         if (!backend) {
             refuse(backend.error());
             return;
         }
-        one.backend = std::move(*backend);
-        one.offer.device = one.backend->device();
-        const auto vulkan = std::dynamic_pointer_cast<const VulkanBackend>(one.backend);
-        const Executor executor = executorOf(*one.backend, accelerator, vulkan ? std::optional{vulkan->largestTensorBytes()} : std::nullopt);
+        one.offer.device = (*backend)->device();
+        const auto vulkan = std::dynamic_pointer_cast<const VulkanBackend>(*backend);
+        const Executor executor = executorOf(**backend, accelerator, vulkan ? std::optional{vulkan->largestTensorBytes()} : std::nullopt);
         auto plan = planOn(asked->program, executor, machine->inventory, measureLinksFor(asked->program, executor, *machine));
         if (!plan) {
             refuse(plan.error());
             return;
         }
         one.offer.candidate.plan = std::move(*plan);
-        auto encoder = VisionEncoder::create(weights, config, one.backend);
+        const auto encoder = VisionEncoder::create(weights, config, *backend);
         if (!encoder) {
             refuse(encoder.error());
             return;
         }
-        one.encoder = std::move(*encoder);
         if (measured) {
-            // The time of one whole encoding is what backends are chosen on. To give one up part of the way, its
-            // tokens are brought back when each block ends, which a whole encoding does not do: so the bound is twenty
-            // times the shortest encoding so far that was brought back the same way, and an encoding is only ever
-            // compared with one that did the same work.
+            // One whole encoding, on a thread of its own, and waited for up to twenty times the shortest so far.
             std::optional<double> bound;
             for (const Made& other : made) {
-                if (other.blockByBlockSeconds) {
-                    bound = std::min(bound.value_or(std::numeric_limits<double>::infinity()), 20.0 * *other.blockByBlockSeconds);
+                if (other.offer.candidate.step && !other.offer.givenUp) {
+                    bound = std::min(bound.value_or(std::numeric_limits<double>::infinity()), 20.0 * other.offer.candidate.step->medianSeconds);
                 }
             }
-            const auto timed = [&](std::optional<double> giveUp) -> Result<double> {
-                const auto began = std::chrono::steady_clock::now();
-                const auto encoded = one.encoder->encode(image, asked->side, asked->side, giveUp);
-                const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
-                if (!encoded && encoded.error().code != ErrorCode::NotReady) {
-                    return std::unexpected(encoded.error());
-                }
-                one.offer.givenUp = !encoded;
-                return seconds;
-            };
-            // With a bound: block by block first, and whole only if it ended. Without: whole, then block by block, for
-            // the bound of those that follow.
-            auto seconds = timed(bound);
-            if (seconds && !one.offer.givenUp) {
+            std::atomic<bool> stop{false};
+            std::mutex mutex;
+            std::condition_variable ended;
+            bool done = false;
+            Result<void> encoded{};
+            const auto began = std::chrono::steady_clock::now();
+            double seconds = 0.0;
+            {
+                const std::jthread encoding{[&] {
+                    auto tokens = (*encoder)->encode(image, asked->side, asked->side, &stop);
+                    const std::lock_guard lock{mutex};
+                    seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+                    if (!tokens) {
+                        encoded = std::unexpected(tokens.error());
+                    }
+                    done = true;
+                    ended.notify_all();
+                }};
+                std::unique_lock lock{mutex};
                 if (bound) {
-                    one.blockByBlockSeconds = *seconds;
-                    seconds = timed(std::nullopt);
-                } else if (const auto blockByBlock = timed(std::numeric_limits<double>::infinity()); blockByBlock) {
-                    one.blockByBlockSeconds = *blockByBlock;
+                    if (!ended.wait_for(lock, std::chrono::duration<double>(*bound), [&] { return done; })) {
+                        stop.store(true); // it ends with its block; the thread is then joined
+                    }
                 }
+                ended.wait(lock, [&] { return done; });
             }
-            if (seconds) {
-                one.offer.candidate.step = LinkMeasure{.transferBytes = asked->program.placedBytesPerStep, .passes = 1, .medianSeconds = *seconds, .percentile95Seconds = *seconds};
+            if (!encoded && encoded.error().code != ErrorCode::NotReady) {
+                one.offer.candidate.reason = encoded.error().message;
+            } else {
+                one.offer.givenUp = !encoded;
+                one.offer.candidate.step = LinkMeasure{.transferBytes = asked->program.placedBytesPerStep, .passes = 1, .medianSeconds = seconds, .percentile95Seconds = seconds};
                 if (one.offer.givenUp) {
-                    one.offer.candidate.reason = "given up between two blocks: over twenty times the fastest so far, brought back block by block as it was";
+                    one.offer.candidate.reason = std::format("{}: not ended after twenty times the shortest so far", encoded.error().message);
                 }
-            } else {
-                one.offer.candidate.reason = seconds.error().message;
-            }
-            // Only the fastest so far keeps its encoder, and what it placed where it computes: the weights of every
-            // backend offered are never held together, which the plans, each made alone, did not count.
-            const bool whole = one.offer.candidate.step && !one.offer.givenUp;
-            if (whole && (!fastest || one.offer.candidate.step->medianSeconds < made[*fastest].offer.candidate.step->medianSeconds)) {
-                if (fastest) {
-                    made[*fastest].encoder.reset();
-                    made[*fastest].backend.reset();
-                }
-                fastest = made.size();
-            } else {
-                one.encoder.reset();
-                one.backend.reset();
             }
         }
         made.push_back(std::move(one));
+        // The encoder and its backend end here, with what they placed: the next is measured alone.
     };
 
     if (kind == BackendKind::Vulkan) {
         const auto accelerator = adapter ? adapter : machine->firstVulkanAccelerator();
-        offer("Vulkan", makeVulkanBackend(*machine, adapter, events), accelerator);
+        offer("Vulkan", [&] { return makeVulkanBackend(*machine, adapter, events); }, accelerator);
     } else if (kind != BackendKind::Fastest) {
-        offer(kind == BackendKind::Avx2 ? "AVX2" : kind == BackendKind::Half ? "half-precision" : "reference", makeBackend(kind, {}, events), std::nullopt);
+        offer(kind == BackendKind::Avx2 ? "AVX2" : kind == BackendKind::Half ? "half-precision" : "reference", [&] { return makeBackend(kind, {}, events); }, std::nullopt);
     } else {
         for (std::size_t accelerator = 0; accelerator < machine->inventory.accelerators.size(); ++accelerator) {
             if (machine->vulkanAdapterOf(accelerator)) {
-                offer(std::format("Vulkan on accelerator {}", accelerator), makeVulkanBackend(*machine, accelerator, events), accelerator);
+                offer(std::format("Vulkan on accelerator {}", accelerator), [&, accelerator] { return makeVulkanBackend(*machine, accelerator, events); }, accelerator);
             }
         }
-        if (auto avx2 = makeBackend(BackendKind::Avx2, {}, events)) {
-            offer("AVX2", std::move(avx2), std::nullopt);
+        if (makeBackend(BackendKind::Avx2, {}, nullptr)) {
+            offer("AVX2", [&] { return makeBackend(BackendKind::Avx2, {}, events); }, std::nullopt);
         }
-        offer("reference", makeBackend(BackendKind::Reference, {}, events), std::nullopt);
+        offer("reference", [&] { return makeBackend(BackendKind::Reference, {}, events); }, std::nullopt);
     }
 
     std::size_t chosen = 0;
@@ -255,14 +244,20 @@ struct EncoderPrepared {
         }
         chosen = *best;
         choice = "by measuring one encoding";
-        if (made[chosen].encoder == nullptr) {
-            return fail(ErrorCode::Unsupported, "the backend chosen is not the one whose encoder was kept: two encodings took the same time to the last digit");
-        }
     } else if (!made.front().offer.candidate.plan) {
         return std::unexpected(*made.front().error);
     }
-    EncoderPrepared prepared{.encoder = std::move(made[chosen].encoder),
-                             .backend = std::move(made[chosen].backend),
+    // The one chosen is made again, alone.
+    auto backend = made[chosen].backend();
+    if (!backend) {
+        return std::unexpected(backend.error());
+    }
+    auto encoder = VisionEncoder::create(weights, config, *backend);
+    if (!encoder) {
+        return std::unexpected(encoder.error());
+    }
+    EncoderPrepared prepared{.encoder = std::move(*encoder),
+                             .backend = std::move(*backend),
                              .asked = std::move(*asked),
                              .plan = *made[chosen].offer.candidate.plan,
                              .offers = {},
@@ -313,7 +308,7 @@ struct EncoderPrepared {
         if (!candidate.plan) {
             said = std::format("no plan: {}", candidate.reason);
         } else if (offer.givenUp) {
-            said = std::format("over {:.2f} s: {}", candidate.step ? candidate.step->medianSeconds : 0.0, candidate.reason);
+            said = std::format("over {:.2f} s, {}", candidate.step ? candidate.step->medianSeconds : 0.0, candidate.reason);
         } else if (candidate.step) {
             said = std::format("{:.3f} s for one image", candidate.step->medianSeconds);
         } else if (!candidate.reason.empty()) {

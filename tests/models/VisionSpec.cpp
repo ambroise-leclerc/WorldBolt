@@ -300,12 +300,14 @@ const speclab::Register encodesAsDefined{"The image encoder gives what its defin
             Assertions::require(other.has_value(), "the other image must be encoded");
             Assertions::assertTrue(!std::ranges::equal(other->ofTheImage(), encoded->ofTheImage()), "a pixel of the last patch reaches the token of the image");
 
-            // An encoding given no time is given up when its first block ends, with how far it went; given time, it ends.
-            const auto givenUp = (*encoder)->encode(pixels, width, height, 0.0);
+            // An encoding told to stop is given up when its first block ends, with how far it went; not told, it ends.
+            std::atomic<bool> stop{true};
+            const auto givenUp = (*encoder)->encode(pixels, width, height, &stop);
             Assertions::require(!givenUp.has_value() && givenUp.error().code == ErrorCode::NotReady && givenUp.error().message.contains("given up after 1 of 2 blocks"),
-                                "an encoding that takes too long is given up between two blocks: {}", givenUp ? "" : givenUp.error().message);
-            const auto inTime = (*encoder)->encode(pixels, width, height, 3600.0);
-            Assertions::require(inTime.has_value() && std::ranges::equal(*inTime->tokens.floats(), computed), "given time, it gives the same tokens");
+                                "an encoding told to stop is given up between two blocks: {}", givenUp ? "" : givenUp.error().message);
+            stop.store(false);
+            const auto inTime = (*encoder)->encode(pixels, width, height, &stop);
+            Assertions::require(inTime.has_value() && std::ranges::equal(*inTime->tokens.floats(), computed), "not told to stop, it gives the same tokens");
             Assertions::assertEqual(sizes.heads, (*encoder)->heads());
 
             // The scales of a block are folded into its layers: without them the result is another.
