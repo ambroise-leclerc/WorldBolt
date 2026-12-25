@@ -274,6 +274,9 @@ public:
     /// The parts of the time of a step, in the order of StepPart.
     static constexpr std::array<std::uint32_t, 4> partColours{0xFF58A6FFU, 0xFFF2CC60U, 0xFF7EE787U, 0xFFB392F0U};
     static constexpr std::uint32_t barEdge = 0xFF6A7A8AU;
+    static constexpr std::uint32_t heldNow = 0xFF3FB9A9U;  ///< In the gauge of a memory: what the engine holds there now. Teal, which nothing else of the view is.
+    static constexpr std::uint32_t heldMost = 0x603FB9A9U; ///< The most it held there at once: the same, faint.
+    static constexpr std::uint32_t gaugeEdge = 0xFF74828FU; ///< The edge of the gauge of a memory.
 
     /// `events` is where the engine publishes, or nothing: then nothing is said of what moves,
     /// of where the model is computed or of what a step takes.
@@ -303,7 +306,8 @@ public:
                 samples_.emplace_back(now, totals);
             }
         }
-        return drawWith(where, std::chrono::duration<double>(now - opened_).count(), recent, span, framesPerSecond);
+        const Totals whole = events_ ? events_->totals() : Totals{};
+        return drawWith(where, std::chrono::duration<double>(now - opened_).count(), recent, span, framesPerSecond, events_ ? &whole : nullptr);
     }
 
     /// What a step took over `recent`, the last events of the stream.
@@ -334,8 +338,10 @@ public:
     }
 
     /// The same view, from what is given: `recent` is what the engine published over the last
-    /// `span` seconds, and `seconds` moves the dots.
-    [[nodiscard]] MachineInset drawWith(Area where, double seconds, const Totals& recent, double span, double framesPerSecond) const {
+    /// `span` seconds, and `seconds` moves the dots. `everything` is all the engine published
+    /// since it started, from which what each memory holds is taken; nothing: it is not known.
+    [[nodiscard]] MachineInset drawWith(Area where, double seconds, const Totals& recent, double span, double framesPerSecond,
+                                        const Totals* everything = nullptr) const {
         using Shape = compute::VulkanBackend::Shape;
         using namespace worldbolt::compute;
         MachineInset inset;
@@ -472,7 +478,29 @@ public:
             inset.rows.emplace_back(std::move(name), std::move(text));
         };
         const float gapFrom = u + 7.0F;
-        const float underPictures = row + 1.45F * u + 3.0F; // under the rings
+        const float underRings = row + 1.45F * u + 3.0F;
+        const float underPictures = underRings + 9.0F; // under the gauge of a memory, which is under the rings
+
+        // What the engine holds in each memory, as it says it: what it took less what it gave back, by the name the memory
+        // has in the stream, the host's or "memory of" a card. Nothing when the stream says nothing of that memory.
+        struct Held {
+            std::int64_t now{0};
+            std::int64_t most{0};
+        };
+        const auto heldIn = [&](const std::function<bool(std::string_view)>& named) -> std::optional<Held> {
+            if (everything == nullptr || !events_) {
+                return std::nullopt;
+            }
+            std::optional<Held> sum;
+            for (const auto& [domain, bytes] : everything->held) {
+                if (named(events_->domainName(domain))) {
+                    const auto most = everything->mostHeld.find(domain);
+                    sum = Held{.now = (sum ? sum->now : 0) + bytes, .most = (sum ? sum->most : 0) + (most != everything->mostHeld.end() ? most->second : bytes)};
+                }
+            }
+            return sum;
+        };
+        const std::optional<Held> heldByHost = heldIn([](std::string_view name) { return name == "host memory"; });
         // The words under a picture are as wide as the way to the next one, and stay in the view.
         const float halfWords = std::min(0.5F * step, pad + u - 1.0F);
         const float labelTop = where.y + 6.0F;
@@ -514,6 +542,49 @@ public:
                 fastest(survey_.storageRead) > 0.0 ? measuredLink : plainLink, false);
             measureRow("Reads of the weights file", survey_.storageRead, survey_.storageNote, 0, {});
         }
+
+        // The gauge of a memory, between its picture and its words: as long as what the memory has, filled as far as what
+        // the engine holds there now, with the most it held behind, faint. A memory the engine says nothing of has an
+        // empty gauge; one whose size the machine does not give has no scale, and its line says so.
+        const auto gauge = [&](float x, const std::optional<Held>& held, std::optional<std::uint64_t> has) {
+            const float half = 0.62F * halfWords;
+            const float left = x - half;
+            const float right = x + half;
+            const float top = underRings + 1.0F;
+            const float bottom = top + 5.0F;
+            const auto widthOf = [&](std::int64_t bytes) {
+                const double part = std::min(1.0, static_cast<double>(std::max<std::int64_t>(bytes, 0)) / static_cast<double>(*has));
+                // What is held and too little to be seen still has two pixels: it is not nothing.
+                return bytes > 0 ? std::max(2.0F, static_cast<float>(part) * (right - left)) : 0.0F;
+            };
+            if (held && has && *has > 0) {
+                if (held->most > held->now) {
+                    box(left, top, left + widthOf(held->most), bottom, 0.0F, heldMost);
+                }
+                if (held->now > 0) {
+                    box(left, top, left + widthOf(held->now), bottom, 0.0F, heldNow);
+                }
+            }
+            outline(left, top, right, bottom, 0.0F, 1.0F, gaugeEdge);
+        };
+        /// The line of what a memory holds, for the rows: both figures, the scale of the gauge, and what the figure is.
+        const auto heldLine = [&](const std::optional<Held>& held, std::optional<std::uint64_t> has, std::string_view what, std::string_view silent,
+                                  std::string_view counted) {
+            if (!held) {
+                return std::string{silent};
+            }
+            std::string told = std::format("{} now, {} at most since the engine started", amount(static_cast<double>(held->now)), amount(static_cast<double>(held->most)));
+            if (has && *has > 0) {
+                const double percent = 100.0 * static_cast<double>(std::max<std::int64_t>(held->now, 0)) / static_cast<double>(*has);
+                told += std::format(", of the {} {} announces: {} of it, and the full width of the gauge", amount(static_cast<double>(*has)), what,
+                                    percent >= 0.1 || held->now <= 0 ? std::format("{:.1f} %", percent) : std::string{"under 0.1 %"});
+            } else {
+                told += std::format("; what {} has is unknown, so the gauge has no scale", what);
+            }
+            return std::format("{}. {}: the engine's own count, what it said it took less what it said it gave back, in the events it publishes, and not a reading of "
+                               "the machine",
+                               told, counted);
+        };
 
         // The pictures. A ring is around the one where the model is computed, and another around
         // the one of the longest part of a step.
@@ -568,13 +639,22 @@ public:
             }
             line(x - 0.88F * u, row + 0.44F * u, x - 0.12F * u, row + 0.44F * u, 2.6F, stroke);
             line(x + 0.06F * u, row + 0.44F * u, x + 0.88F * u, row + 0.44F * u, 2.6F, stroke);
-            words(std::format("host memory\n{}", amount(static_cast<double>(inventory.memory.totalBytes))), x - halfWords, underPictures, x + halfWords,
-                  underPictures + 36.0F, CaptionPlace::Inside);
+            gauge(x, heldByHost, inventory.memory.totalBytes);
+            // In host memory the engine counts only what a card's backend takes there to move data: the words say "counted".
+            words(std::format("host memory\n{}{}", amount(static_cast<double>(inventory.memory.totalBytes)),
+                              heldByHost ? std::format("\n{} counted", amount(static_cast<double>(heldByHost->now)))
+                              : everything != nullptr ? std::string{"\nheld: not said"} : std::string{}),
+                  x - halfWords, underPictures, x + halfWords, underPictures + 52.0F, CaptionPlace::Inside);
             inset.rows.emplace_back("Host memory",
                                     std::format("{}{}, when the window opened", amount(static_cast<double>(inventory.memory.totalBytes)),
                                                 inventory.memory.availableBytes
                                                     ? std::format(", {} available", amount(static_cast<double>(*inventory.memory.availableBytes)))
                                                     : std::string{", available unknown"}));
+            inset.rows.emplace_back("Held in host memory",
+                                    heldLine(heldByHost, inventory.memory.totalBytes, "host memory",
+                                             "not published: no backend said what it takes in host memory, so that nothing is known of it and nothing is drawn",
+                                             "Only what a backend on a card takes in host memory to move data is counted; what the backends that compute in host "
+                                             "memory hold is not published, so that the engine holds more here than this"));
         }
         if (card) {
             // The card: its board, its fan, its cooling fins, its bracket and its connector.
@@ -590,9 +670,17 @@ public:
             ring(x + 0.38F * u, row - 0.07F * u, 0.32F * u, 1.8F, stroke);
             disc(x + 0.38F * u, row - 0.07F * u, 0.10F * u, modelOnCard ? computing : stroke);
             box(x - 0.58F * u, row + 0.36F * u, x + 0.34F * u, row + 0.54F * u, 1.0F, body);
-            words(std::format("card\n{}{}", accelerator.memoryBytes ? amount(static_cast<double>(*accelerator.memoryBytes)) : std::string{"memory unknown"},
+            const std::optional<Held> heldByCard =
+                heldIn([&](std::string_view name) { return !accelerator.name.empty() && name.starts_with(std::format("memory of {}", accelerator.name)); });
+            gauge(x, heldByCard, accelerator.memoryBytes);
+            words(std::format("card\n{}{}{}", accelerator.memoryBytes ? amount(static_cast<double>(*accelerator.memoryBytes)) : std::string{"memory unknown"},
+                              heldByCard ? std::format("\nthe engine holds {}", amount(static_cast<double>(heldByCard->now)))
+                              : everything != nullptr ? std::string{"\nheld: not said"} : std::string{},
                               modelOnCard ? "\nthe model runs here" : onCards.drawn > 0 ? "\nit draws, no model" : ""),
-                  x - halfWords, underPictures, x + halfWords, underPictures + 52.0F, CaptionPlace::Inside);
+                  x - halfWords, underPictures, x + halfWords, underPictures + 66.0F, CaptionPlace::Inside);
+            inset.rows.emplace_back("Held on the card", heldLine(heldByCard, accelerator.memoryBytes, "the card",
+                                                                 "not published: no backend on this card said what it takes there",
+                                                                 "What the backend of this card took of its memory"));
             inset.rows.emplace_back("Card",
                                     std::format("{}, memory {}, {} when the window opened", accelerator.name,
                                                 accelerator.memoryBytes ? amount(static_cast<double>(*accelerator.memoryBytes)) : std::string{"unknown"},
