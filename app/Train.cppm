@@ -12,11 +12,13 @@ export module worldbolt.app.train;
 
 import std;
 import worldbolt.core;
+import worldbolt.terms;
 import worldbolt.recording;
 import worldbolt.models;
 import worldbolt.models.learned;
 import worldbolt.compute.tensor;
 import worldbolt.compute.sha256;
+import worldbolt.compute.lanes;
 import worldbolt.compute.safetensors;
 import worldbolt.compute.backend;
 import worldbolt.compute.half;
@@ -483,9 +485,36 @@ struct LoadedStream {
     return judgingSeed + apart;
 }
 
+/// Says in `out` under what terms the weights a command is about to use may be used, as their
+/// files state them: a file a line, and how many state nothing. Fails when one cannot be read, or
+/// states terms that cannot be told.
+[[nodiscard]] Result<void> sayTerms(const std::vector<std::filesystem::path>& files, std::ostream& out) {
+    std::size_t silent = 0;
+    for (const std::filesystem::path& file : files) {
+        const auto lane = compute::MappedLane::open(file);
+        const auto description = lane ? compute::describeSafetensors(**lane) : std::unexpected(lane.error());
+        const auto terms = description ? termsOf(description->metadata) : std::unexpected(description.error());
+        if (!terms) {
+            return fail(terms.error().code, std::format("'{}': {}", file.string(), terms.error().message));
+        }
+        if (!*terms) {
+            ++silent;
+            continue;
+        }
+        out << std::format("terms       {}: {}: {}\n", file.filename().string(), (*terms)->licence, describeLimits(**terms));
+    }
+    if (silent != 0) {
+        out << std::format("terms       not stated by {} of the {} weights files\n", silent, files.size());
+    }
+    return {};
+}
+
 /// Judges weights files as guides of the simulated arm, beside the reference predictors, and says
 /// what each did in `out`.
 [[nodiscard]] Result<void> runJudging(const TrainOptions& options, std::ostream& out) {
+    if (const auto said = sayTerms(options.judge, out); !said) {
+        return said;
+    }
     const unsigned threads = options.threads != 0 ? options.threads : std::max(1U, std::thread::hardware_concurrency());
     LoopConditions conditions{.firstSeed = options.loopSeed, .runs = options.loopRuns, .frames = options.loopFrames, .workers = threads};
     std::vector<std::pair<std::string, ModelMaker>> guides;
@@ -709,6 +738,9 @@ struct Scored {
 
 /// Scores weights files on recordings and says it in `out`.
 [[nodiscard]] Result<void> runScoring(const TrainOptions& options, std::ostream& out) {
+    if (const auto said = sayTerms(options.score, out); !said) {
+        return said;
+    }
     const unsigned threads = options.threads != 0 ? options.threads : std::max(1U, std::thread::hardware_concurrency());
     const auto scored = score(options.score, options.scoreOn, threads, options.half);
     if (!scored) {
@@ -885,6 +917,9 @@ struct AheadMeasured {
 
 /// Measures weights files several frames ahead and says it in `out`.
 [[nodiscard]] Result<void> runLookingAhead(const TrainOptions& options, std::ostream& out) {
+    if (const auto said = sayTerms(options.ahead, out); !said) {
+        return said;
+    }
     const unsigned threads = options.threads != 0 ? options.threads : std::max(1U, std::thread::hardware_concurrency());
     const auto measured = measureAhead(options.ahead, options.aheadOn, options.horizon, threads);
     if (!measured) {
@@ -916,6 +951,9 @@ struct AheadMeasured {
 
 /// Asks the latents of weights files what they hold, and says it in `out`.
 [[nodiscard]] Result<void> runAskingLatents(const TrainOptions& options, std::ostream& out, LatentConditions conditions = {}) {
+    if (const auto said = sayTerms(options.latents, out); !said) {
+        return said;
+    }
     conditions.workers = options.threads != 0 ? options.threads : std::max(1U, std::thread::hardware_concurrency());
     bool first = true;
     for (const std::filesystem::path& path : options.latents) {

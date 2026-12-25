@@ -104,7 +104,7 @@ licences as stated on the day. None was downloaded.
 | **D3. Real probe motion** | The tracked freehand forearm set (8.5 GB, CC BY 4.0): real frames with the pose of the probe for each. Feeds T3 | An action-conditioned model is measured on real probe motion |
 | **D4. Ultrasound with a robot** | The ultrasound part of Open-H-Embodiment (CC BY 4.0): video with a robot's state and actions. Its action conventions are mapped to the workshop's arm | A model trained in simulation is measured on a real robot's sequences |
 | **D5. Physics against measurement** | The raw carotid data of Open-H-RF: a pulsating vessel under a linear probe. Compare the simulated source's speckle and motion with it before learning anything from it | ADR-016 gains the comparison it lacks (hazard H-31) |
-| **D6. A decision on restricted licences** | Several of the largest sets are non-commercial and share-alike. What that means for weights trained on them is for the author to decide, not for a tool | A rule, written in ADR-013, on which sets may feed weights that are committed |
+| **D6. A decision on restricted licences** (done: ADR-022; no such weights exist yet) | Several of the largest sets are non-commercial and share-alike. What that means for weights trained on them is for the author to decide, not for a tool | A rule, written down, on which sets may feed weights that are committed |
 
 ## Track W. Weights from elsewhere
 
@@ -159,8 +159,10 @@ What the application draws, the engine must first know and say.
 
 ## Decisions that are the author's
 
-- **Restricted licences** (D6): may weights trained on non-commercial, share-alike data be
-  committed, and how are they kept apart?
+- **Restricted licences** (D6), decided: weights trained on non-commercial or share-alike data may
+  be committed, apart from the others, and say the limits of their licence wherever they are used
+  (ADR-022). Data that forbids derivatives, or that is given under a signed agreement, is not
+  covered.
 - **Training in the engine** (T7), decided: no framework, a trainer of the workshop's own for the
   patch predictor, on the processor, which is not the engine (ADR-018); and the engine does not
   learn yet, with what would reopen the question (ADR-021).

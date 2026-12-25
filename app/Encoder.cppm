@@ -15,6 +15,7 @@ export module worldbolt.app.encoder;
 import std;
 import worldbolt.core;
 import worldbolt.events;
+import worldbolt.terms;
 import worldbolt.models.vision;
 import worldbolt.compute.inventory;
 import worldbolt.compute.tensor;
@@ -611,6 +612,11 @@ struct SplitThatFits {
     if (!weights) {
         return std::unexpected(weights.error());
     }
+    // What the file states of its use, before anything is computed with it.
+    const auto terms = termsOf(weights->metadata);
+    if (!terms) {
+        return std::unexpected(terms.error());
+    }
     std::string text;
     if (within) {
         // Under a budget the whole encoder is computed by the first backend only if the search finds that it fits.
@@ -626,6 +632,7 @@ struct SplitThatFits {
         }
         text = describeEncoder(*prepared, file.string(), weights->sha256);
     } // what it placed is given back before the split places its own
+    text += describeTerms(*terms) + "\n";
     if (split) {
         const auto measured = measureSplitEncoder(*weights, {.heads = heads}, kind, split->second, split->first, adapter);
         if (!measured) {

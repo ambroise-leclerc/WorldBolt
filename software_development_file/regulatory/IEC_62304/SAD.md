@@ -34,6 +34,7 @@ flowchart TB
         vision["worldbolt.models.vision"]
         compute["worldbolt.compute.* (inventory, links, host, vulkan, machine; tensor, backend, watched, half, avx2, vulkan.backend, bricks, plan, lanes, safetensors, sha256)"]
         events["worldbolt.events"]
+        terms["worldbolt.terms"]
         core["worldbolt.core"]
     end
     probe["worldbolt.app.probe"]
@@ -41,6 +42,8 @@ flowchart TB
     probe --> compute
     learned --> models
     learned --> compute
+    learned --> terms
+    terms --> core
     vision --> compute
     workbench --> learned
     main --> learned
@@ -86,6 +89,7 @@ flowchart TB
 | `worldbolt.compute.vulkan.backend` | A backend that computes on an adapter a Vulkan driver shows; draws a matrix it holds and hands the image over; publishes what it does when given a stream | core, events, inventory, tensor, backend; the Vulkan loader, opened at run time |
 | `src/compute/shaders/*.comp` | The seven kernels of the Vulkan backend, compiled to SPIR-V when the project is built | - |
 | `worldbolt.events.file` | The events of a stream kept in a file: a writer that reads the stream a part at a time, as a view does, and a reader that gives the events back to be replayed | core, events |
+| `worldbolt.terms` | The terms a weights file states for its use, read from its metadata and told in words (ADR-022) | core |
 | `worldbolt.recording` | Reading and writing `.wbrec` files (ADR-011) | core |
 | `worldbolt.sources` | `Source`; synthetic ultrasound phantom; replay | core, recording |
 | `worldbolt.sources.nifti` | A NIfTI-1 volume as a stream of its slices (ADR-014) | core, sources |
@@ -94,7 +98,7 @@ flowchart TB
 | `worldbolt.models` | `WorldModel`; persistence; linear extrapolation; what a model may be told of an action, and shifted persistence, which uses one | core |
 | `worldbolt.sources.metaimage` | A source that reads a MetaImage file frame by frame: uncompressed elements that follow a header of text (ADR-019) | core, sources |
 | `worldbolt.models.vision` | An image encoder made of the blocks of a transformer, assembled from bricks under the names its publisher gave its tensors: not a world model, the model the operations of a transformer enter the engine for | core, compute |
-| `worldbolt.models.learned` | The patch predictor: a learned model assembled from bricks, in two formats of weights: told nothing, or told the motion of the probe, by which it first displaces its frames. Given a stream of events, it says what each of its bricks took, and never reads it | core, events, models, compute |
+| `worldbolt.models.learned` | The patch predictor: a learned model assembled from bricks, in two formats of weights: told nothing, or told the motion of the probe, by which it first displaces its frames. Given a stream of events, it says what each of its bricks took, and never reads it | core, events, terms, models, compute |
 | `worldbolt.training` | The workshop's own trainer of the patch predictor (ADR-018): the model as plain arrays, the derivative of its loss written by hand, for one frame ahead or for several carried in the latent space, the optimiser, and a training that is the same for a seed on any number of threads. Not a part of the engine: no backend, no card | core, models, models.learned, compute (tensors, to give its weights) |
 | `models/patch-predictor-v1.safetensors` | The weights of the patch predictor: a configuration item (ADR-013) | - |
 | `tools/weights/worldbolt_weights.py`, `tools/weights/catalogue.json` | A tool, outside the executable: finds, fetches and inspects weights published by others, with the catalogue of where the weights of the bibliography's models are (ADR-013) | Python's standard library; the Hugging Face Hub over HTTPS |

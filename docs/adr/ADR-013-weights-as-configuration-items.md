@@ -51,7 +51,10 @@ What was observed while making this first model:
 6. **Licence.** Weights trained by the project's tools on data the project generates are under
    EUPL-1.2, like the rest of the repository. Weights from anyone else, or trained on data from
    anyone else, are not committed without a record that states their licence and the licence of
-   their training data.
+   their training data. For weights the workshop trains on data that is not for commercial use, or
+   that asks for the same licence, that record is
+   [ADR-022](ADR-022-weights-under-restricted-terms.md): they are kept apart, and state their
+   limits themselves.
 7. Large weights are out of scope: a file that does not belong in a Git repository will need its
    own record (where it is kept, how its digest is pinned).
 

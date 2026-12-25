@@ -9,6 +9,7 @@ export module worldbolt.app.probe;
 
 import std;
 import worldbolt.core;
+import worldbolt.terms;
 import worldbolt.compute.inventory;
 import worldbolt.compute.links;
 import worldbolt.compute.host;
@@ -230,6 +231,9 @@ void describeLanes(std::string& out, const std::filesystem::path& file, std::uin
     }
     out += std::format("engine      reads {} of {} tensors, {} numbers: {} once in memory as 32-bit floats\n", readable.tensors, all.tensors,
                        readable.elements, formatBytes(static_cast<double>(readable.elements) * 4.0));
+    // The terms before the rest of the metadata, and whole. A file whose terms cannot be told is still described: this is how its user finds out.
+    const auto terms = termsOf(description->metadata);
+    out += terms ? describeTerms(*terms) + "\n" : std::format("licence     {}: no command uses these weights\n", terms.error().message);
     if (!description->metadata.empty()) {
         out += "metadata\n";
         for (const auto& [key, text] : description->metadata) {

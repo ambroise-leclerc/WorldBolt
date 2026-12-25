@@ -77,7 +77,10 @@ Warnings are errors.
 - **A committed weights file is never modified**: a new training is a new version, with its
   provenance, its golden example and its comparison with the reference predictors
   ([ADR-013](docs/adr/ADR-013-weights-as-configuration-items.md)). Do not commit weights from
-  elsewhere without a record of their licence.
+  elsewhere without a record of their licence. Weights trained on data under a restricted licence go
+  in `models/restricted/` and state their licence, its limits, what imposes them and the day they
+  were read in their metadata; every command that uses weights says them
+  ([ADR-022](docs/adr/ADR-022-weights-under-restricted-terms.md)).
 - **An operation enters the engine when a model needs it**, with its reference implementation and
   its scenario ([ADR-006](docs/adr/ADR-006-compute-engine.md)).
 - **Only `src/compute/Avx2Kernels.cpp` is compiled for AVX2, and it uses nothing of the standard

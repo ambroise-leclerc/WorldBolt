@@ -47,7 +47,8 @@ dependencies the project may link.
 ### Negative
 - Each new dependency needs a licence check before it is added.
 - Model weights and datasets are not software: their licences are a separate question, to be
-  settled when the first learned model arrives (ADR-006).
+  settled when the first learned model arrives (ADR-006). They are: by ADR-013, and by ADR-022 for
+  weights trained on data under a restricted licence.
 
 ### Risks
 - A dependency changes its licence in a later version. The pins by commit (ADR-008) mean that a

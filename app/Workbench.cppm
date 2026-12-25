@@ -191,6 +191,8 @@ private:
         learnedLabel_ = std::format("Patch predictor (weights {}, {} backend, float32, plan {})",
                                     prepared->model->weightsDigest().substr(0, 12), prepared->backend->name(),
                                     compute::identityOf(prepared->plan));
+        const auto& terms = prepared->model->terms();
+        learnedLabel_ += terms ? std::format("; licence {}, limits: {}", terms->licence, describeLimits(*terms)) : std::string{"; licence not stated by the file"};
         backend_ = std::move(prepared->backend);
         weights_ = std::move(prepared->weights);
         spare_ = std::move(prepared->model);
