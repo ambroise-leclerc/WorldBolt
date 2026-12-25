@@ -15,6 +15,8 @@ import worldbolt.events;
 import worldbolt.sinks;
 import worldbolt.recording;
 import worldbolt.sources;
+import worldbolt.sources.simulated;
+import worldbolt.app.run;
 import worldbolt.compute.vulkan.backend;
 import worldbolt.compute.measures;
 import worldbolt.app.options;
@@ -27,6 +29,7 @@ import worldbolt.app.conductor;
 import worldbolt.app.explained;
 import worldbolt.app.guided;
 import worldbolt.app.experiment;
+import worldbolt.app.experimentview;
 import worldbolt.app.places;
 import worldbolt.app.machineview;
 import worldbolt.app.train;
@@ -238,7 +241,7 @@ const speclab::Register drawsWhatFloats{"What floats over a session is listed, d
             Places places{{}};
             const SessionScene scene{*conductor, places, nullptr, false};
             beats(*conductor, 4);
-            Assertions::assertTrue(insetIds(scene) == std::vector<std::string>{"latents", "model", "path"}, "a learned model without an arm, on a machine that was not surveyed");
+            Assertions::assertTrue(insetIds(scene) == std::vector<std::string>{"latents", "model", "experiment", "path"}, "a learned model without an arm, on a machine that was not surveyed");
             for (const window::Inset& inset : scene.insets()) {
                 Assertions::assertTrue(inset.captions.empty() && inset.rows.empty() && !inset.title.empty() && !inset.note.empty(),
                                        std::format("the view '{}' is closed: it has its title, and no words", inset.id));
@@ -260,7 +263,7 @@ const speclab::Register drawsWhatFloats{"What floats over a session is listed, d
                 }
             };
             drawnAt(0, "opened");
-            Assertions::assertTrue(insetIds(scene) == std::vector<std::string>{"latents", "model", "path"}, "a view that does not exist is not opened");
+            Assertions::assertTrue(insetIds(scene) == std::vector<std::string>{"latents", "model", "experiment", "path"}, "a view that does not exist is not opened");
             const auto opened = scene.insets();
             const window::Inset& path = opened.back();
             Assertions::require(path.captions.size() == pathStations + 1 && path.captions.back().place == window::CaptionPlace::Told &&
@@ -305,7 +308,7 @@ const speclab::Register drawsWhatFloats{"What floats over a session is listed, d
             // Another model: the views of a learned model go with it.
             Assertions::require(scene.act("model", "persistence").has_value(), "the model is changed");
             beats(*conductor, 2);
-            Assertions::assertTrue(insetIds(scene) == std::vector<std::string>{"path"}, "persistence has neither latents nor bricks: its path remains");
+            Assertions::assertTrue(insetIds(scene) == std::vector<std::string>{"experiment", "path"}, "persistence has neither latents nor bricks: its path remains");
         })
         .Execute();
 }};
@@ -465,6 +468,115 @@ const speclab::Register putsACandidateInTheSession{"A candidate a training kept 
             for (const std::filesystem::path& file : files) {
                 std::filesystem::remove(file);
             }
+        })
+        .Execute();
+}};
+
+const speclab::Register assemblesItsExperiment{"What a session is made of is changed from its window, as the command line would", "app,integration", [] {
+    return speclab::Test("APP-WINDOW-006")
+        .Then("while the view of the experiment is open, the scene offers the choices its options allow; another scene, a second cavity, a probe that is swept and another backend each start the session again as the command line would have made it; what the command line refuses is refused with its reason and the session goes on; saved, the experiment is the one that was assembled", [] {
+            const TempFile file{"assembled.wbexp"};
+            Options options;
+            options.source = SourceKind::Simulated;
+            options.geometry = {64, 64};
+            options.frames = 0;
+            options.model = ModelKind::Learned;
+            options.weights = sixth;
+            options.backend = BackendKind::Reference;
+            options.saveExperiment = file.path();
+            const auto conductor = conducting(options);
+            if (!conductor) {
+                return;
+            }
+            Places places{{}};
+            const SessionScene scene{*conductor, places, nullptr, false, nullptr, file.path()};
+            beats(*conductor, 3);
+            Assertions::assertTrue(!described(scene, "experiment:scene") && !scene.act("experiment:scene", "3").has_value(), "closed, the view of the experiment changes nothing");
+            scene.placeInset("experiment", true, 0.1, 0.5, 0.7, 0.4);
+            Assertions::require(scene.drawToHost("", 1000, 700).has_value(), "the scene must be drawn with the view of its experiment");
+            const auto view = [&] {
+                const auto all = scene.insets();
+                const auto found = std::ranges::find(all, std::string{"experiment"}, &window::Inset::id);
+                Assertions::require(found != all.end(), "the experiment has its view");
+                return *found;
+            };
+            const auto lineOf = [&](std::string_view label) {
+                const window::Inset shown = view();
+                const auto found = std::ranges::find(shown.rows, label, [](const window::Row& row) { return std::string_view{row.label}; });
+                return found != shown.rows.end() ? found->value : std::string{"(not said)"};
+            };
+            Assertions::assertTrue(view().captions.size() == 3 && view().captions[0].text.starts_with("the source\nsimulated ultrasound") &&
+                                       view().captions[1].text.contains("computed by the reference backend") && lineOf("--source") == "simulated" && lineOf("--scene") == "(not said)" &&
+                                       lineOf("--backend") == "reference",
+                                   "the view says the source, the model and what computes it, and the lines a saving would hold");
+            Assertions::assertTrue(controlOf(scene, "experiment:scene").value == "0" && controlOf(scene, "experiment:scene").choices.size() == scenesOffered &&
+                                       controlOf(scene, "experiment:second").label == "Add a second cavity" && controlOf(scene, "experiment:probe").label == "Sweep the probe" &&
+                                       controlOf(scene, "experiment:backend").value == "reference",
+                                   "the choices are those of a simulated source and of a learned model");
+
+            // Another scene: the session starts again on it, and says which.
+            Assertions::require(scene.act("experiment:scene", "3").has_value(), "scene 3 is taken");
+            Assertions::assertTrue(conductor->state().steps == 0 && conductor->state().starts == 2 && conductor->with().stream.name.ends_with("scene 3") &&
+                                       conductor->state().kind == ModelKind::Learned && lineOf("--scene") == "3" && controlOf(scene, "experiment:scene").value == "3",
+                                   std::format("the session is that of scene 3, with the model it had: {}", conductor->with().stream.name));
+            // A second cavity, and a probe that is swept.
+            Assertions::require(scene.act("experiment:second", "").has_value() && scene.act("experiment:probe", "").has_value(), "a second cavity and a swept probe are taken");
+            Assertions::assertTrue(conductor->with().stream.name.ends_with("with a second cavity that does not pulsate") && lineOf("--second-cavity") == "yes" &&
+                                       lineOf("--probe-sweep") == "5:4" && controlOf(scene, "experiment:second").label == "Take the second cavity away" &&
+                                       controlOf(scene, "experiment:probe").label == "Keep the probe still" && view().captions[0].text.contains("its probe is swept 5 mm to each side in 4 s"),
+                                   "the session has them, and the view and the choices say so");
+            beats(*conductor, 4);
+            Assertions::assertEqual(2U, conductor->state().statistics.scoredFrames);
+
+            // What the command line refuses is refused here, with its reason, and the session goes on as it was.
+            std::optional<std::uint64_t> full;
+            for (std::uint64_t number = 1; number < scenesOffered && !full; ++number) {
+                if (withSecondCavity(sceneOf(number)).secondRadiusMetres == 0.0) {
+                    full = number;
+                }
+            }
+            if (full) {
+                const auto refused = scene.act("experiment:scene", std::to_string(*full));
+                Assertions::require(!refused.has_value() && refused.error().contains("has no room for a second cavity") && conductor->with().stream.name.contains("scene 3") &&
+                                        conductor->state().steps == 4,
+                                    "a scene with no room for the second cavity is refused, and the session goes on: {}", refused ? "" : refused.error());
+            }
+            const auto noAnswer = scene.act("experiment:scene", "4000");
+            const auto noChoice = scene.act("experiment:colour", "blue");
+            Assertions::require(!noAnswer.has_value() && noAnswer.error() == "'4000' is not an answer of the choice 'scene'" && !noChoice.has_value() &&
+                                    noChoice.error() == "this experiment has no choice 'colour'",
+                                "an answer that is not offered, and a choice that does not exist, are refused");
+
+            // Another backend: the model is prepared anew on it.
+            if (scene.act("experiment:backend", "avx2").has_value()) {
+                Assertions::assertTrue(conductor->with().engine.contains("AVX2 backend") && lineOf("--backend") == "avx2" && conductor->state().kind == ModelKind::Learned,
+                                       "the learned model is computed by the backend that was chosen");
+            }
+            Assertions::require(scene.act("experiment:backend", "reference").has_value() && conductor->with().engine.contains("reference backend"), "and by the reference again");
+
+            // Saved from the window, the experiment is the one that was assembled, and runs again the same without a window.
+            beats(*conductor, 5);
+            Assertions::require(scene.act("experiment:save", "").has_value(), "the assembled experiment is saved");
+            const auto saved = readExperiment(file.path());
+            Assertions::require(saved.has_value() && saved->measured.has_value(), "it is read back");
+            const auto says = [&](std::string_view option) {
+                const auto found = std::ranges::find(saved->options, option, [](const auto& entry) { return std::string_view{entry.first}; });
+                return found != saved->options.end() ? found->second : std::string{"(not said)"};
+            };
+            Assertions::assertTrue(says("--scene") == "3" && says("--second-cavity").empty() && says("--probe-sweep") == "5:4" && says("--backend") == "reference" &&
+                                       says("--frames") == "5",
+                                   "the file holds the scene, the second cavity, the sweep and the backend that were chosen in the window");
+            const std::string name = file.path().string();
+            const std::vector<std::string_view> alone{"--experiment", name};
+            const auto read = optionsFromExperiment(alone);
+            Assertions::require(read.has_value() && read->has_value(), "the saved experiment is a command line: {}", read ? "" : read.error().message);
+            auto run = prepareRun((*read)->options, nullptr);
+            Assertions::require(run.has_value() && drive(**run, (*read)->options.frames).has_value(), "it runs without a window");
+            Assertions::assertTrue(measuredOf((*run)->metrics.statistics(), (*run)->chosen.engine) == *saved->measured,
+                                   "and measures what the window measured, to the last digit, with the same plan");
+            // With persistence, no backend is to choose.
+            Assertions::require(scene.act("model", "persistence").has_value() && !described(scene, "experiment:backend") && described(scene, "experiment:scene"),
+                                "a model that learned nothing has no backend to choose");
         })
         .Execute();
 }};

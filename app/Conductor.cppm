@@ -276,6 +276,36 @@ public:
         return start(wanted);
     }
 
+    /// What the session is made of, as the command line would say it: its options as they stand,
+    /// with the model it was last given.
+    [[nodiscard]] Options assembled() const {
+        const std::lock_guard session{session_};
+        return options_;
+    }
+
+    /// Makes of the session the experiment of `options`, and starts it from its first frame: another
+    /// scene, another motion of its probe, another backend. What says how a session is run, its
+    /// window, its files, is kept as it was. The options have to be a command line the workshop
+    /// takes: what it refuses is refused here with the same reason, and the session that runs
+    /// goes on. A session that is being recorded is not changed.
+    [[nodiscard]] Result<void> assemble(Options options) {
+        if (!options_.record.empty()) {
+            return fail(ErrorCode::Unsupported, "a session that is being recorded is not changed: its recording would be replaced");
+        }
+        if (const auto holds = givenBack(options); !holds) {
+            return fail(holds.error().code, std::format("this experiment cannot be assembled: {}", holds.error().message));
+        }
+        const std::lock_guard session{session_};
+        // How the session is run is not what it is made of: it stays the conductor's.
+        options.view = options_.view;
+        options.record = options_.record;
+        options.eventsFile = options_.eventsFile;
+        options.saveExperiment = options_.saveExperiment;
+        options.experiment = options_.experiment;
+        options.frames = options_.frames;
+        return startAs(options, false);
+    }
+
     /// Starts the stream again from its first frame with the learned model of other weights: those
     /// a training just wrote, for one. The weights become those of the session: the learned model
     /// is then among the models a restart can choose. The session that was running goes on when
@@ -443,7 +473,17 @@ private:
         if (weights != nullptr) {
             options.weights = *weights;
         }
-        auto prepared = prepareRun(options, events_, weights == nullptr && kept_ ? &*kept_ : nullptr);
+        return startAs(options, weights == nullptr);
+    }
+
+    /// Makes the session of `options` and puts it in the place of the one that runs, which goes on
+    /// when the new one cannot be made. With `sameEngine`, a learned model is made of what was
+    /// kept for the session: the same weights on the same backend. Without, it is prepared anew,
+    /// and what was kept is forgotten: another source, another backend or other weights may not
+    /// fit it. Under the lock of the session.
+    [[nodiscard]] Result<void> startAs(const Options& options, bool sameEngine) {
+        const ModelKind kind = options.model;
+        auto prepared = prepareRun(options, events_, sameEngine && kept_ ? &*kept_ : nullptr);
         if (!prepared) {
             return std::unexpected(prepared.error());
         }
@@ -451,6 +491,9 @@ private:
         auto drawing = cardFor(*run);
         if (!drawing) {
             return std::unexpected(drawing.error());
+        }
+        if (!sameEngine) {
+            kept_.reset();
         }
         if (run->chosen.kept) {
             kept_ = run->chosen.kept;
@@ -500,10 +543,7 @@ private:
         state_.arm = armOf(*run, 0, past_);
         state_.hasLatents = latents != nullptr;
         single_ = false;
-        options_.model = kind;
-        if (weights != nullptr) {
-            options_.weights = *weights;
-        }
+        options_ = options;
         readAtStart_ = std::move(read);
         // The session that ran goes first: its sinks point to what is replaced next.
         run_ = std::move(run);
@@ -603,7 +643,7 @@ private:
     std::shared_ptr<EventsFile> eventsFile_;
     std::mutex eventsMutex_;
     std::optional<Error> eventsFailure_;
-    std::mutex session_;       ///< Held for a step, and while a session takes the place of another.
+    mutable std::mutex session_;       ///< Held for a step, and while a session takes the place of another.
     mutable std::mutex mutex_; ///< What the other threads read. Taken after `session_`, never before.
     std::optional<LearnedKept> kept_;
     std::shared_ptr<const compute::VulkanBackend> card_;

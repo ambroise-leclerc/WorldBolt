@@ -26,6 +26,7 @@ import worldbolt.app.conductor;
 import worldbolt.app.explained;
 import worldbolt.app.guided;
 import worldbolt.app.experiment;
+import worldbolt.app.experimentview;
 import worldbolt.app.places;
 import worldbolt.app.machineview;
 import worldbolt.app.train;

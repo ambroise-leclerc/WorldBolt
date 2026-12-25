@@ -14,7 +14,7 @@
 //
 //   std, worldbolt.core, worldbolt.events, worldbolt.sinks, worldbolt.compute.vulkan.backend,
 //   worldbolt.app.options, .engine, .shown, .devices, .latentview, .modelview, .conductor,
-//   .explained, .guided, .experiment, .places, .machineview, .train, .trainingwatch
+//   .explained, .guided, .experiment, .experimentview, .places, .machineview, .train, .trainingwatch
 
 #pragma once
 
@@ -218,6 +218,20 @@ public:
             result.push_back(std::move(model));
         }
         {
+            // The experiment as what it is made of: what the session was asked to be, and the lines a saving would hold.
+            window::Inset experiment{.id = "experiment", .title = "Experiment", .note = "what this session is made of, and what can be changed of it here"};
+            if (floatingAt("experiment").open) {
+                DeviceDrawing drawn = drawExperiment(drawnIn("experiment", {0.0F, 0.0F, 700.0F, 260.0F}), conductor_.assembled(), conductor_.with(), state.model);
+                for (Caption& caption : drawn.captions) {
+                    experiment.captions.push_back(told(std::move(caption)));
+                }
+                for (auto& [label, value] : drawn.rows) {
+                    experiment.rows.push_back({std::move(label), std::move(value), true});
+                }
+            }
+            result.push_back(std::move(experiment));
+        }
+        {
             // The path through the experiment: its stations, the one explained, and its lines with where they come from.
             window::Inset path{.id = "path", .title = "Guided path", .note = "this experiment in five stations, from its frames to its arm"};
             if (floatingAt("path").open) {
@@ -255,7 +269,7 @@ public:
     }
 
     void placeInset(const std::string& id, bool open, double x, double y, double width, double height) const override {
-        if (id == "machine" || id == "arm" || id == "latents" || id == "training" || id == "model" || id == "path") {
+        if (id == "machine" || id == "arm" || id == "latents" || id == "training" || id == "model" || id == "path" || id == "experiment") {
             const std::lock_guard lock{mutex_};
             if (open) {
                 asked_.erase(id); // it is open: the page did what was asked, or the user did
@@ -284,6 +298,16 @@ public:
         result.push_back({.id = "takeout:source", .label = isTakenOut("source") ? "Bring the source back" : "Take the source out"});
         if (state.arm) {
             result.push_back({.id = "takeout:arm", .label = isTakenOut("arm") ? "Bring the arm back" : "Take the arm out"});
+        }
+        if (floatingAt("experiment").open) {
+            // What can be changed of the experiment from here: each choice is one the command line takes.
+            for (ExperimentChoice& choice : experimentChoices(conductor_.assembled())) {
+                window::Control control{.id = "experiment:" + choice.id, .label = std::move(choice.label), .value = std::move(choice.value)};
+                for (auto& [value, words] : choice.answers) {
+                    control.choices.push_back({.value = std::move(value), .label = std::move(words)});
+                }
+                result.push_back(std::move(control));
+            }
         }
         if (floatingAt("path").open) {
             // The path is walked from the panel of the session, or by pressing one of its stations.
@@ -385,6 +409,14 @@ public:
                 training_->start();
             }
             return {};
+        }
+        if (id.starts_with("experiment:") && id != "experiment:save" && floatingAt("experiment").open) {
+            // The options as they would be once the choice is made; the conductor then takes them, or says why not.
+            const auto options = chosenIn(conductor_.assembled(), std::string_view{id}.substr(std::string_view{"experiment:"}.size()), value);
+            if (!options) {
+                return std::unexpected(options.error().message);
+            }
+            return told(conductor_.assemble(*options));
         }
         if (id == "path:show" && floatingAt("path").open) {
             const std::vector<std::string> closed = namedAndClosed(pathAt());
@@ -681,7 +713,8 @@ private:
 
     /// The title a view that floats has in the window.
     [[nodiscard]] static std::string titleOf(std::string_view id) {
-        return id == "machine" ? "Machine" : id == "arm" ? "Arm" : id == "latents" ? "Latents" : id == "model" ? "Model" : id == "training" ? "Training" : "Guided path";
+        return id == "machine" ? "Machine" : id == "arm" ? "Arm" : id == "latents" ? "Latents" : id == "model" ? "Model" : id == "training" ? "Training"
+               : id == "experiment" ? "Experiment" : "Guided path";
     }
 
     /// Whether the session has a view that floats: the arm with an arm, the latents and the bricks
@@ -699,7 +732,7 @@ private:
         if (id == "machine") {
             return machine_ != nullptr;
         }
-        return id == "path" || (id == "training" && training_ != nullptr);
+        return id == "path" || id == "experiment" || (id == "training" && training_ != nullptr);
     }
 
     /// The views a station of the path names that this session has and that are closed, in the
@@ -816,6 +849,14 @@ private:
                 const std::optional<BrickTimes> times = brickTimesNow();
                 add(drawModel(where, *bricks, times ? &*times : nullptr).shapes);
             }
+        }
+        if (const Floating floating = floatingAt("experiment"); floating.open) {
+            const Area where = placeOf(floating, {8.0F, 0.5F * h, 0.6F * w, 0.36F * h});
+            {
+                const std::lock_guard lock{mutex_};
+                drawn_["experiment"] = {0.0F, 0.0F, where.width, where.height};
+            }
+            add(drawExperiment(where, conductor_.assembled(), conductor_.with(), state.model).shapes);
         }
         if (const Floating floating = floatingAt("path"); floating.open) {
             const Area where = placeOf(floating, pathCorner(w, h));

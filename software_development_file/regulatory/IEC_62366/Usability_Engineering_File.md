@@ -46,12 +46,13 @@ the statement of status and the origin of the data, in its title and in its page
 | Latents | The path of the mean latent over the last steps along the two directions it varies most along, and the patches of the last frame coloured along the first | Unfolds it; presses a square to follow that patch | REQ-UI-11, REQ-UI-12 |
 | Model | The bricks of a learned model as boxes and links, with the sizes of what passes and, computed by the processor, what each brick took at a step | Unfolds it | REQ-UI-15 |
 | Training | With `--train`: the loss, each candidate beside the two persistences, a sample of what goes in, how far it is | Starts it, stops it, trains again, puts the weights it wrote in the session, or a candidate it kept | REQ-UI-13, REQ-APP-38, REQ-APP-50 |
+| Experiment | What the session is made of: its source, its model with what computes it, what it gives; and the lines an experiment saved now would hold | Changes the scene of a simulated source, adds a second cavity, sweeps its probe, chooses the backend of a learned model | REQ-UI-19 |
 | Guided path | Five stations from the frames to the arm; the explanation of one, with the figures of the session set in it, and the lines it speaks of | Presses a station, or walks it with two buttons | REQ-UI-16 |
 | A device in its own window | The source alone, or the arm alone, the session running; the first window keeps a frame, a socket and a link where the device was | Brings it back with the same control, or by closing its window | REQ-UI-04 |
 
 Each panel is moved by its heading, resized by its corner and folded, and is found where it was
 left at the next run (REQ-UI-03, REQ-APP-23). The views named Machine, Arm, Latents, Model,
-Training and Guided path are folded when the window opens: unfolded, each floats over the
+Experiment, Training and Guided path are folded when the window opens: unfolded, each floats over the
 session, and the scene draws it under its panel. When the display does not qualify for a page
 over the scene, the page is laid beside it, says why, and the words of a view are listed apart
 from its picture.
@@ -165,6 +166,7 @@ Three ways, and no other:
 | The bricks of a model | APP-MODELVIEW-001, APP-MODELVIEW-002, MOD-LEARNED-019 | A capture looked at; with the times of its bricks, on 2026-12-25 | not recorded |
 | A line that says where its value comes from | APP-EXPLAIN-001 | Pressed | 2026-12-25 |
 | The experiment saved from the window | APP-EXPER-004, APP-WINDOW-001 | Pressed once: a session at its frame 488, computed on the graphics card; its file, run again without a window on the same machine, gave the same error to its last digit and the same plan | 2026-12-25 |
+| The experiment changed from the window | APP-EXPVIEW-001, APP-WINDOW-006 | Its view unfolded; a second cavity added with the pointer to scene 5, which the images and the view then showed | 2026-12-25 |
 | The guided path | APP-PATH-001 to APP-PATH-003, APP-WINDOW-002 to APP-WINDOW-004 | Walked: the button that goes on, a press on a station, the fold of its lines and a press on one of them; the button that opens what a station names, pressed at the third station, which opened the bricks and the latents | 2026-12-25 |
 | The colours of the page: the contrast of its words | APP-PAGE-001, a computation on the colours of the style | Captures looked at | 2026-12-25 |
 | The statement of status and the origin of the data on every window | APP-WINDOW-001 for the origin the scene states | Looked at on captures | not recorded |
@@ -254,6 +256,13 @@ session since its last start, so that a session whose model was just changed sav
 only: a line of the panel now says how many, after the saving and not before, and says so when
 what was saved is of an earlier start. A refusal, of a file that changed for one, is said under
 the controls as any other and is easy to miss. The window cannot open an experiment.
+
+**Of the experiment.** Its choices are in the panel of the session, away from its view, and exist
+only while the view is open. A choice starts the session again without a question, and the
+figures of the session that ran are lost. Nothing says what the session was before. A scene is a
+number: nothing shows what a scene is before it is chosen. A choice that is refused says why
+under the controls, where it is easy to miss. The kind of source, the weights and the arm are
+not offered.
 
 **Of the guided path.** Nothing says that a path is there but its title. The buttons that walk
 it are in the panel of the session, away from it, and exist only while it is open. Nothing on the

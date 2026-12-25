@@ -1,0 +1,145 @@
+// SPDX-License-Identifier: EUPL-1.2
+// Author: Ambroise Leclerc
+//
+// WorldBolt - tests/app
+// Role: scenarios for the view of an experiment and for the choices a window offers of it: that
+//       each choice makes of the options what the command line would take, and that what is not
+//       offered is not taken.
+
+import std;
+import speclab;
+import worldbolt.core;
+import worldbolt.compute.vulkan.backend;
+import worldbolt.app.options;
+import worldbolt.app.shown;
+import worldbolt.app.devices;
+import worldbolt.app.conductor;
+import worldbolt.app.experiment;
+import worldbolt.app.experimentview;
+
+namespace {
+
+using namespace worldbolt;
+using namespace worldbolt::app;
+using speclab::core::Assertions;
+using Shape = compute::VulkanBackend::Shape;
+
+const speclab::Register choicesAreCommandLines{"What a window offers of an experiment is what the command line takes", "app,unit", [] {
+    return speclab::Test("APP-EXPVIEW-001")
+        .Then("a simulated source offers its scene, a second cavity and the motion of its probe, a learned model the backend that computes it, and nothing else is offered; each choice gives options that are a command line; an answer or a choice that is not offered is refused; the view says the source, the model and what the session gives, and lists what a saving would hold", [] {
+            Options options;
+            options.source = SourceKind::Simulated;
+            options.scene = 5;
+            options.model = ModelKind::Learned;
+            options.weights = std::filesystem::path{WORLDBOLT_MODELS_DIR} / "patch-predictor-v6.safetensors";
+            const auto ids = [](const Options& of) {
+                std::vector<std::string> all;
+                for (const ExperimentChoice& choice : experimentChoices(of)) {
+                    all.push_back(choice.id);
+                }
+                return all;
+            };
+            Assertions::assertTrue(ids(options) == std::vector<std::string>{"scene", "second", "probe", "backend"}, "a simulated source with a learned model has four choices");
+            const std::vector<ExperimentChoice> offered = experimentChoices(options);
+            Assertions::assertTrue(offered[0].value == "5" && offered[0].answers.size() == scenesOffered && offered[0].answers[0].second == "0, the scene of ADR-016" &&
+                                       offered[1].label == "Add a second cavity" && offered[1].answers.empty() && offered[2].label == "Sweep the probe" &&
+                                       offered[3].value == "fastest" && offered[3].answers.size() == 5,
+                                   "each says the answer in force, and a button has no answers");
+            // A scene the command line asked beyond those offered is still the answer in force.
+            Options far = options;
+            far.scene = 108;
+            Assertions::assertTrue(experimentChoices(far)[0].answers.back().first == "108" && experimentChoices(far)[0].value == "108", "the scene in force is among the answers");
+
+            // Each choice, and what it makes of the options: a command line the workshop takes.
+            const auto chosen = [&](const Options& from, std::string_view id, std::string_view value) {
+                const auto result = chosenIn(from, id, value);
+                Assertions::require(result.has_value(), "the choice '{}' = '{}' must be taken: {}", id, value, result ? "" : result.error().message);
+                Assertions::require(givenBack(*result).has_value(), "and gives options that are a command line");
+                return *result;
+            };
+            Options pulsed = options;
+            pulsed.pulsation = 0.1;
+            Assertions::assertTrue(chosen(pulsed, "scene", "3").scene == 3 && !chosen(pulsed, "scene", "3").pulsation.has_value(), "another scene, with its own pulsation");
+            const Options second = chosen(options, "second", "");
+            Assertions::assertTrue(second.secondCavity && !chosen(second, "second", "").secondCavity && experimentChoices(second)[1].label == "Take the second cavity away",
+                                   "a second cavity is added, and taken away");
+            const Options swept = chosen(options, "probe", "");
+            Assertions::assertTrue(swept.probeSweep == std::optional{sweepOffered} && !chosen(swept, "probe", "").probeSweep.has_value() &&
+                                       experimentChoices(swept)[2].label == "Keep the probe still",
+                                   "the probe is swept 5 mm to each side in 4 s, and kept still again");
+            Options shifted = swept;
+            shifted.model = ModelKind::Shift;
+            Assertions::assertTrue(chosen(shifted, "probe", "").model == ModelKind::Persistence, "over a probe that stays still, shifted persistence is persistence");
+            Options onCard = options;
+            onCard.backend = BackendKind::Vulkan;
+            onCard.adapter = 0;
+            Assertions::assertTrue(chosen(options, "backend", "avx2").backend == BackendKind::Avx2 && chosen(options, "backend", "half").backend == BackendKind::Half &&
+                                       chosen(onCard, "backend", "reference").backend == BackendKind::Reference && !chosen(onCard, "backend", "reference").adapter.has_value() &&
+                                       chosen(onCard, "backend", "vulkan").adapter == std::optional<std::size_t>{0} && experimentChoices(onCard)[3].value == "vulkan",
+                                   "another backend is taken, and an adapter is kept for a card only");
+
+            // What is not offered is not taken.
+            for (const auto& [id, value, said] : {std::tuple{"scene", "4000", "'4000' is not an answer of the choice 'scene'"}, std::tuple{"backend", "quantum", "'quantum' is not an answer of the choice 'backend'"},
+                                                  std::tuple{"colour", "blue", "this experiment has no choice 'colour'"}}) {
+                const auto refused = chosenIn(options, id, value);
+                Assertions::require(!refused.has_value() && refused.error().code == ErrorCode::InvalidArgument && refused.error().message == said, "'{}' = '{}' is refused", id, value);
+            }
+            // A model that learned nothing has no backend; the arm, and a source that is a file, have no scene to change.
+            Options plain = options;
+            plain.model = ModelKind::Persistence;
+            plain.weights.clear();
+            Assertions::assertTrue(ids(plain) == std::vector<std::string>{"scene", "second", "probe"} && !chosenIn(plain, "backend", "avx2").has_value(), "no backend for persistence");
+            Options held = plain;
+            held.scene = 0;
+            held.robot = true;
+            Options replayed;
+            replayed.source = SourceKind::Replay;
+            replayed.input = "run.wbrec";
+            Assertions::assertTrue(ids(held).empty() && ids(replayed).empty() && !chosenIn(held, "scene", "3").has_value(), "the arm is guided over one scene, and a recording is what it is");
+
+            // The view: three boxes in the order the frames go, and the lines of the experiment.
+            ConductedWith with;
+            with.stream.name = "simulated ultrasound, linear pulse-echo model of a pulsating cavity, scene 5";
+            with.stream.geometry = {128, 128};
+            with.stream.origin = Provenance::Simulated;
+            with.engine = "weights sha256 abc\nengine      AVX2 backend, float32, host memory\nplan        123";
+            const Area where{20.0F, 10.0F, 700.0F, 260.0F};
+            const DeviceDrawing drawn = drawExperiment(where, swept, with, "patch predictor");
+            std::vector<Shape> boxes;
+            std::ranges::copy_if(drawn.shapes, std::back_inserter(boxes), [](const Shape& shape) { return shape.kind != Shape::Kind::Line && shape.outline > 0.0F; });
+            Assertions::require(boxes.size() == 3 && boxes[0].colour == ExperimentColours::source && boxes[1].colour == ExperimentColours::model && boxes[2].colour == ExperimentColours::outputs &&
+                                    boxes[0].x1 < boxes[1].x0 && boxes[1].x1 < boxes[2].x0,
+                                "the source, the model and what the session gives, from left to right");
+            Assertions::assertEqual(std::ptrdiff_t{6}, std::ranges::count_if(drawn.shapes, [](const Shape& shape) { return shape.kind == Shape::Kind::Line; }));
+            Assertions::require(drawn.captions.size() == 3, "a caption a box");
+            Assertions::assertTrue(drawn.captions[0].text.starts_with("the source\nsimulated ultrasound") && drawn.captions[0].text.contains("128 x 128, simulated data") &&
+                                       drawn.captions[0].text.contains("its probe is swept 5 mm to each side in 4 s") &&
+                                       drawn.captions[1].text == "the model\npatch predictor\n\ncomputed by the AVX2 backend, float32, host memory" &&
+                                       drawn.captions[2].text.contains("scored before the model observes the frame") && !drawn.captions[2].text.contains("arm"),
+                                   drawn.captions[1].text);
+            for (const Caption& caption : drawn.captions) {
+                Assertions::assertTrue(caption.x >= 0.0 && caption.y >= 0.0 && caption.x + caption.width <= 1.0 + 1e-6 && caption.y + caption.height <= 1.0 + 1e-6, "the words are in the view");
+            }
+            // Its lines are those of the experiment, an option a line, and one that says nothing is measured.
+            const auto arguments = experimentArguments(swept);
+            Assertions::require(drawn.rows.size() == arguments.size() + 1 && drawn.rows.back().first == "What this is" && drawn.rows.back().second.contains("Nothing here is measured"),
+                                "the lines are the arguments of the experiment");
+            for (std::size_t i = 0; i < arguments.size(); ++i) {
+                Assertions::assertTrue(drawn.rows[i].first == arguments[i].first && drawn.rows[i].second == (arguments[i].second.empty() ? std::string{"yes"} : arguments[i].second),
+                                       std::format("the line {} is the option as the command line takes it", arguments[i].first));
+            }
+            // A rule written in the code, and an arm: said as such.
+            ConductedWith withArm = with;
+            withArm.engine.clear();
+            withArm.robot = "a simulated arm";
+            const DeviceDrawing ruled = drawExperiment(where, held, withArm, "persistence");
+            Assertions::assertTrue(ruled.captions[1].text.contains("a rule written in the code") && ruled.captions[0].text.contains("its probe is held by the simulated arm") &&
+                                       ruled.captions[2].text.contains("nothing real is moved"),
+                                   ruled.captions[2].text);
+            const DeviceDrawing small = drawExperiment({0.0F, 0.0F, 300.0F, 100.0F}, swept, with, "patch predictor");
+            Assertions::assertTrue(small.captions.size() == 1 && small.captions[0].text.contains("too small for an experiment") && !small.rows.empty(), "too small, it says so and keeps its lines");
+        })
+        .Execute();
+}};
+
+} // namespace
