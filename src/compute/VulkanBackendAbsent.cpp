@@ -24,7 +24,7 @@ namespace {
 
 class VulkanBackend::Device {};
 
-Result<std::shared_ptr<const VulkanBackend>> VulkanBackend::create(std::size_t, DomainId, std::shared_ptr<EventStream>, ElementType) {
+Result<std::shared_ptr<const VulkanBackend>> VulkanBackend::create(std::size_t, DomainId, std::shared_ptr<EventStream>, ElementType, Pace) {
     return std::unexpected(absent());
 }
 
@@ -38,6 +38,7 @@ void VulkanBackend::startPart(std::string_view) const {}
 void VulkanBackend::endPart() const {}
 void VulkanBackend::dropPart() const {}
 std::string VulkanBackend::device() const { return {}; }
+bool VulkanBackend::yields() const noexcept { return false; }
 Result<Tensor> VulkanBackend::place(Tensor) const { return std::unexpected(absent()); }
 Result<Tensor> VulkanBackend::fetch(Tensor) const { return std::unexpected(absent()); }
 Result<Tensor> VulkanBackend::fetchTimed(Tensor, FetchTook&) const { return std::unexpected(absent()); }
