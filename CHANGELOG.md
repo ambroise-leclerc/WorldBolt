@@ -39,6 +39,8 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- ADR-021, proposed: the engine does not learn yet, and training stays in the workshop's own
+  trainer; with what was measured, and what would reopen the question.
 - The window shows what its session is made of, and changes some of it: the scene of a simulated
   source, a second cavity, the motion of its probe, the backend of a learned model. Saved and run
   again without a window, an experiment assembled this way gives the same figures.
