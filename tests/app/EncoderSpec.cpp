@@ -142,10 +142,9 @@ const speclab::Register measuresASplit{"An image encoder is computed by two back
             const Sizes sizes{.width = 12, .heads = 3, .patch = 2, .across = 3, .down = 3, .hidden = 20, .blocks = 3};
             const Tensors tensors = smallEncoder(sizes);
             const compute::WeightsFile weights = asFile(tensors);
-            std::uint64_t all = 0;
-            for (const auto& [name, tensor] : weights.tensors) {
-                all += static_cast<std::uint64_t>(tensor.elementCount()) * sizeof(float);
-            }
+            // What is placed, by hand: 12 numbers for each of the 12 of a patch and a bias, 10 places, three blocks and the last normalisation.
+            constexpr std::uint64_t block = 2 * 24 + 4 * (144 + 12) + (240 + 20) + (240 + 12);
+            constexpr std::uint64_t all = (12 * 12 + 12 + 10 * 12 + 3 * block + 24) * 4;
             const auto split = measureSplitEncoder(weights, {.heads = sizes.heads}, BackendKind::Reference, BackendKind::Reference, 2);
             Assertions::require(split.has_value(), "the split must hold: {}", split ? "" : split.error().message);
             // 10 tokens of 12 numbers of 4 bytes cross from the first to the second.
@@ -153,8 +152,8 @@ const speclab::Register measuresASplit{"An image encoder is computed by two back
                                        split->fetchedBytes == 0 && split->seconds > 0.0 && split->aloneSeconds > 0.0,
                                    "two blocks then one, tokens of 480 bytes, and nothing published by backends that move nothing");
             Assertions::assertTrue(split->farthest == 0.0, "two reference backends give the tokens of one");
-            Assertions::assertTrue(split->weightsOfFirst + split->weightsOfSecond == all && split->weightsOfSecond > 0 && split->weightsOfFirst > split->weightsOfSecond,
-                                   "the weights are shared out as the blocks are: every tensor with one of the two, the third block and the last normalisation with the second");
+            Assertions::assertTrue(split->weightsOfFirst + split->weightsOfSecond == all && split->weightsOfSecond == (block + 24) * 4,
+                                   "the weights are shared out as the blocks are: everything that is placed with one of the two, the third block and the last normalisation with the second");
             const std::string said = describeSplit(*split);
             Assertions::assertTrue(said.starts_with("split       blocks 1 to 2 on the reference backend, on the processor; blocks 3 to 3 on the reference backend, on the processor\n") &&
                                        said.contains("the tokens are fetched from the first and placed on the second: 480 B") &&
@@ -184,15 +183,20 @@ const speclab::Register sharedOutWithinABudget{"An encoder is shared out so that
         .Then("a way whose weights alone are over the budget is not made; every other is made, says what the first backend held, and is timed or given up; the one taken is the shortest that was timed and stays within the budget; with room for all, a backend alone can be taken; with room for no block, the second backend computes everything", [] {
             const Sizes sizes{.width = 12, .heads = 3, .patch = 2, .across = 3, .down = 3, .hidden = 20, .blocks = 3};
             const Tensors tensors = smallEncoder(sizes);
-            const compute::WeightsFile weights = asFile(tensors);
+            compute::WeightsFile weights = asFile(tensors);
+            // A tensor the encoder does not read, larger than all of those it does: it is in no share.
+            weights.tensors.insert_or_assign("head.unread", *compute::Tensor::fromFloats({100, 100}, std::vector<float>(10'000, 1.0F)));
             const VisionEncoderConfig config{.heads = sizes.heads};
-            std::uint64_t all = 0;
-            for (const auto& [name, tensor] : weights.tensors) {
-                all += static_cast<std::uint64_t>(tensor.elementCount()) * sizeof(float);
-            }
-            const auto two = weightsSharedOut(weights, 2);
-            const auto one = weightsSharedOut(weights, 1);
-            Assertions::assertTrue(two.first + two.second == all && one.first + one.second == all && one.first < two.first, "the weights are shared out as the blocks are");
+            const auto traced = traceEncoder(weights, config);
+            Assertions::require(traced.has_value() && traced->weightsShared.size() == 4, "a share for each number of blocks");
+            const auto one = traced->weightsShared[1];
+            const auto two = traced->weightsShared[2];
+            // By hand: 12 numbers for each of the 12 of a patch and a bias, 10 places; in a block two normalisations, four layers of 12 by 12 and two of 12 by 20.
+            constexpr std::uint64_t before = 12 * 12 + 12 + 10 * 12;
+            constexpr std::uint64_t block = 2 * 24 + 4 * (144 + 12) + (240 + 20) + (240 + 12);
+            constexpr std::uint64_t all = (before + 3 * block + 24) * 4;
+            Assertions::require(one.first == (before + block) * 4 && two.first == (before + 2 * block) * 4 && one.first + one.second == all && two.first + two.second == all,
+                                   "the weights that are placed are shared out as the blocks are: {} and {} of {}", one.first, two.first, all);
             const auto shared = [&](std::uint64_t budget) {
                 auto fits = shareOutWithin(weights, config, BackendKind::Reference, BackendKind::Half, budget);
                 Assertions::require(fits.has_value(), "the encoder must be shared out: {}", fits ? "" : fits.error().message);

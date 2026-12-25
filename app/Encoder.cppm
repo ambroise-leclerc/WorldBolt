@@ -50,6 +50,8 @@ struct EncoderProgram {
     std::size_t blocks{0};
     std::size_t heads{0};
     std::size_t tokens{0};  ///< The token of the image and one for each patch.
+    /// The bytes of the weights two backends would hold, by the number of blocks the first computes.
+    std::vector<std::pair<std::uint64_t, std::uint64_t>> weightsShared{};
 };
 
 [[nodiscard]] Result<EncoderProgram> traceEncoder(const compute::WeightsFile& weights, VisionEncoderConfig config) {
@@ -67,13 +69,18 @@ struct EncoderProgram {
     if (const auto encoded = (*encoder)->encode(image, *side, *side); !encoded) {
         return std::unexpected(encoded.error());
     }
+    std::vector<std::pair<std::uint64_t, std::uint64_t>> shared;
+    for (std::size_t firstBlocks = 0; firstBlocks <= (*encoder)->blocks(); ++firstBlocks) {
+        shared.push_back((*encoder)->weightBytes(firstBlocks));
+    }
     return EncoderProgram{.program = tracing->program(),
                           .side = *side,
                           .patch = (*encoder)->patch(),
                           .width = (*encoder)->width(),
                           .blocks = (*encoder)->blocks(),
                           .heads = (*encoder)->heads(),
-                          .tokens = 1 + (*encoder)->patches()};
+                          .tokens = 1 + (*encoder)->patches(),
+                          .weightsShared = std::move(shared)};
 }
 
 /// An image whose every number is a formula, between -1 and 1: what an encoding is timed on.
@@ -357,22 +364,6 @@ struct EncoderSplitMeasured {
     double farthest{0.0};           ///< The largest difference of a number of a token from the first backend alone.
 };
 
-/// The bytes of the weights each of two backends holds when the first computes `firstBlocks` blocks
-/// and what comes before them, the second the other blocks and the last normalisation: the tensors
-/// of a block bear its number.
-[[nodiscard]] std::pair<std::uint64_t, std::uint64_t> weightsSharedOut(const compute::WeightsFile& weights, std::size_t firstBlocks) {
-    std::pair<std::uint64_t, std::uint64_t> shared{0, 0};
-    for (const auto& [name, tensor] : weights.tensors) {
-        constexpr std::string_view ofBlocks = "encoder.layer.";
-        std::size_t number = 0;
-        const bool ofABlock = name.starts_with(ofBlocks) &&
-                              std::from_chars(name.data() + ofBlocks.size(), name.data() + name.size(), number).ec == std::errc{};
-        const std::uint64_t bytes = static_cast<std::uint64_t>(tensor.elementCount()) * sizeof(float);
-        ((ofABlock && number >= firstBlocks) || name.starts_with("layernorm") ? shared.second : shared.first) += bytes;
-    }
-    return shared;
-}
-
 /// A backend as a report names it.
 [[nodiscard]] std::string namedInAReport(const compute::Backend& backend) {
     return backend.device().empty() ? std::format("the {} backend, on the processor", backend.name()) : std::format("the {} backend, on {}", backend.name(), backend.device());
@@ -401,7 +392,7 @@ struct EncoderSplitMeasured {
     EncoderSplitMeasured measured{.blocks = (*split)->blocks(), .firstBlocks = firstBlocks, .first = namedInAReport(**first), .second = namedInAReport(**second)};
     measured.tokenBytes = (*split)->tokenBytes();
     measured.published = !(*first)->computesAtOnce() || !(*second)->computesAtOnce();
-    std::tie(measured.weightsOfFirst, measured.weightsOfSecond) = weightsSharedOut(weights, firstBlocks);
+    std::tie(measured.weightsOfFirst, measured.weightsOfSecond) = (*split)->weightBytes(firstBlocks);
     // One encoding that is not timed: a card compiles its kernels at the first.
     if (const auto warm = (*split)->encode(image, *side, *side); !warm) {
         return std::unexpected(warm.error());
@@ -506,7 +497,7 @@ struct SplitThatFits {
         SplitTried one{.firstBlocks = firstBlocks};
         const bool whole = firstBlocks == asked->blocks;
         if (firstBlocks > 0) {
-            const auto [ofFirst, ofSecond] = weightsSharedOut(weights, firstBlocks);
+            const auto [ofFirst, ofSecond] = asked->weightsShared[firstBlocks];
             one.weightsOfFirst = whole ? ofFirst + ofSecond : ofFirst;
         }
         if (one.weightsOfFirst > budget) {
@@ -618,10 +609,14 @@ struct SplitThatFits {
     std::string text;
     {
         const auto prepared = prepareEncoder(*weights, {.heads = heads}, kind, adapter);
-        if (!prepared) {
+        if (prepared) {
+            text = describeEncoder(*prepared, file.string(), weights->sha256);
+        } else if (within) {
+            // An encoder the first backend cannot hold whole is what a budget is for: the search below says what holds.
+            text = std::format("encoder     {}: not computed whole: {}\n", file.string(), prepared.error().message);
+        } else {
             return std::unexpected(prepared.error());
         }
-        text = describeEncoder(*prepared, file.string(), weights->sha256);
     } // what it placed is given back before the split places its own
     if (split) {
         const auto measured = measureSplitEncoder(*weights, {.heads = heads}, kind, split->second, split->first, adapter);

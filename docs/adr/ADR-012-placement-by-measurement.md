@@ -179,8 +179,8 @@ states each transfer as it states the transfers of a step today.
 
 *(added on 2026-12-25)* **Where to split is chosen on a measure, under a budget.** The first
 backend is allowed so many bytes, as if its memory held no more (`--encoder-within MIB:BACKEND`).
-Every number of blocks on it is considered: what its weights alone put over the budget is not
-made; the rest is computed, compared with what the backend published that it held, and timed.
+Every number of blocks on it is considered: what the weights it would be given put over the budget
+alone is not made; the rest is computed, compared with what the backend published that it held, and timed.
 The same encoder, a card allowed 180 MiB, the rest on AVX2:
 
 | Blocks on the card | The card held, at most | One image |
