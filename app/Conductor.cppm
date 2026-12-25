@@ -275,6 +275,11 @@ public:
             video_->want(wanted);
         }
     }
+    void pickBlock(std::optional<std::size_t> block) {
+        if (video_) {
+            video_->pick(block);
+        }
+    }
     [[nodiscard]] std::optional<VideoShown> video() const { return video_ ? std::optional{video_->shown()} : std::nullopt; }
 
     /// Picks a patch of the frames to follow among the latents, or lets go of the one picked. It

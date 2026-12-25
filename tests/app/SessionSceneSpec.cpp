@@ -1274,6 +1274,8 @@ const speclab::Register offersTheVideoModel{"A window offers the view of a video
                 Assertions::assertTrue(!std::ranges::contains(insetIds(scene), "video") && !plain->video().has_value(), "no video model was asked for");
             }
             options.videoLatents = "/no such folder/model.safetensors";
+            options.model = ModelKind::Learned;
+            options.weights = sixth;
             const auto conductor = conducting(options);
             Assertions::require(conductor != nullptr, "the session must be conducted: its video model is put together when someone looks");
             const SessionScene scene{*conductor, places, nullptr, false};
@@ -1298,6 +1300,31 @@ const speclab::Register offersTheVideoModel{"A window offers the view of a video
             Assertions::assertTrue(conductor->state().steps == before + 3, "and the session runs on");
             const auto pixels = scene.drawToHost("", 800, 600);
             Assertions::require(pixels.has_value(), "the scene must be drawn: {}", pixels ? "" : pixels.error());
+            // Where it and the view of the latents overlap, the one last opened or moved is in front, as in the page.
+            Assertions::assertTrue(!scene.latentsInFront(), "it alone was opened");
+            scene.placeInset("latents", true, 0.2, 0.2, 0.6, 0.5);
+            Assertions::assertTrue(scene.latentsInFront(), "opened after it");
+            scene.placeInset("video", true, 0.15, 0.1, 0.6, 0.5);
+            Assertions::assertTrue(!scene.latentsInFront(), "it was moved since");
+            scene.placeInset("video", true, 0.1, 0.1, 0.5, 0.4);
+            scene.placeInset("latents", true, 0.18, 0.2, 0.5, 0.4);
+            Assertions::assertTrue(!scene.latentsInFront(), "a window that changes size tells of both, and brings none in front");
+            // In front, it keeps every press on it, even while it has no block to give: none reaches the image under it.
+            static_cast<void>(view()); // the page reads the views: those that are open are followed
+            for (int beat = 0; beat < 200 && !conductor->latents()->fitted; ++beat) {
+                beats(*conductor, 1);
+            }
+            Assertions::require(conductor->latents()->fitted && scene.drawToHost("", 800, 600).has_value(), "the latents have their directions, and patches to pick");
+            scene.placeInset("latents", false, 0.0, 0.0, 0.0, 0.0);
+            scene.placeInset("video", true, 0.0, 0.0, 1.0, 1.0);
+            scene.point("", 0.17, 0.5);
+            Assertions::assertTrue(!conductor->latents()->picked.has_value() && !conductor->video()->picked.has_value(), "a press on the view picks nothing behind it");
+            scene.placeInset("video", true, 0.5, 0.0, 0.5, 0.4);
+            scene.point("", 0.17, 0.5);
+            Assertions::assertTrue(conductor->latents()->picked.has_value(), "the same press picks a patch of the observed image once the view is away from it");
+            scene.placeInset("latents", true, 0.18, 0.2, 0.5, 0.4);
+            Assertions::assertTrue(scene.latentsInFront(), "opened again");
+
             scene.placeInset("video", false, 0.0, 0.0, 0.0, 0.0);
             Assertions::assertTrue(view().captions.empty(), "closed, it has no words");
         })

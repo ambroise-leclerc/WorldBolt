@@ -369,11 +369,28 @@ public:
         return result;
     }
 
+    /// Whether the view of the latents is in front of that of a video model, where the two overlap.
+    [[nodiscard]] bool latentsInFront() const {
+        const std::lock_guard lock{mutex_};
+        const auto of = [&](const std::string& id) {
+            const auto found = raised_.find(id);
+            return found != raised_.end() ? found->second : std::uint64_t{0};
+        };
+        return of("latents") > of("video");
+    }
+
     void placeInset(const std::string& id, bool open, double x, double y, double width, double height) const override {
         if (id == "machine" || id == "arm" || id == "latents" || id == "video" || id == "training" || id == "model" || id == "path" || id == "experiment" || id == "recorder" || id == "events" || id == "links") {
             const std::lock_guard lock{mutex_};
             if (open) {
                 asked_.erase(id); // it is open: the page did what was asked, or the user did
+            }
+            // The page brings a view above the others when it is unfolded or moved, and says no more of it than where it
+            // is. All of them are told anew when the window changes size: those have not moved.
+            const Floating& was = floating_[id];
+            const bool sameSize = was.width == static_cast<float>(width) && was.height == static_cast<float>(height);
+            if (open && (!was.open || (sameSize && (was.x != static_cast<float>(x) || was.y != static_cast<float>(y))))) {
+                raised_[id] = ++raisings_;
             }
             floating_[id] = {.open = open,
                              .x = static_cast<float>(x),
@@ -811,11 +828,40 @@ public:
                 return;
             }
         }
+        const float px = static_cast<float>(x) * scene.width;
+        const float py = static_cast<float>(y) * scene.height;
+        // So it is with the blocks of a video model: a square of its view, or what is under the pointer in an image.
+        if (const auto video = floatingAt("video").open ? conductor_.video() : std::nullopt; video) {
+            std::optional<std::size_t> block;
+            const bool underLatents = [&] {
+                const Floating floating = floatingAt("latents");
+                if (!view.empty() || !floating.open || !shown) {
+                    return false;
+                }
+                const Area where = floatingPlace(floating, videoCorner(scene.width, scene.height), scene.width, scene.height);
+                return px >= where.x && px < where.x + where.width && py >= where.y && py < where.y + where.height;
+            }();
+            if (view.empty() && !(underLatents && latentsInFront())) {
+                const Area where = floatingPlace(floatingAt("video"), videoCorner(scene.width, scene.height), scene.width, scene.height);
+                if (px >= where.x && px < where.x + where.width && py >= where.y && py < where.y + where.height) {
+                    block = blockAt(where, *video, px, py);
+                    if (block) {
+                        conductor_.pickBlock(video->picked == block ? std::nullopt : block);
+                    }
+                    return; // on the view: what is under it is not pointed at
+                }
+            }
+            const FrameGeometry geometry = conductor_.with().stream.geometry;
+            if (const auto pointed = ShownSession::pointedAt(viewOf(view, view.empty() && isTakenOut("source")), geometry, static_cast<std::uint32_t>(scene.width),
+                                                             static_cast<std::uint32_t>(scene.height), static_cast<std::uint32_t>(px), static_cast<std::uint32_t>(py));
+                pointed && video->fitted && !underLatents) {
+                block = blockOfPixel(geometry, video->across, pointed->column, pointed->row);
+                conductor_.pickBlock(video->picked == block ? std::nullopt : block);
+            }
+        }
         if (!shown || !shown->fitted || shown->across == 0 || shown->patch == 0) {
             return;
         }
-        const float px = static_cast<float>(x) * scene.width;
-        const float py = static_cast<float>(y) * scene.height;
         std::optional<std::size_t> patch;
         if (const Floating floating = floatingAt("latents"); view.empty() && floating.open) {
             const Area where = floatingPlace(floating, {0.5F * scene.width - 8.0F, 8.0F, 0.5F * scene.width, 0.42F * scene.height}, scene.width, scene.height);
@@ -1005,6 +1051,9 @@ private:
         return armEye_;
     }
 
+    /// Where the view of the latents, and that of a video model, are until they are placed.
+    [[nodiscard]] static Area videoCorner(float width, float height) { return {0.5F * width - 8.0F, 8.0F, 0.5F * width, 0.42F * height}; }
+
     /// The title a view that floats has in the window.
     [[nodiscard]] static std::string titleOf(std::string_view id) {
         return id == "machine" ? "Machine" : id == "arm" ? "Arm" : id == "recorder" ? "Recorder" : id == "latents" ? "Latents" : id == "video" ? "Video latents" : id == "model" ? "Model" : id == "training" ? "Training"
@@ -1118,6 +1167,18 @@ private:
                 }
             }
         }
+        // So is the block of the video model that was picked, while its view is open: the pixels that are of it.
+        if (const auto video = (view.empty() || view == "source") && floatingAt("video").open ? conductor_.video() : std::nullopt; video && video->picked && video->across > 0) {
+            const FrameGeometry geometry = conductor_.with().stream.geometry;
+            const Pixels covered = pixelsOfBlock(geometry, video->across, *video->picked);
+            for (std::size_t image = 0; image < 3; ++image) {
+                if (const auto place = ShownSession::placeOf(viewOf(view, view.empty() && isTakenOut("source")), geometry, width, height, image, covered.column, covered.row, covered.columns, covered.rows);
+                    place) {
+                    shapes.push_back({.x0 = place->x - 1.5F, .y0 = place->y - 1.5F, .x1 = place->x + place->width + 1.5F, .y1 = place->y + place->height + 1.5F,
+                                      .radius = 2.0F, .outline = 2.0F, .colour = LatentColours::picked});
+                }
+            }
+        }
         if (view == "arm") {
             if (state.arm) {
                 add(drawArm(whole(width, height), *state.arm, armEye()).shapes);
@@ -1157,23 +1218,35 @@ private:
             }
             add(isTakenOut("recorder") ? recorderTakenOut(where, state.recorder->is).shapes : drawRecorder(where, *recorderNow(state), runs(), seconds()).shapes);
         }
-        if (const Floating floating = floatingAt("latents"); state.hasLatents && floating.open) {
-            if (const auto shown = conductor_.latents(); shown) {
-                const Area where = placeOf(floating, {0.5F * w - 8.0F, 8.0F, 0.5F * w, 0.42F * h});
+        const auto latentsView = [&] {
+            if (const Floating floating = floatingAt("latents"); state.hasLatents && floating.open) {
+                if (const auto shown = conductor_.latents(); shown) {
+                    const Area where = placeOf(floating, {0.5F * w - 8.0F, 8.0F, 0.5F * w, 0.42F * h});
+                    {
+                        const std::lock_guard lock{mutex_};
+                        drawn_["latents"] = {0.0F, 0.0F, where.width, where.height};
+                    }
+                    add(drawLatents(where, *shown).shapes);
+                }
+            }
+        };
+        const auto videoView = [&] {
+            if (const Floating floating = floatingAt("video"); conductor_.hasVideo() && floating.open) {
+                const Area where = placeOf(floating, videoCorner(w, h));
                 {
                     const std::lock_guard lock{mutex_};
-                    drawn_["latents"] = {0.0F, 0.0F, where.width, where.height};
+                    drawn_["video"] = {0.0F, 0.0F, where.width, where.height};
                 }
-                add(drawLatents(where, *shown).shapes);
+                add(drawVideo(where, *conductor_.video()).shapes);
             }
-        }
-        if (const Floating floating = floatingAt("video"); conductor_.hasVideo() && floating.open) {
-            const Area where = placeOf(floating, {0.5F * w - 8.0F, 8.0F, 0.5F * w, 0.42F * h});
-            {
-                const std::lock_guard lock{mutex_};
-                drawn_["video"] = {0.0F, 0.0F, where.width, where.height};
-            }
-            add(drawVideo(where, *conductor_.video()).shapes);
+        };
+        // The one in front is drawn last: it is the one a press reaches.
+        if (latentsInFront()) {
+            videoView();
+            latentsView();
+        } else {
+            latentsView();
+            videoView();
         }
         if (const Floating floating = floatingAt("model"); floating.open) {
             if (const auto bricks = conductor_.with().bricks; bricks) {
@@ -1272,6 +1345,8 @@ private:
     std::chrono::steady_clock::time_point opened_{std::chrono::steady_clock::now()};
     mutable std::mutex mutex_;
     mutable std::map<std::string, Floating> floating_; ///< Under the mutex.
+    mutable std::map<std::string, std::uint64_t> raised_; ///< Of each view, when it was last brought in front, counted in `raisings_`. Under the mutex.
+    mutable std::uint64_t raisings_{0};
     mutable Area armDrawn_{};                          ///< The size the view of the arm was last drawn at. Under the mutex.
     mutable ArmEye armEye_{ArmEye::Line};              ///< From where the arm is looked at. Under the mutex.
     mutable std::size_t pathAt_{0};                    ///< The station of the path that is explained. Under the mutex.

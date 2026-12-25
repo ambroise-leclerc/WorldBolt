@@ -73,6 +73,10 @@ struct VideoShown {
     std::vector<float> blocks;
     double blockShare{0.0};
     std::size_t across{0};          ///< Blocks in a row.
+    /// The block that was picked, if one was, by rows, and the path of its own token in each of the last clips, along the
+    /// two directions of the mean tokens.
+    std::optional<std::size_t> picked;
+    std::vector<VideoPath> pickedPaths;
     std::size_t width{0};           ///< Numbers in a token.
     std::uint64_t firstFrame{0};    ///< The frames of the stream the last clip was made of.
     std::uint64_t lastFrame{0};
@@ -114,6 +118,13 @@ public:
         woken_.notify_all();
     }
 
+    /// Picks a block to follow, by rows, or none. The clips that are kept hold its path already.
+    void pick(std::optional<std::size_t> block) {
+        const std::lock_guard lock{mutex_};
+        shown_.picked = block;
+        followPicked();
+    }
+
     /// The stream starts again, or is another: nothing of what was followed holds, but the model.
     void startAgain() {
         const std::lock_guard lock{mutex_};
@@ -126,6 +137,9 @@ public:
         shown_.fitted = false;
         shown_.paths.clear();
         shown_.blocks.clear();
+        shown_.pickedPaths.clear();
+        shown_.picked.reset(); // it was a block of the images that are left
+        tracks_.clear();
     }
 
     [[nodiscard]] Result<void> consume(const Step& step) override {
@@ -161,11 +175,19 @@ public:
     }
 
 private:
+    /// Where every token of a clip is along the two directions: by time, those seen first, then by block.
+    struct Tracks {
+        std::size_t timesSeen{0};
+        std::vector<std::array<float, 2>> along{};
+    };
+
     /// What is kept of a clip: the mean token of each time.
     struct Clip {
-        std::vector<std::vector<double>> seen;
-        std::vector<std::vector<double>> predicted;
-        std::vector<std::vector<double>> blocks; ///< The tokens of the last time seen.
+        std::vector<std::vector<double>> seen{};
+        std::vector<std::vector<double>> predicted{};
+        std::vector<std::vector<double>> blocks{}; ///< The tokens of the last time seen.
+        std::vector<float> all{};                  ///< Every token, those seen then those predicted, until the directions are fitted.
+        std::shared_ptr<const Tracks> along{};     ///< Then where each is along the two directions, and no more of them.
     };
 
     /// The clips that are kept, and the directions found in them. What a new clip changes of it is made apart, and takes
@@ -184,6 +206,7 @@ private:
         double blockShare{0.0};
         std::vector<VideoPath> paths;
         std::vector<float> blocks;
+        std::vector<std::shared_ptr<const Tracks>> tracks; ///< By clip, oldest first.
     };
 
     void forgetFrames() {
@@ -254,6 +277,8 @@ private:
                         shown_.blockShare = drawn.blockShare;
                         shown_.paths = std::move(drawn.paths);
                         shown_.blocks = std::move(drawn.blocks);
+                        tracks_ = std::move(drawn.tracks);
+                        followPicked();
                     }
                 }
             }
@@ -297,6 +322,7 @@ private:
                     }
                     for (std::size_t i = 0; i < width; ++i) {
                         mean[i] += row[i] / static_cast<double>(each);
+                        clip.all.push_back(static_cast<float>(row[i]));
                     }
                     if (normalised && time + 1 == times) {
                         clip.blocks.push_back(row);
@@ -341,7 +367,18 @@ private:
             const std::vector<double> placed = next.axes->project(row);
             return std::array<float, 2>{static_cast<float>(placed[0]), static_cast<float>(placed[1])};
         };
-        for (const auto& kept : next.clips) {
+        for (auto& kept : next.clips) {
+            if (!kept->along) {
+                Tracks tracks{.timesSeen = kept->seen.size()};
+                std::vector<double> token(kept->seen.front().size());
+                for (std::size_t first = 0; first < kept->all.size(); first += token.size()) {
+                    std::ranges::copy(std::span{kept->all}.subspan(first, token.size()), token.begin());
+                    tracks.along.push_back(along(token));
+                }
+                Clip lighter{.seen = kept->seen, .predicted = kept->predicted, .blocks = kept->blocks, .along = std::make_shared<const Tracks>(std::move(tracks))};
+                kept = std::make_shared<const Clip>(std::move(lighter));
+            }
+            drawn.tracks.push_back(kept->along);
             VideoPath path;
             std::ranges::transform(kept->seen, std::back_inserter(path.seen), along);
             std::ranges::transform(kept->predicted, std::back_inserter(path.predicted), along);
@@ -351,6 +388,25 @@ private:
             drawn.blocks.push_back(static_cast<float>(next.blockAxes->project(block)[0]));
         }
         return drawn;
+    }
+
+    /// The paths of the block that is picked, in the clips that are drawn. Under the lock.
+    void followPicked() {
+        shown_.pickedPaths.clear();
+        const std::size_t each = shown_.across * shown_.across;
+        if (shown_.picked && shown_.assembled && *shown_.picked >= each) {
+            shown_.picked.reset(); // a block there is not
+        }
+        if (!shown_.picked) {
+            return;
+        }
+        for (const auto& tracks : tracks_) {
+            VideoPath path;
+            for (std::size_t time = 0; (time + 1) * each <= tracks->along.size(); ++time) {
+                (time < tracks->timesSeen ? path.seen : path.predicted).push_back(tracks->along[time * each + *shown_.picked]);
+            }
+            shown_.pickedPaths.push_back(std::move(path));
+        }
     }
 
     VideoAssembler assemble_;
@@ -368,6 +424,7 @@ private:
     bool wanted_{false};
     bool busy_{false};
     VideoShown shown_;
+    std::vector<std::shared_ptr<const Tracks>> tracks_; ///< Of the clips that are drawn: a block picked is found in them.
     Kept kept_; ///< Of the thread alone, and not under the lock.
     std::jthread thread_; ///< The last: it uses all of the above, and is joined before any of it goes.
 };
@@ -405,6 +462,46 @@ private:
     };
 }
 
+/// The colour of what is predicted of the block that was picked: that of the picked, paler.
+inline constexpr std::uint32_t pickedPredicted = 0xFFB7F0C3U;
+
+/// The two parts of the view are where those of the view of the latents of the workshop's own predictors are: what places
+/// these is asked with the blocks for patches.
+[[nodiscard]] LatentsShown placedAs(const VideoShown& video) {
+    LatentsShown asLatents;
+    asLatents.fitted = true;
+    asLatents.patches = video.blocks;
+    asLatents.across = video.across;
+    return asLatents;
+}
+
+/// The block a pixel of a frame is of, by rows, for blocks `across` in a row and in a column of the whole frame.
+[[nodiscard]] constexpr std::size_t blockOfPixel(FrameGeometry geometry, std::size_t across, std::uint32_t column, std::uint32_t row) noexcept {
+    return row * across / geometry.height * across + column * across / geometry.width;
+}
+
+/// The pixels of a frame.
+struct Pixels {
+    std::uint32_t column{0};
+    std::uint32_t row{0};
+    std::uint32_t columns{0};
+    std::uint32_t rows{0};
+};
+
+/// The pixels that are of a block, as `blockOfPixel` finds them; one at least, the nearest, when a frame has fewer
+/// pixels than blocks.
+[[nodiscard]] constexpr Pixels pixelsOfBlock(FrameGeometry geometry, std::size_t across, std::size_t block) noexcept {
+    const auto first = [&](std::size_t index, std::uint32_t length) { return static_cast<std::uint32_t>((index * length + across - 1) / across); };
+    const std::uint32_t left = std::min(first(block % across, geometry.width), geometry.width - 1);
+    const std::uint32_t top = std::min(first(block / across, geometry.height), geometry.height - 1);
+    return {.column = left, .row = top, .columns = std::max(left + 1, first(block % across + 1, geometry.width)) - left, .rows = std::max(top + 1, first(block / across + 1, geometry.height)) - top};
+}
+
+/// The block whose square is at a point of the view, or none.
+[[nodiscard]] std::optional<std::size_t> blockAt(Area where, const VideoShown& video, float x, float y) {
+    return video.fitted ? patchAt(where, placedAs(video), x, y) : std::nullopt;
+}
+
 /// The tokens in `where`. To the left, the mean token of each time along the two directions: of each of the last clips,
 /// the times that were seen joined in one colour, then those predicted from them in another. To the right, the blocks of
 /// the last time that was seen, coloured by where their token is along the direction the blocks vary most along.
@@ -431,12 +528,7 @@ private:
         drawing.rows.emplace_back("Model", std::format("{}, a video model of the latent space: what it predicts is no image. Computed by {}", video.file, video.computedBy));
         drawing.rows.emplace_back("Weights", video.terms);
     }
-    // The places are those of the latents of the workshop's own predictors.
-    LatentsShown asLatents;
-    asLatents.fitted = true;
-    asLatents.patches = video.blocks;
-    asLatents.across = video.across;
-    const LatentLayout layout = layoutOf(where, asLatents);
+    const LatentLayout layout = layoutOf(where, placedAs(video));
     if (!layout.drawn) {
         only("this view is too small for the tokens: enlarge it");
         return drawing;
@@ -459,21 +551,46 @@ private:
     shapes.push_back({.x0 = left, .y0 = top, .x1 = left + side, .y1 = top + side, .radius = 4.0F, .outline = 1.2F, .colour = LatentColours::frame});
     shapes.push_back({.kind = Shape::Kind::Line, .x0 = left, .y0 = centreY, .x1 = left + side, .y1 = centreY, .radius = 0.5F, .colour = LatentColours::frame});
     shapes.push_back({.kind = Shape::Kind::Line, .x0 = centreX, .y0 = top, .x1 = centreX, .y1 = top + side, .radius = 0.5F, .colour = LatentColours::frame});
+    // The token of one block is far from the mean of them all: its paths are drawn about the middle of what was seen of
+    // it, so that how it moves can be set beside how the mean moves, at one scale.
+    std::vector<VideoPath> pickedPaths = video.pickedPaths;
+    std::array<double, 2> middle{};
+    std::size_t counted = 0;
+    for (const VideoPath& path : pickedPaths) {
+        for (const auto& point : path.seen) {
+            middle[0] += static_cast<double>(point[0]);
+            middle[1] += static_cast<double>(point[1]);
+            ++counted;
+        }
+    }
     float farthest = 0.0F;
-    for (const VideoPath& path : video.paths) {
-        for (const auto* points : {&path.seen, &path.predicted}) {
-            for (const auto& point : *points) {
-                farthest = std::max({farthest, std::abs(point[0]), std::abs(point[1])});
+    const auto measure = [&](const std::vector<VideoPath>& paths) {
+        for (const VideoPath& path : paths) {
+            for (const auto* points : {&path.seen, &path.predicted}) {
+                for (const auto& point : *points) {
+                    farthest = std::max({farthest, std::abs(point[0]), std::abs(point[1])});
+                }
+            }
+        }
+    };
+    for (VideoPath& path : pickedPaths) {
+        for (auto* points : {&path.seen, &path.predicted}) {
+            for (auto& point : *points) {
+                for (std::size_t axis = 0; axis < 2; ++axis) {
+                    point[axis] -= static_cast<float>(middle[axis] / static_cast<double>(std::max<std::size_t>(counted, 1)));
+                }
             }
         }
     }
+    measure(video.paths);
+    measure(pickedPaths);
     const float scale = farthest > 0.0F ? 0.46F * side / farthest : 0.0F;
     const auto place = [&](const std::array<float, 2>& point) { return std::array<float, 2>{centreX + point[0] * scale, centreY - point[1] * scale}; };
-    for (std::size_t index = 0; index < video.paths.size(); ++index) {
+    const auto drawn = [&](const std::vector<VideoPath>& paths, std::size_t index, std::uint32_t ofSeen, std::uint32_t ofPredicted) {
         // An older clip is fainter: the opacity goes from a quarter to the whole.
-        const VideoPath& path = video.paths[index];
-        const bool newest = index + 1 == video.paths.size();
-        const float age = static_cast<float>(index + 1) / static_cast<float>(video.paths.size());
+        const VideoPath& path = paths[index];
+        const bool newest = index + 1 == paths.size();
+        const float age = static_cast<float>(index + 1) / static_cast<float>(paths.size());
         const auto opacity = static_cast<std::uint32_t>(newest ? 255.0F : 40.0F + 90.0F * age) << 24;
         const auto joined = [&](const std::vector<std::array<float, 2>>& points, std::uint32_t colour) {
             const std::uint32_t faded = (colour & 0x00FFFFFFU) | opacity;
@@ -487,16 +604,22 @@ private:
                 shapes.push_back({.x0 = at[0] - radius, .y0 = at[1] - radius, .x1 = at[0] + radius, .y1 = at[1] + radius, .radius = radius, .colour = faded});
             }
         };
-        joined(path.seen, LatentColours::ofLast);
-        joined(path.predicted, LatentColours::predicted);
+        joined(path.seen, ofSeen);
+        joined(path.predicted, ofPredicted);
         if (newest && !path.seen.empty()) {
             const auto last = place(path.seen.back()); // the last time that was seen
             shapes.push_back({.x0 = last[0] - 1.6F, .y0 = last[1] - 1.6F, .x1 = last[0] + 1.6F, .y1 = last[1] + 1.6F, .radius = 1.6F, .colour = LatentColours::newest});
         }
+    };
+    for (std::size_t index = 0; index < video.paths.size(); ++index) {
+        drawn(video.paths, index, LatentColours::ofLast, LatentColours::predicted);
+    }
+    for (std::size_t index = 0; index < pickedPaths.size(); ++index) {
+        drawn(pickedPaths, index, LatentColours::picked, pickedPredicted);
     }
     words(std::format("the mean token of each time, along the two directions that hold {:.0f} % and {:.0f} % of what those seen varied by", video.shares[0] * 100.0, video.shares[1] * 100.0), left,
           where.y + 4.0F, left + side, top - 2.0F, CaptionPlace::Foot);
-    words("blue: the times seen · amber: those predicted", left, top + side + 2.0F, left + side, where.y + where.height - 4.0F, CaptionPlace::Foot);
+    words(video.picked ? "blue: the times seen · amber: those predicted · green: the block picked, seen then predicted, about its own middle" : "blue: the times seen · amber: those predicted", left, top + side + 2.0F, left + side, where.y + where.height - 4.0F, CaptionPlace::Foot);
     if (layout.down > 0) {
         float largest = 0.0F;
         for (const float value : video.blocks) {
@@ -509,6 +632,11 @@ private:
             shapes.push_back({.x0 = x + 0.5F, .y0 = y + 0.5F, .x1 = x + layout.cell - 0.5F, .y1 = y + layout.cell - 0.5F, .radius = 1.0F,
                               .colour = between(LatentColours::nothing, value >= 0.0F ? LatentColours::predicted : LatentColours::ofLast, std::abs(value))});
         }
+        if (video.picked && *video.picked < video.blocks.size()) {
+            const float x = layout.mapLeft + static_cast<float>(*video.picked % video.across) * layout.cell;
+            const float y = layout.mapTop + static_cast<float>(*video.picked / video.across) * layout.cell;
+            shapes.push_back({.x0 = x - 1.0F, .y0 = y - 1.0F, .x1 = x + layout.cell + 1.0F, .y1 = y + layout.cell + 1.0F, .radius = 2.0F, .outline = 2.0F, .colour = LatentColours::picked});
+        }
         const float mapRight = layout.mapLeft + layout.cell * static_cast<float>(video.across);
         words(std::format("each block of the last time seen, along the direction that held {:.0f} % of what blocks varied by", video.blockShare * 100.0), layout.mapLeft, where.y + 4.0F, mapRight, layout.mapTop - 2.0F, CaptionPlace::Foot);
     }
@@ -520,6 +648,10 @@ private:
                                                         "kept; for the blocks, that along which those of the last of these clips varied most. What sets a prediction apart along any other direction is not drawn",
                                                         video.width, video.fitAfter));
     drawing.rows.emplace_back("Paths", std::format("the last {} clips, the newest brightest: blue, the times that were seen, the last marked; amber, those the model predicts from them", video.paths.size()));
+    drawing.rows.emplace_back("Picked", video.picked ? std::format("the block of column {} and row {} of {} x {}, counted from 1: green, where its own token is at each time of the last clips, and paler where the model "
+                                                                   "predicts it, about the middle of where it was seen, at the scale of the mean; pick it again to let it go",
+                                                                   *video.picked % video.across + 1, *video.picked / video.across + 1, video.across, video.across)
+                                                     : std::string{"no block: pick one in an image or among the squares, with the pointer"});
     drawing.rows.emplace_back("Cost", "while this view is open a clip is computed as soon as the one before is done, beside the session, which waits for none: the engine's figures of the session do not count it, "
                                       "and it shares the executor it runs on. Closed, it costs nothing but the memory of the model");
     return drawing;
