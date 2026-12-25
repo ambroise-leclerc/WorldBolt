@@ -267,14 +267,28 @@ public:
         return start(wanted);
     }
 
+    /// Starts the stream again from its first frame with the learned model of other weights: those
+    /// a training just wrote, for one. The weights become those of the session: the learned model
+    /// is then among the models a restart can choose. The session that was running goes on when
+    /// the new one cannot be made, with the weights it had, and the reason is given.
+    [[nodiscard]] Result<void> restartWith(const std::filesystem::path& weights) {
+        if (!options_.record.empty()) {
+            return fail(ErrorCode::Unsupported, "a session that is being recorded is not started again: its recording would be replaced");
+        }
+        if (weights.empty()) {
+            return fail(ErrorCode::InvalidArgument, "a learned model needs the file of its weights");
+        }
+        return start(ModelKind::Learned, &weights);
+    }
+
     /// The models a restart can choose: the reference predictors, the learned one when weights
     /// were given, and shifted persistence when the source says how far a pixel is.
     [[nodiscard]] std::vector<ModelKind> offered() const {
         std::vector<ModelKind> kinds{ModelKind::Persistence, ModelKind::Linear};
+        const std::lock_guard lock{mutex_};
         if (!options_.weights.empty()) {
             kinds.push_back(ModelKind::Learned);
         }
-        const std::lock_guard lock{mutex_};
         if (shiftOffered_) {
             kinds.push_back(ModelKind::Shift);
         }
@@ -365,12 +379,16 @@ private:
         options_.eventsFile.clear(); // no session makes a file of its own
     }
 
-    /// Makes a session with a model of `kind` and puts it in the place of the one that runs.
-    [[nodiscard]] Result<void> start(ModelKind kind) {
+    /// Makes a session with a model of `kind` and puts it in the place of the one that runs. With
+    /// `weights`, the learned model is that of this file, read anew, and not the one kept.
+    [[nodiscard]] Result<void> start(ModelKind kind, const std::filesystem::path* weights = nullptr) {
         const std::lock_guard session{session_};
         Options options = options_;
         options.model = kind;
-        auto prepared = prepareRun(options, events_, kept_ ? &*kept_ : nullptr);
+        if (weights != nullptr) {
+            options.weights = *weights;
+        }
+        auto prepared = prepareRun(options, events_, weights == nullptr && kept_ ? &*kept_ : nullptr);
         if (!prepared) {
             return std::unexpected(prepared.error());
         }
@@ -414,6 +432,9 @@ private:
         state_.hasLatents = latents != nullptr;
         single_ = false;
         options_.model = kind;
+        if (weights != nullptr) {
+            options_.weights = *weights;
+        }
         // The session that ran goes first: its sinks point to what is replaced next.
         run_ = std::move(run);
         shown_ = std::move(shown);

@@ -106,6 +106,62 @@ const speclab::Register writesEventsOfAWindow{"A conducted session writes the ev
         .Execute();
 }};
 
+const speclab::Register takesOtherWeights{"A conducted session is started again with the learned model of other weights", "app,integration", [] {
+    return speclab::Test("APP-COND-003")
+        .Then("the session starts again from its first frame with the model of the file, which becomes the weights of the session; with a file that gives no model the session that ran goes on, with the reason", [] {
+            Options options;
+            options.frames = 0;
+            options.geometry = {64, 64};
+            const auto conductor = conducting(options);
+            if (!conductor) {
+                return;
+            }
+            Assertions::assertTrue(!std::ranges::contains(conductor->offered(), ModelKind::Learned), "a session without weights offers no learned model");
+            Assertions::assertTrue(beat(*conductor) && beat(*conductor) && beat(*conductor), "three steps with persistence");
+            const std::filesystem::path sixth = std::filesystem::path{WORLDBOLT_MODELS_DIR} / "patch-predictor-v6.safetensors";
+            Assertions::require(conductor->restartWith(sixth).has_value(), "the session must start again with the weights");
+            Conducted state = conductor->state();
+            Assertions::assertTrue(state.kind == ModelKind::Learned && state.steps == 0 && state.starts == 2 && state.hasLatents && state.model.contains("patch predictor"),
+                                   std::format("the session is that of the learned model, from its first frame: {}", state.model));
+            // The file is the one the session says it computes: by its digest.
+            Assertions::assertTrue(conductor->with().engine.contains("c037b6995d08a90d4221724d1d82eb8abe8e292a875aa5f363fe38c637c75edf"),
+                                   "the engine names the weights by their digest");
+            Assertions::assertTrue(std::ranges::contains(conductor->offered(), ModelKind::Learned), "the learned model is now among those the session offers");
+            Assertions::assertTrue(beat(*conductor) && beat(*conductor) && beat(*conductor) && beat(*conductor), "and it runs");
+            Assertions::assertEqual(2U, conductor->state().statistics.scoredFrames);
+            // Other weights again: those kept of the first are not used in their place.
+            Assertions::require(conductor->restartWith(weights).has_value(), "the session must start again with version 3");
+            Assertions::assertTrue(conductor->with().engine.contains("f52e18f148cc626f468d4651cd5576570cdc2209958603f8defafd7d290e70cc") && conductor->state().starts == 3,
+                                   "other weights are read anew");
+            // Chosen again from the models offered, the learned model is that of the last weights.
+            Assertions::require(conductor->restart(ModelKind::Persistence).has_value() && conductor->restart(ModelKind::Learned).has_value(), "the models offered can be chosen");
+            Assertions::assertTrue(conductor->with().engine.contains("f52e18f148cc626f468d4651cd5576570cdc2209958603f8defafd7d290e70cc"), "the weights of the session are the last it was given");
+
+            // A file that gives no model: the session that ran goes on, and the reason is given.
+            Assertions::assertTrue(beat(*conductor), "a step of the session that runs");
+            const std::uint64_t starts = conductor->state().starts;
+            const auto refused = conductor->restartWith("/nonexistent/weights.safetensors");
+            Assertions::require(!refused.has_value() && !refused.error().message.empty(), "a file that cannot be read is refused with the reason");
+            state = conductor->state();
+            Assertions::assertTrue(state.starts == starts && state.steps == 1 && state.kind == ModelKind::Learned && beat(*conductor), "and the session that ran goes on");
+            Assertions::assertTrue(conductor->with().engine.contains("f52e18f148cc626f468d4651cd5576570cdc2209958603f8defafd7d290e70cc") &&
+                                       conductor->restart(ModelKind::Learned).has_value() &&
+                                       conductor->with().engine.contains("f52e18f148cc626f468d4651cd5576570cdc2209958603f8defafd7d290e70cc"),
+                                   "with the weights it had, which stay those a restart chooses");
+            Assertions::assertTrue(!conductor->restartWith({}).has_value(), "no file is no weights");
+
+            // A session that is recorded is not started again, with other weights either.
+            const TempFile recording{"conducted.wbrec"};
+            Options recorded = options;
+            recorded.record = recording.path();
+            const auto recorder = conducting(recorded);
+            Assertions::require(recorder != nullptr, "a recorded session must be conducted");
+            const auto kept = recorder->restartWith(sixth);
+            Assertions::assertTrue(!kept.has_value() && kept.error().code == ErrorCode::Unsupported, "its recording would be replaced");
+        })
+        .Execute();
+}};
+
 const speclab::Register beats{"A conducted session runs beat by beat, pauses, and steps once when asked", "app,integration", [] {
     return speclab::Test("APP-COND-001")
         .Then("a beat is a step while it runs, nothing while it is paused unless one step was asked, and nothing once its frames are run", [] {

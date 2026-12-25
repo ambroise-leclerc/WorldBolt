@@ -234,6 +234,10 @@ public:
                                        : runs            ? "Stop the training"
                                                          : training == TrainingWatched::State::Waiting ? "Start the training" : "Train again",
                               .enabled = !watched.stopAsked});
+            // The weights a training wrote can be put in the session: it then starts again with them.
+            if (training == TrainingWatched::State::Written) {
+                result.push_back({.id = "training:use", .label = "Use the trained weights in the session"});
+            }
         }
         return result;
     }
@@ -273,6 +277,13 @@ public:
                 training_->start();
             }
             return {};
+        }
+        if (id == "training:use" && training_ != nullptr) {
+            const TrainingWatched watched = training_->watched();
+            if (watched.state != TrainingWatched::State::Written) {
+                return std::unexpected(std::string{"the training has written no weights"});
+            }
+            return told(conductor_.restartWith(watched.output));
         }
         if (id == "model") {
             for (const ModelKind kind : conductor_.offered()) {
