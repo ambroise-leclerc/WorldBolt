@@ -840,6 +840,8 @@ struct TrainingFollowed {
         std::uint64_t step{0};
         training::Measured measured;
         std::optional<double> offsetMetres; ///< In the loop of the simulated arm, with `--loop`.
+        /// With `--loop`: what persistence leaves on the same runs of the arm, the reference of a guide.
+        std::optional<double> persistenceOffsetMetres;
         bool best{false};                   ///< With `--loop`: the best so far on both measures.
     };
     std::function<void(const Begun&)> begun;
@@ -988,7 +990,11 @@ struct TrainingFollowed {
             }
             out << std::endl;
             if (followed != nullptr && followed->candidate) {
-                followed->candidate({.step = step, .measured = measured, .offsetMetres = offset, .best = bestSoFar});
+                followed->candidate({.step = step,
+                                     .measured = measured,
+                                     .offsetMetres = offset,
+                                     .persistenceOffsetMetres = persistenceCompared ? std::optional<double>{persistenceCompared->offset} : std::nullopt,
+                                     .best = bestSoFar});
             }
         }
     }

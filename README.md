@@ -93,13 +93,14 @@ frame and the path of its own latent. Simulated data.</sub>
 the last step and the mean error of version 6 of the patch predictor on scene 3 of the simulated
 source. The words are written by the program beside the figure they explain. Simulated data.</sub>
 
-![The window with the panel of a training that runs: the loss of its batches, its candidates beside the two persistences, a sample of what goes in, and how far it is](docs/images/training-view.png)
+![The window with the panel of a training: the loss of its batches, its candidates beside the two persistences with the best guide ringed, a sample of what goes in, and how far it is](docs/images/training-view.png)
 
-<sub>A training started from the window, at step 541 of 1,800: amber, the mean loss of its batches;
-green, its candidates on a recording kept apart, under the error of the last frame, white, and
-near that of the last frame displaced as the probe moved, blue; to the right, a sample of what
-goes in, each patch by its mean. `worldbolt --view --train scene1.wbrec ... --train-validation
-held.wbrec --train-output new.safetensors`. Simulated data.</sub>
+<sub>A training started from the window and judged in the loop of the simulated arm, at its end:
+amber, the mean loss of its batches; green, its candidates on a recording kept apart, under the
+error of the last frame, white, and near that of the last frame displaced as the probe moved,
+blue; ringed, the candidate that guided the arm best; to the right, a sample of what goes in, each
+patch by its mean. `worldbolt --view --train scene1.wbrec ... --train-validation held.wbrec
+--train-output new.safetensors --train-loop`. Simulated data: nothing real is moved.</sub>
 
 ![The view of the simulated arm: the line of its tip with the cavity and where the guidance saw it, their past under it, and the arm seen from above](docs/images/arm-view.png)
 

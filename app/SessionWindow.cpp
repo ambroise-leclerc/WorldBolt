@@ -649,6 +649,7 @@ int runWindow(const Options& options) {
         asked.steps = options.trainSteps;
         asked.latentSteps = options.trainAhead;
         asked.actions = options.trainActions;
+        asked.loop = options.trainLoop;
         asked.report = std::max<std::uint64_t>(1, options.trainSteps / 12);
         training.emplace(std::move(asked));
         std::println("training    {} recordings, {} steps, to be started from the window; its weights go to {}", options.trainOn.size(), options.trainSteps,
