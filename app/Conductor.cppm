@@ -187,9 +187,11 @@ private:
                 return false;
             }
             single_ = false;
+            stepping_ = true; // from here until its figures are kept, what is shown is changing
         }
         const auto more = run_->session->step();
         const std::lock_guard lock{mutex_};
+        stepping_ = false;
         if (!more) {
             state_.stopped = std::format("{}: {}", toString(more.error().code), more.error().message);
             state_.over = true;
@@ -377,13 +379,14 @@ public:
     }
 
     /// The words under the images of a view. The observed image names its frame while the session
-    /// does not step, and only then: over, or paused with no step asked for. Its image then stays
-    /// the one named. A step asked of a paused session takes the number away until it has run.
+    /// does not step, and only then: over, or paused with no step asked for, and no step being
+    /// made. Its image then stays the one named. A step asked of a paused session takes the number
+    /// away until it has run, and so does a step that was being made when the session was paused.
     [[nodiscard]] std::vector<Caption> captions(View view, std::uint32_t width, std::uint32_t height) const {
         bool still = false;
         {
             const std::lock_guard lock{mutex_};
-            still = state_.over || (state_.paused && !single_);
+            still = !stepping_ && (state_.over || (state_.paused && !single_));
         }
         return showing().first->captions(view, width, height, still);
     }
@@ -607,6 +610,7 @@ private:
     Totals beforeStart_;
     bool shiftOffered_{false};
     bool single_{false}; ///< One step was asked of a paused session.
+    bool stepping_{false}; ///< A step is being made: what is shown is changing. Under the mutex.
     std::deque<ArmMoment> past_; ///< The last moments of the arm of the run, the oldest first.
     mutable std::atomic<std::uint64_t> broughtBack_{0};
 };
