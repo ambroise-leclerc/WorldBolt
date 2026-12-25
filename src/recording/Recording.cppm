@@ -79,8 +79,12 @@ public:
     /// stored: a recording keeps the origin of its data, and is `Replayed` when read back. With
     /// `withActions`, each frame is written with the action that led to it; without, the
     /// recording says that nothing told it what was done.
+    ///
+    /// With `onlyIfNew`, the file is created only if nothing has its name, a link that leads
+    /// nowhere included, and what is there is left as it is: for whoever must not write over a
+    /// recording. Its refusal says that the file exists.
     [[nodiscard]] static Result<RecordingWriter> create(const std::filesystem::path& path,
-                                                        const StreamDescription& description, bool withActions = false) {
+                                                        const StreamDescription& description, bool withActions = false, bool onlyIfNew = false) {
         if (!description.geometry.valid()) {
             return fail(ErrorCode::InvalidArgument, "cannot record a stream with an invalid geometry");
         }
@@ -94,8 +98,12 @@ public:
         if (!std::isfinite(description.metresPerColumn) || description.metresPerColumn < 0.0) {
             return fail(ErrorCode::InvalidArgument, "what a column covers is a finite number of metres, or 0 when it is not known");
         }
-        std::ofstream file{path, std::ios::binary | std::ios::trunc};
+        std::ofstream file{path, onlyIfNew ? std::ios::binary | std::ios::noreplace : std::ios::binary | std::ios::trunc};
         if (!file) {
+            std::error_code ignored;
+            if (onlyIfNew && std::filesystem::symlink_status(path, ignored).type() != std::filesystem::file_type::not_found && !ignored) {
+                return fail(ErrorCode::Io, std::format("'{}' exists: a recording is not written over", path.string()));
+            }
             return fail(ErrorCode::Io, std::format("cannot create '{}'", path.string()));
         }
         std::string header{recordingMagic};
@@ -111,6 +119,12 @@ public:
         header += description.name;
         file.write(header.data(), static_cast<std::streamsize>(header.size()));
         if (!file) {
+            if (onlyIfNew) {
+                // What this call created and could not begin is not left where a recording would be looked for.
+                file.close();
+                std::error_code ignored;
+                std::filesystem::remove(path, ignored);
+            }
             return fail(ErrorCode::Io, std::format("cannot write the header of '{}'", path.string()));
         }
         return RecordingWriter{std::move(file), path, description.geometry, withActions};

@@ -350,19 +350,13 @@ struct Imported {
         }
         StreamDescription described = (*source)->description();
         described.name = streamNameOf(set, file);
-        {
-            // The name is taken first, and only if nothing has it: a file or a link that appeared since the check above
-            // is not written over. The writer of recordings then writes into what this import created.
-            std::ofstream taken{recording, std::ios::binary | std::ios::noreplace};
-            if (!taken) {
-                return failed(Error{ErrorCode::Io, std::format("'{}' appeared during the import, and a recording is not written over", recording.string())});
-            }
-            created = true;
-        }
-        auto writer = RecordingWriter::create(recording, described, false);
+        // The file is created only if nothing has its name, and written through the very file that was created: a file
+        // or a link that appeared since the check above is neither written over nor written through.
+        auto writer = RecordingWriter::create(recording, described, false, true);
         if (!writer) {
-            return failed(writer.error());
+            return failed(writer.error()); // it created nothing that stays: there is nothing of this file to remove
         }
+        created = true;
         std::uint64_t frames = 0;
         while (true) {
             auto frame = (*source)->next();

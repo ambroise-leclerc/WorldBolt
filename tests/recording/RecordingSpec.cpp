@@ -343,6 +343,32 @@ const speclab::Register refusesWrongInput{"The writer refuses what a recording c
             const auto invented = telling->write(patternFrame({2, 2}, 0));
             Assertions::require(!invented.has_value() && invented.error().code == ErrorCode::InvalidArgument, "a frame without its action is refused by a recording with actions");
             Assertions::assertEqual(0, telling->frameCount());
+
+            // Asked to create its file only if it is new, the writer leaves what is there as it is: a file, or a link that leads nowhere.
+            const TempFile kept{"kept.wbrec"};
+            {
+                std::ofstream there{kept.path(), std::ios::binary};
+                there << "what was there";
+            }
+            const auto refused = RecordingWriter::create(kept.path(), description({2, 2}), false, true);
+            Assertions::require(!refused.has_value() && refused.error().code == ErrorCode::Io && refused.error().message.contains("a recording is not written over"),
+                                "a file that exists is not written over");
+            {
+                std::ifstream still{kept.path(), std::ios::binary};
+                const std::string text{std::istreambuf_iterator<char>{still}, std::istreambuf_iterator<char>{}};
+                Assertions::assertEqual(std::string{"what was there"}, text);
+            }
+            std::filesystem::remove(kept.path());
+            std::error_code noLink;
+            std::filesystem::create_symlink(kept.path().string() + ".elsewhere", kept.path(), noLink);
+            if (!noLink) {
+                Assertions::assertTrue(!RecordingWriter::create(kept.path(), description({2, 2}), false, true).has_value() && std::filesystem::is_symlink(kept.path()) &&
+                                           !std::filesystem::exists(kept.path().string() + ".elsewhere"),
+                                       "a link that leads nowhere is not written through");
+                std::filesystem::remove(kept.path());
+            }
+            auto fresh = RecordingWriter::create(kept.path(), description({2, 2}), false, true);
+            Assertions::require(fresh.has_value() && fresh->write(patternFrame({2, 2}, 0)).has_value() && fresh->close().has_value(), "a name nothing has is taken, and written");
         })
         .Execute();
 }};
