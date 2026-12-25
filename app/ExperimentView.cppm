@@ -16,6 +16,7 @@ export module worldbolt.app.experimentview;
 
 import std;
 import worldbolt.core;
+import worldbolt.sources.dicom;
 import worldbolt.compute.vulkan.backend;
 import worldbolt.app.options;
 import worldbolt.app.shown;
@@ -96,11 +97,70 @@ struct FilesOffered {
     return filesOffered(folder, std::span{&extension, 1}, current);
 }
 
+/// How many entries of a folder are looked at to tell that it holds DICOM images, and how many of
+/// their files are opened for it: a window asks this twice a second.
+constexpr std::size_t mostEntriesLookedAt = 256;
+constexpr std::size_t mostFilesLookedInto = 4;
+
+/// Whether a folder looks like that of a series: it holds a file named as a DICOM image, or, since
+/// these often have no extension, one without any that starts as a DICOM file does. Whether its
+/// images are those of one series is found when it is chosen.
+[[nodiscard]] bool looksLikeASeries(const std::filesystem::path& folder) {
+    std::error_code ignored;
+    std::size_t looked = 0;
+    std::size_t opened = 0;
+    for (std::filesystem::directory_iterator entry{folder, ignored}, end; !ignored && entry != end && looked < mostEntriesLookedAt; entry.increment(ignored), ++looked) {
+        std::error_code unread;
+        if (!entry->is_regular_file(unread)) {
+            continue;
+        }
+        if (extensionOf(entry->path()) == ".dcm" || (!entry->path().has_extension() && opened < mostFilesLookedInto && (++opened, hasDicomMark(entry->path())))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// What the name of a folder ends with among the answers of a choice: no file has such a name.
+constexpr char folderMark = '/';
+
+/// Adds the folders of `folder` that look like a series, by their names with a mark at the end, after the
+/// files, `mostFilesOffered` of both at most. Files that are many leave half of the places to the
+/// folders, or as many as there are folders; `current`, a file or a folder, always has its own.
+void offerSeries(FilesOffered& files, const std::filesystem::path& folder, const std::string& current = {}) {
+    std::vector<std::string> names;
+    std::error_code ignored;
+    for (std::filesystem::directory_iterator entry{folder, ignored}, end; !ignored && entry != end; entry.increment(ignored)) {
+        std::error_code unread;
+        const std::string name = entry->path().filename().string();
+        if (entry->is_directory(unread) && name.find_first_of("=|\t\n") == std::string::npos && (name + folderMark == current || looksLikeASeries(entry->path()))) {
+            names.push_back(name + folderMark);
+        }
+    }
+    std::ranges::sort(names);
+    files.found += names.size();
+    const std::size_t forFolders = std::min(names.size(), std::max(mostFilesOffered / 2, mostFilesOffered - std::min(files.names.size(), mostFilesOffered)));
+    for (std::size_t at = files.names.size(); at > 0 && files.names.size() + forFolders > mostFilesOffered; --at) {
+        if (files.names[at - 1] != current) {
+            files.names.erase(files.names.begin() + static_cast<std::ptrdiff_t>(at - 1));
+        }
+    }
+    for (std::size_t at = 0; at < names.size(); ++at) {
+        if (at < forFolders || names[at] == current) {
+            files.names.push_back(std::move(names[at]));
+        }
+    }
+}
+
 /// The files a source of the workshop reads, by their extension. A folder that holds the images of
-/// a DICOM series is read too, from the command line: a window offers files only.
+/// a DICOM series is read too, by the source of these images.
 constexpr std::array<std::string_view, 4> sourceExtensions{".wbrec", ".nii", ".mha", ".dcm"};
 
 [[nodiscard]] std::optional<SourceKind> sourceOf(const std::filesystem::path& file) {
+    std::error_code ignored;
+    if (std::filesystem::is_directory(file, ignored)) {
+        return SourceKind::Dicom; // the one source that reads a folder
+    }
     const std::string extension = extensionOf(file);
     return extension == ".wbrec" ? std::optional{SourceKind::Replay}
            : extension == ".nii" ? std::optional{SourceKind::Nifti}
@@ -127,8 +187,19 @@ constexpr std::array<std::string_view, 4> sourceExtensions{".wbrec", ".nii", ".m
 /// not of the folder: no file that is offered has this name, which does not end as they do.
 constexpr std::string_view asOpenedOn = "as opened";
 
+/// A path without what a folder can be written with at its end: "series/" is the folder "series".
+[[nodiscard]] std::filesystem::path withoutMark(const std::filesystem::path& path) { return path.has_filename() ? path : path.parent_path(); }
+
+/// The name a file, or the folder of a series, has among the answers of the choice of a file.
+[[nodiscard]] std::string answerOf(const std::filesystem::path& path) {
+    std::error_code ignored;
+    std::string name = withoutMark(path).filename().string();
+    return std::filesystem::is_directory(path, ignored) ? name + folderMark : name;
+}
+
 /// Whether a file is of the folder of recordings the window was given.
-[[nodiscard]] bool isOfTheRecordings(const Options& options, const std::filesystem::path& file) {
+[[nodiscard]] bool isOfTheRecordings(const Options& options, const std::filesystem::path& given) {
+    const std::filesystem::path file = withoutMark(given);
     if (file.empty() || options.recordings.empty()) {
         return false;
     }
@@ -172,7 +243,12 @@ struct ExperimentOpened {
 
 [[nodiscard]] std::vector<ExperimentChoice> experimentChoices(const Options& options) {
     std::vector<ExperimentChoice> choices;
-    const FilesOffered recordings = options.recordings.empty() ? FilesOffered{} : filesOffered(options.recordings, sourceExtensions, readsOneOf(options) ? options.input.filename().string() : std::string{});
+    const std::string inForce = !options.recordings.empty() && readsOneOf(options) ? answerOf(options.input) : std::string{};
+    FilesOffered recordings;
+    if (!options.recordings.empty()) {
+        recordings = filesOffered(options.recordings, sourceExtensions, inForce.ends_with(folderMark) ? std::string{} : inForce);
+        offerSeries(recordings, options.recordings, inForce);
+    }
     const bool generated = makesItsFrames(options);
     if (generated || !options.recordings.empty()) {
         // The two sources that make their frames; and, given a folder, one of the files it holds. A session on another file
@@ -187,7 +263,7 @@ struct ExperimentOpened {
         if (!options.recordings.empty() && (apart || !recordings.names.empty())) {
             const bool ofTheFolder = readsOneOf(options);
             const bool asOpened = apart && !generated && options.input == options.openedOn.file && options.source == options.openedOn.source;
-            ExperimentChoice recording{.id = "recording", .label = labelledWithCount("File", recordings), .answers = {}, .value = ofTheFolder ? options.input.filename().string() : asOpened ? std::string{asOpenedOn} : std::string{}};
+            ExperimentChoice recording{.id = "recording", .label = labelledWithCount("File", recordings), .answers = {}, .value = ofTheFolder ? inForce : asOpened ? std::string{asOpenedOn} : std::string{}};
             if (!ofTheFolder && !asOpened) {
                 recording.answers.emplace_back("", generated ? "none" : "another file");
             }
@@ -195,7 +271,7 @@ struct ExperimentOpened {
                 recording.answers.emplace_back(std::string{asOpenedOn}, "the one the window was opened on");
             }
             for (const std::string& name : recordings.names) {
-                recording.answers.emplace_back(name, name);
+                recording.answers.emplace_back(name, name.ends_with(folderMark) ? std::format("{} (a series of images)", name) : name);
             }
             choices.push_back(std::move(recording));
         }
@@ -312,14 +388,14 @@ struct ExperimentOpened {
         withoutSimulation();
         withoutFile();
         // The file the window was opened on comes back with what was said of it, whether the folder offers it or not.
-        if (value == asOpenedOn || (value == options.openedOn.file.filename().string() && isOffered(options, options.openedOn.file, options.openedOn.source))) {
+        if (value == asOpenedOn || (value == answerOf(options.openedOn.file) && isOffered(options, options.openedOn.file, options.openedOn.source))) {
             options.source = options.openedOn.source;
             options.input = options.openedOn.file;
             options.modality = options.openedOn.modality;
             options.origin = options.openedOn.origin;
             options.window = options.openedOn.window;
         } else {
-            options.input = options.recordings / value;
+            options.input = options.recordings / (value.ends_with(folderMark) ? value.substr(0, value.size() - 1) : value);
             options.source = sourceOf(options.input).value_or(SourceKind::Replay);
         }
         // A volume and an image say nothing of a probe that moves: shifted persistence is the predictor of a source that does.

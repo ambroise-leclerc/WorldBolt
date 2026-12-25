@@ -217,7 +217,8 @@ build-gcc/app/worldbolt --experiment session.wbexp
 # The same from the window: a button saves the session as it stands, to window.wbexp, then window-2.wbexp
 build-gcc/app/worldbolt --view --source simulated --scene 3 --model learned --weights models/patch-predictor-v6.safetensors --save-experiment window.wbexp
 
-# The window can also open the experiments of a folder, and read its recordings, volumes and images
+# The window can also open the experiments of a folder, and read its recordings, volumes, images and
+# folders of one DICOM series
 build-gcc/app/worldbolt --view --source simulated --experiments . --recordings .
 
 # Record a part of a session from the window: to loop.wbrec, then loop-2.wbrec
