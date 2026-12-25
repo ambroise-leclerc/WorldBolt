@@ -428,6 +428,7 @@ struct WeightsDescription {
     std::map<std::string, std::string, std::less<>> metadata{};
     std::uint64_t fileBytes{0};
     std::uint64_t headerBytes{0};
+    std::string headerSha256{}; ///< Of the length of the header and the header, as they were read.
 };
 
 /// Describes a safetensors file from its header alone, read through a lane: the file may be far
@@ -467,7 +468,8 @@ struct WeightsDescription {
         return fail(ErrorCode::Format, "the header is not a JSON object");
     }
     const std::uint64_t dataBytes = fileBytes - 8 - headerBytes;
-    WeightsDescription description{.tensors = {}, .metadata = {}, .fileBytes = fileBytes, .headerBytes = headerBytes};
+    WeightsDescription description{.tensors = {}, .metadata = {}, .fileBytes = fileBytes, .headerBytes = headerBytes,
+                                   .headerSha256 = sha256({reinterpret_cast<const std::uint8_t*>(head->bytes().data()), static_cast<std::size_t>(8 + headerBytes)})};
     for (const auto& [name, value] : *root) {
         const auto* object = std::get_if<JsonObject>(&value.value);
         if (object == nullptr) {
@@ -625,6 +627,8 @@ public:
         weights.shared_ = std::make_shared<Shared>();
         std::vector<Sha256> ofTensors(described->tensors.size());
         Sha256 ofFile;
+        Sha256 ofHeader;
+        const std::uint64_t headerEnd = 8 + described->headerBytes;
         const std::uint64_t file = lane->fileBytes();
         const std::uint64_t piece = options.chunkBytes > file / options.inFlight ? std::max<std::uint64_t>(file, 1) : options.chunkBytes * options.inFlight;
         for (std::uint64_t at = 0; at < file; at += piece) {
@@ -637,6 +641,9 @@ public:
             const std::span<const std::uint8_t> bytes{reinterpret_cast<const std::uint8_t*>(range->bytes().data()), range->bytes().size()};
             // The digest of the file on a thread of its own: each of the two takes as long as the other.
             const std::jthread whole{[&] { ofFile.add(bytes); }};
+            if (at < headerEnd) {
+                ofHeader.add(bytes.first(static_cast<std::size_t>(std::min(length, headerEnd - at))));
+            }
             for (std::size_t i = 0; i < ofTensors.size(); ++i) {
                 const std::uint64_t first = std::max(at, described->tensors[i].begin);
                 const std::uint64_t last = std::min(at + length, described->tensors[i].begin + described->tensors[i].bytes);
@@ -644,6 +651,10 @@ public:
                     ofTensors[i].add(bytes.subspan(static_cast<std::size_t>(first - at), static_cast<std::size_t>(last - first)));
                 }
             }
+        }
+        // Where the tensors are, and what the file says of itself, were read before: they must be of the file that is identified.
+        if (ofHeader.digest() != described->headerSha256) {
+            return fail(ErrorCode::Format, "the header is no longer what it was when the file was opened: the file was written over");
         }
         weights.sha256_ = ofFile.digest();
         for (const Sha256& one : ofTensors) {

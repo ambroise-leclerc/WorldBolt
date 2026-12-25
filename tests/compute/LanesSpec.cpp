@@ -430,6 +430,40 @@ const speclab::Register rangesAndParts{"Weights taken part by part are those of 
             Assertions::assertEqual(std::uint64_t{0}, parts->heldBytes());
             Assertions::assertTrue(parts->part("a.").has_value(), "a part that did not change is given");
 
+            // Written over between the reading of its header and the reading that identifies it: another file would be named.
+            class Rewritten final : public ReadLane {
+            public:
+                Rewritten(std::vector<std::uint8_t> before, std::vector<std::uint8_t> after, std::size_t readsBefore) : before_{std::move(before)}, after_{std::move(after)}, left_{readsBefore} {}
+                [[nodiscard]] std::string_view name() const noexcept override { return "rewritten"; }
+                [[nodiscard]] std::uint64_t fileBytes() const noexcept override { return before_.size(); }
+                [[nodiscard]] std::size_t alignment() const noexcept override { return 1; }
+                [[nodiscard]] Result<void> submit(const ReadRequest& request) override {
+                    const std::vector<std::uint8_t>& now = left_ > 0 ? before_ : after_;
+                    left_ -= left_ > 0 ? 1U : 0U;
+                    const std::size_t given = std::min<std::size_t>(request.destination.size(), now.size() - static_cast<std::size_t>(request.offset));
+                    std::ranges::copy(std::as_bytes(std::span{now}).subspan(static_cast<std::size_t>(request.offset), given), request.destination.begin());
+                    ready_.push_back({.ticket = request.ticket, .bytes = given});
+                    return {};
+                }
+                [[nodiscard]] std::vector<ReadCompletion> wait() override { return std::exchange(ready_, {}); }
+                [[nodiscard]] std::size_t pending() const override { return ready_.size(); }
+
+            private:
+                std::vector<std::uint8_t> before_;
+                std::vector<std::uint8_t> after_;
+                std::size_t left_;
+                std::vector<ReadCompletion> ready_;
+            };
+            // The same length, and another text in the metadata. The header is read by two requests, its length first.
+            std::string otherHeader = header;
+            otherHeader.replace(otherHeader.find("spec"), 4, "sold");
+            const auto renamed = worldbolt::test::safetensorsBytes(otherHeader, data);
+            Assertions::require(renamed.size() == bytes.size(), "both files are of one length");
+            const auto swapped = WeightsByParts::open(std::make_unique<Rewritten>(bytes, renamed, 2));
+            Assertions::assertTrue(!swapped.has_value() && swapped.error().message.contains("written over"), "a header of another file than the one identified is refused");
+            const auto unchanged = WeightsByParts::open(std::make_unique<Rewritten>(bytes, bytes, 2));
+            Assertions::assertTrue(unchanged.has_value() && unchanged->sha256() == whole->sha256, "and one that did not change is not");
+
             const std::string integers = R"({"n":{"dtype":"I64","shape":[1],"data_offsets":[0,8]}})";
             write(worldbolt::test::safetensorsBytes(integers, std::array{1.0F, 2.0F}));
             auto other = MappedLane::open(weightsFile.path());
