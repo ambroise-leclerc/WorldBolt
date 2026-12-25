@@ -12,6 +12,7 @@ target_sources(worldbolt_app_support
             Options.cppm
             Engine.cppm
             Probe.cppm
+            Encoder.cppm
             Run.cppm
             Shown.cppm
             Devices.cppm

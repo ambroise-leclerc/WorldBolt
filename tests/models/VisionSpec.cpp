@@ -20,11 +20,18 @@ import worldbolt.compute.safetensors;
 import worldbolt.compute.sha256;
 import worldbolt.models.vision;
 
+#include "SmallEncoder.hpp"
+
 namespace {
 
 using namespace worldbolt;
 using speclab::core::Assertions;
-using Tensors = std::map<std::string, compute::Tensor, std::less<>>;
+using worldbolt::test::asFile;
+using worldbolt::test::patterned;
+using worldbolt::test::put;
+using worldbolt::test::Sizes;
+using worldbolt::test::smallEncoder;
+using worldbolt::test::Tensors;
 
 /// The larger of a largest difference so far and one more, which has to be a number: a maximum
 /// alone would let a result that is not a number through, since nothing compares with it.
@@ -32,77 +39,6 @@ template <std::floating_point Real>
 Real widened(Real largest, Real difference) {
     Assertions::require(std::isfinite(difference), "a difference between what was computed and what was expected is not a number");
     return std::max(largest, difference);
-}
-
-/// A value in [-1, 1) that depends only on its arguments.
-double patterned(std::size_t i, std::size_t salt) {
-    const std::uint64_t mixed = (i * 0x9E3779B97F4A7C15ULL + salt * 0xBF58476D1CE4E5B9ULL) ^ ((i + salt) << 21);
-    return static_cast<double>((mixed >> 11) % 2'000'001) / 1'000'000.0 - 1.0;
-}
-
-void put(Tensors& tensors, std::string name, std::vector<std::size_t> shape, std::size_t salt, double scale, double middle = 0.0) {
-    auto tensor = compute::Tensor::create(std::move(shape));
-    Assertions::require(tensor.has_value(), "the tensor '{}' must be creatable", name);
-    const auto values = *tensor->floats();
-    for (std::size_t i = 0; i < values.size(); ++i) {
-        values[i] = static_cast<float>(middle + scale * patterned(i, salt));
-    }
-    tensors.emplace(std::move(name), std::move(*tensor));
-}
-
-/// The sizes of a small encoder.
-struct Sizes {
-    std::size_t width{8};
-    std::size_t heads{2};
-    std::size_t patch{2};
-    std::size_t across{2};
-    std::size_t down{3};
-    std::size_t hidden{16};
-    std::size_t blocks{2};
-};
-
-/// The weights of a small encoder, under the names their publisher gives them. The first block has
-/// the scales of its two halves; the second has none.
-Tensors smallEncoder(const Sizes& sizes) {
-    Tensors tensors;
-    std::size_t salt = 1;
-    const std::size_t width = sizes.width;
-    put(tensors, "embeddings.patch_embeddings.projection.weight", {width, 3, sizes.patch, sizes.patch}, salt++, 0.4);
-    put(tensors, "embeddings.patch_embeddings.projection.bias", {width}, salt++, 0.2);
-    put(tensors, "embeddings.cls_token", {1, 1, width}, salt++, 0.5);
-    put(tensors, "embeddings.position_embeddings", {1, 1 + sizes.across * sizes.down, width}, salt++, 0.3);
-    for (std::size_t block = 0; block < sizes.blocks; ++block) {
-        const std::string prefix = std::format("encoder.layer.{}", block);
-        put(tensors, prefix + ".norm1.weight", {width}, salt++, 0.2, 1.0);
-        put(tensors, prefix + ".norm1.bias", {width}, salt++, 0.1);
-        for (const std::string_view part : {"query", "key", "value"}) {
-            put(tensors, std::format("{}.attention.attention.{}.weight", prefix, part), {width, width}, salt++, 0.6);
-            put(tensors, std::format("{}.attention.attention.{}.bias", prefix, part), {width}, salt++, 0.1);
-        }
-        put(tensors, prefix + ".attention.output.dense.weight", {width, width}, salt++, 0.4);
-        put(tensors, prefix + ".attention.output.dense.bias", {width}, salt++, 0.1);
-        put(tensors, prefix + ".norm2.weight", {width}, salt++, 0.2, 1.0);
-        put(tensors, prefix + ".norm2.bias", {width}, salt++, 0.1);
-        put(tensors, prefix + ".mlp.fc1.weight", {sizes.hidden, width}, salt++, 0.4);
-        put(tensors, prefix + ".mlp.fc1.bias", {sizes.hidden}, salt++, 0.1);
-        put(tensors, prefix + ".mlp.fc2.weight", {width, sizes.hidden}, salt++, 0.4);
-        put(tensors, prefix + ".mlp.fc2.bias", {width}, salt++, 0.1);
-        if (block == 0) {
-            put(tensors, prefix + ".layer_scale1.lambda1", {width}, salt++, 0.3, 0.7);
-            put(tensors, prefix + ".layer_scale2.lambda1", {width}, salt++, 0.3, 0.7);
-        }
-    }
-    put(tensors, "layernorm.weight", {width}, salt++, 0.2, 1.0);
-    put(tensors, "layernorm.bias", {width}, salt++, 0.1);
-    return tensors;
-}
-
-compute::WeightsFile asFile(const Tensors& tensors) {
-    const auto bytes = compute::encodeSafetensors(tensors, {});
-    Assertions::require(bytes.has_value(), "the weights must be written");
-    auto file = compute::parseSafetensors(*bytes);
-    Assertions::require(file.has_value(), "what the workshop writes it reads: {}", file ? "" : file.error().message);
-    return std::move(*file);
 }
 
 /// The same encoder written straight from its definition, in 64-bit floats and without the
@@ -363,6 +299,16 @@ const speclab::Register encodesAsDefined{"The image encoder gives what its defin
             const auto other = (*encoder)->encode(changed, width, height);
             Assertions::require(other.has_value(), "the other image must be encoded");
             Assertions::assertTrue(!std::ranges::equal(other->ofTheImage(), encoded->ofTheImage()), "a pixel of the last patch reaches the token of the image");
+
+            // An encoding told to stop is given up when its first block ends, with how far it went; not told, it ends.
+            std::atomic<bool> stop{true};
+            const auto givenUp = (*encoder)->encode(pixels, width, height, &stop);
+            Assertions::require(!givenUp.has_value() && givenUp.error().code == ErrorCode::NotReady && givenUp.error().message.contains("given up after 1 of 2 blocks"),
+                                "an encoding told to stop is given up between two blocks: {}", givenUp ? "" : givenUp.error().message);
+            stop.store(false);
+            const auto inTime = (*encoder)->encode(pixels, width, height, &stop);
+            Assertions::require(inTime.has_value() && std::ranges::equal(*inTime->tokens.floats(), computed), "not told to stop, it gives the same tokens");
+            Assertions::assertEqual(sizes.heads, (*encoder)->heads());
 
             // The scales of a block are folded into its layers: without them the result is another.
             Tensors unscaled = tensors;

@@ -336,4 +336,54 @@ const speclab::Register choosesByMeasure{"A plan is preferred on the measured ti
         .Execute();
 }};
 
+const speclab::Register tracesATransformer{"The tracing backend records the operations of a transformer", "compute,unit", [] {
+    return speclab::Test("CMP-PLAN-006")
+        .Then("a normalisation of rows and an attention are recorded with the shapes of their operands and of their result, the heads of an attention in its name; what does not fit is refused as the reference refuses it, and nothing is recorded of it", [] {
+            const TracingBackend tracing;
+            const auto placed = [&](std::vector<std::size_t> shape) {
+                auto tensor = Tensor::create(std::move(shape));
+                Assertions::require(tensor.has_value(), "the tensor must be creatable");
+                auto on = tracing.place(std::move(*tensor));
+                Assertions::require(on.has_value(), "the tensor must be placeable");
+                return *on;
+            };
+            const Tensor rows = placed({5, 8});
+            const Tensor weight = placed({8});
+            const Tensor bias = placed({8});
+            tracing.beginStep();
+            const auto normalised = tracing.normaliseRows(rows, weight, bias, 1e-6F);
+            Assertions::require(normalised.has_value() && std::ranges::equal(normalised->shape(), std::vector<std::size_t>{5, 8}), "a normalisation gives rows of the same shape");
+            const Tensor keys = placed({7, 8});
+            const auto attended = tracing.attention(*normalised, keys, keys, 4);
+            Assertions::require(attended.has_value() && std::ranges::equal(attended->shape(), std::vector<std::size_t>{5, 8}), "an attention gives a row for each query");
+            const Program program = tracing.program();
+            Assertions::require(program.operations.size() == 2, "two operations were recorded");
+            Assertions::assertTrue(program.operations[0] == OperationRecord{.name = "normalise_rows", .operands = {{5, 8}, {8}, {8}}, .result = {5, 8}}, "the normalisation, with its shapes");
+            Assertions::assertTrue(program.operations[1] == OperationRecord{.name = "attention of 4 heads", .operands = {{5, 8}, {7, 8}, {7, 8}}, .result = {5, 8}},
+                                   "the attention, with its shapes and its heads");
+            Assertions::assertEqual(std::uint64_t{2 * 5 * 8 * 4}, program.resultBytesPerStep);
+            // Other heads are another program.
+            const TracingBackend other;
+            const auto on = [&](std::vector<std::size_t> shape) { return *other.place(*Tensor::create(std::move(shape))); };
+            other.beginStep();
+            Assertions::require(other.normaliseRows(on({5, 8}), on({8}), on({8}), 1e-6F).has_value(), "the same normalisation");
+            Assertions::require(other.attention(on({5, 8}), on({7, 8}), on({7, 8}), 2).has_value(), "the same attention with two heads");
+            Assertions::assertTrue(digestOf(other.program()) != digestOf(program), "an attention of other heads is not the same program");
+
+            const auto refused = [&](const Result<Tensor>& result, ErrorCode code) { return !result.has_value() && result.error().code == code; };
+            Assertions::assertTrue(refused(tracing.attention(rows, keys, keys, 3), ErrorCode::InvalidArgument) && refused(tracing.attention(rows, keys, keys, 0), ErrorCode::InvalidArgument),
+                                   "heads that do not divide the columns, and no head");
+            Assertions::assertTrue(refused(tracing.attention(rows, placed({7, 6}), keys, 2), ErrorCode::ShapeMismatch) &&
+                                       refused(tracing.attention(rows, keys, placed({6, 8}), 2), ErrorCode::ShapeMismatch),
+                                   "keys of another width, and values that are not as many as the keys");
+            Assertions::assertTrue(refused(tracing.normaliseRows(rows, placed({7}), bias, 0.0F), ErrorCode::ShapeMismatch) &&
+                                       refused(tracing.normaliseRows(rows, weight, bias, -1.0F), ErrorCode::InvalidArgument),
+                                   "a weight of another size, and something negative added to a variance");
+            const auto unplaced = Tensor::create({5, 8});
+            Assertions::assertTrue(refused(tracing.normaliseRows(*unplaced, weight, bias, 0.0F), ErrorCode::InvalidArgument), "an operand that was not placed");
+            Assertions::assertEqual(std::size_t{2}, tracing.program().operations.size());
+        })
+        .Execute();
+}};
+
 } // namespace

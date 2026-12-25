@@ -73,6 +73,10 @@ struct Options {
     bool probe{false};     ///< Print the inventory of the machine and its measured links, then stop.
     std::filesystem::path probeRead; ///< With the probe: a file whose storage is read directly.
     std::filesystem::path weightsInfo; ///< Print what this weights file holds, then stop.
+    /// Print what the image encoder of this weights file is, what it asks of a backend, and the
+    /// plan it is given on this machine, then stop.
+    std::filesystem::path encoderInfo;
+    std::size_t encoderHeads{6}; ///< The heads of each of its attentions, which its weights do not say.
     bool help{false};
 };
 
@@ -155,6 +159,12 @@ constexpr std::string_view usage =
     "  --probe-read FILE           with the probe, also read FILE directly to measure its storage\n"
     "  --weights-info FILE         print what a safetensors file holds, from its header alone: its\n"
     "                              tensors, their element types and what the engine reads of them\n"
+    "  --encoder-info FILE         print what the image encoder of a safetensors file is, what it asks of\n"
+    "                              a backend, and the plan it is given on this machine: left to choose,\n"
+    "                              on the backend where one encoding is measured to be the fastest; with\n"
+    "                              --backend, on that one. An image encoder predicts nothing\n"
+    "  --encoder-heads N           with --encoder-info, the heads of its attentions, which the weights do\n"
+    "                              not say (default: 6)\n"
     "  --help                      print this text\n";
 
 template <typename Integer>
@@ -175,6 +185,7 @@ template <typename Integer>
     bool driftGiven = false;
     bool guideGiven = false;
     bool pulsationGiven = false;
+    bool headsGiven = false;
     bool trainingTuned = false;
     for (std::size_t i = 0; i < arguments.size(); ++i) {
         const std::string_view argument = arguments[i];
@@ -211,6 +222,19 @@ template <typename Integer>
             const auto text = value();
             if (!text) { return std::unexpected(text.error()); }
             options.weightsInfo = *text;
+        } else if (argument == "--encoder-info") {
+            const auto text = value();
+            if (!text) { return std::unexpected(text.error()); }
+            options.encoderInfo = *text;
+        } else if (argument == "--encoder-heads") {
+            const auto text = value();
+            if (!text) { return std::unexpected(text.error()); }
+            const auto heads = parseInteger<std::size_t>(*text);
+            if (!heads || *heads == 0 || *heads > 1024) {
+                return fail(ErrorCode::InvalidArgument, std::format("'{}' is not a number of heads between 1 and 1024", *text));
+            }
+            options.encoderHeads = *heads;
+            headsGiven = true;
         } else if (argument == "--probe-read") {
             const auto text = value();
             if (!text) { return std::unexpected(text.error()); }
@@ -482,7 +506,7 @@ template <typename Integer>
     if (!options.weights.empty() && options.model != ModelKind::Learned && !options.ui && !options.view) {
         return fail(ErrorCode::InvalidArgument, "--weights is only used with --model learned, with --ui or with --view");
     }
-    if (options.backend != BackendKind::Fastest && options.weights.empty()) {
+    if (options.backend != BackendKind::Fastest && options.weights.empty() && options.encoderInfo.empty()) {
         return fail(ErrorCode::InvalidArgument, "--backend is only used with a learned model");
     }
     if (laneGiven && options.weights.empty()) {
@@ -564,6 +588,17 @@ template <typename Integer>
     }
     if (!options.weightsInfo.empty() && arguments.size() != 2) {
         return fail(ErrorCode::InvalidArgument, "--weights-info FILE is used alone");
+    }
+    if (headsGiven && options.encoderInfo.empty()) {
+        return fail(ErrorCode::InvalidArgument, "--encoder-heads is only used with --encoder-info");
+    }
+    if (!options.encoderInfo.empty()) {
+        // It describes an encoder and stops: nothing of a session goes with it.
+        for (const std::string_view argument : arguments) {
+            if (argument.starts_with("--") && argument != "--encoder-info" && argument != "--encoder-heads" && argument != "--backend" && argument != "--adapter") {
+                return fail(ErrorCode::InvalidArgument, std::format("--encoder-info is used with --encoder-heads, --backend and --adapter only, not with {}", argument));
+            }
+        }
     }
     if (options.probe && options.ui) {
         return fail(ErrorCode::InvalidArgument, "--probe and --ui cannot be used together");

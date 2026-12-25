@@ -39,6 +39,8 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- `worldbolt --encoder-info FILE`: what an image encoder is, what it asks of a backend, the plan
+  it is given on this machine, and the backend chosen by measuring one encoding.
 - A half-precision backend, the reference with every tensor kept in 16-bit floats (`--backend
   half`), and `--half` for `worldbolt-train --score` and `--judge`: what the precision costs a
   model is measured, on images and in the loop of the arm. For the patch predictor: under 0.01 %.
