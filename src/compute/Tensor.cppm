@@ -15,12 +15,15 @@ import worldbolt.compute.inventory;
 
 export namespace worldbolt::compute {
 
-/// 32-bit floats come first. Other precisions are added when an experiment needs them.
-enum class ElementType : std::uint8_t { Float32 };
+/// 32-bit floats come first. Other precisions are added when an experiment needs them. `Float16`
+/// is a precision a backend keeps its tensors to, and no tensor is stored in it: the values of
+/// such a backend are held as the 32-bit floats they are exactly (`worldbolt.compute.half`).
+enum class ElementType : std::uint8_t { Float32, Float16 };
 
 [[nodiscard]] constexpr std::size_t elementSize(ElementType type) noexcept {
     switch (type) {
     case ElementType::Float32: return 4;
+    case ElementType::Float16: return 2;
     }
     return 0;
 }
@@ -28,6 +31,7 @@ enum class ElementType : std::uint8_t { Float32 };
 [[nodiscard]] constexpr std::string_view toString(ElementType type) noexcept {
     switch (type) {
     case ElementType::Float32: return "float32";
+    case ElementType::Float16: return "float16";
     }
     return "unknown";
 }
@@ -56,6 +60,10 @@ public:
     /// the tensors that live there.
     [[nodiscard]] static Result<Tensor> create(std::vector<std::size_t> shape, ElementType type = ElementType::Float32,
                                                DomainId domain = hostDomain) {
+        if (type != ElementType::Float32) {
+            return fail(ErrorCode::Unsupported, std::format("no tensor is stored as {}: a backend that keeps to that precision holds 32-bit floats of those values",
+                                                            toString(type)));
+        }
         const auto count = elementCountOf(shape, type);
         if (!count) {
             return std::unexpected(count.error());

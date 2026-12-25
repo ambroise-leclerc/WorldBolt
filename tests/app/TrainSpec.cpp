@@ -342,6 +342,17 @@ const speclab::Register scoresOnRecordings{"Weights are scored on recordings, be
                 }
                 Assertions::assertEqual(below, scored->belowBoth[file]);
             }
+            // With every tensor kept in 16-bit floats too: each weights file beside itself.
+            Assertions::assertTrue(first.learnedInHalf.empty(), "which is computed only when asked");
+            const auto both = score(weights, recordings, 2, true);
+            Assertions::require(both.has_value() && both->recordings[0].learnedInHalf.size() == 2 && both->recordings[1].learnedInHalf.size() == 2,
+                                "asked, each weights file is also scored at 16 bits");
+            for (std::size_t file = 0; file < 2; ++file) {
+                const double single = both->recordings[0].learned[file];
+                const double inHalf = both->recordings[0].learnedInHalf[file];
+                Assertions::assertTrue(single == first.learned[file] && inHalf != single && std::abs(inHalf - single) < 1e-2 * single,
+                                       std::format("the two precisions are near and not the same: {} and {}", single, inHalf));
+            }
             const auto again = score(weights, recordings, 1);
             Assertions::require(again.has_value(), "the same must be scored on one thread");
             Assertions::assertTrue(again->recordings[0].learned == first.learned && again->recordings[1].persistence == second.persistence,
@@ -359,6 +370,11 @@ const speclab::Register scoresOnRecordings{"Weights are scored on recordings, be
                                    std::format("what was scored is said: {}", text));
 
             const auto parse = [](std::initializer_list<std::string_view> arguments) { return parseTrainOptions(std::vector<std::string_view>{arguments}); };
+            Assertions::assertTrue(parse({"--score", "a.safetensors", "--on", "x.wbrec", "--half"})->half && parse({"--judge", "a.safetensors", "--half"})->half &&
+                                       !parse({"--score", "a.safetensors", "--on", "x.wbrec"})->half &&
+                                       !parse({"x.wbrec", "--validation", "v.wbrec", "--output", "o.safetensors", "--half"}).has_value() &&
+                                       !parse({"--latents", "a.safetensors", "--half"}).has_value(),
+                                   "--half is asked with a scoring or a judging, and with nothing else");
             const auto parsed = parse({"--score", "a.safetensors", "b.safetensors", "--on", "x.wbrec", "y.wbrec", "z.wbrec"});
             Assertions::require(parsed.has_value() && parsed->score.size() == 2 && parsed->scoreOn.size() == 3 && parsed->recordings.empty(), "weights, then the recordings to score them on");
             Assertions::assertTrue(!parse({"--score", "a.safetensors"}).has_value() && !parse({"--score", "--on", "x.wbrec"}).has_value() &&

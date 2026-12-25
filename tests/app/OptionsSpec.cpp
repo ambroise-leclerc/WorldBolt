@@ -61,6 +61,8 @@ const speclab::Register everyOption{"Every option is read", "app,unit", [] {
             const auto reference = parse({"--model", "learned", "--weights", "w.safetensors", "--backend", "reference"});
             const auto avx2 = parse({"--model", "learned", "--weights", "w.safetensors", "--backend", "avx2"});
             Assertions::require(reference.has_value() && avx2.has_value(), "--backend names a backend");
+            const auto half = parse({"--model", "learned", "--weights", "w.safetensors", "--backend", "half"});
+            Assertions::require(half.has_value() && half->backend == BackendKind::Half, "half is the reference with every tensor kept in 16-bit floats");
             Assertions::assertTrue(reference->backend == BackendKind::Reference && avx2->backend == BackendKind::Avx2, "the one named");
             const auto vulkan = parse({"--model", "learned", "--weights", "w.safetensors", "--backend", "vulkan"});
             const auto second = parse({"--model", "learned", "--weights", "w.safetensors", "--backend", "vulkan", "--adapter", "1"});

@@ -176,6 +176,30 @@ const speclab::Register judgesAGuide{"A model is judged as the guide of the simu
         .Execute();
 }};
 
+const speclab::Register guidesTheSameInHalf{"Kept in 16-bit floats, a model guides the arm as it does in 32-bit floats", "app,integration", [] {
+    return speclab::Test("APP-LOOP-004")
+        .Then("over four seeds, version 5 with every tensor kept in 16-bit floats leaves the cavity within a thousandth of a millimetre of where the same weights leave it in 32-bit floats, and its runs are not the same runs", [] {
+            if (!hasTheArm()) {
+                return; // nothing guides anything in this build: APP-LOOP-002 covers the refusal
+            }
+            const auto path = std::filesystem::path{WORLDBOLT_MODELS_DIR} / "patch-predictor-v5.safetensors";
+            const auto single = makerOf(path);
+            const auto half = makerOf(path, true);
+            Assertions::require(single.has_value() && half.has_value(), "the committed weights must give models at both precisions");
+            const LoopConditions conditions{.firstSeed = 121, .runs = 4, .frames = 240, .workers = std::max(1U, std::thread::hardware_concurrency())};
+            const auto inSingle = measureLoop(*single, conditions);
+            const auto inHalf = measureLoop(*half, conditions);
+            Assertions::require(inSingle.has_value() && inHalf.has_value(), "both must be judged");
+            const LoopDifference apart = difference(*inHalf, *inSingle);
+            std::println("four runs of 240 frames, seeds 121 to 124: version 5 leaves the cavity {:.4f} mm off centre in 32-bit floats and {:.4f} mm kept in 16-bit floats: "
+                         "{:+.5f} mm, give or take {:.5f}; image error {:.7f} and {:.7f}",
+                         inSingle->offset * 1e3, inHalf->offset * 1e3, apart.mean * 1e3, apart.standardError * 1e3, inSingle->imageError, inHalf->imageError);
+            Assertions::assertTrue(std::abs(apart.mean) < 1e-6, "the two precisions guide within a thousandth of a millimetre of each other");
+            Assertions::assertTrue(inHalf->offsets != inSingle->offsets || inHalf->imageError != inSingle->imageError, "and are not the same computation: the precision changed something");
+        })
+        .Execute();
+}};
+
 const speclab::Register chosenInTheLoop{"The version chosen in the loop guides the arm better than the version chosen on images", "app,integration", [] {
     return speclab::Test("APP-LOOP-003")
         .Then("over eight seeds no training or choice used, version 5 leaves the cavity nearer the centre than version 4 and than shifted persistence, and no farther than persistence beyond what a seed changes", [] {

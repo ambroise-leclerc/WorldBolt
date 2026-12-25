@@ -31,7 +31,7 @@ flowchart TB
         recording["worldbolt.recording"]
         learned["worldbolt.models.learned"]
         vision["worldbolt.models.vision"]
-        compute["worldbolt.compute.* (inventory, links, host, vulkan, machine; tensor, backend, watched, avx2, vulkan.backend, bricks, plan, lanes, safetensors, sha256)"]
+        compute["worldbolt.compute.* (inventory, links, host, vulkan, machine; tensor, backend, watched, half, avx2, vulkan.backend, bricks, plan, lanes, safetensors, sha256)"]
         events["worldbolt.events"]
         core["worldbolt.core"]
     end
@@ -80,6 +80,7 @@ flowchart TB
 | `worldbolt.compute.watched` | A backend in host memory, watched: each operation that succeeds is published as a kernel with its time | core, events, inventory, tensor, backend |
 | `worldbolt.compute.bricks` | Linear layer and two-layer perceptron, assembled into models | core, tensor, backend, safetensors |
 | `worldbolt.compute.plan` | The program a model asks of a backend, the plan that puts it on an executor of a machine, and the choice among plans by measurement (ADR-012) | core, inventory, links, tensor, sha256, backend |
+| `worldbolt.compute.half` | A backend that keeps every tensor in 16-bit floats: the reference, with what it is given and what it gives rounded to the nearest half. No faster: there to measure what the precision costs | core, inventory, tensor, backend |
 | `worldbolt.compute.avx2` | A backend whose linear layer uses 256-bit vector instructions | core, inventory, tensor, backend; `Avx2Kernels.cpp` through a plain header |
 | `worldbolt.compute.vulkan.backend` | A backend that computes on an adapter a Vulkan driver shows; draws a matrix it holds and hands the image over; publishes what it does when given a stream | core, events, inventory, tensor, backend; the Vulkan loader, opened at run time |
 | `src/compute/shaders/*.comp` | The seven kernels of the Vulkan backend, compiled to SPIR-V when the project is built | - |

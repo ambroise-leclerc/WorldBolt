@@ -58,6 +58,12 @@ tolerates.
    its element type. 32-bit floats come first; lower precisions (16-bit floats, 8-bit integers,
    others) are added when an experiment needs them. A brick may run at the lowest precision that
    keeps what is measured within the tolerance the experiment sets.
+   *(added on 2026-12-25)* 16-bit floats enter as a precision a backend keeps to, before any
+   tensor is stored in them: the half-precision backend is the reference with what it is given
+   and what each operation gives rounded to the nearest half (roadmap, E4). It is no faster. It
+   is there so that what the precision costs a model is measured, on images and on a task, before
+   a backend is written to gain from it; and it measures a lower bound, since the sums inside an
+   operation are still the reference's.
 4. **A reference backend defines each operation.** It is scalar, portable, in 32-bit floats, and
    written to be read. Every other backend and every other precision is tested against it within a
    tolerance stated in the test, per operation. Backends are not required to agree bit for bit.

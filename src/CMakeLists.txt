@@ -30,6 +30,7 @@ target_sources(worldbolt
             compute/Measures.cppm
             compute/Bricks.cppm
             compute/Plan.cppm
+            compute/Half.cppm
             compute/Avx2.cppm
             compute/VulkanBackend.cppm
             recording/Recording.cppm

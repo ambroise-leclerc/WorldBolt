@@ -39,6 +39,9 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- A half-precision backend, the reference with every tensor kept in 16-bit floats (`--backend
+  half`), and `--half` for `worldbolt-train --score` and `--judge`: what the precision costs a
+  model is measured, on images and in the loop of the arm. For the patch predictor: under 0.01 %.
 - A panel shows a learned model as its bricks: the two frames, the encoder, the predictor, the
   decoder and the frame predicted, with the size of every tensor that passes between them.
 - The weights a training of the window wrote are put in the session by a button: the session
