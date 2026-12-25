@@ -118,7 +118,7 @@ flowchart TB
 | `worldbolt.app.shown` | What a window shows of a session: a sink that keeps the observed frame and the prediction on the adapter that draws, and the scene of three images drawn from them | core, compute, models.learned, sinks |
 | `worldbolt.app.conductor` | Conducts a session a window shows: its beats, its pause, its single steps, its restarts with the same model or another; keeps what is shown and the errors of the last steps | run, shown, engine |
 | `worldbolt.app.places` | Where the panels of a window were left, kept in a file of the user's configuration | core |
-| `worldbolt.app.devices` | The devices of an experiment as a window shows them: the view of the simulated arm, and what stands in the first window for a device that was taken out into a window of its own | core, robot, compute, shown |
+| `worldbolt.app.devices` | The devices of an experiment as a window shows them: the view of the simulated arm, that of the recorder of a session, and what stands in the first window for a device that was taken out into a window of its own | core, robot, compute, shown |
 | `worldbolt.app.experiment` | An experiment as data: what defines a session as options of the command line, its file, the digests of what it reads and what it measured; a session run again from it | core, sinks, compute (sha256), options |
 | `worldbolt.app.encoder` | Where an image encoder is computed on this machine: what it asks of a backend, a plan on each backend offered, and the choice on the measured time of one encoding | core, events, models.vision, compute, options, engine |
 | `worldbolt.app.explained` | The facts and the figures of a session as a window lists them, each with where it comes from: what counted or measured it, and when | core, events, sinks, engine, shown, devices, conductor |
@@ -182,8 +182,8 @@ panel for it, which the user unfolds, moves and resizes, and tells the scene whe
 the scene draws the view there, over its images, from boxes and lines (REQ-CMP-34), and the page
 writes its words in the panel, at the places the scene gives in fractions of the view. The
 machine is surveyed and its links measured when the window opens; what moves, where the model is
-computed and what a step takes are what the engine publishes. A device of the experiment, the source or the simulated arm
-(`worldbolt.app.devices`), is taken out of the first window into a window of its own and brought
+computed and what a step takes are what the engine publishes. A device of the experiment, the source, the simulated arm or the
+recorder of a session (`worldbolt.app.devices`), is taken out of the first window into a window of its own and brought
 back, from the interface: the scene says which views it wants in windows of their own, and the
 window file opens and closes a window for each, telling the scene when its user closed one. A
 view is named by a word, which is also the address of its page. What does not exist: the view of

@@ -76,7 +76,7 @@ a patch is picked with the pointer, in an image or among them, and followed. Wit
 stopped and followed from the window, in a panel of its own: it is the training `worldbolt-train` runs, and the
 weights it writes can be put in the session at once. A line of the
 panel of the session, pressed, says where its value comes from: what counted or measured it, and when.
-The source and the simulated arm are devices of the experiment:
+The source, the simulated arm and, when the session is recorded, the recorder are devices of the experiment:
 each can be taken out into a window of its own and brought back, the session running. The view of
 the arm puts the truth of the simulation beside what the guidance estimated: where the cavity is
 and where it was seen, now and over the last four seconds.

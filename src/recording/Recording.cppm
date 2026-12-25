@@ -162,6 +162,7 @@ public:
             header += terms;
         }
         file.write(header.data(), static_cast<std::streamsize>(header.size()));
+        const std::uint64_t begun = header.size();
         if (!file) {
             if (onlyIfNew) {
                 // What this call created and could not begin is not left where a recording would be looked for.
@@ -171,7 +172,7 @@ public:
             }
             return fail(ErrorCode::Io, std::format("cannot write the header of '{}'", path.string()));
         }
-        return RecordingWriter{std::move(file), path, description.geometry, withActions};
+        return RecordingWriter{std::move(file), path, description.geometry, withActions, begun};
     }
 
     /// Writes a frame, with the action that led to it when the recording carries actions. An
@@ -203,6 +204,7 @@ public:
             return fail(ErrorCode::Io, std::format("cannot write to '{}'", path_.string()));
         }
         ++frameCount_;
+        bytes_ += buffer_.size();
         return {};
     }
 
@@ -218,11 +220,15 @@ public:
     }
 
     [[nodiscard]] std::uint64_t frameCount() const noexcept { return frameCount_; }
+    /// The bytes given to the file, its header included: its size once it is closed.
+    [[nodiscard]] std::uint64_t byteCount() const noexcept { return bytes_; }
+    /// The bytes the last frame took, with its number, its time and its action. 0 before the first.
+    [[nodiscard]] std::uint64_t bytesOfTheLastFrame() const noexcept { return frameCount_ > 0 ? buffer_.size() : 0; }
     [[nodiscard]] bool carriesActions() const noexcept { return withActions_; }
 
 private:
-    RecordingWriter(std::ofstream file, std::filesystem::path path, FrameGeometry geometry, bool withActions)
-        : file_{std::move(file)}, path_{std::move(path)}, geometry_{geometry}, withActions_{withActions} {}
+    RecordingWriter(std::ofstream file, std::filesystem::path path, FrameGeometry geometry, bool withActions, std::uint64_t begun)
+        : file_{std::move(file)}, path_{std::move(path)}, geometry_{geometry}, withActions_{withActions}, bytes_{begun} {}
 
     std::ofstream file_;
     std::filesystem::path path_;
@@ -230,6 +236,7 @@ private:
     bool withActions_;
     std::string buffer_;
     std::uint64_t frameCount_{0};
+    std::uint64_t bytes_{0};
 };
 
 class RecordingReader {

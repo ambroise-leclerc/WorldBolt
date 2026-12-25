@@ -72,7 +72,7 @@
 | `worldbolt.app.conductor` | `app/Conductor.cppm` | `app_spec` |
 | `worldbolt.app.places` | `app/Places.cppm` | `app_spec` |
 | `worldbolt.app.machineview` | `app/MachineView.cppm` | `app_spec` |
-| `worldbolt.app.devices` | `app/Devices.cppm` | `app_spec` |
+| `worldbolt.app.devices` | `app/Devices.cppm` | `app_spec` (APP-DEVICE-001 to 003, 005 and 006, APP-WINDOW-003 and 010) |
 | The scene of a session | `app/SessionScene.hpp` | `app_spec` (APP-WINDOW-001 to APP-WINDOW-003) |
 | Native window | `app/NativeWindow.cpp`, `app/NativeWindow.hpp`, `app/SessionWindow.cpp`, `app/ui/window.js` | by hand, in a GNOME Shell without a screen and on a display (ADR-017); `app_spec` (APP-PAGE-001) for the contrast of the colours of its page |
 | Trial of the native window | `app/NativeTrial.cpp` | by hand: a run prints what it measured (ADR-017) |
