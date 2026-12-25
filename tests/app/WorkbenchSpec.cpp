@@ -129,8 +129,8 @@ const speclab::Register learnedModel{"A workbench offers the learned model only 
             Assertions::assertEqual("by the command line", workbench->planChoice());
             Assertions::require(workbench->learnedLabel().starts_with("Patch predictor (weights ") &&
                                     workbench->learnedLabel().ends_with(
-                                        std::format(", reference backend, float32, plan {})", compute::identityOf(*workbench->plan()))),
-                                "the label names the weights, the engine and the plan: {}", workbench->learnedLabel());
+                                        std::format(", reference backend, float32, plan {}); licence not stated by the file", compute::identityOf(*workbench->plan()))),
+                                "the label names the weights, the engine, the plan and what the file says of its licence: {}", workbench->learnedLabel());
             Assertions::assertEqual("persistence", workbench->modelName());
             Assertions::require(workbench->restart(ModelKind::Learned).has_value(), "the learned model can be chosen");
             Assertions::assertEqual("patch predictor", workbench->modelName());

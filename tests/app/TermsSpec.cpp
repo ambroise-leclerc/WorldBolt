@@ -68,7 +68,7 @@ const speclab::Register commandsSayTheTerms{"Every command that uses weights say
             Assertions::assertTrue(said->contains("licence     CC BY-NC-SA 4.0, as the weights file states it, from Test loops v1.2, read on 2026-12-25\n") && said->contains("limits      " + limits + "\n"),
                                    "the summary of a run says the licence and its limits");
             const auto workbench = Workbench::create(options);
-            Assertions::assertTrue(workbench.has_value() && (*workbench)->learnedLabel().ends_with("; licence CC BY-NC-SA 4.0: " + limits), "so does the page, where the model is chosen");
+            Assertions::assertTrue(workbench.has_value() && (*workbench)->learnedLabel().ends_with("; licence CC BY-NC-SA 4.0, limits: " + limits), "so does the page, where the model is chosen");
             const auto described = weightsReport(limited.path());
             Assertions::assertTrue(described.has_value() && described->contains("limits      " + limits + "\n"), "and the description of the file");
 
