@@ -67,7 +67,7 @@
 | `worldbolt.app.workbench` | `app/Workbench.cppm` | `app_spec` |
 | Interface adapter and server | `app/Interface.cpp`, `app/InterfaceServer.cpp`, `app/InterfaceBridge.hpp` | by hand |
 | Page | `app/ui/workshop.js` | by hand |
-| `worldbolt.app.run` | `app/Run.cppm` | `app_spec`, the `cli.*` tests |
+| `worldbolt.app.run` | `app/Run.cppm` | `app_spec` (APP-WINDOW-011 for a recording started and ended while the session runs), the `cli.*` tests |
 | `worldbolt.app.shown` | `app/Shown.cppm` | `app_spec` |
 | `worldbolt.app.conductor` | `app/Conductor.cppm` | `app_spec` |
 | `worldbolt.app.places` | `app/Places.cppm` | `app_spec` |

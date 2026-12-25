@@ -76,7 +76,8 @@ a patch is picked with the pointer, in an image or among them, and followed. Wit
 stopped and followed from the window, in a panel of its own: it is the training `worldbolt-train` runs, and the
 weights it writes can be put in the session at once. A line of the
 panel of the session, pressed, says where its value comes from: what counted or measured it, and when.
-The source, the simulated arm and, when the session is recorded, the recorder are devices of the experiment:
+With `--record-as`, a control starts a recording from the next frame and ends it, as often as wanted.
+The source, the simulated arm and, when the session is recorded or can be, the recorder are devices of the experiment:
 each can be taken out into a window of its own and brought back, the session running. The view of
 the arm puts the truth of the simulation beside what the guidance estimated: where the cavity is
 and where it was seen, now and over the last four seconds.
@@ -218,6 +219,9 @@ build-gcc/app/worldbolt --view --source simulated --scene 3 --model learned --we
 
 # The window can also open the experiments of a folder, and read its recordings, volumes and images
 build-gcc/app/worldbolt --view --source simulated --experiments . --recordings .
+
+# Record a part of a session from the window: to loop.wbrec, then loop-2.wbrec
+build-gcc/app/worldbolt --view --source simulated --probe-sweep 5:4 --frames 0 --record-as loop.wbrec
 
 # Score weights on recordings none of them learned from, beside the two persistences
 build-gcc/app/worldbolt --source simulated --scene 401 --seed 401 --frames 200 --probe-sweep 5:4 --record unseen.wbrec

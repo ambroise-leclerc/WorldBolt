@@ -179,6 +179,7 @@ struct Run {
     std::unique_ptr<GuidanceSink> guidance;
     std::unique_ptr<ComparedModel> compared; ///< The second predictor run on the same frames, when one was asked for.
     std::unique_ptr<RecordingSink> recording;
+    std::filesystem::path recordingFile; ///< What it writes, when there is one.
     std::shared_ptr<EventStream> events; ///< Where the engine tells what it does. Null: nowhere.
     Totals beforeRun;                    ///< What the stream counted when the run was ready to start.
 };
@@ -247,6 +248,7 @@ struct Run {
             return std::unexpected(created.error());
         }
         run->recording = std::move(*created);
+        run->recordingFile = options.record;
         session.attach(*run->recording);
     }
     if (!options.eventsFile.empty()) {
@@ -258,6 +260,59 @@ struct Run {
     }
     run->beforeRun = run->events ? run->events->totals() : Totals{};
     return run;
+}
+
+/// Makes a recorder of the session of a run write the frames it observes from its next step on, to
+/// `path` or, when a file has that name, to the first of `path` with -2, -3 and so on before its
+/// extension that is free: a recording is never written over. Called between two steps. Gives the
+/// file. The first frame of it keeps the number it carries, and the action that led to it.
+[[nodiscard]] Result<std::filesystem::path> startRecording(Run& run, const std::filesystem::path& path) {
+    if (path.filename().empty()) {
+        return fail(ErrorCode::InvalidArgument, "a recording is written to a file that has a name");
+    }
+    if (run.recording != nullptr) {
+        return fail(ErrorCode::InvalidArgument, std::format("this session is already recorded, to '{}'", run.recordingFile.string()));
+    }
+    for (std::size_t number = 1; number <= 9999; ++number) {
+        std::filesystem::path file = path;
+        if (number > 1) {
+            file.replace_filename(std::format("{}-{}{}", path.stem().string(), number, path.extension().string()));
+        }
+        const auto taken = [&] {
+            std::error_code unknown;
+            return std::filesystem::exists(std::filesystem::symlink_status(file, unknown));
+        };
+        if (taken()) {
+            continue;
+        }
+        auto created = RecordingSink::create(file, run.scene.source->description(), run.scene.actions() != nullptr, true);
+        if (!created) {
+            if (taken()) {
+                continue; // it was made by another in between
+            }
+            return std::unexpected(created.error());
+        }
+        run.recording = std::move(*created);
+        run.recordingFile = file;
+        run.session->attach(*run.recording);
+        return file;
+    }
+    return fail(ErrorCode::Io, std::format("'{}' and its 9998 numbered names all exist: nothing is recorded", path.string()));
+}
+
+/// Ends the recording of a run between two steps: its file is closed, and the session goes on
+/// without it. The recorder is handed over, for what it counted. Fails when the file could not be
+/// closed whole: the session is no longer recorded then either.
+[[nodiscard]] Result<std::unique_ptr<RecordingSink>> endRecording(Run& run) {
+    if (run.recording == nullptr) {
+        return fail(ErrorCode::InvalidArgument, "this session is not recorded");
+    }
+    run.session->detach(*run.recording);
+    std::unique_ptr<RecordingSink> ended = std::move(run.recording);
+    if (const auto closed = ended->finish(); !closed) {
+        return std::unexpected(closed.error());
+    }
+    return ended;
 }
 
 /// Drives a run: steps until its source ends or `maxSteps` were run (0: no limit), then finishes
@@ -373,7 +428,7 @@ struct Run {
         }
     }
     if (run.recording) {
-        text += std::format("recording   {} frames in {}{}\n", run.recording->frameCount(), options.record.string(),
+        text += std::format("recording   {} frames in {}{}\n", run.recording->frameCount(), run.recordingFile.string(),
                             run.scene.actions() != nullptr ? ", each with the action that led to it" : ", without actions: nothing told how the probe moved");
     }
     if (run.eventsFile) {

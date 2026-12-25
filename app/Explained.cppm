@@ -50,8 +50,10 @@ constexpr std::string_view fromTheEvents =
                  "the simulator that computes the arm, as it names itself: every figure of the arm is of that simulation, not of a robot (ADR-007)"}};
     }
     if (view == "recorder") {
-        return {{"Recorder", state.recorder ? state.recorder->file.string() : std::string{"this session has none"}, false,
-                 "the file the session writes its frames to, as the command line named it; a recording is never committed"}};
+        return {{"Recorder", !state.recorder                             ? std::string{"this session has none"}
+                             : state.recorder->is == RecorderIs::Waiting ? std::format("writes nothing yet; to {} when it is asked", state.recorder->file.string())
+                                                                         : state.recorder->file.string(),
+                 false, "the file the session writes its frames to, or last wrote them to: the one the command line named, or the first of its numbered names that was free; a recording is never committed"}};
     }
     const StreamDescription& stream = with.stream;
     return {{"Source", std::format("{} ({}x{}, {})", stream.name, stream.geometry.width, stream.geometry.height, toString(stream.modality)), false,

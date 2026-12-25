@@ -110,6 +110,11 @@ const speclab::Register everyOption{"Every option is read", "app,unit", [] {
                                    "the source, the modality and the origin given");
             Assertions::assertTrue(volume->window == std::pair{-160.0, 240.0}, "the window given");
             Assertions::assertTrue(parse({"--view", "--save-experiment", "window.wbexp"}).has_value(), "a window saves the experiment of its session too");
+            const auto records = parse({"--view", "--record-as", "loop.wbrec"});
+            Assertions::require(records.has_value() && records->recordAs == "loop.wbrec" && records->record.empty(), "a window is given a file to record to, and records when it is asked");
+            Assertions::assertTrue(!parse({"--record-as", "loop.wbrec"}).has_value() && !parse({"--view", "--record-as", "a.wbrec", "--record", "b.wbrec"}).has_value() && !parse({"--view", "--record-as", ""}).has_value() &&
+                                       !parse({"--view", "--source", "dicom", "--input", std::filesystem::temp_directory_path().string(), "--record-as", (std::filesystem::temp_directory_path() / "a.wbrec").string()}).has_value(),
+                                   "it needs a window, a session that is not recorded whole, a name, and a place that is not among what the session reads");
             const auto kept = parse({"--frames", "20", "--save-experiment", "session.wbexp"});
             Assertions::require(kept.has_value() && kept->saveExperiment == "session.wbexp" && kept->experiment.empty(), "a session can be saved as an experiment once it has run");
             const auto anticipating = parse({"--source", "simulated", "--robot", "--anticipate", "2"});

@@ -44,10 +44,11 @@ class RecordingSink final : public Sink {
 public:
     /// With `withActions`, the recording keeps the action of each step. A step without an action
     /// for a recording that keeps them, and a step with one for a recording that does not, are
-    /// errors: a recording neither invents an action nor loses one without a word.
+    /// errors: a recording neither invents an action nor loses one without a word. With
+    /// `onlyIfNew`, a file that exists is refused and left as it is.
     [[nodiscard]] static Result<std::unique_ptr<RecordingSink>> create(const std::filesystem::path& path,
-                                                                       const StreamDescription& description, bool withActions = false) {
-        auto writer = RecordingWriter::create(path, description, withActions);
+                                                                       const StreamDescription& description, bool withActions = false, bool onlyIfNew = false) {
+        auto writer = RecordingWriter::create(path, description, withActions, onlyIfNew);
         if (!writer) {
             return std::unexpected(writer.error());
         }

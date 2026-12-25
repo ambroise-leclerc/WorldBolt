@@ -116,7 +116,7 @@ flowchart TB
 | `app/ui/workshop.js` | The page, embedded in the executable | - |
 | `worldbolt.app.run` | What a run of the command line is made of, a source, a model, a session and its sinks, and its summary: driven to its end at once, or step by step under a window | library, options, engine |
 | `worldbolt.app.shown` | What a window shows of a session: a sink that keeps the observed frame and the prediction on the adapter that draws, and the scene of three images drawn from them | core, compute, models.learned, sinks |
-| `worldbolt.app.conductor` | Conducts a session a window shows: its beats, its pause, its single steps, its restarts with the same model or another; keeps what is shown and the errors of the last steps | run, shown, engine |
+| `worldbolt.app.conductor` | Conducts a session a window shows: its beats, its pause, its single steps, its restarts with the same model or another, the recordings asked from the window; keeps what is shown and the errors of the last steps | run, shown, engine |
 | `worldbolt.app.places` | Where the panels of a window were left, kept in a file of the user's configuration | core |
 | `worldbolt.app.devices` | The devices of an experiment as a window shows them: the view of the simulated arm, that of the recorder of a session, and what stands in the first window for a device that was taken out into a window of its own | core, robot, compute, shown |
 | `worldbolt.app.experiment` | An experiment as data: what defines a session as options of the command line, its file, the digests of what it reads and what it measured; a session run again from it | core, sinks, compute (sha256), options |

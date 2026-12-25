@@ -948,4 +948,106 @@ const speclab::Register hasItsRecorder{"The scene of a session that is recorded 
         .Execute();
 }};
 
+const speclab::Register recordsFromTheWindow{"A recording is started and ended from the window, the session running", "app,integration", [] {
+    return speclab::Test("APP-WINDOW-011")
+        .Then("it holds the frames observed in between, with their numbers and their actions, and gives when it is replayed the errors the session had on them; the session is neither started again nor changed while it is written; asked again it writes another file, and never over one that is there", [] {
+            const TempFile folder{"records"};
+            std::filesystem::create_directories(folder.path());
+            const std::filesystem::path first = folder.path() / "loop.wbrec";
+            const std::filesystem::path second = folder.path() / "loop-2.wbrec";
+            const std::filesystem::path third = folder.path() / "loop-3.wbrec";
+            // The second name is taken by something that is not to be lost.
+            std::ofstream{second} << "not to be lost";
+            Options options;
+            options.source = SourceKind::Simulated;
+            options.model = ModelKind::Shift;
+            options.geometry = {64, 64};
+            options.frames = 24;
+            options.probeSweep = std::pair{0.004, 3.0};
+            {
+                const auto plain = conducting(options);
+                if (!plain) {
+                    return;
+                }
+                Places places{{}};
+                const SessionScene scene{*plain, places, nullptr, false};
+                Assertions::assertTrue(!described(scene, "record") && !scene.act("record", "").has_value() && !std::ranges::contains(insetIds(scene), std::string{"recorder"}) && !plain->startRecording().has_value() &&
+                                           !plain->endRecording().has_value(),
+                                       "a window that was given no file records nothing");
+            }
+            options.recordAs = first;
+            const auto conductor = conducting(options);
+            Assertions::require(conductor != nullptr, "the window is conducted");
+            Places places{{}};
+            const SessionScene scene{*conductor, places, nullptr, false};
+            const auto say = [&](std::string_view part) {
+                const auto insets = scene.insets();
+                const auto recorder = std::ranges::find(insets, std::string{"recorder"}, &window::Inset::id);
+                return recorder != insets.end() && std::ranges::any_of(recorder->captions, [&](const window::Caption& caption) { return caption.text.contains(part); });
+            };
+            scene.placeInset("recorder", true, 0.05, 0.6, 0.6, 0.35);
+            Assertions::require(scene.drawToHost("", 1000, 700).has_value(), "the scene is drawn with a recorder that waits");
+            Assertions::assertTrue(controlOf(scene, "record").label == "Record from here" && controlOf(scene, "record").enabled && say("nothing is written\nthe control that records writes loop.wbrec") && say("left where the file is"),
+                                   "it says that nothing is written, and what would be");
+            Assertions::assertTrue(!std::filesystem::exists(first), "and no file is made before it is asked");
+
+            std::vector<double> errors;
+            const auto step = [&] {
+                beats(*conductor, 1);
+                errors.push_back(conductor->state().statistics.lastSquaredError);
+            };
+            for (int i = 0; i < 5; ++i) {
+                step();
+            }
+            Assertions::require(scene.act("record", "").has_value(), "the recording starts");
+            Assertions::assertTrue(controlOf(scene, "record").label == "End the recording" && say("loop.wbrec\n0 frames, ") && conductor->state().steps == 5, "at the next frame: the session is not started again");
+            for (int i = 0; i < 9; ++i) {
+                step();
+            }
+            Assertions::assertTrue(say("9 frames, ") && say("from frame 13 back to frame 5"), "the frames are written as they come, with the numbers they carry");
+            const auto refusedFor = [](const Result<void>& done) { return !done.has_value() && done.error().code == ErrorCode::Unsupported && done.error().message.ends_with("end the recording first"); };
+            Options other = conductor->assembled();
+            other.seed = 9;
+            Assertions::assertTrue(refusedFor(conductor->restart()) && refusedFor(conductor->restart(ModelKind::Persistence)) && refusedFor(conductor->compareWith(ModelKind::Persistence)) && refusedFor(conductor->assemble(other)) &&
+                                       conductor->state().steps == 14,
+                                   "while it is written the session is what it is, and says what to do");
+            Assertions::require(scene.act("record", "").has_value(), "the recording ends");
+            const std::uint64_t counted = conductor->state().recorder->bytes;
+            Assertions::assertTrue(counted == std::filesystem::file_size(first) && say("9 frames, ") && say("over, its file is closed") && controlOf(scene, "record").label == "Record from here", "its file is closed, and the window tells what it holds");
+            step();
+            Assertions::assertTrue(conductor->state().steps == 15 && std::filesystem::file_size(first) == counted && conductor->state().recorder->frames == 9, "the session goes on without it");
+
+            // Replayed, it is the same frames under the same predictor: each has the error it had in the session.
+            Options replayed;
+            replayed.source = SourceKind::Replay;
+            replayed.model = ModelKind::Shift;
+            replayed.input = first;
+            replayed.frames = 0;
+            auto again = prepareRun(replayed, nullptr);
+            Assertions::require(again.has_value(), "the recording is replayed: {}", again ? "" : again.error().message);
+            for (std::size_t i = 0; i < 9; ++i) {
+                Assertions::require((*again)->session->run(1).value_or(0) == 1, "frame {} is there", i);
+                if (i > 0) {
+                    Assertions::require((*again)->metrics.statistics().lastSquaredError == errors[5 + i], "frame {} has the error it had", i);
+                }
+            }
+            Assertions::assertTrue((*again)->session->run(1).value_or(1) == 0, "and there is no other");
+
+            // Once ended, the session is started again, and what was recorded is still told.
+            Assertions::require(conductor->restart().has_value(), "a session whose recording is over is started again");
+            Assertions::assertTrue(say("9 frames, ") && conductor->recordingsEnded().size() == 1 && conductor->recordingsEnded().front().file == first, "what was recorded stays told");
+            // A second recording goes to the first name that is free, and is left whole by the end of the session.
+            beats(*conductor, 20);
+            Assertions::require(scene.act("record", "").has_value(), "the window records again");
+            beats(*conductor, 10);
+            Assertions::assertTrue(conductor->state().over && conductor->state().recorder->file == third && conductor->state().recorder->frames == 4 && std::filesystem::file_size(second) == 14,
+                                   "to the first name that is free, up to the last frame; the file that had the second name is as it was");
+            Assertions::assertTrue(controlOf(scene, "record").enabled && scene.act("record", "").has_value() && !controlOf(scene, "record").enabled && !scene.act("record", "").has_value(),
+                                   "a recording is ended after the last frame, and none is started then");
+            auto read = RecordingReader::open(third);
+            Assertions::require(read.has_value() && read->next().value().sequence() == 20 && read->actionOfLast().has_value(), "it starts at the frame it was asked at, with what led to it");
+        })
+        .Execute();
+}};
+
 } // namespace

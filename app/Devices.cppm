@@ -64,12 +64,17 @@ struct FrameWritten {
     std::optional<double> movedMetres{};
 };
 
+/// What a recorder does: it writes the frames of the session; it was never asked to; or it was, and
+/// its recording is over.
+enum class RecorderIs : std::uint8_t { Writing, Waiting, Ended };
+
 /// The recorder of a session, a sink, as it is after the last step.
 struct RecorderShown {
     /// How many of the last frames written are kept to be drawn.
     static constexpr std::size_t framesKept = 12;
 
-    std::filesystem::path file{};
+    RecorderIs is{RecorderIs::Writing};
+    std::filesystem::path file{}; ///< Waiting: the one it was given, which it writes when it is asked to, or the first of its numbered names that is free.
     Provenance origin{Provenance::Synthetic}; ///< Of the data it writes, as the recording will say it.
     bool withActions{false};
     double framesPerSecond{0.0};
@@ -542,6 +547,9 @@ struct ArmProjection {
     if (!recorder.room || recorder.bytesOfAFrame == 0 || !(recorder.framesPerSecond > 0.0)) {
         return std::nullopt;
     }
+    if (recorder.is != RecorderIs::Writing) {
+        return std::nullopt;
+    }
     const double seconds = static_cast<double>(*recorder.room / recorder.bytesOfAFrame) / recorder.framesPerSecond;
     return seconds >= 7200.0 ? std::format("{:.0f} hours", std::floor(seconds / 3600.0)) : seconds >= 120.0 ? std::format("{:.0f} minutes", std::floor(seconds / 60.0)) : std::format("{:.0f} seconds", std::floor(seconds));
 }
@@ -549,8 +557,18 @@ struct ArmProjection {
 /// The lines of the recorder: what it writes, where, and what the recording will say.
 [[nodiscard]] std::vector<std::pair<std::string, std::string>> recorderRows(const RecorderShown& recorder) {
     std::vector<std::pair<std::string, std::string>> rows;
+    if (recorder.is == RecorderIs::Waiting) {
+        rows.emplace_back("Recorder", "writes nothing: the window has a control that starts it");
+        rows.emplace_back("File", std::format("{}, or the first of its numbered names that is free", recorder.file.string()));
+        rows.emplace_back("Room left", recorder.room ? std::format("{} left to this program where the file goes", sizeInWords(*recorder.room)) : std::string{"the storage of the file does not say"});
+        return rows;
+    }
     rows.emplace_back("File", recorder.file.string());
-    rows.emplace_back("Written", std::format("{} frames, {} given to the file since the session started; a recording whose session is not over may miss its last frames", recorder.frames, sizeInWords(recorder.bytes)));
+    if (recorder.is == RecorderIs::Ended) {
+        rows.emplace_back("Written", std::format("{} frames, {}: the recording is over and its file is closed", recorder.frames, sizeInWords(recorder.bytes)));
+    } else {
+        rows.emplace_back("Written", std::format("{} frames, {} given to the file since it was started; a recording that is not over may miss its last frames", recorder.frames, sizeInWords(recorder.bytes)));
+    }
     if (recorder.bytesOfAFrame > 0) {
         rows.emplace_back("A frame", std::format("{}: its number, its time, its action and its pixels, in 32-bit floats", sizeInWords(recorder.bytesOfAFrame)));
     }
@@ -595,7 +613,7 @@ struct ArmProjection {
     const float cassette = where.x + pad + 34.0F;
     const float wide = 1.5F * size;
     shapes.push_back({.kind = Shape::Kind::Line, .x0 = where.x + pad, .y0 = middle, .x1 = cassette - 4.0F, .y1 = middle, .radius = 1.2F, .colour = DeviceColours::link});
-    if (moves) {
+    if (moves && recorder.is == RecorderIs::Writing) {
         const float phase = static_cast<float>(seconds * 0.8 - std::floor(seconds * 0.8));
         for (int dot = 0; dot < 2; ++dot) {
             const float at = where.x + pad + (cassette - 4.0F - where.x - pad) * (static_cast<float>(dot) + phase) / 2.0F;
@@ -608,7 +626,9 @@ struct ArmProjection {
         const float radius = 0.17F * size;
         shapes.push_back({.x0 = x - radius, .y0 = middle - radius, .x1 = x + radius, .y1 = middle + radius, .radius = radius, .outline = 1.6F, .colour = DeviceColours::stroke});
     }
-    words(std::format("{}\n{} frames, {}", recorder.file.filename().string(), recorder.frames, sizeInWords(recorder.bytes)), where.x + pad, where.y + 6.0F, where.x + where.width - pad, where.y + 36.0F, CaptionPlace::Inside);
+    words(recorder.is == RecorderIs::Waiting ? std::format("nothing is written\nthe control that records writes {}", recorder.file.filename().string())
+                                             : std::format("{}\n{} frames, {}{}", recorder.file.filename().string(), recorder.frames, sizeInWords(recorder.bytes), recorder.is == RecorderIs::Ended ? ": over, its file is closed" : ""),
+          where.x + pad, where.y + 6.0F, where.x + where.width - pad, where.y + 36.0F, CaptionPlace::Inside);
     // The last frames written, the newest where they enter.
     const float strip = cassette + wide + 14.0F;
     const float cell = (where.x + where.width - pad - strip) / static_cast<float>(RecorderShown::framesKept);

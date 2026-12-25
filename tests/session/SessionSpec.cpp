@@ -431,4 +431,28 @@ const speclab::Register tellsItsParts{"A session says what each part of a step t
         .Execute();
 }};
 
+const speclab::Register detachesASink{"A sink joins a session and leaves it between two steps", "session,unit", [] {
+    return speclab::Test("SES-DETACH-001")
+        .Then("it is told the steps made while it was there and no other, the session does not finish it once it left, and the other sinks are told every step", [] {
+            std::vector<std::string> journal;
+            std::vector<std::string> whole;
+            ScriptedSource source{{0.1F, 0.2F, 0.3F, 0.4F}};
+            PersistenceModel model;
+            JournalSink sink{journal};
+            JournalSink always{whole};
+            Session session{source, model};
+            session.attach(always);
+            session.detach(sink); // a sink that is not there: nothing happens
+            Assertions::require(session.run(1).has_value(), "a step without it");
+            session.attach(sink);
+            Assertions::require(session.run(2).has_value(), "two steps with it");
+            session.detach(sink);
+            Assertions::require(session.run().has_value() && session.finished(), "and the last without it");
+            Assertions::assertTrue(journal == std::vector<std::string>{"consume 1 with prediction", "consume 2 with prediction"}, "it knows the steps made while it was there, and was not finished");
+            Assertions::assertTrue(whole == std::vector<std::string>{"consume 0 without prediction", "consume 1 with prediction", "consume 2 with prediction", "consume 3 with prediction", "finish"},
+                                   "the other was told all of them, and the end");
+        })
+        .Execute();
+}};
+
 } // namespace

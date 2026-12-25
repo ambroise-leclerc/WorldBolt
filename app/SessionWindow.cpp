@@ -149,6 +149,9 @@ int runWindow(const Options& options) {
         std::println("started     {} times from the window: what follows is the last session", starts);
     }
     std::print("{}", *summary);
+    for (const Conductor::RecordingEnded& recording : conductor.recordingsEnded()) {
+        std::println("recorded    {} frames from the window to {}", recording.frames, recording.file.string());
+    }
     if (!options.saveExperiment.empty()) {
         const std::vector<std::filesystem::path> saved = scene.saved();
         if (saved.empty()) {
