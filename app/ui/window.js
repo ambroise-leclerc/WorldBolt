@@ -282,11 +282,17 @@
         // The views the scene asks for are opened, side by side along the foot of the window, where they hide one
         // another the least: the user moves them from there. Telling the scene where each is ends the asking.
         const wanted = given.filter(([kind, id, , , asked]) => kind === "I" && asked === "1" && floating.get(id)?.panel.classList.contains("folded"));
+        // A view is never narrower than its panel can be (360 pixels, as the style of a view that floats says): a window
+        // too narrow for all of them in one row has them in several, from the foot up.
         const gap = 12;
-        const wide = Math.min(620, (innerWidth - 32 - gap * (wanted.length - 1)) / Math.max(1, wanted.length));
+        const least = 360;
+        const room = Math.max(least, innerWidth - 32);
+        const inRow = Math.max(1, Math.min(wanted.length, Math.floor((room + gap) / (least + gap))));
+        const wide = Math.min(620, (room - gap * (inRow - 1)) / inRow);
         const high = Math.min(330, Math.max(240, 0.42 * innerHeight));
         wanted.forEach(([, id], index) => {
-            floating.get(id).panel.unfold({ left: 16 + index * (wide + gap), top: Math.max(0, innerHeight - high - gap), width: wide, height: high });
+            const row = Math.floor(index / inRow);
+            floating.get(id).panel.unfold({ left: 16 + (index % inRow) * (wide + gap), top: Math.max(0, innerHeight - (row + 1) * (high + gap)), width: wide, height: high });
         });
         for (const [id, view] of floating) {
             const words = given.filter(([kind, of]) => kind === "C" && of === id);

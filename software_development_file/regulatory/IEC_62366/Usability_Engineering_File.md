@@ -240,7 +240,9 @@ the controls as any other and is easy to miss. The window cannot open an experim
 it are in the panel of the session, away from it, and exist only while it is open. Nothing on the
 screen says that a station can be pressed. A station names other panels, and a button opens
 them, side by side along the foot of the window: it puts them there whatever place the user had
-given them, and they can hide the foot of the path. The button is with those that walk the path,
+given them, and they can hide the foot of the path. In a window too narrow for them in one row they are in
+several, from the foot up, which was read in the code and tried at one width only. The button is
+with those that walk the path,
 and goes to a second row when the first is full.
 Where its panel is too small for an explanation the text scrolls, and a thin bar at its right is
 the only mark that more follows, as was seen on a capture. The figures in the text change at each
