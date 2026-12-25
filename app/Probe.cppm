@@ -386,7 +386,9 @@ void describeLanes(std::string& out, const std::filesystem::path& file, std::uin
         out += loaded ? std::format("  the load: {} threads that each add up the products of two arrays of a million floats, over and over. It is the workshop's own, "
                                     "and not what a model does: a link has another figure under another load\n",
                                     others)
-                      : std::string{"  under load: not measured, this machine has one logical processor and nothing else to compute on\n"};
+                      : processor.logicalProcessors == 1
+                            ? std::string{"  under load: not measured, this machine has one logical processor and nothing else to compute on\n"}
+                            : std::string{"  under load: not measured, the system does not say how many logical processors this machine has\n"};
     }
 
     if (!readFile.empty()) {
