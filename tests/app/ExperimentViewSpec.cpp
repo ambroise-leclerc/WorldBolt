@@ -392,6 +392,27 @@ const speclab::Register offersASeries{"A folder of images is offered as one seri
                 touch(folder / "many" / std::format("NOTE{}", number));
             }
             Assertions::assertTrue(!looksLikeASeries(folder / "many") && !looksLikeASeries(folder / "nothing"), "neither one of notes, nor one that is not there");
+            // Files that would fill the choice leave places to the folders, and the one in force keeps its own.
+            for (std::size_t number = 0; number < mostFilesOffered + 6; ++number) {
+                touch(folder / std::format("f{:03}.wbrec", number));
+            }
+            const Options late = *chosenIn(options, "recording", "f010.wbrec");
+            for (const std::string inForce : {"f010.wbrec", "f069.wbrec"}) {
+                Options on = late;
+                on.input = folder / inForce;
+                const auto offered = *choiceOf(on, "recording");
+                const auto has = [&](std::string_view name) { return std::ranges::contains(offered.answers, name, [](const auto& answer) { return std::string_view{answer.first}; }); };
+                Assertions::assertTrue(offered.answers.size() == mostFilesOffered && has("head/") && has("unnamed/") && has("x.dcm/") && has(inForce) && offered.value == inForce &&
+                                           offered.label == std::format("File ({} of the {} of the folder)", mostFilesOffered, mostFilesOffered + 7 + 3),
+                                       std::format("{}: {} answers, {}", inForce, offered.answers.size(), offered.label));
+            }
+            for (std::size_t number = 0; number < mostFilesOffered; ++number) {
+                std::filesystem::create_directories(folder / std::format("s{:03}", number));
+                touch(folder / std::format("s{:03}", number) / "1.dcm");
+            }
+            const auto both = *choiceOf(late, "recording");
+            Assertions::assertTrue(both.answers.size() == mostFilesOffered && std::ranges::count_if(both.answers, [](const auto& answer) { return answer.first.ends_with('/'); }) == mostFilesOffered / 2,
+                                   "when both are many, each has half");
         })
         .Execute();
 }};

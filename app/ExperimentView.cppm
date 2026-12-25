@@ -125,7 +125,8 @@ constexpr std::size_t mostFilesLookedInto = 4;
 constexpr char folderMark = '/';
 
 /// Adds the folders of `folder` that look like a series, by their names with a mark at the end, after the
-/// files, `mostFilesOffered` of both at most.
+/// files, `mostFilesOffered` of both at most. Files that are many leave half of the places to the
+/// folders, or as many as there are folders; `current`, a file or a folder, always has its own.
 void offerSeries(FilesOffered& files, const std::filesystem::path& folder, const std::string& current = {}) {
     std::vector<std::string> names;
     std::error_code ignored;
@@ -138,9 +139,15 @@ void offerSeries(FilesOffered& files, const std::filesystem::path& folder, const
     }
     std::ranges::sort(names);
     files.found += names.size();
-    for (std::string& name : names) {
-        if (files.names.size() < mostFilesOffered || name == current) {
-            files.names.push_back(std::move(name));
+    const std::size_t forFolders = std::min(names.size(), std::max(mostFilesOffered / 2, mostFilesOffered - std::min(files.names.size(), mostFilesOffered)));
+    for (std::size_t at = files.names.size(); at > 0 && files.names.size() + forFolders > mostFilesOffered; --at) {
+        if (files.names[at - 1] != current) {
+            files.names.erase(files.names.begin() + static_cast<std::ptrdiff_t>(at - 1));
+        }
+    }
+    for (std::size_t at = 0; at < names.size(); ++at) {
+        if (at < forFolders || names[at] == current) {
+            files.names.push_back(std::move(names[at]));
         }
     }
 }
