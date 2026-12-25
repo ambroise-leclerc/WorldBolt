@@ -147,6 +147,54 @@ public:
         return result;
     }
 
+    /// A pixel of one of the images of a scene: 0 is the observed frame, 1 the prediction, 2
+    /// their difference.
+    struct Pointed {
+        std::size_t image{0};
+        std::uint32_t column{0};
+        std::uint32_t row{0};
+    };
+
+    /// Which pixel of which image of a scene is at a pixel of that scene, the images being of
+    /// `geometry`: the inverse of how the kernel of tiles draws an image, as large as its
+    /// rectangle lets it be, in the middle of it, its proportions kept. Nothing where no image is.
+    [[nodiscard]] static std::optional<Pointed> pointedAt(View view, FrameGeometry geometry, std::uint32_t width, std::uint32_t height, std::uint32_t x,
+                                                          std::uint32_t y) {
+        const auto placed = rectangles(view, width, height);
+        for (std::size_t image = view == View::SessionWithoutSource ? 1 : 0; image < placed.size(); ++image) {
+            const Rectangle covered = coveredIn(placed[image], geometry);
+            if (x >= covered.x && x < covered.x + covered.width && y >= covered.y && y < covered.y + covered.height) {
+                return Pointed{.image = image,
+                               .column = static_cast<std::uint32_t>(static_cast<std::uint64_t>(x - covered.x) * geometry.width / covered.width),
+                               .row = static_cast<std::uint32_t>(static_cast<std::uint64_t>(y - covered.y) * geometry.height / covered.height)};
+            }
+        }
+        return std::nullopt;
+    }
+
+    /// Where a block of pixels of an image of a scene is drawn: the pixels of the scene that fall
+    /// in the `columns` x `rows` pixels of the image from (`column`, `row`). Nothing when the view
+    /// does not have that image, or when the scene is too small for the block to cover a pixel.
+    [[nodiscard]] static std::optional<Area> placeOf(View view, FrameGeometry geometry, std::uint32_t width, std::uint32_t height, std::size_t image,
+                                                     std::uint32_t column, std::uint32_t row, std::uint32_t columns, std::uint32_t rows) {
+        const auto placed = rectangles(view, width, height);
+        if (image >= placed.size() || (view == View::SessionWithoutSource && image == 0) || !geometry.valid() || column + columns > geometry.width ||
+            row + rows > geometry.height) {
+            return std::nullopt;
+        }
+        const Rectangle covered = coveredIn(placed[image], geometry);
+        // The first pixel of the scene that falls in a pixel of the image is the quotient rounded up.
+        const auto first = [](std::uint64_t pixel, std::uint64_t drawn, std::uint64_t of) { return static_cast<std::uint32_t>((pixel * drawn + of - 1) / of); };
+        const std::uint32_t left = first(column, covered.width, geometry.width);
+        const std::uint32_t right = first(column + columns, covered.width, geometry.width);
+        const std::uint32_t top = first(row, covered.height, geometry.height);
+        const std::uint32_t bottom = first(row + rows, covered.height, geometry.height);
+        if (right <= left || bottom <= top) {
+            return std::nullopt;
+        }
+        return Area{static_cast<float>(covered.x + left), static_cast<float>(covered.y + top), static_cast<float>(right - left), static_cast<float>(bottom - top)};
+    }
+
     /// Where the image of the source is in the scene of the session: where what stands for a
     /// source that was detached is drawn. Nothing when the scene is too small for its images.
     [[nodiscard]] static std::optional<Area> placeOfTheSource(std::uint32_t width, std::uint32_t height) {
@@ -186,6 +234,22 @@ private:
         std::uint32_t width{0};
         std::uint32_t height{0};
     };
+
+    /// The part of a rectangle an image of `geometry` covers, as the kernel of tiles draws it: its
+    /// whole width when the rectangle is the narrower of the two, in the middle of it.
+    [[nodiscard]] static Rectangle coveredIn(Rectangle where, FrameGeometry geometry) {
+        if (!geometry.valid() || where.width == 0 || where.height == 0) {
+            return {.x = where.x, .y = where.y, .width = 0, .height = 0};
+        }
+        std::uint32_t drawnWidth = where.width;
+        std::uint32_t drawnHeight = where.height;
+        if (static_cast<std::uint64_t>(where.width) * geometry.height <= static_cast<std::uint64_t>(where.height) * geometry.width) {
+            drawnHeight = std::max<std::uint32_t>(static_cast<std::uint32_t>(static_cast<std::uint64_t>(where.width) * geometry.height / geometry.width), 1);
+        } else {
+            drawnWidth = std::max<std::uint32_t>(static_cast<std::uint32_t>(static_cast<std::uint64_t>(where.height) * geometry.width / geometry.height), 1);
+        }
+        return {.x = where.x + (where.width - drawnWidth) / 2, .y = where.y + (where.height - drawnHeight) / 2, .width = drawnWidth, .height = drawnHeight};
+    }
 
     [[nodiscard]] std::optional<Shown> current() const {
         const std::lock_guard lock{mutex_};

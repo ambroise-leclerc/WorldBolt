@@ -258,4 +258,55 @@ const speclab::Register placedToBeShown{"A session computed elsewhere is placed 
         .Execute();
 }};
 
+const speclab::Register pointsAtAPixel{"A point of a scene is a pixel of one of its images, as the images are drawn", "app,unit", [] {
+    return speclab::Test("APP-SHOWN-003")
+        .Then("every pixel of the scene a block of an image covers points back at that block, and what is beside the images points at nothing", [] {
+            // Frames wider than high in a scene of three tall rectangles: each image has a margin above and below.
+            const FrameGeometry geometry{128, 96};
+            constexpr std::uint32_t width = 1280;
+            constexpr std::uint32_t height = 700;
+            for (const View view : {View::Session, View::SessionWithoutSource, View::Source}) {
+                for (std::size_t image = 0; image < 3; ++image) {
+                    const bool has = view == View::Session || (view == View::Source && image == 0) || (view == View::SessionWithoutSource && image != 0);
+                    // The patch of 8 by 8 pixels at column 40 and row 88: the last row of patches.
+                    const auto place = ShownSession::placeOf(view, geometry, width, height, image, 40, 88, 8, 8);
+                    Assertions::require(place.has_value() == has, "a view places the images it has, and only those");
+                    if (!has) {
+                        continue;
+                    }
+                    Assertions::assertTrue(place->width >= 1.0F && place->height >= 1.0F, "the block covers pixels of the scene");
+                    const auto left = static_cast<std::uint32_t>(place->x);
+                    const auto top = static_cast<std::uint32_t>(place->y);
+                    const auto right = left + static_cast<std::uint32_t>(place->width);
+                    const auto bottom = top + static_cast<std::uint32_t>(place->height);
+                    for (const auto& [x, y] : {std::pair{left, top}, std::pair{right - 1, top}, std::pair{left, bottom - 1}, std::pair{right - 1, bottom - 1},
+                                                std::pair{(left + right) / 2, (top + bottom) / 2}}) {
+                        const auto pointed = ShownSession::pointedAt(view, geometry, width, height, x, y);
+                        Assertions::require(pointed.has_value() && pointed->image == image, "a pixel of the block is of image {}", image);
+                        Assertions::assertTrue(pointed->column >= 40 && pointed->column < 48 && pointed->row >= 88 && pointed->row < 96, "and of the block");
+                    }
+                    // One pixel further each way is the next block, or nothing: below the last row there is no image.
+                    const auto before = ShownSession::pointedAt(view, geometry, width, height, left - 1, top);
+                    const auto above = ShownSession::pointedAt(view, geometry, width, height, left, top - 1);
+                    const auto below = ShownSession::pointedAt(view, geometry, width, height, left, bottom);
+                    Assertions::assertTrue(before.has_value() && before->column == 39 && above.has_value() && above->row == 87, "beside the block is the pixel beside it");
+                    Assertions::assertTrue(!below.has_value(), "under the last row of an image there is no image");
+                }
+            }
+            // The first pixel of the first image, and what is not an image.
+            const auto first = ShownSession::placeOf(View::Session, geometry, width, height, 0, 0, 0, 1, 1);
+            Assertions::require(first.has_value(), "the first pixel has a place");
+            const auto corner = ShownSession::pointedAt(View::Session, geometry, width, height, static_cast<std::uint32_t>(first->x), static_cast<std::uint32_t>(first->y));
+            Assertions::assertTrue(corner.has_value() && corner->image == 0 && corner->column == 0 && corner->row == 0, "the first pixel of the first image");
+            Assertions::assertTrue(!ShownSession::pointedAt(View::Session, geometry, width, height, 2, 2).has_value(), "the margin of the scene is no image");
+            Assertions::assertTrue(!ShownSession::pointedAt(View::Session, geometry, width, height, static_cast<std::uint32_t>(first->x), 10).has_value(),
+                                   "nor is what an image leaves of its rectangle to keep its proportions");
+            Assertions::assertTrue(!ShownSession::pointedAt(View::Nothing, geometry, width, height, 400, 300).has_value(), "a view without images has none to point at");
+            Assertions::assertTrue(!ShownSession::placeOf(View::Session, geometry, width, height, 3, 0, 0, 8, 8).has_value() &&
+                                       !ShownSession::placeOf(View::Session, geometry, width, height, 0, 124, 0, 8, 8).has_value(),
+                                   "an image the view does not have and a block past the frame have no place");
+        })
+        .Execute();
+}};
+
 } // namespace

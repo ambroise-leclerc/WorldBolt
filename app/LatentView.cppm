@@ -170,6 +170,11 @@ struct LatentsShown {
     std::vector<float> patches;
     std::size_t across{0}; ///< Patches in a row of the frame.
     std::size_t latent{0}; ///< Numbers in a latent.
+    std::size_t patch{0};  ///< Pixels in a side of a patch.
+    /// The patch that was picked, if one was, and the path of its own latent of the last frame
+    /// since it was picked, along the two directions; the oldest first.
+    std::optional<std::size_t> picked;
+    std::vector<std::array<float, 2>> pickedPath;
 };
 
 /// Follows the latents of a session: a sink that, while it is wanted, asks the model at each step
@@ -198,6 +203,16 @@ public:
     }
     [[nodiscard]] bool wanted() const noexcept { return wanted_.load(); }
 
+    /// Picks a patch to follow, by its place in the order of the rows of the frame, or none. Its
+    /// path starts at the next step.
+    void pick(std::optional<std::size_t> patch) {
+        const std::lock_guard lock{mutex_};
+        if (shown_.picked != patch) {
+            shown_.picked = patch;
+            shown_.pickedPath.clear();
+        }
+    }
+
     [[nodiscard]] Result<void> consume(const Step& step) override {
         if (!wanted_.load()) {
             return {};
@@ -224,6 +239,7 @@ public:
             means_.clear();
             shown_.ofLast.clear();
             shown_.predicted.clear();
+            shown_.pickedPath.clear();
             if (!axes_) {
                 shown_.gathered = 0; // the directions are fitted on steps that follow each other
             }
@@ -235,6 +251,7 @@ public:
         ++shown_.gathered;
         shown_.fitAfter = fitAfterSteps;
         shown_.latent = latents->ofLast.shape()[1];
+        shown_.patch = model_->patch();
         shown_.across = step.observed.geometry().width / model_->patch();
         if (!axes_ && means_.size() >= fitAfterSteps) {
             // Both kinds of latents are fitted together, so that their paths are drawn along the same directions.
@@ -265,7 +282,18 @@ public:
             std::vector<double> row(columns);
             for (std::size_t patch = 0; patch < rows; ++patch) {
                 std::ranges::copy(values.subspan(patch * columns, columns), row.begin());
-                shown_.patches[patch] = static_cast<float>(axes_->project(row)[0]);
+                const std::vector<double> along = axes_->project(row);
+                shown_.patches[patch] = static_cast<float>(along[0]);
+                if (shown_.picked == patch) {
+                    shown_.pickedPath.push_back({static_cast<float>(along[0]), static_cast<float>(along[1])});
+                    if (shown_.pickedPath.size() > stepsKept) {
+                        shown_.pickedPath.erase(shown_.pickedPath.begin());
+                    }
+                }
+            }
+            if (shown_.picked && *shown_.picked >= rows) {
+                shown_.picked.reset(); // a patch the frame does not have
+                shown_.pickedPath.clear();
             }
         }
         return {};
@@ -296,7 +324,57 @@ struct LatentColours {
     static constexpr std::uint32_t frame = 0xFF3C4B5AU;     ///< The frame of a plot, and its two directions.
     static constexpr std::uint32_t newest = 0xFFFFFFFFU;    ///< The last step of a path.
     static constexpr std::uint32_t nothing = 0xFF1B2330U;   ///< A patch at the middle of the first direction.
+    static constexpr std::uint32_t picked = 0xFF56D364U;    ///< The patch that was picked, and the path of its latent: green.
 };
+
+/// Where the two parts of the view of the latents are in an area: the square of the paths, to the
+/// left, and the squares of the patches, to the right. The drawing and the pointer both go by it.
+struct LatentLayout {
+    bool drawn{false}; ///< The area is large enough and the directions are fitted.
+    float plotLeft{0.0F};
+    float plotTop{0.0F};
+    float side{0.0F};  ///< Of the square of the paths.
+    float mapLeft{0.0F};
+    float mapTop{0.0F};
+    float cell{0.0F};  ///< The side of the square of a patch.
+    std::size_t down{0}; ///< Rows of patches.
+};
+
+[[nodiscard]] LatentLayout layoutOf(Area where, const LatentsShown& latents) {
+    LatentLayout layout;
+    if (where.width < 260.0F || where.height < 180.0F || !latents.fitted) {
+        return layout;
+    }
+    layout.drawn = true;
+    const float pad = 14.0F;
+    const float top = where.y + 30.0F;
+    const float bottom = where.y + where.height - 28.0F;
+    layout.side = std::min(bottom - top, 0.5F * (where.width - 3.0F * pad));
+    layout.plotLeft = where.x + pad;
+    layout.plotTop = 0.5F * (top + bottom) - 0.5F * layout.side;
+    if (latents.across > 0 && !latents.patches.empty()) {
+        layout.down = latents.patches.size() / latents.across;
+        layout.mapLeft = layout.plotLeft + layout.side + pad;
+        const float mapSide = std::min(layout.side, where.x + where.width - pad - layout.mapLeft);
+        layout.cell = mapSide / static_cast<float>(std::max(latents.across, layout.down));
+        layout.mapTop = 0.5F * (top + bottom) - 0.5F * layout.cell * static_cast<float>(layout.down);
+    }
+    return layout;
+}
+
+/// The patch whose square is at a point of the view of the latents, or none.
+[[nodiscard]] std::optional<std::size_t> patchAt(Area where, const LatentsShown& latents, float x, float y) {
+    const LatentLayout layout = layoutOf(where, latents);
+    if (!layout.drawn || layout.down == 0 || !(layout.cell > 0.0F) || x < layout.mapLeft || y < layout.mapTop) {
+        return std::nullopt;
+    }
+    const auto column = static_cast<std::size_t>((x - layout.mapLeft) / layout.cell);
+    const auto row = static_cast<std::size_t>((y - layout.mapTop) / layout.cell);
+    if (column >= latents.across || row >= layout.down) {
+        return std::nullopt;
+    }
+    return row * latents.across + column;
+}
 
 /// A colour between two, as a word reads.
 [[nodiscard]] constexpr std::uint32_t between(std::uint32_t from, std::uint32_t to, float part) noexcept {
@@ -341,20 +419,32 @@ struct LatentColours {
               where.x + 8.0F, where.y + 8.0F, where.x + where.width - 8.0F, where.y + where.height - 8.0F, CaptionPlace::Inside);
         return drawing;
     }
-    const float pad = 14.0F;
-    const float top = where.y + 30.0F;
-    const float bottom = where.y + where.height - 28.0F;
     // The plot of the paths is a square, to the left; the map of the patches a square, to the right.
-    const float side = std::min(bottom - top, 0.5F * (where.width - 3.0F * pad));
-    const float plotLeft = where.x + pad;
-    const float plotTop = 0.5F * (top + bottom) - 0.5F * side;
+    const LatentLayout layout = layoutOf(where, latents);
+    const float side = layout.side;
+    const float plotLeft = layout.plotLeft;
+    const float plotTop = layout.plotTop;
     const float centreX = plotLeft + 0.5F * side;
     const float centreY = plotTop + 0.5F * side;
     shapes.push_back({.x0 = plotLeft, .y0 = plotTop, .x1 = plotLeft + side, .y1 = plotTop + side, .radius = 4.0F, .outline = 1.2F, .colour = LatentColours::frame});
     shapes.push_back({.kind = Shape::Kind::Line, .x0 = plotLeft, .y0 = centreY, .x1 = plotLeft + side, .y1 = centreY, .radius = 0.5F, .colour = LatentColours::frame});
     shapes.push_back({.kind = Shape::Kind::Line, .x0 = centreX, .y0 = plotTop, .x1 = centreX, .y1 = plotTop + side, .radius = 0.5F, .colour = LatentColours::frame});
+    // The latent of one patch is far from the mean of them all: its path is drawn about its own middle, so that how
+    // it moves can be set beside how the mean moves, at one scale.
+    std::vector<std::array<float, 2>> pickedPath = latents.pickedPath;
+    if (!pickedPath.empty()) {
+        std::array<float, 2> middle{};
+        for (const auto& point : pickedPath) {
+            middle[0] += point[0] / static_cast<float>(pickedPath.size());
+            middle[1] += point[1] / static_cast<float>(pickedPath.size());
+        }
+        for (auto& point : pickedPath) {
+            point = {point[0] - middle[0], point[1] - middle[1]};
+        }
+    }
     float farthest = 0.0F;
-    for (const auto* path : {&latents.ofLast, &latents.predicted}) {
+    const std::vector<std::array<float, 2>>& aboutItsMiddle = pickedPath;
+    for (const auto* path : {&latents.ofLast, &latents.predicted, &aboutItsMiddle}) {
         for (const auto& point : *path) {
             farthest = std::max({farthest, std::abs(point[0]), std::abs(point[1])});
         }
@@ -378,20 +468,22 @@ struct LatentColours {
     };
     path(latents.ofLast, LatentColours::ofLast);
     path(latents.predicted, LatentColours::predicted);
+    path(pickedPath, LatentColours::picked);
     words(std::format("the mean latents of each step, of the last frame and predicted, along the two directions that hold {:.0f} % and {:.0f} % of "
                       "what the two together vary by",
                       latents.shares[0] * 100.0, latents.shares[1] * 100.0),
           plotLeft, where.y + 4.0F, plotLeft + side, plotTop - 2.0F, CaptionPlace::Foot);
-    words("blue: of the last frame · amber: predicted for the next", plotLeft, plotTop + side + 2.0F, plotLeft + side, where.y + where.height - 4.0F,
-          CaptionPlace::Foot);
+    words(latents.picked ? "blue: of the last frame · amber: predicted for the next · green: the patch picked, about its own middle"
+                         : "blue: of the last frame · amber: predicted for the next",
+          plotLeft, plotTop + side + 2.0F, plotLeft + side, where.y + where.height - 4.0F, CaptionPlace::Foot);
 
     // The patches of the last frame.
-    if (latents.across > 0 && !latents.patches.empty()) {
-        const std::size_t down = latents.patches.size() / latents.across;
-        const float mapLeft = plotLeft + side + pad;
-        const float mapSide = std::min(side, where.x + where.width - pad - mapLeft);
-        const float cell = mapSide / static_cast<float>(std::max(latents.across, down));
-        const float mapTop = 0.5F * (top + bottom) - 0.5F * cell * static_cast<float>(down);
+    if (layout.down > 0) {
+        const std::size_t down = layout.down;
+        const float mapLeft = layout.mapLeft;
+        const float cell = layout.cell;
+        const float mapTop = layout.mapTop;
+        const float mapSide = cell * static_cast<float>(latents.across);
         float largest = 0.0F;
         for (const float value : latents.patches) {
             largest = std::max(largest, std::abs(value));
@@ -405,6 +497,11 @@ struct LatentColours {
                 shapes.push_back({.x0 = x + 0.5F, .y0 = y + 0.5F, .x1 = x + cell - 0.5F, .y1 = y + cell - 0.5F, .radius = 1.0F, .colour = colour});
             }
         }
+        if (latents.picked && *latents.picked < latents.patches.size()) {
+            const float x = mapLeft + static_cast<float>(*latents.picked % latents.across) * cell;
+            const float y = mapTop + static_cast<float>(*latents.picked / latents.across) * cell;
+            shapes.push_back({.x0 = x - 1.0F, .y0 = y - 1.0F, .x1 = x + cell + 1.0F, .y1 = y + cell + 1.0F, .radius = 2.0F, .outline = 2.0F, .colour = LatentColours::picked});
+        }
         words("each patch of the last frame, by where its latent is along the first direction", mapLeft, where.y + 4.0F, mapLeft + mapSide, mapTop - 2.0F,
               CaptionPlace::Foot);
     }
@@ -417,6 +514,12 @@ struct LatentColours {
                                                    latents.ofLast.size()));
     drawing.rows.emplace_back("Patches", "each patch of the last frame, coloured by where its latent is along the first direction: amber on one side, blue on "
                                          "the other, dark at the middle");
+    drawing.rows.emplace_back("Picked",
+                              latents.picked ? std::format("the patch of column {} and row {} of the frame, counted from 1: green, the path of its own latent of "
+                                                           "the last frame since it was picked, {} steps, drawn about its own middle at the scale of "
+                                                           "the two others; pick it again to let it go",
+                                                           *latents.picked % latents.across + 1, *latents.picked / latents.across + 1, latents.pickedPath.size())
+                                             : std::string{"no patch: pick one in an image or among the squares, with the pointer"});
     drawing.rows.emplace_back("Cost", "while this view is open, the latents of each step are computed again and brought back; closed, it costs nothing");
     return drawing;
 }

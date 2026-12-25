@@ -144,6 +144,16 @@ public:
         }
     }
 
+    /// Picks a patch of the frames to follow among the latents, or lets go of the one picked. It
+    /// is kept when the session is started again.
+    void pickPatch(std::optional<std::size_t> patch) {
+        const std::lock_guard lock{mutex_};
+        picked_ = patch;
+        if (latents_) {
+            latents_->pick(patch);
+        }
+    }
+
     /// The latents of the session as a view shows them, or nothing when its model has none.
     [[nodiscard]] std::optional<LatentsShown> latents() const {
         const std::lock_guard lock{mutex_};
@@ -301,6 +311,7 @@ private:
         if (run->chosen.learned != nullptr) {
             latents = std::make_shared<LatentTrace>(*run->chosen.learned);
             latents->want(latentsWanted_.load());
+            latents->pick(picked_);
             run->session->attach(*latents);
         }
         // What was done to prepare the session is not the session's.
@@ -421,6 +432,7 @@ private:
     std::shared_ptr<ShownSession> shown_; ///< Declared before the run, whose session points to it: destroyed after.
     std::shared_ptr<LatentTrace> latents_; ///< The same. Null when the model has no latents.
     std::atomic<bool> latentsWanted_{false}; ///< Whether someone looks at the latents: kept from one session to the next.
+    std::optional<std::size_t> picked_;      ///< The patch picked to be followed, kept the same way. Under the mutex.
     std::unique_ptr<Run> run_;
     Conducted state_;
     ConductedWith with_;

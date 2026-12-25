@@ -374,6 +374,50 @@ public:
         return out(conductor_.probe({.fourcc = format.fourcc, .modifier = format.modifier}));
     }
 
+    /// The pointer pressed on the scene: on a square of the view of the latents it picks that patch,
+    /// on an image the patch under it; pressed again on the patch picked it lets it go. Only a
+    /// learned model has patches to pick, and only while its latents are followed.
+    void point(const window::View& view, double x, double y) const override {
+        if (!view.empty() && view != "source") {
+            return;
+        }
+        const auto shown = conductor_.latents();
+        Area scene;
+        {
+            const std::lock_guard lock{mutex_};
+            const auto found = sceneDrawn_.find(view);
+            if (found == sceneDrawn_.end()) {
+                return;
+            }
+            scene = found->second;
+        }
+        if (!shown || !shown->fitted || shown->across == 0 || shown->patch == 0) {
+            return;
+        }
+        const float px = static_cast<float>(x) * scene.width;
+        const float py = static_cast<float>(y) * scene.height;
+        std::optional<std::size_t> patch;
+        if (const Floating floating = floatingAt("latents"); view.empty() && floating.open) {
+            const Area where = floatingPlace(floating, {0.5F * scene.width - 8.0F, 8.0F, 0.5F * scene.width, 0.42F * scene.height}, scene.width, scene.height);
+            if (px >= where.x && px < where.x + where.width && py >= where.y && py < where.y + where.height) {
+                patch = patchAt(where, *shown, px, py);
+                if (!patch) {
+                    return; // on the view, and on none of its squares
+                }
+            }
+        }
+        if (!patch) {
+            const auto pointed = ShownSession::pointedAt(viewOf(view, view.empty() && isTakenOut("source")), conductor_.with().stream.geometry,
+                                                         static_cast<std::uint32_t>(scene.width), static_cast<std::uint32_t>(scene.height),
+                                                         static_cast<std::uint32_t>(px), static_cast<std::uint32_t>(py));
+            if (!pointed) {
+                return;
+            }
+            patch = (pointed->row / shown->patch) * shown->across + pointed->column / shown->patch;
+        }
+        conductor_.pickPatch(shown->picked == patch ? std::nullopt : patch);
+    }
+
     [[nodiscard]] std::expected<window::Image, std::string> draw(const window::View& view, std::uint32_t width, std::uint32_t height,
                                                                  window::Format format) const override {
         const auto over = shapesOver(view, width, height);
@@ -462,6 +506,12 @@ private:
                                                                  : window::CaptionPlace::Foot};
     }
 
+    /// Where a view that floats is drawn in a scene of `w` x `h` pixels: where its panel is, or in
+    /// `corner` when its panel is not over the scene.
+    [[nodiscard]] static Area floatingPlace(const Floating& floating, Area corner, float w, float h) {
+        return floating.width > 0.0F ? Area{floating.x * w, floating.y * h, floating.width * w, floating.height * h} : corner;
+    }
+
     /// The size a view that floats was last drawn at over the session, or `usual` before it was: its
     /// words are placed in that size.
     [[nodiscard]] Area drawnIn(const std::string& id, Area usual) const {
@@ -490,6 +540,26 @@ private:
         std::vector<VulkanBackend::Shape> shapes;
         const auto add = [&](std::vector<VulkanBackend::Shape> more) { shapes.insert(shapes.end(), more.begin(), more.end()); };
         const Conducted state = conductor_.state();
+        {
+            const std::lock_guard lock{mutex_};
+            sceneDrawn_[view] = whole(width, height);
+        }
+        // The patch that was picked is framed on every image of the view, under what floats.
+        if (view.empty() || view == "source") {
+            if (const auto latents = state.hasLatents ? conductor_.latents() : std::nullopt; latents && latents->picked && latents->across > 0 && latents->patch > 0) {
+                const auto side = static_cast<std::uint32_t>(latents->patch);
+                const auto column = static_cast<std::uint32_t>(*latents->picked % latents->across) * side;
+                const auto row = static_cast<std::uint32_t>(*latents->picked / latents->across) * side;
+                for (std::size_t image = 0; image < 3; ++image) {
+                    if (const auto place = ShownSession::placeOf(viewOf(view, view.empty() && isTakenOut("source")), conductor_.with().stream.geometry, width,
+                                                                 height, image, column, row, side, side);
+                        place) {
+                        shapes.push_back({.x0 = place->x - 1.5F, .y0 = place->y - 1.5F, .x1 = place->x + place->width + 1.5F, .y1 = place->y + place->height + 1.5F,
+                                          .radius = 2.0F, .outline = 2.0F, .colour = LatentColours::picked});
+                    }
+                }
+            }
+        }
         if (view == "arm") {
             if (state.arm) {
                 add(drawArm(whole(width, height), *state.arm).shapes);
@@ -506,9 +576,7 @@ private:
         }
         const float w = static_cast<float>(width);
         const float h = static_cast<float>(height);
-        const auto placeOf = [&](const Floating& floating, Area corner) {
-            return floating.width > 0.0F ? Area{floating.x * w, floating.y * h, floating.width * w, floating.height * h} : corner;
-        };
+        const auto placeOf = [&](const Floating& floating, Area corner) { return floatingPlace(floating, corner, w, h); };
         if (const Floating floating = floatingAt("arm"); state.arm && floating.open) {
             const Area where = placeOf(floating, {8.0F, 0.58F * h - 8.0F, 0.46F * w, 0.42F * h});
             {
@@ -560,6 +628,7 @@ private:
     mutable std::map<std::string, Floating> floating_; ///< Under the mutex.
     mutable Area armDrawn_{};                          ///< The size the view of the arm was last drawn at. Under the mutex.
     mutable std::map<std::string, Area> drawn_;        ///< The size other views that float were last drawn at. Under the mutex.
+    mutable std::map<std::string, Area> sceneDrawn_;   ///< The size the scene of each view was last drawn at. Under the mutex.
     mutable std::set<std::string> takenOut_;           ///< The devices that are in windows of their own. Under the mutex.
     mutable std::map<std::uint64_t, Handed> out_;
     mutable std::uint64_t tickets_{0};

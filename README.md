@@ -60,7 +60,8 @@ its error is drawn over time. A small view of the machine floats over the sessio
 unfolded: a picture for the source, the processor, host memory, the card and the window, the links
 between them as wide as what was measured on them, where the model is computed, what moves, and
 what takes the time of a step. With a learned model, another panel shows its latents: the path of the mean latent of a frame
-along the two directions it varies most along, and the patches of the last frame along the first.
+along the two directions it varies most along, and the patches of the last frame along the first;
+a patch is picked with the pointer, in an image or among them, and followed.
 The source and the simulated arm are devices of the experiment:
 each can be taken out into a window of its own and brought back, the session running. The view of
 the arm puts the truth of the simulation beside what the guidance estimated: where the cavity is
@@ -76,7 +77,8 @@ source and the arm taken out from the first window.</sub>
 
 <sub>The latents of version 4 of the patch predictor on the simulated source, computed on the card:
 `worldbolt --view --source simulated --model learned --weights models/patch-predictor-v4.safetensors --frames 0`,
-the panel of the latents unfolded. Simulated data.</sub>
+the panel of the latents unfolded, and a patch of the cavity picked with the pointer: green, its
+frame and the path of its own latent. Simulated data.</sub>
 
 ![The view of the simulated arm: the line of its tip with the cavity and where the guidance saw it, their past under it, and the arm seen from above](docs/images/arm-view.png)
 

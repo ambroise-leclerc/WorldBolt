@@ -123,7 +123,11 @@ path of the mean latent of a frame over the last steps, along the two directions
 along, and the patches of the last frame coloured along the first. Known problems of that view:
 it shows nothing for the first 50 steps, while its directions are fitted, and says so; what it
 draws is a projection, told in words only (H-51); it slows nothing down that was measured, and
-costs a second computation of the latents at each step while it is open.
+costs a second computation of the latents at each step while it is open. A patch is picked by
+pressing the pointer on an image or on a square of that view, and let go by pressing it again:
+nothing on the screen says that the images can be pressed, and beside the scene they cannot. A
+page whose answer did not come asks again every second, where it used to stay blind: in the
+GNOME Shell without a screen an answer was lost once at a start slowed by the session itself.
 
 Known problems: over the scene, the panels cover part of the images until they are moved or
 folded; choosing the learned model for the first time stops the panel from answering while

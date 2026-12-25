@@ -183,6 +183,38 @@ const speclab::Register drawsLatents{"The latents are drawn along their two dire
             }
             Assertions::assertTrue(!drawing.rows.empty() && drawing.rows.back().first == "Cost", "the rows say what the view costs");
 
+            // A patch that was picked: its square is framed, and its own path is drawn about its own middle, at the scale of the others.
+            LatentsShown picking = latents;
+            picking.patch = 8;
+            picking.picked = 2;
+            picking.pickedPath = {{100.0F, 50.0F}, {104.0F, 50.0F}, {102.0F, 56.0F}}; // far from the means: its middle is (102, 52)
+            const DeviceDrawing picked = drawLatents(area, picking);
+            const auto green = coloured(picked, LatentColours::picked, true);
+            std::vector<Shape> greenStrokes;
+            std::ranges::copy_if(green, std::back_inserter(greenStrokes), [](const Shape& shape) { return shape.kind == Shape::Kind::Line; });
+            Assertions::require(greenStrokes.size() == 2, "three steps of the picked patch are two strokes");
+            Assertions::assertTrue(std::abs(greenStrokes[0].x0 - (centreX - 2.0F * unit)) < 0.01F && std::abs(greenStrokes[0].y0 - (centreY + 2.0F * unit)) < 0.01F &&
+                                       std::abs(greenStrokes[1].x1 - centreX) < 0.01F && std::abs(greenStrokes[1].y1 - (centreY - 4.0F * unit)) < 0.01F,
+                                   "the path of the picked patch is drawn about its own middle, at the scale of the two others");
+            const auto frameOfPicked = std::ranges::find_if(green, [](const Shape& shape) { return shape.kind == Shape::Kind::Box && shape.outline > 0.0F; });
+            Assertions::require(frameOfPicked != green.end(), "the square of the picked patch is framed");
+            Assertions::assertTrue(std::abs(frameOfPicked->x0 + 1.0F - (cells[2].x0 - 0.5F)) < 0.01F && std::abs(frameOfPicked->y0 + 1.0F - (cells[2].y0 - 0.5F)) < 0.01F,
+                                   "the frame is around the third square: the first of the second row");
+            Assertions::assertTrue(wordsOf(picked, "blue:").ends_with("green: the patch picked, about its own middle"), "the words say what the green path is");
+            const auto pickedRow = std::ranges::find(picked.rows, "Picked", &std::pair<std::string, std::string>::first);
+            Assertions::require(pickedRow != picked.rows.end() && pickedRow->second.starts_with("the patch of column 1 and row 2 of the frame"), "the row says which patch");
+            const auto noneRow = std::ranges::find(drawing.rows, "Picked", &std::pair<std::string, std::string>::first);
+            Assertions::require(noneRow != drawing.rows.end() && noneRow->second.starts_with("no patch"), "and that none is picked when none is");
+
+            // The pointer goes by the same places as the drawing: the middle of each square is that patch, and beside them nothing.
+            for (std::size_t patch = 0; patch < 4; ++patch) {
+                const auto at = patchAt(area, latents, 0.5F * (cells[patch].x0 + cells[patch].x1), 0.5F * (cells[patch].y0 + cells[patch].y1));
+                Assertions::require(at.has_value() && *at == patch, "the middle of square {} is patch {}", patch, patch);
+            }
+            Assertions::assertTrue(!patchAt(area, latents, centreX, centreY).has_value(), "the plot of the paths is no patch");
+            Assertions::assertTrue(!patchAt(area, latents, cells[3].x1 + 3.0F, cells[3].y1 + 3.0F).has_value(), "past the last square there is none");
+            Assertions::assertTrue(!patchAt(area, {}, cells[0].x0 + 1.0F, cells[0].y0 + 1.0F).has_value(), "and before the directions are fitted there are no squares to point at");
+
             // Before the directions are fitted, and in a view too small, nothing is drawn that could be misread.
             LatentsShown gathering;
             gathering.gathered = 12;
@@ -257,6 +289,29 @@ const speclab::Register followsLatents{"A session's latents are followed while s
             Assertions::assertTrue(resumed.fitted && resumed.shares == seen.shares, "the directions are kept across a gap");
             Assertions::assertTrue(resumed.ofLast.size() == 3 && resumed.predicted.size() == 3 && resumed.gathered == 71,
                                    std::format("after a gap the path starts again: {} points", resumed.ofLast.size()));
+            // A picked patch is followed from the step after it was picked, and a patch the frame does not have is let go.
+            {
+                auto model = PatchPredictor::load(fourth, std::make_shared<compute::ReferenceBackend>());
+                auto source = SimulatedUltrasoundSource::create({.frameCount = 62, .seed = 100});
+                Assertions::require(model.has_value() && source.has_value(), "the model and the source must be made");
+                LatentTrace trace{**model};
+                trace.want(true);
+                trace.pick(7 * 16 + 8);
+                Session session{**source, **model};
+                session.attach(trace);
+                Assertions::require(session.run(55).has_value(), "the session must run");
+                const LatentsShown fifty = trace.shown();
+                // The directions are fitted at the fiftieth step with latents, the 52nd of the session: the picked patch has a path from then on.
+                Assertions::assertTrue(fifty.picked == std::size_t{7 * 16 + 8} && fifty.pickedPath.size() == 4 && fifty.patch == 8,
+                                       std::format("the picked patch has a point for each step since the directions were fitted: {}", fifty.pickedPath.size()));
+                Assertions::assertTrue(fifty.pickedPath.back()[0] == fifty.patches[7 * 16 + 8], "its last point is where its square says it is");
+                trace.pick(3);
+                Assertions::require(session.run(2).has_value(), "the session must run on");
+                Assertions::assertTrue(trace.shown().picked == std::size_t{3} && trace.shown().pickedPath.size() == 2, "another patch starts another path");
+                trace.pick(4096);
+                Assertions::require(session.run(1).has_value(), "the session must run on");
+                Assertions::assertTrue(!trace.shown().picked.has_value() && trace.shown().pickedPath.empty(), "a patch the frame does not have is let go");
+            }
             // Only the last steps are kept.
             Assertions::assertTrue(LatentTrace::stepsKept >= 68, "this run is shorter than what is kept");
         })
@@ -297,6 +352,15 @@ const speclab::Register followsLatents{"A session's latents are followed while s
             conductor.wantLatents(false);
             Assertions::require(conductor.tick().has_value(), "a step must run");
             Assertions::assertEqual(2U, conductor.latents()->gathered);
+            // A patch that was picked stays picked when the session is started again.
+            conductor.pickPatch(5);
+            Assertions::assertTrue(conductor.latents()->picked == std::size_t{5}, "the patch is picked");
+            Assertions::require(conductor.restart().has_value(), "the session must start again");
+            Assertions::assertTrue(conductor.latents()->picked == std::size_t{5}, "and still is after the session started again");
+            conductor.pickPatch(std::nullopt);
+            Assertions::assertTrue(!conductor.latents()->picked.has_value(), "until it is let go");
+            conductor.wantLatents(false);
+            Assertions::require(conductor.tick().has_value() && conductor.tick().has_value() && conductor.tick().has_value(), "steps must run");
             // Looked at again before its directions are fitted, it gathers afresh: they are fitted on steps that follow each other.
             conductor.wantLatents(true);
             Assertions::require(conductor.tick().has_value(), "a step must run");

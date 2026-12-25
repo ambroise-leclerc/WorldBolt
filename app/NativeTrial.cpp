@@ -63,6 +63,7 @@ public:
                  .note = "A source is a device of the experiment: its window can be taken out of the machine's."}};
     }
     void closed(const window::View&) const override { closed_ = true; }
+    void point(const window::View&, double, double) const override {} // the scene of the trial has nothing to point at
     // The trial shows and measures: it has nothing to command, to chart or to keep.
     [[nodiscard]] std::vector<window::Control> controls() const override { return {}; }
     [[nodiscard]] std::expected<void, std::string> act(const std::string&, const std::string&) const override {

@@ -171,8 +171,7 @@ them, and CMP-VKB-004 checks it).
   1.56 ms under the window against 1.37 ms without one, which is within what two runs differ by.
 - **Panels and controls** (point 4, in part): three panels are
   moved, resized and folded, and found where they were left; the session is paused, stepped,
-  started again and given another model from the window, and its error is drawn over time. The
-  pointer does not go to the scene.
+  started again and given another model from the window, and its error is drawn over time.
 - **The machine** (points 2, 4 and 6, in part): a small view that floats over the session, opened
   from the interface by unfolding its panel, moved and resized like any panel. The scene draws it
   where the page says the panel is; the page writes its words. It has a picture for the source,
@@ -204,7 +203,13 @@ them, and CMP-VKB-004 checks it).
   the two directions the two together varied most along over the first 50, and the patches of the last frame coloured along the first. On
   the simulated source the first direction held 93 % of that variation and went back and forth
   with the size of the cavity, whose patches stand out on the map. The latents are asked of the
-  model only while the panel is open. A patch cannot yet be picked in the image.
+  model only while the panel is open.
+- **The pointer on the scene** (point 4): pressed where the page is clear, on the scene or on the
+  clear part of a view that floats, the pointer is told to the scene by the page, as a place in
+  fractions of the scene, and the scene decides what is there. Its first use: a patch is picked in
+  an image or among the squares of the latents, framed on both, and the path of its own latent is
+  drawn. On the simulated source a patch of what fills the cavity moves far more than the mean
+  of the patches, and without order. Beside the scene the pointer does not reach it.
 - Nothing of point 8.
 
 ## Alternatives Considered

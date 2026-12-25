@@ -621,6 +621,14 @@ int run(const Scene& scene, const Options& options) {
         scene.placeInset(id, open, within(x), within(y), within(width), within(height));
         return true;
     });
+    // The pointer pressed where the page is clear goes to the scene, which decides what is there.
+    app.cppFunction("window.point", [&](App::UI ui, std::string which, double x, double y) -> bool {
+        if (!ui.isEmbeddedView() || !std::isfinite(x) || !std::isfinite(y) || x < 0.0 || x > 1.0 || y < 0.0 || y > 1.0) {
+            return false;
+        }
+        scene.point(viewOf(which), x, y);
+        return true;
+    });
     // Only the view this program mounted acts: not a browser that reaches the server.
     app.cppFunction("window.act", [&](App::UI ui, std::string id, std::string value) -> WireOutcome {
         if (!ui.isEmbeddedView()) {
