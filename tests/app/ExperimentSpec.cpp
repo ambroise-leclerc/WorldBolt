@@ -225,6 +225,20 @@ const speclab::Register fileIsReadWholeOrNot{"An experiment file is read whole, 
             Assertions::require(!again.has_value() && again.error().code == ErrorCode::Io && again.error().message.contains("not written over"), "a file that exists is not written over");
             Assertions::assertTrue(readExperiment(file.path())->options == experiment.options, "and still holds what it held");
             Assertions::assertTrue(!readExperiment("/nonexistent/none.wbexp").has_value(), "a file that does not exist is not an experiment");
+            // Numbered names are tried when a name is taken, and only then: a file that cannot be created is an error, said as it is.
+            const std::filesystem::path numbered = file.path().parent_path() / (file.path().stem().string() + "-2" + file.path().extension().string());
+            std::filesystem::remove(numbered);
+            const auto next = saveExperimentNumbered(file.path(), bare);
+            Assertions::require(next.has_value() && *next == numbered && readExperiment(numbered)->options == bare.options, "a name that is taken gives the next one");
+            std::filesystem::remove(numbered);
+            const auto nowhere = saveExperimentNumbered("/nonexistent/folder/none.wbexp", bare);
+            Assertions::require(!nowhere.has_value() && nowhere.error().code == ErrorCode::Io && nowhere.error().message.contains("cannot create '/nonexistent/folder/none.wbexp'"),
+                                "a file that cannot be created is said so at its first name, not tried under every other: {}", nowhere ? "" : nowhere.error().message);
+            if (std::filesystem::exists("/dev/full")) {
+                // A device that refuses every byte stands for a full disk: it exists, so nothing is written to it.
+                const auto full = writeNewExperiment("/dev/full", bare);
+                Assertions::require(full.has_value() && !*full, "a name that is taken is not written to");
+            }
         })
         .Execute();
 }};

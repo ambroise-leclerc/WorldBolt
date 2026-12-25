@@ -397,9 +397,11 @@ struct Experiment {
     return experiment;
 }
 
-/// Writes an experiment to a file that does not exist: an experiment that was saved is a record,
-/// and is not written over.
-[[nodiscard]] Result<void> saveExperiment(const std::filesystem::path& path, const Experiment& experiment) {
+
+/// Writes an experiment to a file that is not there yet. Gives false, and writes nothing, when
+/// something already has that name: nothing is written over. A file that was created and could
+/// not be written whole is taken away again, and is an error.
+[[nodiscard]] Result<bool> writeNewExperiment(const std::filesystem::path& path, const Experiment& experiment) {
     if (path.empty()) {
         return fail(ErrorCode::InvalidArgument, "an experiment is saved to a file that has a name");
     }
@@ -409,19 +411,40 @@ struct Experiment {
     }
     std::ofstream file{path, std::ios::binary | std::ios::noreplace};
     if (!file) {
-        return fail(ErrorCode::Io, std::format("cannot create '{}': a file that exists is not written over", path.string()));
+        // Created only if it is not there: a name that is taken, by a file, a folder or a link, is not an error of writing.
+        std::error_code ignored;
+        if (std::filesystem::symlink_status(path, ignored).type() != std::filesystem::file_type::not_found && !ignored) {
+            return false;
+        }
+        return fail(ErrorCode::Io, std::format("cannot create '{}'", path.string()));
     }
     file.write(text->data(), static_cast<std::streamsize>(text->size()));
     file.close();
     if (!file) {
+        std::error_code ignored;
+        std::filesystem::remove(path, ignored); // what this call created, and could not write whole
         return fail(ErrorCode::Io, std::format("cannot write '{}'", path.string()));
+    }
+    return true;
+}
+
+/// Writes an experiment to a file that does not exist: an experiment that was saved is a record,
+/// and is not written over.
+[[nodiscard]] Result<void> saveExperiment(const std::filesystem::path& path, const Experiment& experiment) {
+    const auto written = writeNewExperiment(path, experiment);
+    if (!written) {
+        return std::unexpected(written.error());
+    }
+    if (!*written) {
+        return fail(ErrorCode::Io, std::format("cannot create '{}': a file that exists is not written over", path.string()));
     }
     return {};
 }
 
 /// Saves an experiment to `path`, or, when a file is already there, to the first of `path` with
 /// -2, -3 and so on before its extension that is not: a session saved several times keeps every
-/// one. Gives the file that was written.
+/// one. Gives the file that was written. Only a name that is taken makes it try the next: a file
+/// that cannot be created or written is an error, said as it is.
 [[nodiscard]] Result<std::filesystem::path> saveExperimentNumbered(const std::filesystem::path& path, const Experiment& experiment) {
     if (path.empty()) {
         return fail(ErrorCode::InvalidArgument, "an experiment is saved to a file that has a name");
@@ -431,15 +454,12 @@ struct Experiment {
         if (number > 1) {
             file.replace_filename(std::format("{}-{}{}", path.stem().string(), number, path.extension().string()));
         }
-        std::error_code ignored;
-        if (std::filesystem::exists(file, ignored)) {
-            continue;
+        const auto written = writeNewExperiment(file, experiment);
+        if (!written) {
+            return std::unexpected(written.error());
         }
-        // Created only if it is not there: a file that appeared in between is not written over, and the next name is tried.
-        if (const auto saved = saveExperiment(file, experiment); saved) {
+        if (*written) {
             return file;
-        } else if (!std::filesystem::exists(file, ignored)) {
-            return std::unexpected(saved.error());
         }
     }
     return fail(ErrorCode::Io, std::format("'{}' and its 9998 numbered names all exist: the experiment is not saved", path.string()));
