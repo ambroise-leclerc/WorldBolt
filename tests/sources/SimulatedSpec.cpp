@@ -143,6 +143,101 @@ const speclab::Register speckleIsRayleigh{"Uniform tissue gives fully developed 
         .Execute();
 }};
 
+/// What the envelopes of many tissues amount to: a quarter of a million pixels, whatever the size of an image.
+struct Statistics {
+    double mean{0.0};       ///< Of the envelope.
+    double square{0.0};     ///< The mean of its square, the intensity.
+    double second{0.0};     ///< The mean of the square of the intensity, over the square of its mean.
+    double third{0.0};      ///< The same of its cube.
+    double decibels{0.0};   ///< The deviation of the envelope in decibels, which is what a display shows.
+    double farthest{0.0};   ///< The largest distance between its distribution and a Rayleigh law of the same intensity.
+};
+
+Statistics statisticsOf(SimulatedUltrasoundConfig config) {
+    const std::uint64_t tissues = 262144U / config.geometry.pixelCount();
+    std::vector<double> values;
+    for (std::uint64_t seed = 1; seed <= tissues; ++seed) {
+        config.seed = seed;
+        for (const float value : envelopeOf(config)) {
+            values.push_back(static_cast<double>(value));
+        }
+    }
+    const auto count = static_cast<double>(values.size());
+    const auto meanOf = [&](auto&& what) { return std::ranges::fold_left(values, 0.0, [&](double sum, double value) { return sum + what(value); }) / count; };
+    Statistics found;
+    found.mean = meanOf([](double value) { return value; });
+    found.square = meanOf([](double value) { return value * value; });
+    found.second = meanOf([](double value) { return std::pow(value, 4); }) / (found.square * found.square);
+    found.third = meanOf([](double value) { return std::pow(value, 6); }) / std::pow(found.square, 3);
+    const auto shown = [](double value) { return 20.0 * std::log10(value); };
+    const double middle = meanOf(shown);
+    found.decibels = std::sqrt(meanOf([&](double value) { return (shown(value) - middle) * (shown(value) - middle); }));
+    std::ranges::sort(values);
+    for (std::size_t i = 0; i < values.size(); ++i) {
+        found.farthest = std::max(found.farthest, std::abs((static_cast<double>(i) + 0.5) / count - (1.0 - std::exp(-values[i] * values[i] / found.square))));
+    }
+    return found;
+}
+
+/// The mean of the square of a pixel, in units where each quadrature of the echo has a variance of 1: the pixel is the mean of
+/// `samples` values of the envelope over the height of a row. For two values of a Rayleigh envelope whose echoes have a
+/// correlation r, the mean of their product is pi / 2 times the hypergeometric function 2F1(-1/2, -1/2; 1; r^2), and the
+/// echoes of a Gaussian pulse of deviation s, a distance d apart, have a correlation exp(-d^2 / (4 s^2)).
+double squareOfAPixel(double rowMetres, std::size_t samples, double pulseDeviationMetres) {
+    double sum = 0.0;
+    for (std::size_t a = 0; a < samples; ++a) {
+        for (std::size_t b = 0; b < samples; ++b) {
+            const double apart = (static_cast<double>(a) - static_cast<double>(b)) * rowMetres / static_cast<double>(samples);
+            const double r = std::exp(-apart * apart / (4.0 * pulseDeviationMetres * pulseDeviationMetres));
+            double term = 1.0;
+            double series = 1.0;
+            for (int n = 0; n < 400; ++n) {
+                term *= (n - 0.5) * (n - 0.5) / ((n + 1.0) * (n + 1.0)) * r * r;
+                series += term;
+            }
+            sum += std::numbers::pi / 2.0 * series;
+        }
+    }
+    return sum / static_cast<double>(samples * samples);
+}
+
+const speclab::Register speckleHasItsWholeLaw{"The values of speckle follow the law of fully developed speckle, and those of a pixel that averages it the law of its average", "sources,unit", [] {
+    return speclab::Test("SRC-SIM-013")
+        .Then("with one sample a pixel the envelope is distributed as Rayleigh has it, its intensity has the moments of an exponential law, and in decibels it spreads by 5.57; at the frequency of the source a pixel averages several, and its contrast is the one computed for that average, at each size of image", [] {
+            SimulatedUltrasoundConfig single = uniformTissue();
+            single.geometry = {128, 128};
+            single.centreFrequencyHertz = 0.6e6;
+            Assertions::assertEqual(1, SimulatedUltrasoundSource::samplesPerRow(single));
+            const Statistics law = statisticsOf(single);
+            std::println("one sample a pixel: distribution within {:.4f} of Rayleigh; intensity: second moment {:.3f} (2), third {:.2f} (6); {:.2f} dB of deviation (5.57)", law.farthest, law.second,
+                         law.third, law.decibels);
+            // Of the order of 3,000 speckles: a distribution is known to 0.02 or so, and moments to a few per cent.
+            Assertions::require(law.farthest < 0.02, "the distribution is that of Rayleigh within 0.02: {}", law.farthest);
+            Assertions::assertNear(2.0, law.second, 0.1, "the second moment of the intensity");
+            Assertions::assertNear(6.0, law.third, 0.7, "the third moment of the intensity");
+            Assertions::assertNear(10.0 / std::numbers::ln10 * std::numbers::pi / std::sqrt(6.0), law.decibels, 0.2, "the deviation in decibels");
+
+            double before = 0.0;
+            for (const std::uint32_t size : {32U, 64U, 128U, 256U}) {
+                SimulatedUltrasoundConfig config = uniformTissue();
+                config.geometry = {size, size};
+                const std::size_t samples = SimulatedUltrasoundSource::samplesPerRow(config);
+                const Statistics found = statisticsOf(config);
+                const double pulse = config.pulseCycles * config.speedOfSoundMetresPerSecond / config.centreFrequencyHertz / 2.0 / 2.3548200450309493;
+                const double expected = squareOfAPixel(config.depthMetres / size, samples, pulse);
+                const double ratio = found.mean / std::sqrt(found.square - found.mean * found.mean);
+                const double expectedRatio = std::sqrt(std::numbers::pi / 2.0) / std::sqrt(expected - std::numbers::pi / 2.0);
+                std::println("{} x {}, {} samples a pixel: mean over deviation {:.3f} ({:.3f} computed, 1.913 without an average); {:.2f} dB of deviation; {:.3f} from Rayleigh", size, size, samples,
+                             ratio, expectedRatio, found.decibels, found.farthest);
+                Assertions::assertNear(std::sqrt(std::numbers::pi / 2.0), found.mean, 0.02, "averaging leaves the mean as it is");
+                Assertions::assertNear(expectedRatio, ratio, 0.05 * expectedRatio, "the contrast is that of the average");
+                Assertions::assertTrue(before == 0.0 || ratio < before, "the finer the rows, the nearer to fully developed speckle");
+                before = ratio;
+            }
+        })
+        .Execute();
+}};
+
 const speclab::Register speckleHasTheSizeOfThePulse{"A speckle has the size of the pulse", "sources,unit", [] {
     return speclab::Test("SRC-SIM-003")
         .Then("the intensity stays correlated over half the width of the beam across and half the length of the pulse in depth, and both follow the probe", [] {
