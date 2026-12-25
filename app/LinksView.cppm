@@ -240,15 +240,24 @@ constexpr float linksLeastHeight = 220.0F;
         ends.push_back({plot.yOf(measures.back().medianBytesPerSecond()), &link});
     }
     std::ranges::stable_sort(ends, {}, &End::y);
-    const float tall = 40.0F; // two lines of words
     float next = plot.where.y - 8.0F;
     const float lowest = where.y + where.height - 4.0F;
-    for (std::size_t i = 0; i < ends.size(); ++i) {
-        const float room = lowest - tall * static_cast<float>(ends.size() - i);
+    // Two lines of words for each link when there is room for all, the name alone when there is not; and when even
+    // the names are too many, those without room are counted, and are in the lines of the view as the others are.
+    const bool rated = 40.0F * static_cast<float>(ends.size()) <= lowest - next;
+    const float tall = rated ? 40.0F : 20.0F;
+    const auto fitting = static_cast<std::size_t>((lowest - next) / tall);
+    const std::size_t named = ends.size() <= fitting ? ends.size() : fitting - 1;
+    if (named < ends.size()) {
+        words(std::format("and {} more, in the lines", ends.size() - named), right + 24.0F, lowest - tall, where.x + where.width - 4.0F, lowest, CaptionPlace::Told);
+    }
+    const float lowestName = named < ends.size() ? lowest - tall : lowest;
+    for (std::size_t i = 0; i < named; ++i) {
+        const float room = lowestName - tall * static_cast<float>(named - i);
         const float top = std::max(next, std::min(ends[i].y - 0.5F * tall, room));
         shapes.push_back({.x0 = right + 12.0F, .y0 = top + 4.0F, .x1 = right + 18.0F, .y1 = top + tall - 4.0F, .radius = 2.0F, .colour = ends[i].link->colour});
         const compute::LinkMeasure& last = ends[i].link->link.measures.back();
-        words(std::format("{}\n{} at {}", ends[i].link->name, throughput(last.medianBytesPerSecond()), amount(static_cast<double>(last.transferBytes))), right + 24.0F,
+        words(rated ? std::format("{}\n{} at {}", ends[i].link->name, throughput(last.medianBytesPerSecond()), amount(static_cast<double>(last.transferBytes))) : ends[i].link->name, right + 24.0F,
               top, where.x + where.width - 4.0F, top + tall, CaptionPlace::Told);
         next = top + tall;
     }

@@ -152,6 +152,26 @@ const speclab::Register drawsTheLimits{"The links of a machine are drawn by the 
             Assertions::assertTrue(small.shapes.size() == 1 && small.captions.size() == 1 && small.rows.size() == drawing.rows.size(), "too small, it says so, and its lines stay");
             Assertions::assertTrue(drawLinks({}, links).shapes.empty(), "and no area is nothing drawn");
         })
+        .Then("with more links than there is room for, even in the smallest view, no name leaves the view or lies over another: they lose their figure, then the last are counted", [] {
+            constexpr Area smallest{10.0F, 10.0F, linksLeastWidth, linksLeastHeight};
+            for (const std::uint32_t cards : {1U, 2U, 3U, 8U}) {
+                const auto links = linksShown(chosen(cards), {}, named);
+                const DeviceDrawing drawing = drawLinks(smallest, links);
+                for (const Shape& shape : drawing.shapes) {
+                    Assertions::assertTrue(std::max(shape.y0, shape.y1) <= smallest.y + smallest.height + 0.01F && std::min(shape.y0, shape.y1) >= smallest.y - 0.01F, "what is drawn is in the view");
+                }
+                std::vector<Caption> names;
+                std::ranges::copy_if(drawing.captions, std::back_inserter(names), [](const Caption& caption) { return caption.place == CaptionPlace::Told; });
+                std::ranges::sort(names, {}, &Caption::y);
+                for (std::size_t i = 0; i < names.size(); ++i) {
+                    Assertions::assertTrue(names[i].y >= 0.0 && names[i].y + names[i].height <= 1.0 + 1e-6 && (i == 0 || names[i].y >= names[i - 1].y + names[i - 1].height - 1e-6), "names are in the view, one under the other");
+                }
+                const std::size_t others = links.size() - (names.back().text.starts_with("and ") ? names.size() - 1 : names.size());
+                Assertions::require(others == 0 ? cards != 8 : names.back().text == std::format("and {} more, in the lines", others), "those without room are counted: {}", names.back().text);
+                Assertions::assertTrue(names.front().text.contains('\n') == (links.size() * 40 <= 200), "a figure is with each name when there is room");
+                Assertions::assertEqual(links.size() + 2, drawing.rows.size()); // each has its line whatever the room
+            }
+        })
         .Execute();
 }};
 
