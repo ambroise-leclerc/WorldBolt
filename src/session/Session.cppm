@@ -23,6 +23,10 @@ public:
 
     void attach(Sink& sink) { sinks_.push_back(&sink); }
 
+    /// From the next step on `sink` is told nothing more, and the session does not finish it: that
+    /// is left to whoever takes it. Called between two steps. A sink that is not attached is no error.
+    void detach(const Sink& sink) { std::erase(sinks_, &sink); }
+
     /// From now on the model is told, before each prediction, what was done to the scene since
     /// the frame before (ADR-007). `actions` must outlive the session.
     void setActions(ActionSource& actions) noexcept { actions_ = &actions; }

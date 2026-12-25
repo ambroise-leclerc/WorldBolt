@@ -71,8 +71,8 @@ struct Conducted {
     bool predictionOnAdapter{false};
     /// The simulated arm as it was at the last step, when the session has one.
     std::optional<ArmShown> arm;
-    /// The recorder of the session as it was at the last step, when the session is recorded. What is left of its
-    /// storage is not asked here: a view asks it.
+    /// The recorder of the session as it was at the last step, when the session is recorded or can be from the window.
+    /// What is left of its storage is not asked here: a view asks it.
     std::optional<RecorderShown> recorder;
     /// Whether the model has latents a view can follow: it is a learned one.
     bool hasLatents{false};
@@ -225,7 +225,9 @@ private:
             state_.compared = run_->compared->compared();
         }
         state_.arm = armOf(*run_, statistics.frames, past_);
-        state_.recorder = recorderOf(*run_, options_, state_.recorder ? std::move(state_.recorder->past) : std::vector<FrameWritten>{});
+        if (run_->recording != nullptr) {
+            state_.recorder = recorderOf(*run_, state_.recorder ? std::move(state_.recorder->past) : std::vector<FrameWritten>{});
+        }
         state_.predictionOnAdapter = shown_->predictionWasOnTheAdapter();
         state_.over = options_.frames != 0 && state_.steps >= options_.frames;
         return true;
@@ -292,7 +294,7 @@ public:
     /// A session that is being recorded is not started again: its recording would be replaced.
     [[nodiscard]] Result<void> restart(std::optional<ModelKind> kind = std::nullopt) {
         if (recorded_) {
-            return fail(ErrorCode::Unsupported, "a session that is being recorded is not started again: its recording would be replaced");
+            return std::unexpected(recordedRefusal());
         }
         ModelKind wanted{};
         {
@@ -310,7 +312,7 @@ public:
     /// compared on the same frames or not at all.
     [[nodiscard]] Result<void> compareWith(std::optional<ModelKind> other) {
         if (recorded_) {
-            return fail(ErrorCode::Unsupported, "a session that is being recorded is not started again: its recording would be replaced");
+            return std::unexpected(recordedRefusal());
         }
         const std::vector<ModelKind> kinds = comparable();
         if (other && !std::ranges::contains(kinds, *other)) {
@@ -365,12 +367,69 @@ public:
     /// the new one cannot be made, with the weights it had, and the reason is given.
     [[nodiscard]] Result<void> restartWith(const std::filesystem::path& weights) {
         if (recorded_) {
-            return fail(ErrorCode::Unsupported, "a session that is being recorded is not started again: its recording would be replaced");
+            return std::unexpected(recordedRefusal());
         }
         if (weights.empty()) {
             return fail(ErrorCode::InvalidArgument, "a learned model needs the file of its weights");
         }
         return start(ModelKind::Learned, &weights);
+    }
+
+    /// Whether the window can ask for a recording, and end it: it was given a file to write to, and
+    /// the whole session is not recorded already.
+    [[nodiscard]] bool canRecord() const noexcept { return recordAsGiven_; }
+
+    /// Records the session from its next step on, to the file the window was given or to the first
+    /// of its numbered names that is free. The session is not started again: the recording holds the
+    /// frames from there, with the numbers they carry. Until it is ended, the session cannot be
+    /// started again nor changed. Refused when the session is over.
+    [[nodiscard]] Result<std::filesystem::path> startRecording() {
+        const std::lock_guard session{session_};
+        if (options_.recordAs.empty()) {
+            return fail(ErrorCode::InvalidArgument, "this window was given no file to record to");
+        }
+        const std::lock_guard lock{mutex_};
+        if (state_.over) {
+            return fail(ErrorCode::NotReady, "the session is over: there is no frame left to record");
+        }
+        auto file = worldbolt::app::startRecording(*run_, options_.recordAs);
+        if (file) {
+            recorded_ = true;
+            state_.recorder = recorderOf(*run_, {});
+        }
+        return file;
+    }
+
+    /// Ends the recording the window asked for: its file is closed, and the session goes on.
+    [[nodiscard]] Result<void> endRecording() {
+        const std::lock_guard session{session_};
+        if (options_.recordAs.empty()) {
+            return fail(ErrorCode::InvalidArgument, "this recording was not started from the window: it is that of the whole session, and ends with it");
+        }
+        const std::lock_guard lock{mutex_};
+        const auto ended = worldbolt::app::endRecording(*run_);
+        if (!ended && run_->recording != nullptr) {
+            return std::unexpected(ended.error());
+        }
+        recorded_ = false;
+        if (!ended) {
+            state_.recorder = waitingRecorder();
+            return std::unexpected(ended.error());
+        }
+        state_.recorder->is = RecorderIs::Ended;
+        recordingsEnded_.push_back({.file = run_->recordingFile, .frames = (*ended)->frameCount(), .bytes = (*ended)->byteCount()});
+        return {};
+    }
+
+    /// A recording the window asked for and ended.
+    struct RecordingEnded {
+        std::filesystem::path file;
+        std::uint64_t frames{0};
+        std::uint64_t bytes{0};
+    };
+    [[nodiscard]] std::vector<RecordingEnded> recordingsEnded() const {
+        const std::lock_guard lock{mutex_};
+        return recordingsEnded_;
     }
 
     /// The experiment of the session as it stands: what it is made of, with the backend that
@@ -515,7 +574,7 @@ private:
     /// `assemble` and `open`, for `frames` frames; 0: no limit.
     [[nodiscard]] Result<void> assembleFor(Options options, std::uint64_t frames) {
         if (recorded_) {
-            return fail(ErrorCode::Unsupported, "a session that is being recorded is not changed: its recording would be replaced");
+            return std::unexpected(recordedRefusal("changed"));
         }
         if (const auto holds = givenBack(options); !holds) {
             return fail(holds.error().code, std::format("this experiment cannot be assembled: {}", holds.error().message));
@@ -525,6 +584,7 @@ private:
         options.view = options_.view;
         options.compare = options_.compare;
         options.record = options_.record;
+        options.recordAs = options_.recordAs;
         options.eventsFile = options_.eventsFile;
         options.saveExperiment = options_.saveExperiment;
         options.experiment = options_.experiment;
@@ -540,7 +600,7 @@ private:
 
     Conductor(const Options& options, std::shared_ptr<EventStream> events)
         : options_{options}, events_{std::move(events)}, eventsPath_{options.eventsFile}, saveExperimentTo_{options.saveExperiment},
-          recorded_{!options.record.empty()}, framesAsked_{options.frames} {
+          recorded_{!options.record.empty()}, recordAsGiven_{!options.recordAs.empty()}, framesAsked_{options.frames} {
         options_.eventsFile.clear(); // no session makes a file of its own
         if (options.source != SourceKind::Synthetic && options.source != SourceKind::Simulated) {
             options_.openedOn = {.file = options.input, .source = options.source, .modality = options.modality, .origin = options.origin, .window = options.window};
@@ -565,6 +625,9 @@ private:
     /// and what was kept is forgotten: another source, another backend or other weights may not
     /// fit it. Under the lock of the session.
     [[nodiscard]] Result<void> startAs(Options options, bool sameEngine) {
+        if (run_ != nullptr && run_->recording != nullptr) {
+            return std::unexpected(recordedRefusal()); // a recording was started since it was asked whether there was one
+        }
         const ModelKind kind = options.model;
         if (options.compare == kind) {
             options.compare.reset(); // the model became the predictor it was compared with
@@ -631,6 +694,7 @@ private:
         shiftOffered_ = run->scene.metresPerColumn > 0.0;
         beforeStart_ = run->beforeRun;
         const bool paused = state_.paused;
+        std::optional<RecorderShown> recorderBefore = std::move(state_.recorder);
         const std::uint64_t starts = first ? 1 : state_.starts + 1;
         state_ = Conducted{};
         state_.kind = kind;
@@ -639,7 +703,12 @@ private:
         state_.starts = starts;
         past_.clear();
         state_.arm = armOf(*run, 0, past_);
-        state_.recorder = recorderOf(*run, options, {});
+        if (run->recording != nullptr) {
+            state_.recorder = recorderOf(*run, {});
+        } else if (!options.recordAs.empty()) {
+            // What was last recorded stays told, whatever session runs since.
+            state_.recorder = recorderBefore ? std::move(*recorderBefore) : waitingRecorder(options.recordAs);
+        }
         if (run->compared) {
             state_.compared = run->compared->compared();
         }
@@ -701,15 +770,23 @@ private:
         return arm;
     }
 
-    /// The recorder of a run as it stands, or nothing without one. `past` are the frames kept before,
-    /// to which the last one written is added once.
-    [[nodiscard]] static std::optional<RecorderShown> recorderOf(const Run& run, const Options& options, std::vector<FrameWritten> past) {
-        if (run.recording == nullptr) {
-            return std::nullopt;
-        }
+    /// Why a session that is recorded is not `started again`, or not `changed`, with what lets it be when something does.
+    [[nodiscard]] Error recordedRefusal(std::string_view what = "started again") const {
+        return {ErrorCode::Unsupported, recordAsGiven_ ? std::format("a session that is being recorded is not {}: end the recording first", what)
+                                                       : std::format("a session that is being recorded is not {}: its recording would be replaced", what)};
+    }
+
+    /// A recorder that was never asked to write.
+    [[nodiscard]] static RecorderShown waitingRecorder(const std::filesystem::path& file) { return {.is = RecorderIs::Waiting, .file = file}; }
+    [[nodiscard]] RecorderShown waitingRecorder() const { return waitingRecorder(options_.recordAs); }
+
+    /// The recorder of a run that has one, as it stands. `past` are the frames kept before, to which
+    /// the last one written is added once.
+    [[nodiscard]] static RecorderShown recorderOf(const Run& run, std::vector<FrameWritten> past) {
         const RecordingSink& sink = *run.recording;
         const StreamDescription& stream = run.scene.source->description();
-        RecorderShown recorder{.file = options.record,
+        RecorderShown recorder{.is = RecorderIs::Writing,
+                               .file = run.recordingFile,
                                .origin = stream.origin,
                                .withActions = sink.carriesActions(),
                                .framesPerSecond = stream.framesPerSecond,
@@ -769,9 +846,11 @@ private:
     std::shared_ptr<EventStream> events_;
     std::filesystem::path eventsPath_;
     std::filesystem::path saveExperimentTo_; ///< Where the experiment of the session may be saved. Empty: nowhere.
-    /// Whether the session is recorded: said once, when the conductor is made, and never changed, so that it is read
-    /// without a lock while the options of the session are replaced under one.
-    bool recorded_{false};
+    /// Whether the session is recorded now. Changed under the lock of the session, when the window starts a recording or
+    /// ends it, and read without one while the options of the session are replaced under it.
+    std::atomic<bool> recorded_{false};
+    bool recordAsGiven_{false}; ///< Whether the window can record: said once, when the conductor is made.
+    std::vector<RecordingEnded> recordingsEnded_; ///< Those the window started and ended. Under the mutex.
     std::uint64_t framesAsked_{0}; ///< The frames the window was asked for: an experiment that is opened runs for its own.
     /// What the session reads, hashed when it was last started. Nothing unless an experiment may be saved.
     std::optional<Result<Experiment>> readAtStart_;

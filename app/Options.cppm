@@ -40,6 +40,9 @@ struct Options {
     Provenance origin{Provenance::Real};  ///< Of a volume: what its data was when it was produced.
     std::optional<std::pair<double, double>> window{}; ///< Of a volume: the values shown as black and as white.
     std::filesystem::path record; ///< Recording to write; empty: none.
+    /// With --view: the file the window writes when it is asked to record, then the same with -2, -3 and so on. It is how
+    /// a session is run, and no part of an experiment. Empty: the window has no control that records.
+    std::filesystem::path recordAs;
     std::filesystem::path weights; ///< Weights of the learned model (--model learned), or of the one the interface offers.
     BackendKind backend{BackendKind::Fastest};
     std::optional<std::size_t> adapter{}; ///< With the Vulkan backend: the accelerator, as --probe numbers it.
@@ -226,6 +229,9 @@ constexpr std::string_view usage =
     "                              from 0, tissue that stays in place, to 0.5 (default: 0.2, or what the\n"
     "                              scene draws)\n"
     "  --record FILE               write the observed frames to a recording\n"
+    "  --record-as FILE            with --view, the window has a control that starts a recording and ends\n"
+    "                              it, as many times as wanted: to FILE, then to FILE-2, FILE-3 and so\n"
+    "                              on. A file that exists is not written over\n"
     "  --ui                        open the interface instead of printing a summary\n"
     "  --no-browser                with --ui, serve the interface without opening a browser\n"
     "  --probe                     print what the machine is made of and the links measured on it\n"
@@ -573,10 +579,13 @@ template <typename Integer>
             const auto text = value();
             if (!text) { return std::unexpected(text.error()); }
             options.weights = *text;
-        } else if (argument == "--record") {
+        } else if (argument == "--record" || argument == "--record-as") {
             const auto text = value();
             if (!text) { return std::unexpected(text.error()); }
-            options.record = *text;
+            if (text->empty()) {
+                return fail(ErrorCode::InvalidArgument, std::format("{} needs the name of a file", argument));
+            }
+            (argument == "--record" ? options.record : options.recordAs) = *text;
         } else if (argument == "--frames") {
             const auto text = value();
             if (!text) { return std::unexpected(text.error()); }
@@ -717,6 +726,9 @@ template <typename Integer>
     if ((options.beside || options.detachSource || options.closeAfter != 0 || options.measureAgain) && !options.view) {
         return fail(ErrorCode::InvalidArgument, "--beside, --detach-source, --close-after and --measure-again are only used with --view");
     }
+    if (!options.recordAs.empty() && (!options.view || !options.record.empty())) {
+        return fail(ErrorCode::InvalidArgument, "--record-as is used with --view, without --record: one records from a control of the window, the other the whole session");
+    }
     if (!options.trainOn.empty() && !options.view) {
         return fail(ErrorCode::InvalidArgument, "--train is only used with --view: without a window, worldbolt-train trains");
     }
@@ -763,7 +775,8 @@ template <typename Integer>
                                 .lexically_relative(std::filesystem::weakly_canonical(std::filesystem::absolute(folder, ignored), ignored));
         return !inside.empty() && *inside.begin() != "..";
     };
-    for (const auto& [written, what] : {std::pair{&options.eventsFile, "--events-file"}, std::pair{&options.record, "--record"}}) {
+    for (const auto& [written, what] : {std::pair{&options.eventsFile, "--events-file"}, std::pair{&options.record, "--record"},
+                                        std::pair{&options.recordAs, "--record-as"}}) {
         if (within(*written, options.input)) {
             return fail(ErrorCode::InvalidArgument, std::format("{} names a file in the folder --input reads: writing it could empty one of its images", what));
         }
