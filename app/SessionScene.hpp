@@ -13,7 +13,7 @@
 // and by the scenarios of the scene.
 //
 //   std, worldbolt.core, worldbolt.events, worldbolt.sinks, worldbolt.compute.vulkan.backend,
-//   worldbolt.app.options, .engine, .shown, .devices, .latentview, .modelview, .conductor,
+//   worldbolt.app.options, .engine, .compared, .shown, .devices, .latentview, .modelview, .conductor,
 //   .explained, .guided, .experiment, .experimentview, .places, .machineview, .train, .trainingwatch
 
 #pragma once
@@ -294,6 +294,15 @@ public:
             model.choices.push_back({.value = std::string{toString(kind)}, .label = std::string{labelOf(kind)}});
         }
         result.push_back(std::move(model));
+        {
+            // A predictor that learns nothing, run on the same frames beside the model.
+            const std::optional<ModelKind> with = conductor_.comparedWith();
+            window::Control compared{.id = "compare", .label = "Compared with", .choices = {{.value = "", .label = "nothing"}}, .value = with ? std::string{toString(*with)} : std::string{}};
+            for (const ModelKind kind : conductor_.comparable()) {
+                compared.choices.push_back({.value = std::string{toString(kind)}, .label = std::string{labelOf(kind)}});
+            }
+            result.push_back(std::move(compared));
+        }
         // A device is taken out into a window of its own, or brought back: the source always, the arm when there is one.
         result.push_back({.id = "takeout:source", .label = isTakenOut("source") ? "Bring the source back" : "Take the source out"});
         if (state.arm) {
@@ -480,6 +489,17 @@ public:
             }
             return put;
         }
+        if (id == "compare") {
+            if (value.empty()) {
+                return told(conductor_.compareWith(std::nullopt));
+            }
+            for (const ModelKind kind : conductor_.comparable()) {
+                if (value == toString(kind)) {
+                    return told(conductor_.compareWith(kind));
+                }
+            }
+            return std::unexpected(std::format("this session cannot be compared with '{}'", value));
+        }
         if (id == "model") {
             for (const ModelKind kind : conductor_.offered()) {
                 if (value == toString(kind)) {
@@ -497,7 +517,17 @@ public:
                             .top = "-",
                             .bottom = "0",
                             .span = std::format("the last {} steps scored, of {} kept at most", state.errors.size(), Conductor::errorsKept)};
-        if (!state.errors.empty()) {
+        if (state.compared && !state.compared->modelErrors.empty()) {
+            // Two lines on one scale, over the frames both had predicted: a point of one is under the other's for the same frame.
+            const Compared& both = *state.compared;
+            const float largest = std::max(std::ranges::max(both.modelErrors), std::ranges::max(both.otherErrors));
+            chart.top = std::format("{:.6f} (mean squared, the largest shown)", static_cast<double>(largest));
+            chart.span = std::format("the last {} frames both had predicted, of {} kept at most", both.modelErrors.size(), Conductor::errorsKept);
+            chart.names = std::format("blue: {}; amber: {}", state.model, both.name);
+            const auto scaled = [&](float error) { return largest > 0.0F ? error / largest : 0.0F; };
+            std::ranges::transform(both.modelErrors, std::back_inserter(chart.points), scaled);
+            std::ranges::transform(both.otherErrors, std::back_inserter(chart.against), scaled);
+        } else if (!state.errors.empty()) {
             // The scale is the largest error kept: the page joins points, it does not scale them.
             const float largest = std::ranges::max(state.errors);
             chart.top = std::format("{:.6f} (mean squared, the largest shown)", static_cast<double>(largest));

@@ -39,6 +39,8 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- `--compare`: a predictor that learns nothing is run beside the model on the same frames, and both
+  errors are given over the frames both had predicted; in the window, two lines on one scale.
 - The view of the machine can draw each link under load inside the link at rest (`--view
   --under-load`).
 - What the backends of the processor hold in host memory is published and drawn in the view of the

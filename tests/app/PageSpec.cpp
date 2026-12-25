@@ -120,7 +120,7 @@ const speclab::Register wordsStandOut{"The words of the window stand out from wh
                                                 "background: rgba(var(--link-ground), var(--veil-link));", "background: rgba(var(--panel), var(--veil-more));",
                                                 "background: rgba(var(--status), var(--veil-status));", "background-color: rgb(var(--button));",
                                                 "background-color: rgb(var(--button-hover));", "color: var(--muted);", "color: var(--text);", "color: var(--warn);",
-                                                "color: var(--alert);", "stroke: var(--accent);"}) {
+                                                "color: var(--alert);", "stroke: var(--accent);", "stroke: var(--against);"}) {
                 Assertions::require(page.contains(rule), "the style uses what its root names: {}", rule);
             }
             const std::string_view style = std::string_view{page}.substr(page.find(":root {"), page.find("` }));") - page.find(":root {"));
@@ -160,6 +160,7 @@ const speclab::Register wordsStandOut{"The words of the window stand out from wh
                 holds("the label of a line, and where a value comes from", muted, ofPanel, 4.5);
                 holds("the reason something was refused", alert, ofPanel, 4.5);
                 holds("the line of a chart", accent, ofPanel, 3.0);
+                holds("the line of what a chart compares with", colourOf(values, "--against"), ofPanel, 3.0);
                 holds("the statement of status", warn, {std::format("its band on a panel over {}", said), over(colourOf(values, "--status"), numberOf(values, "--veil-status"), ofPanel.colour)}, 4.5);
                 holds("the words of a button", text, {std::format("a button on a panel over {}", said), colourOf(values, "--button")}, 4.5);
                 holds("the words of a button under the pointer", text, {"a button under the pointer", colourOf(values, "--button-hover")}, 4.5);

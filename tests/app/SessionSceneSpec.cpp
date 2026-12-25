@@ -21,6 +21,7 @@ import worldbolt.compute.vulkan.backend;
 import worldbolt.compute.measures;
 import worldbolt.app.options;
 import worldbolt.app.engine;
+import worldbolt.app.compared;
 import worldbolt.app.shown;
 import worldbolt.app.devices;
 import worldbolt.app.latentview;
@@ -114,7 +115,7 @@ const speclab::Register saysAndDoes{"The scene of a session says what can be don
             for (const window::Control& control : scene.controls()) {
                 ids.push_back(control.id);
             }
-            Assertions::assertTrue(ids == std::vector<std::string>{"run", "step", "restart", "model", "takeout:source", "experiment:save"},
+            Assertions::assertTrue(ids == std::vector<std::string>{"run", "step", "restart", "model", "compare", "takeout:source", "experiment:save"},
                                    "the controls of a session with a file to save to, no arm, no training and its path closed");
             Assertions::assertTrue(controlOf(scene, "run").label == "Pause" && !controlOf(scene, "step").enabled && !controlOf(scene, "experiment:save").enabled,
                                    "it runs: it can be paused, not stepped; and it has no frame to save yet");
@@ -182,6 +183,19 @@ const speclab::Register saysAndDoes{"The scene of a session says what can be don
             Assertions::require(!unknownModel.has_value() && unknownModel.error() == "'oracle' is not a model this session offers", "a model that is not offered is refused");
             Assertions::assertTrue(conductor->state().kind == ModelKind::Linear, "and the session is left as it was");
             Assertions::require(scene.act("restart", "").has_value() && conductor->state().starts == 3, "started again, it counts one more start");
+
+            // Compared with a predictor that learns nothing: two lines on one scale, for the same frames.
+            Assertions::assertTrue(controlOf(scene, "compare").value.empty() && scene.charts().front().against.empty(), "compared with nothing, the chart has one line");
+            Assertions::require(scene.act("compare", "persistence").has_value(), "the session is compared with persistence");
+            beats(*conductor, 6);
+            const window::Chart both = scene.charts().front();
+            Assertions::require(controlOf(scene, "compare").value == "persistence" && both.points.size() == 4 && both.against.size() == 4 && both.names.contains("amber: persistence"),
+                                "the chart has two lines of a point for each frame both had predicted");
+            Assertions::assertTrue(std::max(std::ranges::max(both.points), std::ranges::max(both.against)) == 1.0F && std::ranges::min(both.points) >= 0.0F, "on one scale, the largest of both at its top");
+            const auto noOther = scene.act("compare", "learned");
+            Assertions::require(!noOther.has_value() && noOther.error() == "this session cannot be compared with 'learned'" && scene.act("compare", "").has_value() &&
+                                    controlOf(scene, "compare").value.empty(),
+                                "what is not offered is refused, and a comparison is ended");
 
             // A device taken out and brought back.
             Assertions::assertTrue(scene.detached().empty() && controlOf(scene, "takeout:source").label == "Take the source out", "the source is in the window");

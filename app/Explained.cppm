@@ -20,6 +20,7 @@ import worldbolt.sinks;
 import worldbolt.app.engine;
 import worldbolt.app.shown;
 import worldbolt.app.devices;
+import worldbolt.app.compared;
 import worldbolt.app.conductor;
 
 export namespace worldbolt::app {
@@ -103,6 +104,17 @@ constexpr std::string_view fromTheEvents =
         rows.push_back({"Mean error", std::format("{:.6f} (mean squared)", measured.meanSquaredError), false,
                         "the mean of the error of a step over the frames scored since the session was last started: every model is compared on this, "
                         "next to a predictor that learns nothing"});
+        if (state.compared) {
+            const Compared& other = *state.compared;
+            const auto under = other.under();
+            rows.push_back({"Compared with", !under ? std::format("{}: no frame both had predicted yet", other.name)
+                                                    : std::format("{}: {:.6f}, the model {:.1f} % {}", other.name, other.otherError, 100.0 * std::abs(*under), *under >= 0.0 ? "under" : "above"),
+                            false,
+                            std::format("a second predictor, which learns nothing, run on the same frames beside the model and scored as it is, before it sees them: the means are over "
+                                        "the {} frames both had predicted, where the model has {:.6f} and is the closer of the two on {}. The session measures what it would "
+                                        "have measured without it",
+                                        other.frames, other.modelError, other.closer)});
+        }
         rows.push_back({"To predict", std::format("{:.3f} ms a step (mean), {:.3f} ms at worst", measured.meanPredictionSeconds * 1e3,
                                                   measured.worstPredictionSeconds * 1e3),
                         false,

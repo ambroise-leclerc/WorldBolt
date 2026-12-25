@@ -39,7 +39,7 @@ the statement of status and the origin of the data, in its title and in its page
 |---|---|---|---|
 | The scene | The observed frame, the prediction and their difference side by side, each with its caption; the difference is brightened, and its caption says by how much | Presses a patch of an image to follow its latent, with a learned model | REQ-UI-01, REQ-UI-12 |
 | The panel of the session | The model, the frames observed and scored, the error of the last step, the mean error, the time to predict, whether the session runs, is paused, over or stopped on an error, and how many times it was started. Each line says where its value comes from when it is pressed | Pauses, runs one step, starts again, chooses the model, takes a device out, saves the experiment, walks the path | REQ-UI-09, REQ-UI-14, REQ-APP-47 |
-| The chart | The error of the last steps over time, against the largest shown, which its words state | | REQ-UI-09 |
+| The chart | The error of the last steps over time, against the largest shown, which its words state; compared with a predictor that learns nothing, two lines on one scale | Chooses what the model is compared with | REQ-UI-09, REQ-UI-20 |
 | What is shown | The source, the engine of a learned model, what the engine computed and moved, what it holds in each memory: what explains rather than what is watched, folded when the panel lies over the scene | Unfolds it | REQ-UI-14 |
 | Machine | A picture for each part in the order the data of a step goes; links as wide as what was measured on them; where the model is computed; a gauge of what the engine holds in host memory and on the card, against what each has; the time of a step against the time between two frames | Unfolds it, reads the conditions of each measure in its rows | REQ-UI-05 |
 | Arm | The line of the tip enlarged, the tissue, what the image covers, where the cavity is and where the guidance saw it, now and over the last four seconds; the arm seen from above | Unfolds it, or takes the arm out into a window of its own | REQ-UI-10, REQ-UI-04 |
@@ -168,6 +168,7 @@ Three ways, and no other:
 | The experiment saved from the window | APP-EXPER-004, APP-WINDOW-001 | Pressed once: a session at its frame 488, computed on the graphics card; its file, run again without a window on the same machine, gave the same error to its last digit and the same plan | 2026-12-25 |
 | The experiment changed from the window | APP-EXPVIEW-001, APP-WINDOW-006 | Its view unfolded; a second cavity added with the pointer to scene 5, which the images and the view then showed | 2026-12-25 |
 | The machine with its links under load | APP-MACHINE-004 | A capture looked at: a thin line in each link, and both measures in words for copies in host memory; for the card, the measure under load is in its line only | 2026-12-25 |
+| A session compared with persistence | APP-COMPARE-001, APP-COMPARE-002, APP-WINDOW-001 | A capture looked at: two lines, their words, and the line of the panel | 2026-12-25 |
 | The guided path | APP-PATH-001 to APP-PATH-003, APP-WINDOW-002 to APP-WINDOW-004 | Walked: the button that goes on, a press on a station, the fold of its lines and a press on one of them; the button that opens what a station names, pressed at the third station, which opened the bricks and the latents | 2026-12-25 |
 | The colours of the page: the contrast of its words | APP-PAGE-001, a computation on the colours of the style | Captures looked at | 2026-12-25 |
 | The statement of status and the origin of the data on every window | APP-WINDOW-001 for the origin the scene states | Looked at on captures | not recorded |
@@ -207,6 +208,10 @@ one experiment from disk to arm with no other help, was not tried.
 - A window that opens for a device comes over the first one, and its place is the window
   manager's.
 - No automated test covers the page (also recorded in ADR-004 and in the SAD).
+
+**Of a comparison.** Asking for one starts the session again without a question. The two lines of
+the chart are told apart by their colours, which its words name; a reader who does not tell blue
+from amber has the figures of the panel only. The two often cross at the scale of the chart.
 
 **Of the lines that explain.** Nothing on the screen says that a line can be pressed, but the
 shape of the pointer over it and a word when the pointer rests. The words of one line widen its
