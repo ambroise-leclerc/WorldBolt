@@ -1,9 +1,10 @@
 # ADR-016: A first physical model of ultrasound: point scatterers and a linear pulse-echo model
 
 ## Status
-Proposed (2026-12-24). The model is implemented so that it can be judged on what it gives; which
-physical model the workshop takes was left open, and accepting this record is accepting this one
-as its first.
+Accepted (2026-12-25) by the author of the workshop, as its first physical model. It was proposed
+on 2026-12-24 with the model implemented, so that it could be judged on what it gives. Accepting
+it does not close what it says it lacks: it was never compared with a measurement (roadmap, D5;
+hazard H-31).
 
 ## Context
 The workshop was to have simulated sources beside synthetic, real and replayed ones (REQ-SRC-09):
