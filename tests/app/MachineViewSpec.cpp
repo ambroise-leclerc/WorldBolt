@@ -448,7 +448,7 @@ const speclab::Register drawsUnderLoad{"The machine is drawn with its links unde
             Assertions::assertTrue(rowOf(inset, "Host memory to the card").contains("1.0 GiB/s while 7 other threads compute") && rowOf(inset, "The card to host memory").contains("512.0 MiB/s while 7") &&
                                        rowOf(inset, "Under load").contains("a load of the workshop's own, and not what the session does"),
                                    rowOf(inset, "The card to host memory"));
-            // A link that measured more under load than at rest: the wider is drawn first, the narrower over it, and none is wider than the scale lets it be.
+            // A link that measured as much under load as at rest, or more: the measure under load covers its second half only, and none is wider than the scale lets it be.
             MachineSurvey faster = survey;
             faster.hostCopyLoaded = under(16.0);
             const MachineView quicker{faster, nullptr};
@@ -456,7 +456,15 @@ const speclab::Register drawsUnderLoad{"The machine is drawn with its links unde
             const auto drawn = [&](std::uint32_t colour) { return std::ranges::find_if(both.shapes, [&](const Shape& shape) { return shape.colour == colour && shape.kind == Shape::Kind::Line; }); };
             const auto first = drawn(MachineView::loadedLink);
             const auto second = drawn(MachineView::measuredLink);
-            Assertions::require(first != both.shapes.end() && second != both.shapes.end() && first < second, "the measure under load, the wider, is drawn before the one at rest");
+            Assertions::require(first != both.shapes.end() && second != both.shapes.end() && second < first && first->x1 == second->x1, "the measure under load is drawn over the one at rest");
+            Assertions::assertNear(static_cast<double>(second->x0 + second->x1) / 2.0, static_cast<double>(first->x0), 1e-3, "along its second half");
+            MachineSurvey same = survey;
+            same.hostCopyLoaded = under(8.0);
+            const MachineView alike{same, nullptr};
+            const MachineInset equal = alike.drawWith(area, 0.0, {}, 0.0, 30.0);
+            Assertions::assertTrue(coloured(equal, MachineView::loadedLink)[0].x0 > coloured(equal, MachineView::measuredLink)[0].x0 &&
+                                       widthOf(coloured(equal, MachineView::loadedLink)[0]) == widthOf(coloured(equal, MachineView::measuredLink)[0]),
+                                   "two measures that are the same are both seen");
             Assertions::assertNear(0.5, static_cast<double>(widthOf(*second) / widthOf(*first)), 1e-4, "8 GiB/s at rest is half of 16 under load, both seen");
             Assertions::assertTrue(widthOf(*first) <= widthOf(rest[0]) + 1e-3F && rowOf(both, "Copies in host memory").contains("200 % of that"), "the widest of all is as wide as the widest was");
             // A load that could not be: said, and nothing drawn.

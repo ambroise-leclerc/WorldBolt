@@ -531,14 +531,13 @@ public:
         /// A way from one picture to the next: dots go along it while something moves. A link that
         /// was measured under load too has that measure with it, against the same scale.
         const auto way = [&](float x0, float y0, float x1, float y1, float wide, std::uint32_t colour, bool moves, const std::optional<Link>& loaded = std::nullopt) {
-            // The narrower of the two is drawn over the wider, whichever it is, so that both are seen.
+            // The measure under load is drawn over the link, along all of it when enough of the link is left to be seen on
+            // both sides, and along its second half only when it is as wide as the link or wider: both are then always seen.
             const float underLoad = fastest(loaded) > 0.0 ? std::max(1.0F, widest * static_cast<float>(fastest(loaded) / scale)) : 0.0F;
-            if (underLoad >= wide) {
-                line(x0, y0, x1, y1, underLoad, loadedLink);
-            }
             line(x0, y0, x1, y1, wide, colour);
-            if (underLoad > 0.0F && underLoad < wide) {
-                line(x0, y0, x1, y1, underLoad, loadedLink);
+            if (underLoad > 0.0F) {
+                const bool inside = underLoad + 1.0F <= wide;
+                line(inside ? x0 : (x0 + x1) / 2.0F, inside ? y0 : (y0 + y1) / 2.0F, x1, y1, underLoad, loadedLink);
             }
             if (moves) {
                 constexpr int dots = 3;
