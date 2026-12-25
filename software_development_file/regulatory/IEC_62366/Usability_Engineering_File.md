@@ -167,9 +167,10 @@ and what the roadmap asks of it, that someone who never saw the workshop follows
 with no other help, was not tried. Known problems: the panel is folded when the window opens,
 and nothing says that a path is there but its title; the buttons that walk it are in the panel
 of the session, away from it, and exist only while it is open; nothing on the screen says that
-a station can be pressed; a station names other panels and does not open them; the text is cut
-where its panel ends, with no mark that more follows, so that a small panel hides the end of an
-explanation; the figures in the text change at each step while it is read; and the path is in
+a station can be pressed; a station names other panels and does not open them; where its panel
+is too small for an explanation the text scrolls, and a thin bar at its right is the only mark
+that more follows, as was seen on a capture; the figures in the text change at each step while
+it is read; and the path is in
 English only, as the rest of the window.
 
 With `--save-experiment` the window has a button that saves the session as it stands as an

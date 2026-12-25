@@ -139,6 +139,18 @@ const speclab::Register saysTheSession{"A guided path says the figures of its se
             Assertions::assertTrue(other[2].text.contains("and from how far the probe was moved"), "a model told the motion is said to be");
             Assertions::assertTrue(other[4].text.contains("the frame just acquired, which no real system has in time") && other[4].text.contains("only watches"), other[4].text);
 
+            // The arm received a frame before any prediction was scored: its offset is said, and no error is.
+            auto [first, firstWith] = learnedSessionWithArm();
+            first.statistics = {};
+            first.statistics.frames = 1;
+            first.arm->tracking.frames = 1;
+            const std::vector<PathStation> starting = pathOf(first, firstWith);
+            Assertions::assertTrue(starting[4].text.contains("In this session no prediction was scored yet, and the cavity was 0.213 mm from the centre") &&
+                                       !starting[4].text.contains("0.000000") && !starting[3].text.contains("0.000000"),
+                                   starting[4].text);
+            Assertions::assertTrue(std::ranges::none_of(starting[4].lines, [](const Explained& line) { return line.label == "Mean error"; }),
+                                   "and no line of an error is listed where none was measured");
+
             // A session of persistence, without an arm: three stations say what it lacks, and what to start instead.
             const auto [plain, plainWith] = plainSession();
             const std::vector<PathStation> bare = pathOf(plain, plainWith);
@@ -155,9 +167,9 @@ const speclab::Register saysTheSession{"A guided path says the figures of its se
             // Before any frame is scored, no error is said.
             auto [early, earlyWith] = plainSession();
             early.statistics = {};
-            const std::vector<PathStation> first = pathOf(early, earlyWith);
-            Assertions::assertTrue(first[3].figure == "no frame scored yet" && first[3].text.contains("So far no frame was scored") && !first[3].text.contains("0.000000"),
-                                   first[3].text);
+            const std::vector<PathStation> unscored = pathOf(early, earlyWith);
+            Assertions::assertTrue(unscored[3].figure == "no frame scored yet" && unscored[3].text.contains("So far no frame was scored") && !unscored[3].text.contains("0.000000"),
+                                   unscored[3].text);
         })
         .Execute();
 }};

@@ -192,10 +192,13 @@ constexpr std::size_t pathStations = 5;
                 "None of it is evidence about a robot or a patient.",
                 arm.looksAtPrediction ? "the frame the model predicted" : "the frame just acquired, which no real system has in time",
                 arm.guided ? "commands the arm to bring it under the probe" : "only watches: the arm is not commanded",
-                tracking.frames > 0 ? std::format("In this session the mean squared error of the predictions is {:.6f}, and the cavity was {:.3f} mm from the centre "
-                                                  "of the image on average, {:.3f} mm at worst, over {} frames.",
-                                                  measured.meanSquaredError, tracking.meanAbsoluteOffsetMetres * 1e3, tracking.worstAbsoluteOffsetMetres * 1e3,
-                                                  tracking.frames)
+                tracking.frames > 0 ? std::format("In this session {}, and the cavity was {:.3f} mm from the centre of the image on average, {:.3f} mm at worst, "
+                                                  "over {} frames.",
+                                                  // An error is said only once a prediction was scored: before that it is not a measure.
+                                                  measured.scoredFrames > 0
+                                                      ? std::format("the mean squared error of the predictions is {:.6f}", measured.meanSquaredError)
+                                                      : std::string{"no prediction was scored yet"},
+                                                  tracking.meanAbsoluteOffsetMetres * 1e3, tracking.worstAbsoluteOffsetMetres * 1e3, tracking.frames)
                                     : std::string{"In this session no frame reached the guidance yet."});
             station.look = "The panel Arm shows the arm from above, where the cavity is and where the guidance saw it.";
             station.lines = labelled({"Mean error"});

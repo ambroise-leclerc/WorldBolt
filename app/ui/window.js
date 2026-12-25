@@ -102,7 +102,7 @@
         .stage > div::first-line { color: var(--text); }
         .stage > .inside { text-align: center; }
         .stage > .middle { text-align: center; transform: translate(-50%, -50%); }
-        .stage > .told { font-size: 12.5px; line-height: 1.45; overflow: hidden; }
+        .stage > .told { font-size: 12.5px; line-height: 1.45; overflow-y: auto; pointer-events: auto; scrollbar-width: thin; }
         .stage > .told::first-line { font-weight: 600; }
         .more { background: rgba(var(--panel), 0.92); border-top: 1px solid var(--line); max-height: 45%; overflow-y: auto; flex: none; }
         .more > summary { padding: 4px 12px; color: var(--muted); cursor: pointer; }
