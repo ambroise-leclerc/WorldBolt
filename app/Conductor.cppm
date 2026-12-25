@@ -151,6 +151,7 @@ public:
         run_.reset(); // the session goes first: its sinks point to what goes next
         shown_.reset();
         latents_.reset();
+        passing_.reset();
         kept_.reset();
         card_.reset();
         const std::lock_guard events{eventsMutex_};
@@ -233,6 +234,21 @@ public:
         if (latents_) {
             latents_->want(wanted);
         }
+    }
+
+    /// Says whether someone looks at what passes between the bricks of the model: it is computed
+    /// again at each step while someone does.
+    void wantPassing(bool wanted) {
+        passingWanted_.store(wanted);
+        const std::lock_guard lock{mutex_};
+        if (passing_) {
+            passing_->want(wanted);
+        }
+    }
+    /// What passed for the last prediction, or nothing: no bricks, nobody looking, or no prediction yet.
+    [[nodiscard]] std::optional<PassingShown> passing() const {
+        const std::lock_guard lock{mutex_};
+        return passing_ ? passing_->shown() : std::nullopt;
     }
 
     /// Picks a patch of the frames to follow among the latents, or lets go of the one picked. It
@@ -574,6 +590,13 @@ private:
             latents->pick(picked_);
             run->session->attach(*latents);
         }
+        // So is what passes between its bricks.
+        std::shared_ptr<PassingTrace> passing;
+        if (run->chosen.learned != nullptr) {
+            passing = std::make_shared<PassingTrace>(*run->chosen.learned);
+            passing->want(passingWanted_.load());
+            run->session->attach(*passing);
+        }
         // What was done to prepare the session is not the session's.
         run->beforeRun = events_ ? events_->totals() : Totals{};
         // A session whose experiment may be saved says what it reads now, before it runs.
@@ -618,6 +641,7 @@ private:
         run_ = std::move(run);
         shown_ = std::move(shown);
         latents_ = std::move(latents);
+        passing_ = std::move(passing);
         card_ = std::move(*drawing);
         return {};
     }
@@ -725,7 +749,9 @@ private:
     std::optional<LearnedKept> kept_;
     std::shared_ptr<const compute::VulkanBackend> card_;
     std::shared_ptr<ShownSession> shown_; ///< Declared before the run, whose session points to it: destroyed after.
+    std::shared_ptr<PassingTrace> passing_; ///< The same. Null when the model has no bricks.
     std::shared_ptr<LatentTrace> latents_; ///< The same. Null when the model has no latents.
+    std::atomic<bool> passingWanted_{false}; ///< The same of what passes between the bricks.
     std::atomic<bool> latentsWanted_{false}; ///< Whether someone looks at the latents: kept from one session to the next.
     std::optional<std::size_t> picked_;      ///< The patch picked to be followed, kept the same way. Under the mutex.
     std::unique_ptr<Run> run_;

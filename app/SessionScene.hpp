@@ -219,9 +219,12 @@ public:
         if (const auto bricks = conductor_.with().bricks; bricks) {
             // The learned model as its bricks: sizes, which change only when the session is started again.
             window::Inset model{.id = "model", .title = "Model", .note = "the bricks of the learned model, and what passes between them"};
-            if (floatingAt("model").open) {
+            const bool open = floatingAt("model").open;
+            conductor_.wantPassing(open);
+            if (open) {
                 const std::optional<BrickTimes> times = brickTimesNow();
-                DeviceDrawing drawn = drawModel(drawnIn("model", {0.0F, 0.0F, 760.0F, 300.0F}), *bricks, times ? &*times : nullptr);
+                const std::optional<PassingShown> passing = conductor_.passing();
+                DeviceDrawing drawn = drawModel(drawnIn("model", {0.0F, 0.0F, 760.0F, 300.0F}), *bricks, times ? &*times : nullptr, passing ? &*passing : nullptr);
                 for (Caption& caption : drawn.captions) {
                     model.captions.push_back(told(std::move(caption)));
                 }
@@ -968,7 +971,8 @@ private:
                     drawn_["model"] = {0.0F, 0.0F, where.width, where.height};
                 }
                 const std::optional<BrickTimes> times = brickTimesNow();
-                add(drawModel(where, *bricks, times ? &*times : nullptr).shapes);
+                const std::optional<PassingShown> passing = conductor_.passing();
+                add(drawModel(where, *bricks, times ? &*times : nullptr, passing ? &*passing : nullptr).shapes);
             }
         }
         if (const Floating floating = floatingAt("experiment"); floating.open) {

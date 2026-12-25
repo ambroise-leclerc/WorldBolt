@@ -7,9 +7,8 @@
 //       model is how they are joined: this draws that, with the size of every tensor that goes
 //       from one brick to the next for the frames of the session, and the weights of each brick.
 //
-// Every figure is a size the weights or the stream state, or a product of such sizes: nothing is
-// measured here, and the view says so. What each brick costs in time is not in it: the engine
-// publishes its kernels by operation, not by brick.
+// Every figure is a size the weights or the stream state, or a product of such sizes, but two: the
+// time of a brick, and what passed between the bricks for the last prediction. The view says which.
 
 export module worldbolt.app.modelview;
 
@@ -17,9 +16,12 @@ import std;
 import worldbolt.core;
 import worldbolt.events;
 import worldbolt.models.learned;
+import worldbolt.sinks;
+import worldbolt.compute.tensor;
 import worldbolt.compute.vulkan.backend;
 import worldbolt.app.shown;
 import worldbolt.app.devices;
+import worldbolt.app.latentview;
 
 export namespace worldbolt::app {
 
@@ -85,6 +87,125 @@ struct BrickTimes {
     return times;
 }
 
+/// What passed between the bricks for one prediction, one number for each patch: the tensors have
+/// 16 to 64 of them, and a view has no room for all.
+struct PassingShown {
+    std::uint64_t frame{0};        ///< The frame that was predicted.
+    std::size_t across{0};         ///< The patches of a row of the frame.
+    std::vector<float> before{};     ///< The latents of the frame before: the root mean square of the numbers of each.
+    std::vector<float> ofLast{};     ///< The same of the last frame.
+    std::vector<float> predicted{};  ///< And of the latents predicted.
+    std::vector<float> change{};     ///< The mean change of the pixels of each patch: below zero it darkens.
+    std::string refused{};           ///< Why what passed for this frame could not be had. Empty: it was.
+
+    [[nodiscard]] std::size_t patches() const noexcept { return change.size(); }
+    /// The largest of the latents of the three, which their maps share as a scale.
+    [[nodiscard]] float mostOfALatent() const noexcept {
+        float most = 0.0F;
+        for (const auto* latents : {&before, &ofLast, &predicted}) {
+            for (const float value : *latents) {
+                most = std::max(most, value);
+            }
+        }
+        return most;
+    }
+    /// The largest change of a patch, whichever its sign.
+    [[nodiscard]] float mostOfAChange() const noexcept {
+        float most = 0.0F;
+        for (const float value : change) {
+            most = std::max(most, std::abs(value));
+        }
+        return most;
+    }
+};
+
+/// One number for each patch of what passed for the prediction of `frame`.
+[[nodiscard]] PassingShown passingOf(const PatchPredictor::StepPasses& passes, std::uint64_t frame, std::size_t across) {
+    const auto ofEachRow = [](const compute::Tensor& tensor, auto&& number) {
+        const auto values = *tensor.floats();
+        const std::size_t columns = tensor.shape()[1];
+        std::vector<float> rows(tensor.shape()[0]);
+        for (std::size_t row = 0; row < rows.size(); ++row) {
+            rows[row] = number(values.subspan(row * columns, columns));
+        }
+        return rows;
+    };
+    const auto rootMeanSquare = [](std::span<const float> values) {
+        double sum = 0.0;
+        for (const float value : values) {
+            sum += static_cast<double>(value) * static_cast<double>(value);
+        }
+        return static_cast<float>(std::sqrt(sum / static_cast<double>(values.size())));
+    };
+    const auto mean = [](std::span<const float> values) {
+        double sum = 0.0;
+        for (const float value : values) {
+            sum += static_cast<double>(value);
+        }
+        return static_cast<float>(sum / static_cast<double>(values.size()));
+    };
+    return {.frame = frame,
+            .across = across,
+            .before = ofEachRow(passes.latents.before, rootMeanSquare),
+            .ofLast = ofEachRow(passes.latents.ofLast, rootMeanSquare),
+            .predicted = ofEachRow(passes.latents.predicted, rootMeanSquare),
+            .change = ofEachRow(passes.change, mean)};
+}
+
+/// Follows what passes between the bricks of the model of a session, step after step, while
+/// someone looks: it is computed again for that, and brought back to host memory.
+class PassingTrace final : public Sink {
+public:
+    /// `model` must outlive the trace.
+    explicit PassingTrace(const PatchPredictor& model) : model_{&model} {}
+
+    /// Whether it is followed. What was followed before is forgotten when someone looks again: it
+    /// is of a frame long gone.
+    void want(bool wanted) {
+        const std::lock_guard lock{mutex_};
+        if (wanted_ != wanted) {
+            wanted_ = wanted;
+            ++look_;
+            shown_.reset();
+        }
+    }
+
+    [[nodiscard]] Result<void> consume(const Step& step) override {
+        std::uint64_t look = 0;
+        {
+            const std::lock_guard lock{mutex_};
+            if (!wanted_ || step.predicted == nullptr) {
+                return {};
+            }
+            look = look_;
+        }
+        // A session gives a step to its sinks before the model observes the frame: what the model would predict now is
+        // what it just predicted.
+        const auto passes = model_->passesOfPrediction();
+        // What a view cannot have is said by the view: it does not stop the session, which has its prediction.
+        PassingShown shown = passes ? passingOf(*passes, step.predicted->sequence(), step.observed.geometry().width / model_->patch())
+                                    : PassingShown{.frame = step.predicted->sequence(), .refused = passes.error().message};
+        const std::lock_guard lock{mutex_};
+        if (wanted_ && look_ == look) {
+            shown_ = std::move(shown); // unless whoever looked stopped while it was computed
+        }
+        return {};
+    }
+
+    /// What passed for the last prediction, or nothing when nobody looked or none was made.
+    [[nodiscard]] std::optional<PassingShown> shown() const {
+        const std::lock_guard lock{mutex_};
+        return shown_;
+    }
+
+private:
+    const PatchPredictor* model_;
+    mutable std::mutex mutex_;
+    bool wanted_{false};
+    std::uint64_t look_{0}; ///< Changes each time someone starts to look, or stops.
+    std::optional<PassingShown> shown_;
+};
+
 /// The colours of the view of a model, as a word reads: opacity, red, green, blue.
 struct ModelColours {
     static constexpr std::uint32_t frame = 0xFF6A7A8AU;     ///< A frame: what goes in, and what comes out.
@@ -93,6 +214,9 @@ struct ModelColours {
     static constexpr std::uint32_t decoder = 0xFF56D364U;   ///< The decoder: green.
     static constexpr std::uint32_t told = 0xFFC9D4E0U;      ///< What the predictor is given besides the latents of a patch.
     static constexpr std::uint32_t link = 0xFF7D8894U;      ///< What passes from one brick to the next.
+    static constexpr std::uint32_t nothing = 0xFF1B2430U;   ///< In a map of what passes: a patch of which it is zero.
+    static constexpr std::uint32_t darker = 0xFFB392F0U;    ///< In the map of the change: a patch that darkens, violet.
+    static constexpr std::uint32_t lighter = 0xFF56D364U;   ///< And one that lightens: green, as the decoder.
 };
 
 /// The view of a model in an area of a scene, from left to right: the two frames, each through
@@ -103,7 +227,10 @@ struct ModelColours {
 /// With `times`, each brick says what it took each time it ran, and a line gives the three, with
 /// what the whole prediction took when the bricks are those of the predictions the session timed. Without, or when nothing was said, a line says why no time is
 /// shown: a figure that is not measured is not drawn.
-[[nodiscard]] DeviceDrawing drawModel(Area where, const BricksShown& shown, const BrickTimes* times = nullptr) {
+///
+/// With `passing`, what passed for the last prediction is under the links that carry it: a map of
+/// the patches for the latents of each frame, for those predicted, and for the change.
+[[nodiscard]] DeviceDrawing drawModel(Area where, const BricksShown& shown, const BrickTimes* times = nullptr, const PassingShown* passing = nullptr) {
     using Shape = compute::VulkanBackend::Shape;
     DeviceDrawing drawing;
     if (where.width <= 0.0F || where.height <= 0.0F) {
@@ -165,8 +292,25 @@ struct ModelColours {
                                                                       "processor each brick is timed"}
                                                         : std::string{"not measured: the model said nothing of its bricks yet, or was given no stream to say it in"});
     }
+    // What passes is drawn when it is of these patches: a trace may still hold what another geometry gave.
+    const bool passes = passing != nullptr && patches != 0 && passing->patches() == patches && passing->across == across;
+    if (passes) {
+        const auto [least, most] = std::ranges::minmax(passing->change);
+        const auto meanOf = [](const std::vector<float>& values) { return std::accumulate(values.begin(), values.end(), 0.0) / static_cast<double>(values.size()); };
+        drawing.rows.emplace_back(
+            "What passed", std::format("for frame {}, a number for each patch. Latents, the root mean square of the {} numbers of each: {:.3f} on average for the frame before, {:.3f} for the last "
+                                       "one, {:.3f} for those predicted; {:.3f} at most, which is the brightest of the three maps. Change, the mean over the {} pixels of a patch: from {:+.4f} to "
+                                       "{:+.4f}; in its map green lightens, violet darkens, and the brightest is {:.4f}",
+                                       passing->frame, b.latent, meanOf(passing->before), meanOf(passing->ofLast), meanOf(passing->predicted), static_cast<double>(passing->mostOfALatent()), b.pixels,
+                                       static_cast<double>(least), static_cast<double>(most), static_cast<double>(passing->mostOfAChange())));
+        drawing.rows.emplace_back("How it is known", "while this view is open the model computes the prediction a second time, and what passes between its bricks is brought back: that is not in the "
+                                                     "time of a brick, nor in that of a prediction, and is in what the engine publishes of the session");
+    } else if (passing != nullptr && !passing->refused.empty()) {
+        drawing.rows.emplace_back("What passed", std::format("not known for frame {}: {}. The prediction of the session was made, and is not touched by it", passing->frame, passing->refused));
+    }
     drawing.rows.emplace_back("What this is", "the sizes are those the weights and the stream state, and their products: they are not measured. A time, where one is shown, "
-                                              "is a measure, with what measured it; the boxes are as large as their place, not as their time");
+                                              "is a measure, with what measured it; the boxes are as large as their place, not as their time. A map, where one is shown, is "
+                                              "of the last prediction, with one number for the 64 or so of a patch: two patches of one colour need not hold the same");
 
     if (where.width < 520.0F || where.height < 220.0F) {
         words("this view is too small for the bricks of a model: enlarge it", where.x + 8.0F, where.y + 8.0F, where.x + where.width - 8.0F, where.y + where.height - 8.0F,
@@ -181,7 +325,7 @@ struct ModelColours {
 
     // Five columns of boxes, with a link between each and the next; two rows, the frame before above the last one.
     const float pad = 14.0F;
-    const float gap = std::max(46.0F, 0.07F * where.width); // room for the words of a link
+    const float gap = std::max(46.0F, (passes ? 0.09F : 0.07F) * where.width); // room for the words of a link, and for a map
     const float boxWidth = (where.width - 2.0F * pad - 4.0F * gap) / 5.0F;
     const float top = where.y + pad;
     const float bottom = where.y + where.height - pad;
@@ -232,6 +376,29 @@ struct ModelColours {
     link(1, secondMiddle, latentsSaid);
     link(2, 0.5F * (firstMiddle + secondMiddle), latentsSaid);
     link(3, 0.5F * (firstMiddle + secondMiddle), patchesSaid);
+    if (passes) {
+        // A map under a link: a square for each patch, where the patch is in the frame.
+        const auto map = [&](std::size_t from, float y, float room, const std::vector<float>& values, float brightest, std::uint32_t above, std::uint32_t below) {
+            const float cell = std::min((gap - 6.0F) / static_cast<float>(across), (room - 12.0F) / static_cast<float>(down));
+            if (cell < 1.0F) {
+                return;
+            }
+            const float x0 = left(from) + boxWidth + 0.5F * (gap - cell * static_cast<float>(across));
+            for (std::size_t patch = 0; patch < values.size(); ++patch) {
+                const float x = x0 + cell * static_cast<float>(patch % across);
+                const float top_ = y + 8.0F + cell * static_cast<float>(patch / across);
+                const float part = brightest > 0.0F ? std::min(1.0F, std::abs(values[patch]) / brightest) : 0.0F;
+                shapes.push_back({.x0 = x, .y0 = top_, .x1 = x + cell, .y1 = top_ + cell, .radius = 0.0F,
+                                  .colour = between(ModelColours::nothing, values[patch] < 0.0F ? below : above, part)});
+            }
+        };
+        const float latent = passing->mostOfALatent();
+        const float middle = 0.5F * (firstMiddle + secondMiddle);
+        map(1, firstMiddle, 0.5F * rowHeight, passing->before, latent, ModelColours::encoder, ModelColours::encoder);
+        map(1, secondMiddle, 0.5F * rowHeight, passing->ofLast, latent, ModelColours::encoder, ModelColours::encoder);
+        map(2, middle, bottom - middle, passing->predicted, latent, ModelColours::predictor, ModelColours::predictor);
+        map(3, middle, bottom - middle, passing->change, passing->mostOfAChange(), ModelColours::lighter, ModelColours::darker);
+    }
     return drawing;
 }
 

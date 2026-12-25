@@ -11,12 +11,17 @@ import speclab;
 import worldbolt.core;
 import worldbolt.events;
 import worldbolt.models.learned;
+import worldbolt.sources;
+import worldbolt.session;
+import worldbolt.sinks;
+import worldbolt.compute.inventory;
 import worldbolt.compute.tensor;
 import worldbolt.compute.backend;
 import worldbolt.compute.safetensors;
 import worldbolt.compute.vulkan.backend;
 import worldbolt.app.shown;
 import worldbolt.app.devices;
+import worldbolt.app.latentview;
 import worldbolt.app.modelview;
 
 namespace {
@@ -217,6 +222,205 @@ const speclab::Register drawsBricks{"The view of a model joins its bricks as the
             const DeviceDrawing small = drawModel({0.0F, 0.0F, 300.0F, 200.0F}, shown);
             Assertions::assertTrue(small.shapes.size() == 1 && small.captions[0].text.contains("too small") && !small.rows.empty(), "a view too small says so, and keeps its lines");
             Assertions::assertTrue(drawModel({0.0F, 0.0F, 0.0F, 0.0F}, shown).shapes.empty(), "no area, nothing drawn");
+        })
+        .Execute();
+}};
+
+const speclab::Register drawsWhatPasses{"What passes between the bricks is drawn on the links that carry it, for the last prediction", "app,integration", [] {
+    return speclab::Test("APP-MODELVIEW-003")
+        .Then("one number of each patch is the one its rows give; its square is where the patch is in the frame, as bright as its part of the largest, violet where it darkens; followed only while it is looked at; and not drawn for a frame of other patches", [] {
+            // Six patches of two numbers, three across: the numbers are known.
+            const auto rowsOf = [](std::vector<float> values) {
+                auto tensor = compute::Tensor::fromFloats({6, 2}, std::move(values));
+                Assertions::require(tensor.has_value(), "six rows of two numbers are a tensor");
+                return std::move(*tensor);
+            };
+            const PatchPredictor::StepPasses passes{.latents = {.before = rowsOf({3, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}),
+                                                                .ofLast = rowsOf({0, 0, 6, 8, 0, 0, 0, 0, 0, 0, 0, 0}),
+                                                                .predicted = rowsOf({0, 0, 0, 0, -3, 4, 0, 0, 0, 0, 0, 0})},
+                                                    .change = rowsOf({0.2F, 0.4F, 0, 0, 0, 0, 0, 0, -0.5F, -0.7F, 0.1F, -0.1F})};
+            const PassingShown passing = passingOf(passes, 41, 3);
+            const float half = std::sqrt(0.5F);
+            Assertions::assertTrue(passing.patches() == 6 && passing.frame == 41 && std::abs(passing.before[0] - 5.0F * half) < 1e-5F && std::abs(passing.ofLast[1] - 10.0F * half) < 1e-5F &&
+                                       std::abs(passing.predicted[2] - 5.0F * half) < 1e-5F && passing.predicted[3] == 0.0F,
+                                   "a latent is the root mean square of its numbers, whatever their signs");
+            Assertions::assertTrue(std::abs(passing.change[0] - 0.3F) < 1e-6F && std::abs(passing.change[4] + 0.6F) < 1e-6F && std::abs(passing.change[5]) < 1e-6F &&
+                                       std::abs(passing.mostOfAChange() - 0.6F) < 1e-6F && std::abs(passing.mostOfALatent() - 10.0F * half) < 1e-5F,
+                                   "a change is the mean over the pixels, with its sign");
+
+            BricksShown shown;
+            shown.bricks = {.patch = 8, .pixels = 64, .latent = 10, .encoderHidden = 20, .predictorInputs = 40, .predictorHidden = 30, .decoderHidden = 24};
+            shown.geometry = {24, 16};
+            shown.computedBy = "the reference backend";
+            const Area where{50.0F, 20.0F, 900.0F, 360.0F};
+            const DeviceDrawing without = drawModel(where, shown);
+            const DeviceDrawing drawing = drawModel(where, shown, nullptr, &passing);
+            const auto cellsOf = [](const DeviceDrawing& drawn) {
+                std::vector<Shape> cells;
+                std::ranges::copy_if(drawn.shapes, std::back_inserter(cells), [](const Shape& shape) { return shape.kind == Shape::Kind::Box && shape.outline == 0.0F && shape.radius == 0.0F; });
+                return cells;
+            };
+            const std::vector<Shape> cells = cellsOf(drawing);
+            Assertions::require(cells.size() == 4 * 6 && cellsOf(without).empty(), "four maps of six patches, and none without what passed: {}", cells.size());
+            // Every map is between the edges of two boxes, and its patches three across.
+            for (std::size_t map = 0; map < 4; ++map) {
+                for (std::size_t patch = 0; patch < 6; ++patch) {
+                    const Shape& cell = cells[map * 6 + patch];
+                    const Shape& first = cells[map * 6];
+                    const float side = first.x1 - first.x0;
+                    Assertions::assertTrue(side >= 1.0F && std::abs(cell.x0 - first.x0 - side * static_cast<float>(patch % 3)) < 0.01F &&
+                                               std::abs(cell.y0 - first.y0 - side * static_cast<float>(patch / 3)) < 0.01F && std::abs(cell.y1 - cell.y0 - side) < 0.01F,
+                                           "a square is where its patch is in the frame");
+                    for (const Shape& box : drawing.shapes) {
+                        Assertions::assertTrue(box.outline == 0.0F || cell.x1 <= box.x0 + 0.01F || cell.x0 >= box.x1 - 0.01F, "a map covers no brick");
+                    }
+                }
+            }
+            const auto colour = [&](std::size_t map, std::size_t patch) { return cells[map * 6 + patch].colour; };
+            Assertions::assertTrue(colour(0, 0) == between(ModelColours::nothing, ModelColours::encoder, 0.5F) && colour(1, 1) == ModelColours::encoder &&
+                                       colour(2, 2) == between(ModelColours::nothing, ModelColours::predictor, 0.5F) && colour(0, 1) == ModelColours::nothing,
+                                   "the latents share a scale: half of the largest is half as bright");
+            Assertions::assertTrue(colour(3, 4) == ModelColours::darker && colour(3, 0) == between(ModelColours::nothing, ModelColours::lighter, passing.change[0] / passing.mostOfAChange()) &&
+                                       colour(3, 1) == ModelColours::nothing,
+                                   "a patch that darkens is violet, one that lightens green, one that does not change dark");
+            const auto row = [&](const DeviceDrawing& drawn, std::string_view label) {
+                const auto found = std::ranges::find_if(drawn.rows, [&](const auto& line) { return line.first == label; });
+                return found != drawn.rows.end() ? found->second : std::string{};
+            };
+            Assertions::assertTrue(row(drawing, "What passed").starts_with("for frame 41, a number for each patch") && row(drawing, "What passed").contains("from -0.6000 to +0.3000") &&
+                                       row(drawing, "How it is known").contains("a second time") && row(without, "What passed").empty(),
+                                   "the lines say of which frame, between what, and at what cost");
+            shown.geometry = {16, 24};
+            Assertions::assertTrue(cellsOf(drawModel(where, shown, nullptr, &passing)).empty(), "as many patches, placed otherwise: what passed is not of this frame");
+
+            // Over a session: nothing until it is looked at, then what passed for the prediction just scored.
+            auto loaded = PatchPredictor::load(std::filesystem::path{WORLDBOLT_MODELS_DIR} / "patch-predictor-v6.safetensors", std::make_shared<const compute::ReferenceBackend>());
+            Assertions::require(loaded.has_value(), "version 6 must load");
+            const PatchPredictor& model = **loaded;
+            PassingTrace trace{model};
+            auto source = SyntheticUltrasoundSource::create({.geometry = {64, 48}, .frameCount = 8, .seed = 3});
+            Assertions::require(source.has_value(), "the source must be creatable");
+            Session session{**source, **loaded};
+            session.attach(trace);
+            const auto step = [&] { Assertions::require(session.step().value_or(false), "the session must run a step"); };
+            step();
+            step();
+            step();
+            Assertions::assertTrue(!trace.shown(), "nobody looks: nothing is followed");
+            trace.want(true);
+            step();
+            const auto fourth = trace.shown();
+            Assertions::require(fourth.has_value() && fourth->frame == 3 && fourth->across == 8 && fourth->patches() == 48, "what passed for the fourth frame");
+            step();
+            const auto fifth = trace.shown();
+            Assertions::require(fifth.has_value() && fifth->frame == 4 && fifth->change != fourth->change, "and for the next");
+            Assertions::assertTrue(fifth->before == fourth->ofLast, "the last frame of a prediction is the frame before of the next, through one encoder");
+            trace.want(false);
+            trace.want(true);
+            Assertions::assertTrue(!trace.shown(), "looked at again, what passed long ago is not shown");
+        })
+        .Execute();
+}};
+
+/// The reference backend, that refuses to multiply while it is asked to.
+class Refusing final : public compute::Backend {
+public:
+    mutable bool refuses{false};
+
+    [[nodiscard]] std::string_view name() const noexcept override { return reference_.name(); }
+    [[nodiscard]] compute::ElementType precision() const noexcept override { return reference_.precision(); }
+    [[nodiscard]] compute::DomainId domain() const noexcept override { return reference_.domain(); }
+    [[nodiscard]] Result<compute::Tensor> linear(const compute::Tensor& input, const compute::Tensor& weight, const compute::Tensor& bias) const override {
+        if (refuses) {
+            return fail(ErrorCode::Io, "no memory is left");
+        }
+        return reference_.linear(input, weight, bias);
+    }
+    [[nodiscard]] Result<compute::Tensor> gelu(const compute::Tensor& input) const override { return reference_.gelu(input); }
+    [[nodiscard]] Result<compute::Tensor> add(const compute::Tensor& first, const compute::Tensor& second) const override { return reference_.add(first, second); }
+    [[nodiscard]] Result<compute::Tensor> concatenateColumns(std::span<const compute::Tensor* const> parts) const override { return reference_.concatenateColumns(parts); }
+    [[nodiscard]] Result<compute::Tensor> meanOfRows(const compute::Tensor& input) const override { return reference_.meanOfRows(input); }
+    [[nodiscard]] Result<compute::Tensor> repeatRow(const compute::Tensor& row, std::size_t rows) const override { return reference_.repeatRow(row, rows); }
+    [[nodiscard]] Result<compute::Tensor> clamp(const compute::Tensor& input, float low, float high) const override { return reference_.clamp(input, low, high); }
+
+private:
+    compute::ReferenceBackend reference_;
+};
+
+/// Has the backend refuse, or no longer, when the step comes to it.
+class Refuses final : public Sink {
+public:
+    Refuses(const Refusing& backend, const bool& whether) : backend_{&backend}, whether_{&whether} {}
+    [[nodiscard]] Result<void> consume(const Step&) override {
+        backend_->refuses = *whether_;
+        return {};
+    }
+
+private:
+    const Refusing* backend_;
+    const bool* whether_;
+};
+
+const speclab::Register viewsDoNotStopASession{"A view that cannot have what it shows says so, and the session goes on", "app,robustness", [] {
+    return speclab::Test("APP-MODELVIEW-004")
+        .Then("when the computation made for the views alone is refused, the session predicts, scores and observes as without them; the views give the reason, and show again what they can have again", [] {
+            const auto backend = std::make_shared<const Refusing>();
+            const auto path = std::filesystem::path{WORLDBOLT_MODELS_DIR} / "patch-predictor-v6.safetensors";
+            auto loaded = PatchPredictor::load(path, backend);
+            auto plain = PatchPredictor::load(path, std::make_shared<const compute::ReferenceBackend>());
+            Assertions::require(loaded.has_value() && plain.has_value(), "version 6 must load");
+            const SyntheticUltrasoundConfig scene{.geometry = {64, 48}, .frameCount = 8, .seed = 3};
+            auto source = SyntheticUltrasoundSource::create(scene);
+            auto same = SyntheticUltrasoundSource::create(scene);
+            Assertions::require(source.has_value() && same.has_value(), "the sources must be creatable");
+            // Refused only while the views are fed: between the prediction of a step and its observation.
+            bool whether = false;
+            const bool never = false;
+            Refuses refusing{*backend, whether};
+            Refuses accepting{*backend, never};
+            PassingTrace passing{**loaded};
+            LatentTrace latents{**loaded};
+            passing.want(true);
+            latents.want(true);
+            Session watched{**source, **loaded};
+            watched.attach(refusing);
+            watched.attach(passing);
+            watched.attach(latents);
+            watched.attach(accepting);
+            Session alone{**same, **plain};
+            MetricsSink ofWatched;
+            MetricsSink ofAlone;
+            watched.attach(ofWatched);
+            alone.attach(ofAlone);
+            const auto step = [&] {
+                const auto done = watched.step();
+                Assertions::require(done.has_value() && *done && alone.step().value_or(false), "the session must go on: {}", done ? "" : done.error().message);
+            };
+            const auto rowOf = [&] {
+                const auto shown = passing.shown();
+                const BricksShown bricks{.bricks = (*loaded)->bricks(), .geometry = {64, 48}, .computedBy = "a backend that refuses"};
+                const DeviceDrawing drawing = drawModel({0.0F, 0.0F, 900.0F, 360.0F}, bricks, nullptr, shown ? &*shown : nullptr);
+                const auto found = std::ranges::find_if(drawing.rows, [](const auto& row) { return row.first == "What passed"; });
+                return found != drawing.rows.end() ? found->second : std::string{};
+            };
+            step();
+            step();
+            step();
+            Assertions::assertTrue(rowOf().starts_with("for frame 2,") && latents.shown().refused.empty(), "both views have what they show");
+            whether = true;
+            step();
+            step();
+            Assertions::assertTrue(rowOf().starts_with("not known for frame 4: no memory is left"), std::format("the view says why: '{}'", rowOf()));
+            Assertions::assertEqual(std::string{"no memory is left"}, latents.shown().refused);
+            const DeviceDrawing said = drawLatents({0.0F, 0.0F, 600.0F, 300.0F}, latents.shown());
+            Assertions::require(said.captions.size() == 1 && said.captions[0].text.contains("could not be had: no memory is left"), "and so does that of the latents");
+            whether = false;
+            step();
+            Assertions::assertTrue(rowOf().starts_with("for frame 5,") && latents.shown().refused.empty(), "what can be had again is shown again");
+            Assertions::assertTrue(latents.shown().gathered == 1, "and the path of the latents starts again after the gap");
+            const PredictionStatistics with = ofWatched.statistics();
+            const PredictionStatistics without = ofAlone.statistics();
+            Assertions::assertTrue(with.frames == 6 && with.scoredFrames == without.scoredFrames && with.meanSquaredError == without.meanSquaredError && with.worstSquaredError == without.worstSquaredError, "the errors of the session are those of one nobody looked at");
         })
         .Execute();
 }};

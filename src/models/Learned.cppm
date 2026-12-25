@@ -376,6 +376,42 @@ public:
         return latents(*previous_, *last_, {.toLast = columnsOf(ledToLast_), .toNext = columnsOf(told_)});
     }
 
+    /// What passes between the bricks for one prediction: its latents, and what the decoder made of
+    /// the last of them, the change of each patch, before it is added and bounded.
+    struct StepPasses {
+        StepLatents latents;
+        compute::Tensor change; ///< One row for each patch, one number for each of its pixels.
+    };
+
+    /// What passed between the bricks for the prediction the model gives now, of the two frames it
+    /// last observed and of what it was told since: asked between a prediction and the frame that
+    /// follows, it is what that prediction was made of. It is computed again, brought back and said
+    /// to no stream as the bricks of a prediction. NotReady until the model has observed two frames.
+    [[nodiscard]] Result<StepPasses> passesOfPrediction() const {
+        if (!last_ || !previous_) {
+            return fail(ErrorCode::NotReady, "the patch predictor needs two observed frames");
+        }
+        auto ahead = lookAhead(*previous_, *last_, {.toLast = columnsOf(ledToLast_), .toNext = columnsOf(told_)});
+        if (!ahead) {
+            return std::unexpected(ahead.error());
+        }
+        const compute::Backend& compute = *backend_;
+        auto decoded = decoder_.apply(compute, ahead->latentNext);
+        if (!decoded) {
+            return std::unexpected(decoded.error());
+        }
+        auto before = compute.fetch(std::move(ahead->latentBefore));
+        auto ofLast = compute.fetch(std::move(ahead->latentCurrent));
+        auto predicted = compute.fetch(std::move(ahead->latentNext));
+        auto change = compute.fetch(std::move(*decoded));
+        for (const auto* fetched : {&before, &ofLast, &predicted, &change}) {
+            if (!*fetched) {
+                return std::unexpected(fetched->error());
+            }
+        }
+        return StepPasses{.latents = {.before = std::move(*before), .ofLast = std::move(*ofLast), .predicted = std::move(*predicted)}, .change = std::move(*change)};
+    }
+
     /// The size of a latent: what the encoder gives of one patch.
     [[nodiscard]] std::size_t latentSize() const noexcept { return encoder_.outputs(); }
 
