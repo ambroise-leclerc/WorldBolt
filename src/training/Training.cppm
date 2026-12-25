@@ -157,13 +157,23 @@ struct Batch {
     std::vector<Real> last;      ///< The same.
     std::vector<Real> following; ///< The same.
     std::vector<Real> told;      ///< [samples][PatchPredictor::motionFeatures]; empty for a model told nothing.
+
+    /// The frames after `following` that each sample holds: the steps a prediction is carried
+    /// over in the latent space, less one. 0: the prediction of one frame, and nothing below.
+    std::size_t further{0};
+    std::vector<Real> later;          ///< [samples * further * patches][pixels]: those frames, in their order.
+    std::vector<std::uint8_t> carried; ///< [samples]: whether the prediction of the sample is carried over them.
+    std::vector<Real> toldLater;      ///< [samples][motionFeatures]: the row a model told the motion is given at the second step.
 };
 
-/// The two parts of the loss of a batch.
+/// The parts of the loss of a batch.
 struct Losses {
     double image{0.0};  ///< The mean squared difference between the decoded prediction, not clamped, and the next frame.
     double latent{0.0}; ///< The mean squared difference between the predicted latent and the latent of the next frame.
-    [[nodiscard]] double total() const noexcept { return image + latent; }
+    /// The same two, added, for the frames after the next, each predicted from the latent
+    /// predicted before it: their mean over the further steps. 0 when no prediction is carried.
+    double ahead{0.0};
+    [[nodiscard]] double total() const noexcept { return image + latent + ahead; }
 };
 
 } // namespace worldbolt::training
@@ -302,6 +312,8 @@ struct SampleSlope {
     PerceptronSlope<Real> decoder;
     double image{0.0};  ///< The sum of the squared differences of the sample, in image space.
     double latent{0.0}; ///< And in latent space.
+    double aheadImage{0.0};  ///< The same for the further steps of the sample, each weighted as its step is.
+    double aheadLatent{0.0};
 
     explicit SampleSlope(const Weights<Real>& of) : encoder{of.encoder}, predictor{of.predictor}, decoder{of.decoder} {}
 };
@@ -326,25 +338,18 @@ struct ReadyWeights {
     explicit ReadyWeights(const Weights<Real>& of) : weights{&of}, encoder{of.encoder}, predictor{of.predictor}, decoder{of.decoder} {}
 };
 
-/// The model on the sample `sample` of a batch.
+/// What the predictor is given for some patches: for each, its latent in the frame before and in
+/// the last one, the mean latent of each of the two frames, and the row the model is told.
 template <std::floating_point Real>
-[[nodiscard]] SamplePass<Real> forward(const ReadyWeights<Real>& ready, const Batch<Real>& batch, std::size_t sample) {
-    const Shape& shape = ready.weights->shape;
-    const std::size_t rows = batch.patches;
-    const std::size_t pixels = shape.pixels();
+[[nodiscard]] std::vector<Real> joinedFrom(const Shape& shape, std::span<const Real> before, std::span<const Real> current, std::size_t rows,
+                                           std::span<const Real> told) {
     const std::size_t latent = shape.latent;
-    const std::span<const Real> previous{batch.previous.data() + sample * rows * pixels, rows * pixels};
-    const std::span<const Real> last{batch.last.data() + sample * rows * pixels, rows * pixels};
-    SamplePass<Real> pass;
-    pass.before = ready.encoder.apply(previous, rows);
-    pass.current = ready.encoder.apply(last, rows);
-    // The mean latent of each frame is what a patch knows of the rest of its frame.
     std::vector<Real> meanBefore(latent);
     std::vector<Real> meanCurrent(latent);
     for (std::size_t row = 0; row < rows; ++row) {
         for (std::size_t i = 0; i < latent; ++i) {
-            meanBefore[i] += pass.before.output[row * latent + i];
-            meanCurrent[i] += pass.current.output[row * latent + i];
+            meanBefore[i] += before[row * latent + i];
+            meanCurrent[i] += current[row * latent + i];
         }
     }
     for (std::size_t i = 0; i < latent; ++i) {
@@ -352,17 +357,93 @@ template <std::floating_point Real>
         meanCurrent[i] /= static_cast<Real>(rows);
     }
     const std::size_t width = shape.joined();
-    pass.joined.resize(rows * width);
+    std::vector<Real> joined(rows * width);
     for (std::size_t row = 0; row < rows; ++row) {
-        Real* const out = pass.joined.data() + row * width;
-        std::copy_n(pass.before.output.data() + row * latent, latent, out);
-        std::copy_n(pass.current.output.data() + row * latent, latent, out + latent);
+        Real* const out = joined.data() + row * width;
+        std::copy_n(before.data() + row * latent, latent, out);
+        std::copy_n(current.data() + row * latent, latent, out + latent);
         std::ranges::copy(meanBefore, out + 2 * latent);
         std::ranges::copy(meanCurrent, out + 3 * latent);
         if (shape.actions) {
-            std::copy_n(batch.told.data() + sample * PatchPredictor::motionFeatures, PatchPredictor::motionFeatures, out + 4 * latent);
+            std::copy_n(told.data(), PatchPredictor::motionFeatures, out + 4 * latent);
         }
     }
+    return joined;
+}
+
+/// What the loss asks of what the predictor was given, shared out to the latents it was made of:
+/// adds to `dBefore` and `dCurrent`. The latents of a frame reach the predictor twice: each on
+/// its own row, and all in the mean of the frame.
+template <std::floating_point Real>
+void shareOut(const Shape& shape, std::span<const Real> dJoined, std::size_t rows, std::span<Real> dBefore, std::span<Real> dCurrent) {
+    const std::size_t latent = shape.latent;
+    const std::size_t width = shape.joined();
+    std::vector<Real> dMeanBefore(latent);
+    std::vector<Real> dMeanCurrent(latent);
+    for (std::size_t row = 0; row < rows; ++row) {
+        const Real* const asked = dJoined.data() + row * width;
+        for (std::size_t i = 0; i < latent; ++i) {
+            dBefore[row * latent + i] += asked[i];
+            dCurrent[row * latent + i] += asked[latent + i];
+            dMeanBefore[i] += asked[2 * latent + i];
+            dMeanCurrent[i] += asked[3 * latent + i];
+        }
+    }
+    for (std::size_t row = 0; row < rows; ++row) {
+        for (std::size_t i = 0; i < latent; ++i) {
+            dBefore[row * latent + i] += dMeanBefore[i] / static_cast<Real>(rows);
+            dCurrent[row * latent + i] += dMeanCurrent[i] / static_cast<Real>(rows);
+        }
+    }
+}
+
+/// A further step of a prediction carried in the latent space: what the predictor was given, what
+/// it gave, and the change the decoder makes of it.
+template <std::floating_point Real>
+struct FurtherStep {
+    std::vector<Real> joined;
+    Pass<Real> predicted;
+    Pass<Real> decoded;
+};
+
+/// The steps after the first, for a prediction carried over `count` more frames: the latent the
+/// predictor gave stands for the latent of the frame it predicted, and the probe is taken to stay
+/// where the first step left it. `toldSecond` is the row a model told the motion is given at the
+/// second step; it is told that nothing moves after it.
+template <std::floating_point Real>
+[[nodiscard]] std::vector<FurtherStep<Real>> carriedOn(const ReadyWeights<Real>& ready, const SamplePass<Real>& pass, std::size_t rows, std::size_t count,
+                                                       std::span<const Real> toldSecond) {
+    const Shape& shape = ready.weights->shape;
+    const std::array<Real, PatchPredictor::motionFeatures> still{};
+    std::vector<FurtherStep<Real>> steps;
+    steps.reserve(count);
+    for (std::size_t further = 0; further < count; ++further) {
+        const std::vector<Real>& before = further == 0 ? pass.current.output : further == 1 ? pass.predicted.output : steps[further - 2].predicted.output;
+        const std::vector<Real>& current = further == 0 ? pass.predicted.output : steps[further - 1].predicted.output;
+        FurtherStep<Real> step;
+        step.joined = joinedFrom<Real>(shape, before, current, rows, further == 0 ? toldSecond : std::span<const Real>{still});
+        step.predicted = ready.predictor.apply(step.joined, rows);
+        step.decoded = ready.decoder.apply(step.predicted.output, rows);
+        steps.push_back(std::move(step));
+    }
+    return steps;
+}
+
+/// The model on the sample `sample` of a batch.
+template <std::floating_point Real>
+[[nodiscard]] SamplePass<Real> forward(const ReadyWeights<Real>& ready, const Batch<Real>& batch, std::size_t sample) {
+    const Shape& shape = ready.weights->shape;
+    const std::size_t rows = batch.patches;
+    const std::size_t pixels = shape.pixels();
+    const std::span<const Real> previous{batch.previous.data() + sample * rows * pixels, rows * pixels};
+    const std::span<const Real> last{batch.last.data() + sample * rows * pixels, rows * pixels};
+    SamplePass<Real> pass;
+    pass.before = ready.encoder.apply(previous, rows);
+    pass.current = ready.encoder.apply(last, rows);
+    // The mean latent of each frame is what a patch knows of the rest of its frame.
+    pass.joined = joinedFrom<Real>(shape, pass.before.output, pass.current.output, rows,
+                                   shape.actions ? std::span<const Real>{batch.told.data() + sample * PatchPredictor::motionFeatures, PatchPredictor::motionFeatures}
+                                                 : std::span<const Real>{});
     pass.predicted = ready.predictor.apply(pass.joined, rows);
     pass.decoded = ready.decoder.apply(pass.predicted.output, rows);
     return pass;
@@ -433,8 +514,60 @@ template <std::floating_point Real>
             slope.latent += static_cast<double>(difference) * static_cast<double>(difference);
             dPredicted[i] = static_cast<Real>(2) * difference / static_cast<Real>(all * latent);
         }
+        // The further steps of a prediction carried in the latent space: each is asked for the latent of its
+        // frame and, once every change up to it is added to the last frame, for that frame. Together they
+        // weigh as much as one step.
+        const std::size_t further = sample < batch.carried.size() && batch.carried[sample] != 0 ? batch.further : 0;
+        const std::vector<FurtherStep<Real>> steps =
+            carriedOn<Real>(ready, pass, rows, further,
+                            shape.actions && further != 0
+                                ? std::span<const Real>{batch.toldLater.data() + sample * PatchPredictor::motionFeatures, PatchPredictor::motionFeatures}
+                                : std::span<const Real>{});
+        std::vector<std::vector<Real>> dFurtherPredicted(further);
+        std::vector<std::vector<Real>> dFurtherDecoded(further);
+        if (further != 0) {
+            const Real weight = static_cast<Real>(1) / static_cast<Real>(further);
+            std::vector<Real> changed(pass.decoded.output); // every change so far, added
+            for (std::size_t step = 0; step < further; ++step) {
+                const std::span<const Real> frame{batch.later.data() + (sample * batch.further + step) * rows * pixels, rows * pixels};
+                const Pass<Real> aimOfStep = aimed.apply(frame, rows);
+                dFurtherPredicted[step].resize(rows * latent);
+                for (std::size_t i = 0; i < rows * latent; ++i) {
+                    const Real difference = steps[step].predicted.output[i] - aimOfStep.output[i];
+                    slope.aheadLatent += static_cast<double>(weight) * static_cast<double>(difference) * static_cast<double>(difference);
+                    dFurtherPredicted[step][i] = weight * static_cast<Real>(2) * difference / static_cast<Real>(all * latent);
+                }
+                // What the frame of this step asks, it asks of every change up to it.
+                dFurtherDecoded[step].resize(rows * pixels);
+                for (std::size_t i = 0; i < rows * pixels; ++i) {
+                    changed[i] += steps[step].decoded.output[i];
+                    const Real difference = last[i] + changed[i] - frame[i];
+                    slope.aheadImage += static_cast<double>(weight) * static_cast<double>(difference) * static_cast<double>(difference);
+                    const Real asked = weight * static_cast<Real>(2) * difference / static_cast<Real>(all * pixels);
+                    dDecoded[i] += asked;
+                    for (std::size_t earlier = 0; earlier <= step; ++earlier) {
+                        dFurtherDecoded[earlier][i] += asked;
+                    }
+                }
+            }
+        }
         if (gradient == nullptr) {
             return;
+        }
+        // From the last step back to the second: what each asks of the latents it was given goes to the step
+        // that predicted them, and for the second step to the latent of the last frame.
+        std::vector<Real> dCurrentFromFurther(further != 0 ? rows * latent : 0);
+        for (std::size_t step = further; step-- > 0;) {
+            std::vector<Real> through(rows * latent);
+            back<Real>(weights.decoder, steps[step].predicted.output, rows, steps[step].decoded, dFurtherDecoded[step], slope.decoder, through);
+            for (std::size_t i = 0; i < through.size(); ++i) {
+                dFurtherPredicted[step][i] += through[i];
+            }
+            std::vector<Real> dJoinedOfStep(rows * shape.joined());
+            back<Real>(weights.predictor, steps[step].joined, rows, steps[step].predicted, dFurtherPredicted[step], slope.predictor, dJoinedOfStep);
+            std::vector<Real>& toBefore = step == 0 ? dCurrentFromFurther : step == 1 ? dPredicted : dFurtherPredicted[step - 2];
+            std::vector<Real>& toCurrent = step == 0 ? dPredicted : dFurtherPredicted[step - 1];
+            shareOut<Real>(shape, dJoinedOfStep, rows, toBefore, toCurrent);
         }
         std::vector<Real> throughDecoder(rows * latent);
         back<Real>(weights.decoder, pass.predicted.output, rows, pass.decoded, dDecoded, slope.decoder, throughDecoder);
@@ -444,37 +577,28 @@ template <std::floating_point Real>
         const std::size_t width = shape.joined();
         std::vector<Real> dJoined(rows * width);
         back<Real>(weights.predictor, pass.joined, rows, pass.predicted, dPredicted, slope.predictor, dJoined);
-        // The latents of a frame reach the predictor twice: each on its own row, and all in the mean of the frame.
         std::vector<Real> dBefore(rows * latent);
         std::vector<Real> dCurrent(rows * latent);
-        std::vector<Real> dMeanBefore(latent);
-        std::vector<Real> dMeanCurrent(latent);
-        for (std::size_t row = 0; row < rows; ++row) {
-            const Real* const asked = dJoined.data() + row * width;
-            for (std::size_t i = 0; i < latent; ++i) {
-                dBefore[row * latent + i] = asked[i];
-                dCurrent[row * latent + i] = asked[latent + i];
-                dMeanBefore[i] += asked[2 * latent + i];
-                dMeanCurrent[i] += asked[3 * latent + i];
-            }
-        }
-        for (std::size_t row = 0; row < rows; ++row) {
-            for (std::size_t i = 0; i < latent; ++i) {
-                dBefore[row * latent + i] += dMeanBefore[i] / static_cast<Real>(rows);
-                dCurrent[row * latent + i] += dMeanCurrent[i] / static_cast<Real>(rows);
-            }
+        shareOut<Real>(shape, dJoined, rows, dBefore, dCurrent);
+        for (std::size_t i = 0; i < dCurrentFromFurther.size(); ++i) {
+            dCurrent[i] += dCurrentFromFurther[i];
         }
         back<Real>(weights.encoder, previous, rows, pass.before, dBefore, slope.encoder, {});
         back<Real>(weights.encoder, last, rows, pass.current, dCurrent, slope.encoder, {});
     });
 
     Losses losses;
+    double aheadImage = 0.0;
+    double aheadLatent = 0.0;
     for (const SampleSlope<Real>& slope : slopes) {
         losses.image += slope.image;
         losses.latent += slope.latent;
+        aheadImage += slope.aheadImage;
+        aheadLatent += slope.aheadLatent;
     }
     losses.image /= static_cast<double>(all * pixels);
     losses.latent /= static_cast<double>(all * latent);
+    losses.ahead = aheadImage / static_cast<double>(all * pixels) + aheadLatent / static_cast<double>(all * latent);
     if (gradient != nullptr) {
         // The samples are added in their order, whatever thread computed each.
         *gradient = Weights<Real>::sized(shape);
@@ -619,9 +743,13 @@ struct Stream {
     }
 };
 
-/// Adds to a batch the sample made of three frames that follow each other.
+/// Adds to a batch the sample made of three frames that follow each other. `later` is the frames
+/// after them, as many for every sample of a batch; the prediction of the sample is carried over
+/// them in the latent space when `carried` says so, which asks that the probe did not move
+/// between `following` and the last of them: a latent cannot be displaced as a frame is.
 template <std::floating_point Real>
-void addSample(Batch<Real>& batch, const Shape& shape, const Frame& previous, const Frame& last, const Frame& following, ImageMotion motion) {
+void addSample(Batch<Real>& batch, const Shape& shape, const Frame& previous, const Frame& last, const Frame& following, ImageMotion motion,
+               std::span<const Frame> later = {}, bool carried = false) {
     const std::size_t width = last.geometry().width;
     const std::size_t across = width / shape.patch;
     const std::size_t down = last.geometry().height / shape.patch;
@@ -650,7 +778,65 @@ void addSample(Batch<Real>& batch, const Shape& shape, const Frame& previous, co
         rowsOf(last, batch.last);
     }
     rowsOf(following, batch.following);
+    batch.further = later.size();
+    for (const Frame& frame : later) {
+        rowsOf(frame, batch.later);
+    }
+    if (!later.empty()) {
+        batch.carried.push_back(carried ? 1 : 0);
+        if (shape.actions) {
+            // At the second step the frame before is the last one, displaced as it was; nothing moves after.
+            for (const float told : PatchPredictor::featuresOf({.toLast = motion.toNext, .toNext = 0.0})) {
+                batch.toldLater.push_back(static_cast<Real>(told));
+            }
+        }
+    }
     ++batch.samples;
+}
+
+/// The frames the weights predict after two frames, one step and then `steps - 1` more carried in
+/// the latent space, as the model of the workshop would (`PatchPredictor::ahead`): the changes
+/// the decoder gives are added one after the other to the last frame, and each sum is clamped.
+template <std::floating_point Real>
+[[nodiscard]] std::vector<Frame> predictedAhead(const Weights<Real>& weights, const Frame& previous, const Frame& last, std::size_t steps,
+                                                ImageMotion motion = {}) {
+    if (steps == 0) {
+        return {};
+    }
+    Batch<Real> batch;
+    const std::vector<Frame> later(steps - 1, last);
+    addSample(batch, weights.shape, previous, last, last, motion, later, true);
+    const ReadyWeights<Real> ready{weights};
+    const SamplePass<Real> pass = forward(ready, batch, 0);
+    const std::vector<FurtherStep<Real>> further =
+        carriedOn<Real>(ready, pass, batch.patches, steps - 1,
+                        weights.shape.actions && steps > 1 ? std::span<const Real>{batch.toldLater.data(), PatchPredictor::motionFeatures} : std::span<const Real>{});
+    const std::size_t patch = weights.shape.patch;
+    const std::size_t width = last.geometry().width;
+    const std::size_t across = width / patch;
+    const std::size_t down = last.geometry().height / patch;
+    std::vector<Real> changed(batch.last); // the last frame as the model displaced it, and every change so far
+    std::vector<Frame> frames;
+    frames.reserve(steps);
+    for (std::size_t step = 0; step < steps; ++step) {
+        const std::vector<Real>& change = step == 0 ? pass.decoded.output : further[step - 1].decoded.output;
+        Frame frame = last;
+        const auto pixels = frame.pixels();
+        for (std::size_t py = 0; py < down; ++py) {
+            for (std::size_t px = 0; px < across; ++px) {
+                for (std::size_t y = 0; y < patch; ++y) {
+                    for (std::size_t x = 0; x < patch; ++x) {
+                        const std::size_t at = (py * across + px) * patch * patch + y * patch + x;
+                        changed[at] += change[at];
+                        pixels[(py * patch + y) * width + px * patch + x] =
+                            static_cast<float>(std::clamp(changed[at], static_cast<Real>(0), static_cast<Real>(1)));
+                    }
+                }
+            }
+        }
+        frames.push_back(std::move(frame));
+    }
+    return frames;
 }
 
 /// The frame the weights predict after two frames, as the model of the workshop would.
@@ -704,6 +890,10 @@ struct Config {
     double rate{1e-3};      ///< At the first step; it follows half a cosine down to 0 at the last.
     double decay{1e-4};     ///< Of the weights, at each step.
     double targetKeeps{0.99}; ///< What the slow copy of the encoder keeps of itself at each step.
+    /// The frames ahead a prediction is trained on: 1, the next frame, as every version up to the
+    /// sixth; more, the frames after it too, each predicted in the latent space from the latent
+    /// predicted before it, where the probe does not move after the next frame.
+    std::size_t latentSteps{1};
 };
 
 /// What a model scores on a stream, with the references of its kind.
@@ -785,9 +975,16 @@ public:
         if (streams.empty() || config.batch == 0 || config.steps == 0) {
             return fail(ErrorCode::InvalidArgument, "a training needs a stream, a batch and a number of steps");
         }
+        if (config.latentSteps == 0 || config.latentSteps > 16) {
+            return fail(ErrorCode::InvalidArgument, "a prediction is trained over 1 to 16 frames ahead");
+        }
         for (const Stream& stream : streams) {
             if (const auto fit = fits(config.shape, stream); !fit) {
                 return std::unexpected(fit.error());
+            }
+            if (stream.frames.size() < config.latentSteps + 2) {
+                return fail(ErrorCode::InvalidArgument, std::format("a stream to learn {} frames ahead from has {} frames at least", config.latentSteps,
+                                                                    config.latentSteps + 2));
             }
             if (stream.frames.front().geometry() != streams.front().frames.front().geometry()) {
                 return fail(ErrorCode::InvalidArgument, std::format("the streams of a training have one geometry: {}x{} and {}x{} cannot be learned from together",
@@ -805,8 +1002,13 @@ public:
         Batch<float> batch;
         for (std::size_t sample = 0; sample < config_.batch; ++sample) {
             const Stream& stream = streams_[random_.below(streams_.size())];
-            const std::size_t last = 1 + random_.below(stream.frames.size() - 2);
-            addSample(batch, config_.shape, stream.frames[last - 1], stream.frames[last], stream.frames[last + 1], stream.motionAt(last));
+            const std::size_t further = config_.latentSteps - 1;
+            const std::size_t last = 1 + random_.below(stream.frames.size() - 2 - further);
+            // A prediction is carried over the frames after the next where the probe did not move between them.
+            const std::span<const Frame> later{stream.frames.data() + last + 2, further};
+            const bool carried = further != 0 && (stream.columns.empty() ||
+                                                  std::ranges::all_of(std::span{stream.columns}.subspan(last + 2, further), [](double moved) { return moved == 0.0; }));
+            addSample(batch, config_.shape, stream.frames[last - 1], stream.frames[last], stream.frames[last + 1], stream.motionAt(last), later, carried);
         }
         Weights<float> gradient;
         const Losses losses = lossOf(weights_, target_, batch, &gradient, config_.workers);

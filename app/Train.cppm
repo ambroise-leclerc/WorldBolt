@@ -51,6 +51,14 @@ struct TrainOptions {
     /// those recordings.
     std::vector<std::filesystem::path> score;
     std::vector<std::filesystem::path> scoreOn;
+    /// The frames ahead a prediction is trained on: 1, the next frame; more, the frames after it
+    /// too, each predicted in the latent space from the latent predicted before it (roadmap, T5).
+    std::size_t latentSteps{1};
+    /// Weights files to measure several frames ahead, instead of training, the recordings to
+    /// measure them on, and how many frames ahead.
+    std::vector<std::filesystem::path> ahead;
+    std::vector<std::filesystem::path> aheadOn;
+    std::size_t horizon{4};
     /// Weights files whose latents are asked what they hold, instead of training.
     std::vector<std::filesystem::path> latents;
     bool help{false};
@@ -67,6 +75,9 @@ constexpr std::string_view trainUsage =
     "  --actions           train the model that is told how the probe moved: recordings that carry\n"
     "                      actions tell it, the others are taken as a probe that did not move\n"
     "  --steps N           steps of the training (default: 6000)\n"
+    "  --latent-steps N    train the prediction N frames ahead: the frames after the next are each\n"
+    "                      predicted in the latent space from the latent predicted before it, where\n"
+    "                      the probe does not move after the next frame (default: 1, the next frame)\n"
     "  --batch N           samples in a step (default: 16)\n"
     "  --seed N            what the training starts from and draws its samples with (default: 1)\n"
     "  --threads N         threads to compute with (default: those of the machine); the weights\n"
@@ -96,6 +107,12 @@ constexpr std::string_view trainUsage =
     "the actions it carries, beside those of persistence and of shifted persistence, and on how\n"
     "many recordings each is below both. The recordings are to be ones no training used.\n"
     "\n"
+    "       worldbolt-train --ahead WEIGHTS... --on RECORDING... [--horizon N]\n"
+    "\n"
+    "Measures weights several frames ahead, up to N (default: 4), on recordings whose probe does not\n"
+    "move: the mean squared error of the frame each predicts 1 to N frames ahead, carried in the\n"
+    "latent space, and carried through its own predicted images, beside that of the last frame.\n"
+    "\n"
     "       worldbolt-train --latents WEIGHTS...\n"
     "\n"
     "Says what the latents of weights hold: whether the phase of the cavity's cycle can be told\n"
@@ -108,6 +125,8 @@ constexpr std::string_view trainUsage =
     bool asking = false;
     bool scoring = false;
     bool scoringOn = false;
+    bool lookingAhead = false;
+    bool horizonGiven = false;
     const auto number = [](std::string_view name, std::string_view text, std::uint64_t least) -> Result<std::uint64_t> {
         std::uint64_t value = 0;
         const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
@@ -137,6 +156,9 @@ constexpr std::string_view trainUsage =
         } else if (argument == "--score") {
             scoring = true;
             scoringOn = false;
+        } else if (argument == "--ahead") {
+            lookingAhead = true;
+            scoringOn = false;
         } else if (argument == "--on") {
             scoringOn = true;
         } else if (argument == "--validation" || argument == "--output") {
@@ -145,6 +167,20 @@ constexpr std::string_view trainUsage =
                 return std::unexpected(text.error());
             }
             (argument == "--validation" ? options.validation : options.output) = *text;
+        } else if (argument == "--latent-steps" || argument == "--horizon") {
+            const auto text = value();
+            if (!text) {
+                return std::unexpected(text.error());
+            }
+            const auto parsed = number(argument, *text, 1);
+            if (!parsed) {
+                return std::unexpected(parsed.error());
+            }
+            if (*parsed > 16) {
+                return fail(ErrorCode::InvalidArgument, std::format("{} is 16 frames ahead at most, not {}", argument, *parsed));
+            }
+            (argument == "--horizon" ? options.horizon : options.latentSteps) = static_cast<std::size_t>(*parsed);
+            horizonGiven = horizonGiven || argument == "--horizon";
         } else if (argument == "--steps" || argument == "--batch" || argument == "--seed" || argument == "--threads" || argument == "--report" ||
                    argument == "--loop-runs" || argument == "--loop-seed" || argument == "--loop-frames") {
             const auto text = value();
@@ -175,11 +211,27 @@ constexpr std::string_view trainUsage =
         } else if (argument.starts_with("--")) {
             return fail(ErrorCode::InvalidArgument, std::format("unknown option '{}'", argument));
         } else {
-            (scoringOn ? options.scoreOn : scoring ? options.score : asking ? options.latents : judging ? options.judge : options.recordings).emplace_back(argument);
+            (lookingAhead ? (scoringOn ? options.aheadOn : options.ahead)
+             : scoringOn  ? options.scoreOn
+             : scoring    ? options.score
+             : asking     ? options.latents
+             : judging    ? options.judge
+                          : options.recordings)
+                .emplace_back(argument);
         }
     }
     if (options.help) {
         return options;
+    }
+    if (lookingAhead) {
+        if (options.ahead.empty() || options.aheadOn.empty() || scoring || asking || judging || !options.recordings.empty() || !options.validation.empty() ||
+            !options.output.empty() || options.latentSteps != 1) {
+            return fail(ErrorCode::InvalidArgument, "--ahead takes weights files, then --on and recordings, and nothing of a training, a scoring, a judging or the latents");
+        }
+        return options;
+    }
+    if (horizonGiven) {
+        return fail(ErrorCode::InvalidArgument, "--horizon is only used with --ahead");
     }
     if (scoring || scoringOn) {
         if (options.score.empty() || options.scoreOn.empty() || asking || judging || !options.recordings.empty() || !options.validation.empty() ||
@@ -572,6 +624,160 @@ struct Scored {
     return {};
 }
 
+/// What weights score several frames ahead, beside the last frame.
+struct AheadMeasured {
+    std::uint64_t starts{0};                        ///< Pairs of frames a prediction was started from.
+    std::vector<double> persistence;                ///< [frames ahead - 1]: the last frame, for the frame so many ahead.
+    std::vector<std::vector<double>> inLatents;     ///< [weights][frames ahead - 1]: carried in the latent space.
+    std::vector<std::vector<double>> throughImages; ///< The same, carried through the images the model predicts.
+};
+
+/// Measures weights files up to `horizon` frames ahead on recordings whose probe does not move:
+/// from every two frames that follow each other and have `horizon` frames after them, each model
+/// predicts those frames, once carried in the latent space (`PatchPredictor::ahead`) and once by
+/// being given its own predicted images as if they were frames; the mean squared error against
+/// the frames that came, by how far ahead. Computed by the reference backend; the result does not
+/// depend on `workers`. A recording whose probe moves is refused: a prediction is carried in the
+/// latent space only where the probe stays in place.
+[[nodiscard]] Result<AheadMeasured> measureAhead(std::span<const std::filesystem::path> weights, std::span<const std::filesystem::path> recordings,
+                                                 std::size_t horizon, unsigned workers) {
+    if (weights.empty() || recordings.empty() || horizon == 0) {
+        return fail(ErrorCode::InvalidArgument, "weights are measured ahead on one recording at least, one frame ahead at least");
+    }
+    std::vector<training::Stream> streams;
+    for (const std::filesystem::path& path : recordings) {
+        auto loaded = loadStream(path);
+        if (!loaded) {
+            return fail(loaded.error().code, std::format("'{}': {}", path.string(), loaded.error().message));
+        }
+        if (std::ranges::any_of(loaded->stream.columns, [](double moved) { return moved != 0.0; })) {
+            return fail(ErrorCode::InvalidArgument,
+                        std::format("'{}': its probe moves, and a prediction is carried in the latent space only where the probe stays in place", path.string()));
+        }
+        if (loaded->stream.frames.size() < horizon + 2) {
+            return fail(ErrorCode::InvalidArgument, std::format("'{}': {} frames ahead need a recording of {} frames at least, not {}", path.string(), horizon,
+                                                                horizon + 2, loaded->stream.frames.size()));
+        }
+        streams.push_back(std::move(loaded->stream));
+    }
+    // One part of the work is one recording for one model: its sums by how far ahead, in the order of its starts.
+    struct Part {
+        std::vector<double> persistence;
+        std::vector<double> inLatents;
+        std::vector<double> throughImages;
+        std::optional<Error> error;
+    };
+    std::vector<Part> parts(weights.size() * streams.size());
+    const auto between = [](const Frame& a, const Frame& b) {
+        double sum = 0.0;
+        const auto x = a.pixels();
+        const auto y = b.pixels();
+        for (std::size_t i = 0; i < x.size(); ++i) {
+            const double difference = static_cast<double>(x[i]) - static_cast<double>(y[i]);
+            sum += difference * difference;
+        }
+        return sum / static_cast<double>(x.size());
+    };
+    const auto one = [&](std::size_t index) {
+        Part& part = parts[index];
+        const training::Stream& stream = streams[index % streams.size()];
+        auto model = PatchPredictor::load(weights[index / streams.size()], std::make_shared<compute::ReferenceBackend>());
+        if (!model) {
+            part.error = Error{model.error().code, std::format("'{}': {}", weights[index / streams.size()].string(), model.error().message)};
+            return;
+        }
+        part.persistence.assign(horizon, 0.0);
+        part.inLatents.assign(horizon, 0.0);
+        part.throughImages.assign(horizon, 0.0);
+        for (std::size_t last = 1; last + horizon < stream.frames.size(); ++last) {
+            const auto carried = (*model)->ahead(stream.frames[last - 1], stream.frames[last], horizon);
+            if (!carried) {
+                part.error = carried.error();
+                return;
+            }
+            Frame before = stream.frames[last - 1];
+            Frame current = stream.frames[last];
+            for (std::size_t step = 0; step < horizon; ++step) {
+                const Frame& came = stream.frames[last + 1 + step];
+                auto next = (*model)->step(before, current);
+                if (!next) {
+                    part.error = next.error();
+                    return;
+                }
+                part.persistence[step] += between(stream.frames[last], came);
+                part.inLatents[step] += between((*carried)[step], came);
+                part.throughImages[step] += between(*next, came);
+                before = std::move(current);
+                current = std::move(*next);
+            }
+        }
+    };
+    {
+        const unsigned threads = std::max(1U, std::min(workers, static_cast<unsigned>(parts.size())));
+        std::atomic<std::size_t> next{0};
+        std::vector<std::jthread> running;
+        for (unsigned thread = 0; thread < threads; ++thread) {
+            running.emplace_back([&] {
+                for (std::size_t index = next.fetch_add(1); index < parts.size(); index = next.fetch_add(1)) {
+                    one(index);
+                }
+            });
+        }
+    }
+    AheadMeasured measured;
+    for (const training::Stream& stream : streams) {
+        measured.starts += stream.frames.size() - 1 - horizon;
+    }
+    measured.persistence.assign(horizon, 0.0);
+    measured.inLatents.assign(weights.size(), std::vector<double>(horizon, 0.0));
+    measured.throughImages.assign(weights.size(), std::vector<double>(horizon, 0.0));
+    for (std::size_t index = 0; index < parts.size(); ++index) {
+        if (parts[index].error) {
+            return std::unexpected(*parts[index].error);
+        }
+        const std::size_t file = index / streams.size();
+        for (std::size_t step = 0; step < horizon; ++step) {
+            if (file == 0) {
+                measured.persistence[step] += parts[index].persistence[step] / static_cast<double>(measured.starts);
+            }
+            measured.inLatents[file][step] += parts[index].inLatents[step] / static_cast<double>(measured.starts);
+            measured.throughImages[file][step] += parts[index].throughImages[step] / static_cast<double>(measured.starts);
+        }
+    }
+    return measured;
+}
+
+/// Measures weights files several frames ahead and says it in `out`.
+[[nodiscard]] Result<void> runLookingAhead(const TrainOptions& options, std::ostream& out) {
+    const unsigned threads = options.threads != 0 ? options.threads : std::max(1U, std::thread::hardware_concurrency());
+    const auto measured = measureAhead(options.ahead, options.aheadOn, options.horizon, threads);
+    if (!measured) {
+        return std::unexpected(measured.error());
+    }
+    out << std::format("ahead       on {} recordings whose probe does not move, from {} pairs of frames; mean squared error against the frame that came, "
+                       "the reference backend\n",
+                       options.aheadOn.size(), measured->starts);
+    const auto line = [&](std::string_view name, const std::vector<double>& errors) {
+        std::string text = std::format("  {:<62}", name);
+        for (const double error : errors) {
+            text += std::format(" {:>10.6f}", error);
+        }
+        out << text << '\n';
+    };
+    std::string heading = std::format("  {:<62}", "frames ahead");
+    for (std::size_t step = 1; step <= options.horizon; ++step) {
+        heading += std::format(" {:>10}", step);
+    }
+    out << heading << '\n';
+    line("the last frame", measured->persistence);
+    for (std::size_t file = 0; file < options.ahead.size(); ++file) {
+        const std::string name = options.ahead[file].filename().string();
+        line(std::format("{}, carried in the latent space", name), measured->inLatents[file]);
+        line(std::format("{}, through its own images", name), measured->throughImages[file]);
+    }
+    return {};
+}
+
 /// Asks the latents of weights files what they hold, and says it in `out`.
 [[nodiscard]] Result<void> runAskingLatents(const TrainOptions& options, std::ostream& out, LatentConditions conditions = {}) {
     conditions.workers = options.threads != 0 ? options.threads : std::max(1U, std::thread::hardware_concurrency());
@@ -647,7 +853,8 @@ struct Scored {
                                   .steps = options.steps,
                                   .batch = options.batch,
                                   .seed = options.seed,
-                                  .workers = threads};
+                                  .workers = threads,
+                                  .latentSteps = options.latentSteps};
     auto training = training::Training::create(config, streams);
     if (!training) {
         return std::unexpected(training.error());
@@ -658,6 +865,15 @@ struct Scored {
     }
     out << std::format("training    {} recordings, {} frames; a patch predictor {}; {} steps of {} samples, seed {}, {} threads\n", streams.size(),
                        frames, options.actions ? "told the motion of the probe" : "told nothing", options.steps, options.batch, options.seed, threads);
+    if (options.latentSteps > 1) {
+        std::size_t still = 0;
+        for (const training::Stream& stream : streams) {
+            still += stream.columns.empty() || std::ranges::all_of(stream.columns, [](double moved) { return moved == 0.0; }) ? 1U : 0U;
+        }
+        out << std::format("  ahead     {} frames, the frames after the next predicted in the latent space; {} of the {} recordings have a probe that never moves, "
+                           "the others only where it stays in place\n",
+                           options.latentSteps, still, streams.size());
+    }
     for (const std::string& stream : described) {
         out << std::format("  from      {}\n", stream);
     }
@@ -694,8 +910,9 @@ struct Scored {
         const training::Losses losses = training->step();
         if (step % options.report == 0 || step == options.steps) {
             measured = training::measure(training->weights(), validation->stream, threads);
-            out << std::format("step {:6}  image loss {:.6f}  latent loss {:.6f}  validation MSE {:.6f}  (persistence {:.6f}, shifted persistence {:.6f})",
-                               step, losses.image, losses.latent, measured.learned, measured.persistence, measured.shifted);
+            out << std::format("step {:6}  image loss {:.6f}  latent loss {:.6f}  {}validation MSE {:.6f}  (persistence {:.6f}, shifted persistence {:.6f})",
+                               step, losses.image, losses.latent, options.latentSteps > 1 ? std::format("ahead loss {:.6f}  ", losses.ahead) : std::string{},
+                               measured.learned, measured.persistence, measured.shifted);
             if (options.loop) {
                 const auto maker = makerOf(training->weights());
                 if (!maker) {
@@ -742,6 +959,9 @@ struct Scored {
         {"validation_mse", std::format("{:.8f}", measured.learned)},
         {"validation_mse_persistence", std::format("{:.8f}", measured.persistence)},
         {"validation_mse_shifted_persistence", std::format("{:.8f}", measured.shifted)}};
+    if (options.latentSteps > 1) {
+        metadata["latent_steps"] = std::to_string(options.latentSteps);
+    }
     if (chosen) {
         // The chosen candidate is judged on seeds none was compared on, beside persistence on the same.
         const auto maker = makerOf(chosen->weights);

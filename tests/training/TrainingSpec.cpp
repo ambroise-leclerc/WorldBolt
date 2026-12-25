@@ -39,6 +39,79 @@ Frame drawnFrame(FrameGeometry geometry, Random& random, std::uint64_t sequence 
     return *frame;
 }
 
+const speclab::Register gradientOfStepsAhead{"The gradient of a prediction carried over several steps is the one finite differences give", "training,unit", [] {
+    return speclab::Test("TRN-GRAD-002")
+        .Then("with three frames ahead, for every weight, told the motion or not, the derivative of the whole loss is what moving that weight a little shows; a sample that is not carried adds nothing ahead", [] {
+            for (const bool actions : {false, true}) {
+                const Shape shape = smallShape(actions);
+                Random random{actions ? 17U : 15U};
+                Weights<double> weights = started<double>(shape, random);
+                const Perceptron<double> target = started<double>(shape, random).encoder;
+                const FrameGeometry geometry{4, 4};
+                const auto drawn = [&] { return drawnFrame(geometry, random); };
+                // Three samples of four patches: one carried under a probe that had moved, one carried under a still
+                // probe, one that is not carried.
+                Batch<double> batch;
+                const std::vector<Frame> first{drawn(), drawn()};
+                const std::vector<Frame> second{drawn(), drawn()};
+                const std::vector<Frame> third{drawn(), drawn()};
+                addSample(batch, shape, drawn(), drawn(), drawn(), ImageMotion{.toLast = 0.4, .toNext = -1.3}, first, true);
+                addSample(batch, shape, drawn(), drawn(), drawn(), ImageMotion{}, second, true);
+                Batch<double> withoutTheThird = batch;
+                addSample(batch, shape, drawn(), drawn(), drawn(), ImageMotion{.toLast = 0.2, .toNext = 0.7}, third, false);
+                Assertions::require(batch.samples == 3 && batch.further == 2 && batch.carried.size() == 3 && batch.later.size() == 3 * 2 * 4 * shape.pixels(),
+                                    "the batch is three samples that each hold two more frames");
+                Assertions::assertEqual(actions ? 3 * PatchPredictor::motionFeatures : 0, batch.toldLater.size());
+
+                Weights<double> gradient;
+                const Losses losses = lossOf(weights, target, batch, &gradient);
+                Assertions::assertTrue(losses.image > 0.0 && losses.latent > 0.0 && losses.ahead > 0.0, "the three parts of the loss are there");
+                Assertions::assertNear(losses.image + losses.latent + losses.ahead, losses.total(), 1e-15, "the loss is the sum of its parts");
+                // What is ahead is the mean over the further steps: for the two carried samples, by hand from the frames
+                // the weights predict two and three frames ahead, not clamped, it could be redone; here its size is
+                // checked against the same batch without the sample that is not carried, whose share is 2 of 3.
+                const Losses carriedOnly = lossOf(weights, target, withoutTheThird);
+                Assertions::assertNear(carriedOnly.ahead * 2.0 / 3.0, losses.ahead, 1e-12, "a sample that is not carried adds nothing ahead");
+                // The same batch with nothing carried is the loss of one step.
+                Batch<double> oneStep = batch;
+                std::ranges::fill(oneStep.carried, std::uint8_t{0});
+                const Losses plain = lossOf(weights, target, oneStep);
+                Assertions::assertTrue(plain.ahead == 0.0 && plain.image == losses.image && plain.latent == losses.latent,
+                                       "what is ahead changes nothing of the two parts of the first step");
+
+                const auto values = parametersOf(weights);
+                const auto slopes = parametersOf(gradient);
+                std::size_t checked = 0;
+                double largest = 0.0;
+                for (std::size_t array = 0; array < values.size(); ++array) {
+                    for (std::size_t i = 0; i < values[array]->size(); ++i) {
+                        const double kept = (*values[array])[i];
+                        constexpr double little = 1e-6;
+                        (*values[array])[i] = kept + little;
+                        const double above = lossOf(weights, target, batch).total();
+                        (*values[array])[i] = kept - little;
+                        const double below = lossOf(weights, target, batch).total();
+                        (*values[array])[i] = kept;
+                        const double shown = (above - below) / (2.0 * little);
+                        largest = std::max(largest, std::abs(shown - (*slopes[array])[i]));
+                        Assertions::require(std::abs(shown - (*slopes[array])[i]) < 1e-8, "weight {} of array {}: the trainer says {}, the loss shows {}", i,
+                                            array, (*slopes[array])[i], shown);
+                        ++checked;
+                    }
+                }
+                Assertions::assertEqual(actions ? 35U + 103U + 36U : 35U + 83U + 36U, checked);
+                std::println("gradient over three frames ahead, a small model {}: {} weights, the largest difference with finite differences {:.2e}",
+                             actions ? "told the motion" : "told nothing", checked, largest);
+                // The steps ahead do reach the weights: the gradient is not that of the first step alone.
+                Weights<double> ofOneStep;
+                static_cast<void>(lossOf(weights, target, oneStep, &ofOneStep));
+                Assertions::assertTrue(ofOneStep.encoder.first.weight != gradient.encoder.first.weight && ofOneStep.decoder.second.bias != gradient.decoder.second.bias,
+                                       "what is ahead is derived down to the encoder and the decoder");
+            }
+        })
+        .Execute();
+}};
+
 const speclab::Register gradientIsRight{"The gradient the trainer computes is the one finite differences give", "training,unit", [] {
     return speclab::Test("TRN-GRAD-001")
         .Then("for every weight of a small model, told the motion or not, the derivative of the loss is what moving that weight a little shows", [] {
@@ -209,6 +282,98 @@ const speclab::Register sameOnAnyThreads{"A training is the same for a seed, on 
         .Execute();
 }};
 
+const speclab::Register trainsAhead{"A training several frames ahead carries a prediction where the probe stays in place, and only there", "training,integration", [] {
+    return speclab::Test("TRN-AHEAD-001")
+        .Then("it is the same on any number of threads; a stream whose probe moves adds nothing ahead; and after its steps the model predicts three frames ahead, on a stream kept apart, better than before them", [] {
+            const std::vector<Stream> streams = syntheticStreams(); // the first tells no motion; the probe of the second never stays in place two frames
+            const auto trained = [&](unsigned workers) {
+                auto training = Training::create({.shape = {.actions = true}, .steps = 6, .batch = 6, .seed = 1, .workers = workers, .latentSteps = 3}, streams);
+                Assertions::require(training.has_value(), "the training must be creatable: {}", training ? "" : training.error().message);
+                std::vector<Losses> losses;
+                for (int step = 0; step < 6; ++step) {
+                    losses.push_back(training->step());
+                }
+                return std::pair{training->weights(), losses};
+            };
+            const auto [one, lossesOfOne] = trained(1);
+            const auto [four, lossesOfFour] = trained(4);
+            bool same = true;
+            const auto a = parametersOf(one);
+            const auto b = parametersOf(four);
+            for (std::size_t array = 0; array < a.size(); ++array) {
+                same = same && *a[array] == *b[array];
+            }
+            Assertions::assertTrue(same, "the weights are the same bit for bit on one thread and on four");
+            double ahead = 0.0;
+            for (std::size_t step = 0; step < lossesOfOne.size(); ++step) {
+                Assertions::assertTrue(lossesOfOne[step].ahead == lossesOfFour[step].ahead && lossesOfOne[step].total() == lossesOfFour[step].total(),
+                                       "and so are the losses of every step");
+                ahead += lossesOfOne[step].ahead;
+            }
+            Assertions::assertTrue(ahead > 0.0, "samples of the stream that tells no motion are carried ahead");
+            // The stream whose probe moves, alone: nothing is carried.
+            const std::vector<Stream> moving{streams[1]};
+            auto unmoved = Training::create({.shape = {.actions = true}, .steps = 4, .batch = 6, .seed = 1, .latentSteps = 3}, moving);
+            Assertions::require(unmoved.has_value(), "a stream whose probe moves can still be learned from");
+            for (int step = 0; step < 4; ++step) {
+                Assertions::assertEqual(0.0, unmoved->step().ahead);
+            }
+            // One frame ahead is the training of before: nothing is ahead.
+            auto plain = Training::create({.shape = {.actions = true}, .steps = 2, .batch = 6, .seed = 1}, streams);
+            Assertions::require(plain.has_value(), "the training of one frame ahead must be creatable");
+            Assertions::assertEqual(0.0, plain->step().ahead);
+            // What it refuses.
+            Assertions::assertTrue(!Training::create({.latentSteps = 0}, streams).has_value() && !Training::create({.latentSteps = 17}, streams).has_value(),
+                                   "no frame ahead, and more than sixteen");
+            std::vector<Stream> shortOne{{.frames = {streams[0].frames.begin(), streams[0].frames.begin() + 4}, .columns = {}}};
+            Assertions::assertTrue(Training::create({.latentSteps = 2}, shortOne).has_value() && !Training::create({.latentSteps = 3}, shortOne).has_value(),
+                                   "four frames are enough for two frames ahead and not for three");
+
+            // It learns: three frames ahead on a stream kept apart.
+            auto apart = SyntheticUltrasoundSource::create({.geometry = {32, 32}, .frameCount = 14, .seed = 9});
+            Assertions::require(apart.has_value(), "the synthetic source must be creatable");
+            std::vector<Frame> kept;
+            for (auto frame = (*apart)->next(); frame; frame = (*apart)->next()) {
+                kept.push_back(std::move(*frame));
+            }
+            const auto between = [](const Frame& x, const Frame& y) {
+                double sum = 0.0;
+                for (std::size_t i = 0; i < x.pixels().size(); ++i) {
+                    const double difference = static_cast<double>(x.pixels()[i]) - static_cast<double>(y.pixels()[i]);
+                    sum += difference * difference;
+                }
+                return sum / static_cast<double>(x.pixels().size());
+            };
+            // The error three frames ahead: of the model, and of the last frame.
+            const auto thirdAhead = [&](const Weights<float>& weights) {
+                double learned = 0.0;
+                double still = 0.0;
+                std::size_t count = 0;
+                for (std::size_t last = 1; last + 3 < kept.size(); ++last) {
+                    const std::vector<Frame> frames = predictedAhead(weights, kept[last - 1], kept[last], 3);
+                    learned += between(frames[2], kept[last + 3]);
+                    still += between(kept[last], kept[last + 3]);
+                    ++count;
+                }
+                return std::pair{learned / static_cast<double>(count), still / static_cast<double>(count)};
+            };
+            const std::vector<Stream> untold{streams[0], streams[0]};
+            auto training = Training::create({.steps = 240, .batch = 8, .seed = 3, .workers = 4, .latentSteps = 3}, untold);
+            Assertions::require(training.has_value(), "the training must be creatable");
+            const auto [before, lastFrame] = thirdAhead(training->weights());
+            for (std::uint64_t step = 0; step < 240; ++step) {
+                static_cast<void>(training->step());
+            }
+            const auto [after, sameLastFrame] = thirdAhead(training->weights());
+            // 240 steps on two short streams bring the model to about the last frame's error and no further: whether a
+            // model does better than the last frame is measured on the committed weights, not here.
+            std::println("three frames ahead on a stream kept apart: error {:.6f} before the training, {:.6f} after; the last frame {:.6f}", before, after, lastFrame);
+            Assertions::assertTrue(after < 0.5 * before, "the error three frames ahead is halved at least");
+            Assertions::assertEqual(lastFrame, sameLastFrame);
+        })
+        .Execute();
+}};
+
 const speclab::Register learns{"A training lowers the error of the model on frames it did not see", "training,integration", [] {
     return speclab::Test("TRN-LEARN-001")
         .Then("after its steps the model predicts a stream kept apart better than before them, and no worse than half way", [] {
@@ -248,7 +413,7 @@ const speclab::Register learns{"A training lowers the error of the model on fram
 
 const speclab::Register agreesWithTheEngine{"The trainer and the engine compute the same model", "training,integration", [] {
     return speclab::Test("TRN-ENGINE-001")
-        .Then("the weights of the trainer, written as a file and read back, give in the engine the frame the trainer predicts, told the motion or not", [] {
+        .Then("the weights of the trainer, written as a file and read back, give in the engine the frame the trainer predicts, and the frames it predicts several frames ahead, told the motion or not", [] {
             for (const bool actions : {false, true}) {
                 Random random{actions ? 11U : 13U};
                 const Shape shape{.actions = actions};
@@ -288,6 +453,28 @@ const speclab::Register agreesWithTheEngine{"The trainer and the engine compute 
                              actions ? "told the motion" : "told nothing", largest);
                 Assertions::assertTrue(moved > 0.05F, "the model changes the frame: the comparison is not of two copies of the last frame");
                 Assertions::require(largest <= 1e-5F, "the largest difference is {}, above the tolerance of 1e-5", largest);
+                // Several frames ahead, carried in the latent space: the engine and the trainer give the same frames,
+                // the first of them the frame of a step.
+                const auto engineAhead = (*model)->ahead(previous, last, 3, motion);
+                Assertions::require(engineAhead.has_value() && engineAhead->size() == 3, "the engine must compute three frames ahead");
+                const std::vector<Frame> trainerAhead = predictedAhead(converted<double>(weights), previous, last, 3, motion);
+                Assertions::require(trainerAhead.size() == 3, "the trainer predicts three frames ahead");
+                Assertions::assertTrue(std::ranges::equal(trainerAhead.front().pixels(), trainer.pixels()), "the first frame ahead is the frame of a step, in the trainer");
+                float largestAhead = 0.0F;
+                float movedAhead = 0.0F;
+                for (std::size_t step = 0; step < 3; ++step) {
+                    for (std::size_t i = 0; i < trainerAhead[step].pixels().size(); ++i) {
+                        largestAhead = std::max(largestAhead, std::abs(trainerAhead[step].pixels()[i] - (*engineAhead)[step].pixels()[i]));
+                    }
+                }
+                for (std::size_t i = 0; i < trainerAhead[2].pixels().size(); ++i) {
+                    movedAhead = std::max(movedAhead, std::abs(trainerAhead[2].pixels()[i] - trainerAhead[0].pixels()[i]));
+                }
+                std::println("three frames ahead in the trainer and in the engine, {}: the largest difference of a pixel is {:.2e}",
+                             actions ? "told the motion" : "told nothing", largestAhead);
+                Assertions::assertTrue(movedAhead > 0.05F, "the third frame ahead is not the first");
+                Assertions::require(largestAhead <= 1e-5F, "ahead, the largest difference is {}, above the tolerance of 1e-5", largestAhead);
+                Assertions::assertTrue(predictedAhead(converted<double>(weights), previous, last, 0, motion).empty(), "no frame ahead is no frame");
                 if (actions) {
                     // Told another motion, the engine predicts another frame: the motion is used.
                     const auto still = (*model)->step(previous, last, {});

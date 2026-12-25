@@ -253,6 +253,64 @@ public:
         return frame(*readable, last);
     }
 
+    /// The `steps` frames that follow `previous` and `last`, each with the sequence number and time
+    /// of `last`. The first is the frame `step` gives. The others are carried in the latent space:
+    /// the latent the predictor gave stands for the latent of the frame it predicted, the
+    /// predictor is asked again, and the changes the decoder gives are added one after the other
+    /// to the last frame; no frame is encoded after the first two. The probe is taken to stay
+    /// where the first step left it: a latent cannot be displaced as a frame is.
+    [[nodiscard]] Result<std::vector<Frame>> ahead(const Frame& previous, const Frame& last, std::size_t steps, Motion motion = {}) const {
+        std::vector<Frame> frames;
+        if (steps == 0) {
+            return frames;
+        }
+        auto first = lookAhead(previous, last, motion);
+        if (!first) {
+            return std::unexpected(first.error());
+        }
+        const compute::Backend& compute = *backend_;
+        const std::size_t count = first->current.shape()[0];
+        compute::Tensor latentBefore = std::move(first->latentCurrent);
+        compute::Tensor latentCurrent = std::move(first->latentNext);
+        compute::Tensor changed = std::move(first->current); // the last frame and every change so far, not clamped
+        frames.reserve(steps);
+        for (std::size_t step = 0; step < steps; ++step) {
+            const auto change = decoder_.apply(compute, latentCurrent);
+            if (!change) {
+                return std::unexpected(change.error());
+            }
+            auto sum = compute.add(changed, *change);
+            if (!sum) {
+                return std::unexpected(sum.error());
+            }
+            changed = std::move(*sum);
+            auto bounded = compute.clamp(changed, 0.0F, 1.0F);
+            if (!bounded) {
+                return std::unexpected(bounded.error());
+            }
+            const auto readable = compute.fetch(std::move(*bounded));
+            if (!readable) {
+                return std::unexpected(readable.error());
+            }
+            auto predicted = frame(*readable, last);
+            if (!predicted) {
+                return std::unexpected(predicted.error());
+            }
+            frames.push_back(std::move(*predicted));
+            if (step + 1 == steps) {
+                break;
+            }
+            // At the second step the frame before is the last one, displaced as it was; nothing moves after.
+            auto next = predictedFrom(latentBefore, latentCurrent, count, step == 0 ? Motion{.toLast = motion.toNext, .toNext = 0.0} : Motion{});
+            if (!next) {
+                return std::unexpected(next.error());
+            }
+            latentBefore = std::move(latentCurrent);
+            latentCurrent = std::move(*next);
+        }
+        return frames;
+    }
+
     /// The latents of a step, brought to where the program reads them (ADR-006, point 9): one row
     /// for each patch, the patches in the order of the rows of the frame. They are for inspection
     /// and for measures of their own, never the basis of a comparison between two models.
@@ -336,8 +394,24 @@ private:
         if (!latentBefore || !latentCurrent) {
             return std::unexpected(!latentBefore ? latentBefore.error() : latentCurrent.error());
         }
-        const auto meanBefore = compute.meanOfRows(*latentBefore);
-        const auto meanCurrent = compute.meanOfRows(*latentCurrent);
+        auto latentNext = predictedFrom(*latentBefore, *latentCurrent, count, motion);
+        if (!latentNext) {
+            return std::unexpected(latentNext.error());
+        }
+        return Ahead{.geometry = geometry,
+                     .current = std::move(*current),
+                     .latentBefore = std::move(*latentBefore),
+                     .latentCurrent = std::move(*latentCurrent),
+                     .latentNext = std::move(*latentNext)};
+    }
+
+    /// What the predictor gives from the latents of two frames that follow each other, one row
+    /// for each of `count` patches: the latent of the frame to come.
+    [[nodiscard]] Result<compute::Tensor> predictedFrom(const compute::Tensor& latentBefore, const compute::Tensor& latentCurrent, std::size_t count,
+                                                        Motion motion) const {
+        const compute::Backend& compute = *backend_;
+        const auto meanBefore = compute.meanOfRows(latentBefore);
+        const auto meanCurrent = compute.meanOfRows(latentCurrent);
         if (!meanBefore || !meanCurrent) {
             return std::unexpected(!meanBefore ? meanBefore.error() : meanCurrent.error());
         }
@@ -346,7 +420,7 @@ private:
         if (!contextBefore || !contextCurrent) {
             return std::unexpected(!contextBefore ? contextBefore.error() : contextCurrent.error());
         }
-        std::array<const compute::Tensor*, 5> parts{&*latentBefore, &*latentCurrent, &*contextBefore, &*contextCurrent, nullptr};
+        std::array<const compute::Tensor*, 5> parts{&latentBefore, &latentCurrent, &*contextBefore, &*contextCurrent, nullptr};
         Result<compute::Tensor> told = fail(ErrorCode::NotReady, "no motion is told to this model");
         if (withActions_) {
             // How far the frames were displaced, one row, repeated for every patch.
@@ -369,15 +443,7 @@ private:
         if (!joined) {
             return std::unexpected(joined.error());
         }
-        auto latentNext = predictor_.apply(compute, *joined);
-        if (!latentNext) {
-            return std::unexpected(latentNext.error());
-        }
-        return Ahead{.geometry = geometry,
-                     .current = std::move(*current),
-                     .latentBefore = std::move(*latentBefore),
-                     .latentCurrent = std::move(*latentCurrent),
-                     .latentNext = std::move(*latentNext)};
+        return predictor_.apply(compute, *joined);
     }
 
     /// An action as a displacement of the image, in columns. 0 when the model does not know what a

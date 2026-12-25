@@ -434,7 +434,7 @@ const speclab::Register laterVersionsReproduceTraining{"Every committed version 
     return speclab::Test("MOD-LEARNED-007")
         .Then("on the example each file carries, with the motion it carries when the model is told one, no pixel differs by more than the stated tolerance, and each model names its own file", [] {
             std::set<std::string> digests;
-            for (const std::string_view version : {"v1", "v2", "v3", "v4", "v5", "v6"}) {
+            for (const std::string_view version : {"v1", "v2", "v3", "v4", "v5", "v6", "v7"}) {
                 const auto path = std::filesystem::path{WORLDBOLT_MODELS_DIR} / std::format("patch-predictor-{}.safetensors", version);
                 const auto weights = compute::readSafetensors(path);
                 Assertions::require(weights.has_value(), "the weights of {} must be readable", version);
@@ -464,7 +464,7 @@ const speclab::Register laterVersionsReproduceTraining{"Every committed version 
                 Assertions::require(largest <= goldenTolerance, "{}: the largest difference is {}, above the tolerance of {}", version, largest,
                                     goldenTolerance);
             }
-            Assertions::assertEqual(6, digests.size());
+            Assertions::assertEqual(7, digests.size());
             const auto fourth = loadVersion("v4");
             const auto third = loadVersion("v3");
             Assertions::assertTrue(fourth->usesActions() && !third->usesActions(), "version 4 is the first that is told the motion of the probe");
@@ -635,6 +635,151 @@ const speclab::Register toldTheMotionOnEveryBackend{"The patch predictor told th
                 Assertions::require(largest <= goldenTolerance, "{}: the largest difference is {}, above the tolerance of {}", backend->name(), largest,
                                     goldenTolerance);
             }
+        })
+        .Execute();
+}};
+
+const speclab::Register looksSeveralFramesAhead{"The patch predictor predicts several frames ahead, carried in the latent space", "models,integration", [] {
+    return speclab::Test("MOD-LEARNED-015")
+        .Then("the first frame is the frame of a step, bit for bit; the others are predicted without a frame being encoded, and are not those of a model given its own images; on every backend they are those of the reference within the tolerance", [] {
+            const auto path = std::filesystem::path{WORLDBOLT_MODELS_DIR} / "patch-predictor-v6.safetensors";
+            const auto reference = loadVersion("v6");
+            const Frame previous = synthetic(100, 3);
+            const Frame last = synthetic(100, 4);
+            const PatchPredictor::Motion motion{.toLast = 0.4, .toNext = -1.3};
+            const auto none = reference->ahead(previous, last, 0, motion);
+            Assertions::require(none.has_value() && none->empty(), "no frame ahead is no frame");
+            const auto one = reference->step(previous, last, motion);
+            const auto four = reference->ahead(previous, last, 4, motion);
+            Assertions::require(one.has_value() && four.has_value(), "the model must compute: {}", four ? "" : four.error().message);
+            Assertions::assertEqual(4U, four->size());
+            Assertions::assertTrue(std::ranges::equal(one->pixels(), four->front().pixels()), "the first frame ahead is the frame of a step");
+            for (const Frame& frame : *four) {
+                Assertions::assertTrue(frame.geometry() == last.geometry() && frame.sequence() == last.sequence() &&
+                                           std::ranges::all_of(frame.pixels(), [](float pixel) { return pixel >= 0.0F && pixel <= 1.0F; }),
+                                       "a frame ahead has the geometry and the number of the last frame, and intensities between 0 and 1");
+            }
+            Assertions::assertTrue(!std::ranges::equal((*four)[0].pixels(), (*four)[1].pixels()) && !std::ranges::equal((*four)[1].pixels(), (*four)[3].pixels()),
+                                   "the frames ahead are not one frame repeated");
+            // Asked for fewer, the model gives the first of the same frames: a frame does not depend on those after it.
+            const auto two = reference->ahead(previous, last, 2, motion);
+            Assertions::require(two.has_value() && two->size() == 2, "two frames ahead");
+            Assertions::assertTrue(std::ranges::equal((*two)[1].pixels(), (*four)[1].pixels()), "the second frame is the same whether two or four are asked");
+            // Carried through its own images, the model gives other frames: there the predicted frame is encoded again.
+            const auto throughImages = reference->step(last, *one, {.toLast = motion.toNext, .toNext = 0.0});
+            Assertions::require(throughImages.has_value(), "the model must compute a step from its own image");
+            float apart = 0.0F;
+            for (std::size_t i = 0; i < throughImages->pixels().size(); ++i) {
+                apart = std::max(apart, std::abs(throughImages->pixels()[i] - (*four)[1].pixels()[i]));
+            }
+            Assertions::assertTrue(apart > 1e-3F, "carried in the latent space is not carried through images");
+            // A model told nothing ignores the motion ahead as it does in a step.
+            const auto third = loadVersion("v3");
+            const auto told = third->ahead(previous, last, 3, motion);
+            const auto untold = third->ahead(previous, last, 3);
+            Assertions::require(told.has_value() && untold.has_value(), "version 3 must compute ahead");
+            Assertions::assertTrue(std::ranges::equal(told->back().pixels(), untold->back().pixels()), "a model told nothing ignores a motion, ahead too");
+            const auto mismatched = reference->ahead(previous, synthetic(100, 4, {64, 64}), 2);
+            Assertions::assertTrue(!mismatched.has_value(), "two frames of two geometries are refused");
+
+            std::vector<std::shared_ptr<const compute::Backend>> backends;
+            if (const auto avx2 = compute::Avx2Backend::create(compute::probeProcessor().vectorUnits); avx2) {
+                backends.push_back(*avx2);
+            }
+            if (const auto adapters = compute::enumerateVulkanAdapters(); adapters) {
+                for (std::size_t adapter = 0; adapter < adapters->size(); ++adapter) {
+                    if (const auto backend = compute::VulkanBackend::create(adapter, compute::hostDomain); backend) {
+                        backends.push_back(*backend);
+                    }
+                }
+            }
+            for (const auto& backend : backends) {
+                auto model = PatchPredictor::load(path, backend);
+                Assertions::require(model.has_value(), "version 6 must load on {}", backend->name());
+                const auto computed = (*model)->ahead(previous, last, 4, motion);
+                Assertions::require(computed.has_value() && computed->size() == 4, "{} must compute four frames ahead", backend->name());
+                float largest = 0.0F;
+                for (std::size_t step = 0; step < 4; ++step) {
+                    for (std::size_t i = 0; i < (*four)[step].pixels().size(); ++i) {
+                        largest = std::max(largest, std::abs((*four)[step].pixels()[i] - (*computed)[step].pixels()[i]));
+                    }
+                }
+                std::println("version 6, four frames ahead on {}: largest pixel difference from the reference {:.3g}", backend->name(), largest);
+                Assertions::require(largest <= goldenTolerance, "{}: the largest difference is {}, above the tolerance of {}", backend->name(), largest,
+                                    goldenTolerance);
+            }
+        })
+        .Execute();
+}};
+
+const speclab::Register trainedAheadSeesFurther{"Trained three frames ahead, the patch predictor is nearer to the frame that comes three frames later", "models,integration", [] {
+    return speclab::Test("MOD-LEARNED-016")
+        .Then("on three scenes no training used, with the probe still, version 7 carried in the latent space is, three frames ahead, below the last frame on each scene, below version 6 carried the same way, and below itself carried through its own images", [] {
+            const auto sixth = loadVersion("v6");
+            const auto seventh = loadVersion("v7");
+            const auto between = [](const Frame& x, const Frame& y) {
+                double sum = 0.0;
+                for (std::size_t i = 0; i < x.pixels().size(); ++i) {
+                    const double difference = static_cast<double>(x.pixels()[i]) - static_cast<double>(y.pixels()[i]);
+                    sum += difference * difference;
+                }
+                return sum / static_cast<double>(x.pixels().size());
+            };
+            // Sums over the scenes of the mean error of each scene: [frames ahead - 1].
+            std::array<double, 3> lastFrame{};
+            std::array<double, 3> sixthInLatents{};
+            std::array<double, 3> seventhInLatents{};
+            double seventhThroughImages = 0.0;
+            for (const std::uint64_t scene : {301U, 302U, 303U}) {
+                auto source = SimulatedUltrasoundSource::create(sceneOf(scene, {.frameCount = 24, .seed = scene}));
+                Assertions::require(source.has_value(), "scene {} must be a source", scene);
+                std::vector<Frame> frames;
+                for (auto frame = (*source)->next(); frame; frame = (*source)->next()) {
+                    frames.push_back(std::move(*frame));
+                }
+                Assertions::require(frames.size() == 24, "a scene of 24 frames");
+                std::array<double, 3> still{};
+                std::array<double, 3> bySixth{};
+                std::array<double, 3> bySeventh{};
+                double throughImages = 0.0;
+                std::size_t starts = 0;
+                for (std::size_t last = 1; last + 3 < frames.size(); ++last, ++starts) {
+                    const auto six = sixth->ahead(frames[last - 1], frames[last], 3);
+                    const auto seven = seventh->ahead(frames[last - 1], frames[last], 3);
+                    Assertions::require(six.has_value() && seven.has_value(), "both versions must compute three frames ahead");
+                    for (std::size_t step = 0; step < 3; ++step) {
+                        still[step] += between(frames[last], frames[last + 1 + step]);
+                        bySixth[step] += between((*six)[step], frames[last + 1 + step]);
+                        bySeventh[step] += between((*seven)[step], frames[last + 1 + step]);
+                    }
+                    // Version 7 given its own images as if they were frames, three times.
+                    const auto second = seventh->step(frames[last], seven->front());
+                    Assertions::require(second.has_value(), "a step from a predicted image");
+                    const auto third = seventh->step(seven->front(), *second);
+                    Assertions::require(third.has_value(), "a step from two predicted images");
+                    throughImages += between(*third, frames[last + 3]);
+                }
+                const auto count = static_cast<double>(starts);
+                std::println("scene {}, {} starts, three frames ahead: the last frame {:.6f}, v6 in the latent space {:.6f}, v7 in the latent space {:.6f}, v7 through its "
+                             "images {:.6f}; one frame ahead: v6 {:.6f}, v7 {:.6f}",
+                             scene, starts, still[2] / count, bySixth[2] / count, bySeventh[2] / count, throughImages / count, bySixth[0] / count,
+                             bySeventh[0] / count);
+                Assertions::assertTrue(bySeventh[2] < still[2], std::format("three frames ahead, version 7 is below the last frame on scene {}", scene));
+                for (std::size_t step = 0; step < 3; ++step) {
+                    lastFrame[step] += still[step] / count;
+                    sixthInLatents[step] += bySixth[step] / count;
+                    seventhInLatents[step] += bySeventh[step] / count;
+                }
+                seventhThroughImages += throughImages / count;
+            }
+            std::println("over the three scenes, 1, 2 and 3 frames ahead: the last frame {:.6f} {:.6f} {:.6f}; v6 {:.6f} {:.6f} {:.6f}; v7 {:.6f} {:.6f} {:.6f}",
+                         lastFrame[0] / 3, lastFrame[1] / 3, lastFrame[2] / 3, sixthInLatents[0] / 3, sixthInLatents[1] / 3, sixthInLatents[2] / 3,
+                         seventhInLatents[0] / 3, seventhInLatents[1] / 3, seventhInLatents[2] / 3);
+            Assertions::assertTrue(seventhInLatents[2] < sixthInLatents[2], "three frames ahead, the version trained ahead is below the one that was not");
+            Assertions::assertTrue(seventhInLatents[2] < seventhThroughImages, "and is nearer carried in the latent space than through its own images");
+            Assertions::assertTrue(seventhInLatents[2] < 0.75 * lastFrame[2], "and a quarter below the last frame at least");
+            // One frame ahead neither is the lower everywhere: version 7 is on these three scenes, version 6 on the
+            // sixteen recordings of the record of the weights. Nothing is asserted of it here.
         })
         .Execute();
 }};

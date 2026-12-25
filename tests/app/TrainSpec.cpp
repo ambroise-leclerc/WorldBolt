@@ -227,6 +227,92 @@ const speclab::Register trainsFromTheCommandLine{"The trainer writes a weights f
         .Execute();
 }};
 
+const speclab::Register measuresAhead{"Weights are measured several frames ahead, beside the last frame", "app,integration", [] {
+    return speclab::Test("APP-AHEAD-001")
+        .Then("one frame ahead, carried in the latent space and through images are the same figure, that of a step; the last frame's error is that of the frames so many apart; a recording whose probe moves, or too short, is refused", [] {
+            const TempFile still{"still.wbrec"};
+            const TempFile moving{"moving.wbrec"};
+            record(still.path(), 21, false);
+            record(moving.path(), 22, true);
+            const std::vector<std::filesystem::path> weights{std::filesystem::path{WORLDBOLT_MODELS_DIR} / "patch-predictor-v3.safetensors",
+                                                             std::filesystem::path{WORLDBOLT_MODELS_DIR} / "patch-predictor-v6.safetensors"};
+            const std::vector<std::filesystem::path> recordings{still.path()};
+            const auto measured = measureAhead(weights, recordings, 3, 2);
+            Assertions::require(measured.has_value(), "the weights must be measured ahead: {}", measured ? "" : measured.error().message);
+            // 16 frames: a prediction starts from frames 0 and 1 up to frames 11 and 12, which have three frames after them.
+            Assertions::assertEqual(12U, measured->starts);
+            Assertions::require(measured->persistence.size() == 3 && measured->inLatents.size() == 2 && measured->throughImages.size() == 2 &&
+                                    measured->inLatents[1].size() == 3,
+                                "a figure for each of three frames ahead, for the last frame and for each weights file both ways");
+            for (std::size_t file = 0; file < 2; ++file) {
+                Assertions::assertEqual(measured->inLatents[file][0], measured->throughImages[file][0]);
+                Assertions::assertTrue(measured->inLatents[file][1] != measured->throughImages[file][1], "two frames ahead the two ways differ");
+                Assertions::assertTrue(std::ranges::all_of(measured->inLatents[file], [](double error) { return error > 0.0; }), "every figure is an error");
+            }
+            // The error of the last frame, by hand from the recording.
+            auto reader = RecordingReader::open(still.path());
+            Assertions::require(reader.has_value(), "the recording must open");
+            std::vector<Frame> frames;
+            for (auto frame = reader->next(); frame; frame = reader->next()) {
+                frames.push_back(std::move(*frame));
+            }
+            for (std::size_t ahead = 1; ahead <= 3; ++ahead) {
+                double sum = 0.0;
+                for (std::size_t last = 1; last + 3 < frames.size(); ++last) {
+                    double squares = 0.0;
+                    for (std::size_t i = 0; i < frames[last].pixels().size(); ++i) {
+                        const double difference = static_cast<double>(frames[last].pixels()[i]) - static_cast<double>(frames[last + ahead].pixels()[i]);
+                        squares += difference * difference;
+                    }
+                    sum += squares / static_cast<double>(frames[last].pixels().size());
+                }
+                Assertions::assertNear(sum / 12.0, measured->persistence[ahead - 1], 1e-12, "the last frame's error is that of frames so many apart");
+            }
+            const auto again = measureAhead(weights, recordings, 3, 1);
+            Assertions::require(again.has_value(), "the same must be measured on one thread");
+            Assertions::assertTrue(again->inLatents == measured->inLatents && again->throughImages == measured->throughImages && again->persistence == measured->persistence,
+                                   "the figures do not depend on the threads");
+
+            const std::vector<std::filesystem::path> moved{still.path(), moving.path()};
+            const auto refused = measureAhead(weights, moved, 3, 1);
+            Assertions::require(!refused.has_value() && refused.error().message.contains("moving.wbrec") && refused.error().message.contains("its probe moves"),
+                                "a recording whose probe moves is refused, by its name");
+            const auto tooFar = measureAhead(weights, recordings, 15, 1);
+            Assertions::require(!tooFar.has_value() && tooFar.error().message.contains("17 frames at least"), "fifteen frames ahead need more than sixteen frames");
+
+            TrainOptions options;
+            options.ahead = weights;
+            options.aheadOn = recordings;
+            options.horizon = 2;
+            options.threads = 2;
+            std::ostringstream said;
+            Assertions::require(runLookingAhead(options, said).has_value(), "the measure must run from the options");
+            const std::string text = said.str();
+            Assertions::assertTrue(text.contains("ahead       on 1 recordings whose probe does not move, from 13 pairs of frames") && text.contains("the last frame") &&
+                                       text.contains("patch-predictor-v6.safetensors, carried in the latent space") &&
+                                       text.contains("patch-predictor-v6.safetensors, through its own images"),
+                                   std::format("what was measured is said: {}", text));
+
+            const auto parse = [](std::initializer_list<std::string_view> arguments) { return parseTrainOptions(std::vector<std::string_view>{arguments}); };
+            const auto parsed = parse({"--ahead", "a.safetensors", "b.safetensors", "--on", "x.wbrec", "--horizon", "6"});
+            Assertions::require(parsed.has_value() && parsed->ahead.size() == 2 && parsed->aheadOn.size() == 1 && parsed->horizon == 6 && parsed->score.empty(),
+                                "weights, then the recordings to measure them on, and how far ahead");
+            Assertions::assertEqual(4U, parse({"--ahead", "a.safetensors", "--on", "x.wbrec"})->horizon);
+            Assertions::assertTrue(!parse({"--ahead", "a.safetensors"}).has_value() && !parse({"--ahead", "--on", "x.wbrec"}).has_value() &&
+                                       !parse({"--ahead", "a.safetensors", "--on", "x.wbrec", "--horizon", "17"}).has_value() &&
+                                       !parse({"--ahead", "a.safetensors", "--on", "x.wbrec", "--horizon", "0"}).has_value() &&
+                                       !parse({"x.wbrec", "--validation", "v.wbrec", "--output", "o.safetensors", "--horizon", "3"}).has_value(),
+                                   "weights without recordings, recordings without weights, a horizon out of 1 to 16, and a horizon with a training are refused");
+            const auto training = parse({"x.wbrec", "--validation", "v.wbrec", "--output", "o.safetensors", "--latent-steps", "3"});
+            Assertions::require(training.has_value() && training->latentSteps == 3, "a training is asked for three frames ahead");
+            Assertions::assertEqual(1U, parse({"x.wbrec", "--validation", "v.wbrec", "--output", "o.safetensors"})->latentSteps);
+            Assertions::assertTrue(!parse({"x.wbrec", "--validation", "v.wbrec", "--output", "o.safetensors", "--latent-steps", "0"}).has_value() &&
+                                       !parse({"x.wbrec", "--validation", "v.wbrec", "--output", "o.safetensors", "--latent-steps", "17"}).has_value(),
+                                   "a training is 1 to 16 frames ahead");
+        })
+        .Execute();
+}};
+
 const speclab::Register scoresOnRecordings{"Weights are scored on recordings, beside the two persistences", "app,integration", [] {
     return speclab::Test("APP-SCORE-001")
         .Then("each recording is replayed with its actions to the references and to each weights file; a recording that tells no motion has no shifted persistence; and the count of those below both is that of the figures", [] {
