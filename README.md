@@ -91,8 +91,9 @@ frame and the path of its own latent. Simulated data.</sub>
 ![The panel of the bricks of a learned model: two frames through one encoder, the predictor, the decoder and the frame predicted, with the size of what passes](docs/images/model-bricks.png)
 
 <sub>Version 6 of the patch predictor as its bricks, for frames of 128 x 128: 256 patches of 64
-numbers go into the encoder, 256 latents of 64 numbers come out. Sizes, taken from the weights
-file: nothing in this view is measured. Simulated data.</sub>
+numbers go into the encoder, 256 latents of 64 numbers come out. The sizes are taken from the
+weights file and are not measured; the time of each brick is, here on the AVX2 backend of the
+development machine: on a card no brick has a time. Simulated data.</sub>
 
 ![The guided path of a session with the simulated arm, at its fifth station, with the lines it speaks of and where one of them comes from](docs/images/guided-path.png)
 

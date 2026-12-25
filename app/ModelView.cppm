@@ -15,6 +15,7 @@ export module worldbolt.app.modelview;
 
 import std;
 import worldbolt.core;
+import worldbolt.events;
 import worldbolt.models.learned;
 import worldbolt.compute.vulkan.backend;
 import worldbolt.app.shown;
@@ -28,6 +29,9 @@ struct BricksShown {
     PatchPredictor::Bricks bricks{};
     FrameGeometry geometry{};
     std::string computedBy; ///< The backend, as it names itself, and its device when it has one.
+    /// Whether what computes it computes an operation when it is asked for: only then can the time
+    /// of one brick be read around it.
+    bool computedAtOnce{true};
 
     /// Patches in a frame.
     [[nodiscard]] std::size_t patches() const noexcept {
@@ -41,6 +45,39 @@ struct BricksShown {
     [[nodiscard]] std::size_t predictorWeights() const noexcept { return weightsOf(bricks.predictorInputs, bricks.predictorHidden, bricks.latent); }
     [[nodiscard]] std::size_t decoderWeights() const noexcept { return weightsOf(bricks.latent, bricks.decoderHidden, bricks.pixels); }
 };
+
+/// What each brick of a model took, as the model said it in the stream of the engine: the mean
+/// over the steps it was said for.
+struct BrickTimes {
+    std::array<double, 3> seconds{}; ///< The encoder for both frames, the predictor with what it is given, the decoder.
+    std::uint64_t steps{0};          ///< The steps they are the mean of. 0: nothing was said.
+    double wholeSeconds{0.0};        ///< The model's whole prediction over the same span, as the session timed it. 0: not known.
+
+    [[nodiscard]] double bricks() const noexcept { return seconds[0] + seconds[1] + seconds[2]; }
+};
+
+/// The times of the bricks in what a stream said over a span: `during` is what was published
+/// over it. Nothing was said where the model had no stream, where its backend does not compute at
+/// once, and before its first step.
+[[nodiscard]] BrickTimes brickTimes(const Totals& during, EventStream& events) {
+    BrickTimes times;
+    std::uint64_t fewest = std::numeric_limits<std::uint64_t>::max();
+    std::array<std::chrono::nanoseconds, 3> totals{};
+    for (std::size_t brick = 0; brick < PatchPredictor::brickNames.size(); ++brick) {
+        const auto found = during.parts.find(events.name(PatchPredictor::brickNames[brick]));
+        if (found == during.parts.end() || found->second.times == 0) {
+            return times;
+        }
+        fewest = std::min(fewest, found->second.times);
+        totals[brick] = found->second.total;
+        times.seconds[brick] = std::chrono::duration<double>(found->second.total).count() / static_cast<double>(found->second.times);
+    }
+    times.steps = fewest;
+    if (const auto whole = during.parts.find(events.name("predict")); whole != during.parts.end() && whole->second.times > 0) {
+        times.wholeSeconds = std::chrono::duration<double>(whole->second.total).count() / static_cast<double>(whole->second.times);
+    }
+    return times;
+}
 
 /// The colours of the view of a model, as a word reads: opacity, red, green, blue.
 struct ModelColours {
@@ -56,7 +93,11 @@ struct ModelColours {
 /// the encoder; the predictor, given the latents of both and what a patch knows of the rest; the
 /// decoder; and the frame predicted. A box for each brick, a line for each tensor that passes,
 /// and the words of both for the page.
-[[nodiscard]] DeviceDrawing drawModel(Area where, const BricksShown& shown) {
+///
+/// With `times`, each brick says what it took at a step, and a line gives the three with what
+/// the whole prediction took. Without, or when nothing was said, a line says why no time is
+/// shown: a figure that is not measured is not drawn.
+[[nodiscard]] DeviceDrawing drawModel(Area where, const BricksShown& shown, const BrickTimes* times = nullptr) {
     using Shape = compute::VulkanBackend::Shape;
     DeviceDrawing drawing;
     if (where.width <= 0.0F || where.height <= 0.0F) {
@@ -95,8 +136,28 @@ struct ModelColours {
                                                              b.toldTheMotion ? ", displaced as the probe moved," : "", patches, b.pixels));
     drawing.rows.emplace_back("Weights", std::format("{} in all, read from the file of the model", shown.encoderWeights() + shown.predictorWeights() + shown.decoderWeights()));
     drawing.rows.emplace_back("Computed by", shown.computedBy);
-    drawing.rows.emplace_back("What this is", "sizes, as the weights and the stream state them, and their products: nothing here is measured. What each brick costs in time is "
-                                              "not shown: the engine publishes its kernels by operation, not by brick");
+    const bool timed = times != nullptr && times->steps > 0;
+    const auto took = [](double seconds) { return std::format("{:.3f} ms", seconds * 1e3); };
+    if (timed) {
+        drawing.rows.emplace_back(
+            "Time of each brick",
+            std::format("encoder {} for both frames, predictor {} with what it is given, decoder {}: the mean over {} steps since the session was last started, read by "
+                        "the model on the clock of the machine around each brick{}",
+                        took(times->seconds[0]), took(times->seconds[1]), took(times->seconds[2]), times->steps,
+                        times->wholeSeconds > 0.0
+                            ? std::format(". The whole prediction took {} a step, as the session timed it: the other {} are the frames cut into patches, displaced, "
+                                          "placed, summed, bounded and brought back",
+                                          took(times->wholeSeconds), took(std::max(0.0, times->wholeSeconds - times->bricks())))
+                            : std::string{}));
+    } else {
+        drawing.rows.emplace_back("Time of each brick",
+                                  !shown.computedAtOnce ? std::string{"not measured: what computes this model records its kernels and computes them together, once they are "
+                                                                      "handed over, so that the time around one brick is not the time it takes. On a backend of the "
+                                                                      "processor each brick is timed"}
+                                                        : std::string{"not measured: the model said nothing of its bricks yet, or was given no stream to say it in"});
+    }
+    drawing.rows.emplace_back("What this is", "the sizes are those the weights and the stream state, and their products: they are not measured. A time, where one is shown, "
+                                              "is a measure, with what measured it; the boxes are as large as their place, not as their time");
 
     if (where.width < 520.0F || where.height < 220.0F) {
         words("this view is too small for the bricks of a model: enlarge it", where.x + 8.0F, where.y + 8.0F, where.x + where.width - 8.0F, where.y + where.height - 8.0F,
@@ -145,11 +206,14 @@ struct ModelColours {
     box(0, firstTop, firstBottom, ModelColours::frame, std::format("the frame before\n{} x {}{}", shown.geometry.width, shown.geometry.height, displaced));
     box(0, secondTop, secondBottom, ModelColours::frame, std::format("the last frame\n{} x {}{}", shown.geometry.width, shown.geometry.height, displaced));
     box(1, firstTop, firstBottom, ModelColours::encoder, std::format("encoder\n{} > {} > {}", b.pixels, b.encoderHidden, b.latent));
-    box(1, secondTop, secondBottom, ModelColours::encoder, std::format("encoder\nthe same weights"));
+    box(1, secondTop, secondBottom, ModelColours::encoder,
+        timed ? std::format("encoder\nthe same weights\n\n{} a step for both frames", took(times->seconds[0])) : std::string{"encoder\nthe same weights"});
     box(2, firstTop, secondBottom, ModelColours::predictor,
-        std::format("predictor\n{} > {} > {}\n\nfor each patch: its two latents, the mean latent of each frame{}", b.predictorInputs, b.predictorHidden, b.latent,
-                    b.toldTheMotion ? std::format(", and the motion told, {} numbers", b.motionFeatures) : std::string{}));
-    box(3, firstTop, secondBottom, ModelColours::decoder, std::format("decoder\n{} > {} > {}", b.latent, b.decoderHidden, b.pixels));
+        std::format("predictor\n{} > {} > {}\n\nfor each patch: its two latents, the mean latent of each frame{}{}", b.predictorInputs, b.predictorHidden, b.latent,
+                    b.toldTheMotion ? std::format(", and the motion told, {} numbers", b.motionFeatures) : std::string{},
+                    timed ? std::format("\n\n{} a step", took(times->seconds[1])) : std::string{}));
+    box(3, firstTop, secondBottom, ModelColours::decoder,
+        std::format("decoder\n{} > {} > {}{}", b.latent, b.decoderHidden, b.pixels, timed ? std::format("\n\n{} a step", took(times->seconds[2])) : std::string{}));
     box(4, firstTop, secondBottom, ModelColours::frame,
         std::format("the frame predicted\n{} x {}\n\nthe last frame{} plus the change, kept between 0 and 1", shown.geometry.width, shown.geometry.height,
                     b.toldTheMotion ? ", displaced," : ""));

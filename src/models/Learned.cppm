@@ -26,6 +26,7 @@ export module worldbolt.models.learned;
 
 import std;
 import worldbolt.core;
+import worldbolt.events;
 import worldbolt.models;
 import worldbolt.compute.tensor;
 import worldbolt.compute.backend;
@@ -223,6 +224,23 @@ public:
     /// gave is all there is, and nothing before the first step or after a reset.
     [[nodiscard]] const std::optional<HeldPrediction>& heldPrediction() const noexcept { return held_; }
 
+    /// The names the bricks of the model have in a stream of events, as parts of a step.
+    static constexpr std::array<std::string_view, 3> brickNames{"brick encoder", "brick predictor", "brick decoder"};
+
+    /// From now on the model says what each of its bricks took, in `events`: a part for the
+    /// encoder, which both frames go through, one for the predictor with what it is given, and one
+    /// for the decoder, at each step. Only on a backend that computes an operation when it is
+    /// asked for: on one that records its kernels and computes them together, the time around a
+    /// brick is not the time it takes, and nothing is said. The model never reads the stream.
+    void tellBricks(std::shared_ptr<EventStream> events) {
+        bricksTo_ = std::move(events);
+        if (bricksTo_) {
+            for (std::size_t brick = 0; brick < brickNames.size(); ++brick) {
+                brickNumbers_[brick] = bricksTo_->name(brickNames[brick]);
+            }
+        }
+    }
+
     /// What computes the model, for whoever must keep it: a held prediction is drawn by the
     /// backend that holds it and by no other.
     [[nodiscard]] const std::shared_ptr<const compute::Backend>& sharedBackend() const noexcept { return backend_; }
@@ -236,7 +254,7 @@ public:
             return std::unexpected(ahead.error());
         }
         const compute::Backend& compute = *backend_;
-        const auto change = decoder_.apply(compute, ahead->latentNext);
+        const auto change = timed(2, [&] { return decoder_.apply(compute, ahead->latentNext); });
         if (!change) {
             return std::unexpected(change.error());
         }
@@ -284,7 +302,7 @@ public:
         compute::Tensor changed = std::move(first->current); // the last frame and every change so far, not clamped
         frames.reserve(steps);
         for (std::size_t step = 0; step < steps; ++step) {
-            const auto change = decoder_.apply(compute, latentCurrent);
+            const auto change = timed(2, [&] { return decoder_.apply(compute, latentCurrent); });
             if (!change) {
                 return std::unexpected(change.error());
             }
@@ -423,12 +441,16 @@ private:
             return std::unexpected(!before ? before.error() : current.error());
         }
         const std::size_t count = current->shape()[0];
-        auto latentBefore = encoder_.apply(compute, *before);
-        auto latentCurrent = encoder_.apply(compute, *current);
+        // Both frames go through the one encoder: its part is the two together.
+        Result<compute::Tensor> latentBefore = fail(ErrorCode::NotReady, "not encoded");
+        auto latentCurrent = timed(0, [&] {
+            latentBefore = encoder_.apply(compute, *before);
+            return encoder_.apply(compute, *current);
+        });
         if (!latentBefore || !latentCurrent) {
             return std::unexpected(!latentBefore ? latentBefore.error() : latentCurrent.error());
         }
-        auto latentNext = predictedFrom(*latentBefore, *latentCurrent, count, motion);
+        auto latentNext = timed(1, [&] { return predictedFrom(*latentBefore, *latentCurrent, count, motion); });
         if (!latentNext) {
             return std::unexpected(latentNext.error());
         }
@@ -437,6 +459,23 @@ private:
                      .latentBefore = std::move(*latentBefore),
                      .latentCurrent = std::move(*latentCurrent),
                      .latentNext = std::move(*latentNext)};
+    }
+
+    /// Computes a brick, and says what it took when the model was given a stream and its backend
+    /// computes at once. A brick that fails is not said.
+    template <typename Brick>
+    [[nodiscard]] Result<compute::Tensor> timed(std::size_t brick, Brick&& compute) const {
+        if (!bricksTo_ || !backend_->computesAtOnce()) {
+            return std::forward<Brick>(compute)();
+        }
+        const auto before = std::chrono::steady_clock::now();
+        Result<compute::Tensor> result = std::forward<Brick>(compute)();
+        if (result) {
+            bricksTo_->publish({.kind = EventKind::Part,
+                                .what = brickNumbers_[brick],
+                                .took = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - before)});
+        }
+        return result;
     }
 
     /// What the predictor gives from the latents of two frames that follow each other, one row
@@ -542,6 +581,8 @@ private:
     compute::Mlp decoder_;
     std::size_t patch_;
     std::string digest_;
+    std::shared_ptr<EventStream> bricksTo_;           ///< Where the bricks say what they took. Nothing: nowhere.
+    std::array<std::uint32_t, 3> brickNumbers_{};     ///< The numbers of their names there.
     std::shared_ptr<const compute::Backend> backend_;
     bool withActions_;
     double metresPerColumn_;

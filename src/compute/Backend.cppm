@@ -43,6 +43,10 @@ public:
     [[nodiscard]] virtual DomainId domain() const noexcept = 0;
     /// The adapter it computes on, with the driver that reaches it. Empty for the processor.
     [[nodiscard]] virtual std::string device() const { return {}; }
+    /// Whether an operation is computed when it is asked for. A backend on an adapter records it
+    /// and computes it later, with the others of its batch: the time between asking for an
+    /// operation and having it back is then not the time it takes.
+    [[nodiscard]] virtual bool computesAtOnce() const noexcept { return true; }
 
     /// A tensor this backend can compute on, with the values of `tensor`, which the program can
     /// read. Every operand of an operation must have been placed, or produced by this backend. A

@@ -44,7 +44,7 @@ the statement of status and the origin of the data, in its title and in its page
 | Machine | A picture for each part in the order the data of a step goes; links as wide as what was measured on them; where the model is computed; a gauge of what the engine holds in host memory and on the card, against what each has; the time of a step against the time between two frames | Unfolds it, reads the conditions of each measure in its rows | REQ-UI-05 |
 | Arm | The line of the tip enlarged, the tissue, what the image covers, where the cavity is and where the guidance saw it, now and over the last four seconds; the arm seen from above | Unfolds it, or takes the arm out into a window of its own | REQ-UI-10, REQ-UI-04 |
 | Latents | The path of the mean latent over the last steps along the two directions it varies most along, and the patches of the last frame coloured along the first | Unfolds it; presses a square to follow that patch | REQ-UI-11, REQ-UI-12 |
-| Model | The bricks of a learned model as boxes and links, with the sizes of what passes | Unfolds it | REQ-UI-15 |
+| Model | The bricks of a learned model as boxes and links, with the sizes of what passes and, computed by the processor, what each brick took at a step | Unfolds it | REQ-UI-15 |
 | Training | With `--train`: the loss, each candidate beside the two persistences, a sample of what goes in, how far it is | Starts it, stops it, trains again, puts the weights it wrote in the session | REQ-UI-13, REQ-APP-38 |
 | Guided path | Five stations from the frames to the arm; the explanation of one, with the figures of the session set in it, and the lines it speaks of | Presses a station, or walks it with two buttons | REQ-UI-16 |
 | A device in its own window | The source alone, or the arm alone, the session running; the first window keeps a frame, a socket and a link where the device was | Brings it back with the same control, or by closing its window | REQ-UI-04 |
@@ -159,7 +159,7 @@ Three ways, and no other:
 | The view of the latents, and a patch picked | APP-LATENTVIEW-001 to APP-LATENTVIEW-003 | A patch pressed on an image and on a square | not recorded |
 | The view of a training, started from the window | APP-TRAINWATCH-001, APP-TRAINWATCH-002 | Started with a pointer press | 2026-12-24 |
 | The weights a training wrote put in the session | APP-COND-003 | Pressed | not recorded |
-| The bricks of a model | APP-MODELVIEW-001, APP-MODELVIEW-002 | A capture looked at | not recorded |
+| The bricks of a model | APP-MODELVIEW-001, APP-MODELVIEW-002, MOD-LEARNED-019 | A capture looked at; with the times of its bricks, on 2026-12-25 | not recorded |
 | A line that says where its value comes from | APP-EXPLAIN-001 | Pressed | 2026-12-25 |
 | The experiment saved from the window | APP-EXPER-004, APP-WINDOW-001 | Pressed once: a session at its frame 488, computed on the graphics card; its file, run again without a window on the same machine, gave the same error to its last digit and the same plan | 2026-12-25 |
 | The guided path | APP-PATH-001 to APP-PATH-003, APP-WINDOW-002 to APP-WINDOW-004 | Walked: the button that goes on, a press on a station, the fold of its lines and a press on one of them; the button that opens what a station names, pressed at the third station, which opened the bricks and the latents | 2026-12-25 |
@@ -226,8 +226,10 @@ fitted, and says so. What it draws is a projection, told in words only (H-51). I
 down that was measured, and costs a second computation of the latents at each step while it is
 open. Nothing on the screen says that the images can be pressed, and beside the scene they cannot.
 
-**Of the bricks of a model.** The view does not move with the session, and could be taken for one
-that does. Its boxes are as large as their place, not as their weights or their time. Under 520
+**Of the bricks of a model.** Its sizes do not move with the session; its times do, where there
+are some: on a backend of the processor each brick says what it took at a step, and on a card,
+where the kernels are computed together, none does, which a folded line explains and the boxes do
+not say. Its boxes are as large as their place, not as their weights or their time. Under 520
 pixels of width it draws nothing and says so.
 
 **Of a training.** The loss is drawn against its largest mean, the first, so that what follows

@@ -34,6 +34,7 @@ public:
     [[nodiscard]] ElementType precision() const noexcept override { return watched_->precision(); }
     [[nodiscard]] DomainId domain() const noexcept override { return watched_->domain(); }
     [[nodiscard]] std::string device() const override { return watched_->device(); }
+    [[nodiscard]] bool computesAtOnce() const noexcept override { return watched_->computesAtOnce(); }
 
     [[nodiscard]] Result<Tensor> place(Tensor tensor) const override { return watched_->place(std::move(tensor)); }
     [[nodiscard]] Result<Tensor> fetch(Tensor tensor) const override { return watched_->fetch(std::move(tensor)); }

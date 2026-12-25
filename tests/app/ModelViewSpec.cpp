@@ -9,6 +9,7 @@
 import std;
 import speclab;
 import worldbolt.core;
+import worldbolt.events;
 import worldbolt.models.learned;
 import worldbolt.compute.tensor;
 import worldbolt.compute.backend;
@@ -134,8 +135,52 @@ const speclab::Register drawsBricks{"The view of a model joins its bricks as the
                                    "the weights of each brick are counted");
             Assertions::assertTrue(row(drawing, "Frames").contains("8 x 6 patches of 4 x 4: 48 rows of 16 numbers") && row(drawing, "Computed by") == "the Vulkan backend, on a card" &&
                                        row(drawing, "Predictor").contains("4 numbers that say how far the frames were displaced") &&
-                                       row(drawing, "What this is").contains("nothing here is measured"),
-                                   "the lines say the frames, who computes, the motion, and that these are sizes");
+                                       row(drawing, "What this is").contains("they are not measured") &&
+                                       row(drawing, "Time of each brick").starts_with("not measured: the model said nothing of its bricks yet"),
+                                   "the lines say the frames, who computes, the motion, that these are sizes, and that no time was said");
+
+            // What each brick took, as the model said it in a stream: the mean over the steps, in the boxes and in a line.
+            {
+                EventStream events;
+                const std::uint32_t ofEncoder = events.name(PatchPredictor::brickNames[0]);
+                const std::uint32_t ofPredictor = events.name(PatchPredictor::brickNames[1]);
+                const std::uint32_t ofDecoder = events.name(PatchPredictor::brickNames[2]);
+                Assertions::assertTrue(brickTimes(events.totals(), events).steps == 0, "before anything is said, no time is known");
+                for (int step = 0; step < 4; ++step) {
+                    events.publish({.kind = EventKind::Part, .what = ofEncoder, .took = std::chrono::microseconds{400 + 100 * step}});
+                    events.publish({.kind = EventKind::Part, .what = ofPredictor, .took = std::chrono::microseconds{120}});
+                    events.publish({.kind = EventKind::Part, .what = ofDecoder, .took = std::chrono::microseconds{300}});
+                    events.publish({.kind = EventKind::Part, .what = events.name("predict"), .took = std::chrono::microseconds{1500}});
+                }
+                const BrickTimes times = brickTimes(events.totals(), events);
+                Assertions::require(times.steps == 4 && std::abs(times.seconds[0] - 550e-6) < 1e-12 && std::abs(times.seconds[1] - 120e-6) < 1e-12 &&
+                                        std::abs(times.seconds[2] - 300e-6) < 1e-12 && std::abs(times.wholeSeconds - 1500e-6) < 1e-12,
+                                    "the times are the means of what was said over four steps");
+                const DeviceDrawing timedDrawing = drawModel(where, shown, &times);
+                const auto saysTimed = [&](std::string_view text) {
+                    return std::ranges::any_of(timedDrawing.captions, [&](const Caption& caption) { return caption.text.contains(text); });
+                };
+                Assertions::assertTrue(saysTimed("0.550 ms a step for both frames") && saysTimed("0.120 ms a step") && saysTimed("0.300 ms a step"), "each brick says what it took");
+                Assertions::assertEqual(std::string{"encoder 0.550 ms for both frames, predictor 0.120 ms with what it is given, decoder 0.300 ms: the mean over 4 steps since the "
+                                                    "session was last started, read by the model on the clock of the machine around each brick. The whole prediction took "
+                                                    "1.500 ms a step, as the session timed it: the other 0.530 ms are the frames cut into patches, displaced, placed, summed, "
+                                                    "bounded and brought back"},
+                                        row(timedDrawing, "Time of each brick"));
+                Assertions::assertEqual(drawing.shapes.size(), timedDrawing.shapes.size());
+                // One brick that said nothing: no time is given for any, rather than a mean of some.
+                EventStream partial;
+                partial.publish({.kind = EventKind::Part, .what = partial.name(PatchPredictor::brickNames[0]), .took = std::chrono::microseconds{400}});
+                Assertions::assertTrue(brickTimes(partial.totals(), partial).steps == 0, "a model that said one brick only has no times");
+            }
+            // On what records its kernels and computes them together, the time of a brick is not known: it is said, not drawn.
+            {
+                BricksShown onCard = shown;
+                onCard.computedAtOnce = false;
+                const DeviceDrawing deferred = drawModel(where, onCard, nullptr);
+                Assertions::assertTrue(row(deferred, "Time of each brick").starts_with("not measured: what computes this model records its kernels and computes them together") &&
+                                           std::ranges::none_of(deferred.captions, [](const Caption& caption) { return caption.text.contains("ms a step"); }),
+                                       row(deferred, "Time of each brick"));
+            }
 
             // Told nothing: no word of a motion.
             BricksShown untold = shown;
