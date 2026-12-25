@@ -291,4 +291,75 @@ const speclab::Register closesTheLoop{"The arm follows the cavity from what the 
         .Execute();
 }};
 
+/// Persistence, which also keeps the horizons it was asked for: what a guidance asks of a model.
+class Asked final : public WorldModel {
+public:
+    [[nodiscard]] std::string_view name() const noexcept override { return "asked"; }
+    [[nodiscard]] Result<void> observe(const Frame& frame) override { return inner_.observe(frame); }
+    [[nodiscard]] Result<Frame> predict(std::uint32_t horizon) const override {
+        horizons.push_back(horizon);
+        return inner_.predict(horizon);
+    }
+    void reset() noexcept override { inner_.reset(); }
+
+    mutable std::vector<std::uint32_t> horizons;
+
+private:
+    PersistenceModel inner_;
+};
+
+const speclab::Register looksFurther{"The guidance looks at the frame the model predicts several frames further, when it is told to", "robot,integration", [] {
+    return speclab::Test("ROB-GUIDE-001")
+        .Then("told to look three frames further, it asks the model for the fourth frame ahead at each frame, once the model can predict; not told, or guided by the frame just acquired, it asks for nothing; and with a model that repeats its last frame, looking further changes nothing of what the arm does", [] {
+            if (!ProbeHolder::create().has_value()) {
+                return; // this build has no arm: ROB-ARM-001 covers the refusal
+            }
+            struct Ran {
+                std::vector<std::uint32_t> horizons;
+                GuidanceStatistics guidance;
+                std::uint32_t ahead{0};
+            };
+            const auto run = [](GuidanceFrame look, std::optional<std::uint32_t> further) {
+                auto arm = ProbeHolder::create();
+                Assertions::require(arm.has_value(), "the arm must be creatable");
+                SimulatedUltrasoundConfig config;
+                config.frameCount = 40;
+                const double column = config.widthMetres / config.geometry.width;
+                const auto probe = std::make_shared<HeldProbe>(*arm, TissueDrift{.amplitudeMetres = 0.004, .periodSeconds = 4.0}, config.framesPerSecond);
+                auto source = SimulatedUltrasoundSource::create(config, probe);
+                Assertions::require(source.has_value(), "the source must be creatable");
+                Asked model;
+                Session session{**source, model};
+                session.setActions(*probe);
+                GuidanceSink guiding{probe, look, column, 1.0};
+                if (further) {
+                    guiding.lookAhead(model, *further);
+                }
+                session.attach(guiding);
+                const auto steps = session.run();
+                Assertions::require(steps.has_value() && *steps == 40, "the session must run its 40 frames");
+                return Ran{.horizons = model.horizons, .guidance = guiding.statistics(), .ahead = guiding.ahead()};
+            };
+            // Not told: the session asks for the next frame at each of its 40 steps, and nobody else asks anything.
+            const Ran plain = run(GuidanceFrame::Predicted, std::nullopt);
+            Assertions::assertTrue(plain.horizons == std::vector<std::uint32_t>(40, 1U) && plain.ahead == 0, "a guidance that was told nothing asks the model for nothing");
+            // Told three frames: after each prediction of the session but the first, which had no frame to repeat, the fourth frame ahead.
+            const Ran further = run(GuidanceFrame::Predicted, 3);
+            Assertions::assertEqual(std::uint32_t{3}, further.ahead);
+            Assertions::require(further.horizons.size() == 40 + 39, "the session asks 40 times, the guidance 39: {}", further.horizons.size());
+            Assertions::assertTrue(further.horizons[0] == 1 && further.horizons[1] == 1 && further.horizons[2] == 4, "the first frame has no prediction, and nothing is asked further for it");
+            for (std::size_t at = 1; at + 1 < further.horizons.size(); at += 2) {
+                Assertions::assertTrue(further.horizons[at] == 1 && further.horizons[at + 1] == 4, "then, at each frame: the next frame for the session, the fourth for the guidance");
+            }
+            // A model that repeats its last frame predicts the same frame however far: the arm is guided the same.
+            Assertions::assertTrue(further.guidance.guided == plain.guidance.guided && further.guidance.meanAbsoluteOffsetMetres == plain.guidance.meanAbsoluteOffsetMetres,
+                                   "with persistence, looking further changes nothing");
+            // Told zero frames, or guided by the frame just acquired: nothing is asked further.
+            Assertions::assertTrue(run(GuidanceFrame::Predicted, 0).horizons == plain.horizons, "zero frames further is the frame being acquired");
+            const Ran observed = run(GuidanceFrame::Observed, 3);
+            Assertions::assertTrue(observed.horizons == plain.horizons && observed.ahead == 0, "a guidance that looks at the frame just acquired looks no further");
+        })
+        .Execute();
+}};
+
 } // namespace

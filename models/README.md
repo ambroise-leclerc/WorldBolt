@@ -221,7 +221,8 @@ What these figures say and do not say:
   receiver are drawn anew at each frame.
 - A probe that stays in place, only: under a probe that moves after the first frame nothing is
   carried in the latent space, since a latent cannot be displaced as a frame is. No frame ahead
-  guides the simulated arm: a guide that anticipates does not exist.
+  guides the simulated arm usefully: looking further ahead was tried as a way to anticipate, and
+  makes every guide worse (ADR-007). A guide that anticipates does not exist.
 
 ## What the latents hold
 

@@ -55,6 +55,9 @@ struct TrainOptions {
     /// With `--score` or `--judge`: each weights file is also computed with every tensor kept in
     /// 16-bit floats, and the two are compared (roadmap, E4).
     bool half{false};
+    /// With `--judge`: each guide is also judged looking so many frames further than the one being
+    /// acquired, against itself looking at that frame (ADR-007). Empty: none.
+    std::vector<std::uint32_t> anticipate;
     /// The frames ahead a prediction is trained on: 1, the next frame; more, the frames after it
     /// too, each predicted in the latent space from the latent predicted before it (roadmap, T5).
     std::size_t latentSteps{1};
@@ -174,6 +177,19 @@ constexpr std::string_view trainUsage =
                 return std::unexpected(text.error());
             }
             (argument == "--validation" ? options.validation : options.output) = *text;
+        } else if (argument == "--anticipate") {
+            const auto text = value();
+            if (!text) {
+                return std::unexpected(text.error());
+            }
+            const auto parsed = number(argument, *text, 1);
+            if (!parsed) {
+                return std::unexpected(parsed.error());
+            }
+            if (*parsed > 30) {
+                return fail(ErrorCode::InvalidArgument, std::format("--anticipate is 30 frames at most, not {}", *parsed));
+            }
+            options.anticipate.push_back(static_cast<std::uint32_t>(*parsed));
         } else if (argument == "--latent-steps" || argument == "--horizon") {
             const auto text = value();
             if (!text) {
@@ -232,6 +248,9 @@ constexpr std::string_view trainUsage =
     }
     if (options.half && !scoring && !judging) {
         return fail(ErrorCode::InvalidArgument, "--half is only used with --score or --judge");
+    }
+    if (!options.anticipate.empty() && !judging) {
+        return fail(ErrorCode::InvalidArgument, "--anticipate is only used with --judge");
     }
     if (lookingAhead) {
         if (options.ahead.empty() || options.aheadOn.empty() || scoring || asking || judging || !options.recordings.empty() || !options.validation.empty() ||
@@ -468,12 +487,33 @@ struct LoadedStream {
               return std::unique_ptr<WorldModel>{std::move(*model)};
           }},
          {"linear extrapolation", [](double) -> Result<std::unique_ptr<WorldModel>> { return std::make_unique<LinearExtrapolationModel>(); }}}};
+    // A guide that looks further: the same guide, on the same seeds, commanded to where it expects the cavity to be.
+    const auto anticipating = [&](const ModelMaker& maker, const LoopMeasured& atTheFrame) -> Result<void> {
+        for (const std::uint32_t frames : options.anticipate) {
+            LoopConditions further = conditions;
+            further.ahead = frames;
+            const auto measured = measureLoop(maker, further);
+            if (!measured) {
+                return std::unexpected(measured.error());
+            }
+            const LoopDifference apart = difference(*measured, atTheFrame);
+            out << std::format("  {:<40} {:.3f} mm ({:.3f} from run to run), {:.2f} mm at worst; {:+.3f} mm against itself looking at the frame being acquired, "
+                               "give or take {:.3f}\n",
+                               std::format("  the same, looking {} frame{} further", frames, frames == 1 ? "" : "s"), measured->offset * 1e3, measured->spread * 1e3,
+                               measured->worst * 1e3, apart.mean * 1e3, apart.standardError * 1e3)
+                << std::flush;
+        }
+        return {};
+    };
     for (const auto& [name, maker] : others) {
         const auto measured = measureLoop(maker, conditions);
         if (!measured) {
             return std::unexpected(measured.error());
         }
         out << describeGuide(name, *measured, &*reference);
+        if (const auto further = anticipating(maker, *measured); !further) {
+            return std::unexpected(further.error());
+        }
     }
     for (std::size_t guide = 0; guide < guides.size(); ++guide) {
         const auto& [name, maker] = guides[guide];
@@ -482,6 +522,9 @@ struct LoadedStream {
             return std::unexpected(measured.error());
         }
         out << describeGuide(name, *measured, &*reference) << std::flush;
+        if (const auto further = anticipating(maker, *measured); !further) {
+            return std::unexpected(further.error());
+        }
         if (options.half) {
             // The same weights with every tensor kept in 16-bit floats, on the same seeds: compared with themselves.
             const auto halfMaker = makerOf(options.judge[guide], true);

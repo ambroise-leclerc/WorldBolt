@@ -32,6 +32,9 @@ struct LoopConditions {
     std::uint64_t frames{240};
     TissueDrift drift{.amplitudeMetres = 0.004, .periodSeconds = 4.0};
     GuidanceFrame look{GuidanceFrame::Predicted}; ///< What guides the arm: the frame the model predicts, or the one just acquired.
+    /// How many frames further than the one being acquired the guidance looks, with a frame the
+    /// model predicts: 0, at that frame.
+    std::uint32_t ahead{0};
     unsigned workers{1};                          ///< Threads: a run is computed alone, and the result does not depend on them.
 };
 
@@ -111,6 +114,7 @@ struct LoopDifference {
         session.setActions(*probe);
         MetricsSink metrics;
         GuidanceSink guidance{probe, conditions.look, column};
+        guidance.lookAhead(**model, conditions.ahead);
         session.attach(metrics);
         session.attach(guidance);
         if (const auto ran = session.run(); !ran) {

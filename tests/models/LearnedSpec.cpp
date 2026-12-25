@@ -831,6 +831,35 @@ const speclab::Register predictsTheSameInHalf{"Kept in 16-bit floats, the patch 
         .Execute();
 }};
 
+const speclab::Register keepsItsNextFrame{"A prediction asked further ahead does not take the place of the next frame the model holds", "models,integration", [] {
+    return speclab::Test("MOD-LEARNED-018")
+        .Then("on a card, after the next frame is predicted and then the third ahead, what the model holds where it computed is still the next frame; and the third frame ahead is not the next", [] {
+            const auto adapters = compute::enumerateVulkanAdapters();
+            if (!adapters || adapters->empty()) {
+                return; // no executor holds a prediction on this machine: there is nothing to keep
+            }
+            const auto backend = compute::VulkanBackend::create(0, compute::hostDomain);
+            if (!backend) {
+                return;
+            }
+            auto loaded = PatchPredictor::load(std::filesystem::path{WORLDBOLT_MODELS_DIR} / "patch-predictor-v6.safetensors", *backend);
+            Assertions::require(loaded.has_value(), "version 6 must load on the card");
+            PatchPredictor& model = **loaded;
+            Assertions::require(model.observe(synthetic(100, 3)).has_value() && model.observe(synthetic(100, 4)).has_value(), "the model must observe two frames");
+            const auto next = model.predict(1);
+            Assertions::require(next.has_value() && model.heldPrediction().has_value(), "the next frame is predicted, and held where it was computed");
+            const auto held = model.heldPrediction()->rowsOfPatches.heldElements();
+            const auto third = model.predict(3);
+            Assertions::require(third.has_value(), "the third frame ahead must be predicted");
+            Assertions::assertTrue(model.heldPrediction().has_value() && model.heldPrediction()->rowsOfPatches.heldElements() == held,
+                                   "what is held is still the next frame, not the one asked further ahead");
+            Assertions::assertTrue(!std::ranges::equal(third->pixels(), next->pixels()) && third->sequence() == next->sequence() + 2, "and the third frame ahead is another frame");
+            // Asked again, the next frame takes its place as before.
+            Assertions::require(model.predict(1).has_value() && model.heldPrediction().has_value(), "the next frame is held again when it is asked again");
+        })
+        .Execute();
+}};
+
 const speclab::Register trainedOnTheSimulatedSource{"Trained on the simulated source, the patch predictor does better than both references on it", "models,integration", [] {
     return speclab::Test("MOD-LEARNED-008")
         .Then("on a simulated stream kept out of training, versions 2 and 3 are below 0.8 times persistence, itself below linear extrapolation; version 1 is not", [] {

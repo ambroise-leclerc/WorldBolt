@@ -233,6 +233,19 @@ public:
     GuidanceSink(std::shared_ptr<HeldProbe> probe, GuidanceFrame look, double metresPerColumn, double gain = 1.0)
         : probe_{std::move(probe)}, look_{look}, metresPerColumn_{metresPerColumn}, gain_{gain} {}
 
+    /// Has the guidance look further than the frame being acquired: at the frame `model` predicts
+    /// `frames` frames after it, from what it had observed before it. An arm takes several frames
+    /// to reach where it is commanded: this commands it to where the cavity is expected to be.
+    /// The model is asked when a frame is consumed, after the session asked it for the frame
+    /// being acquired and before it observes that frame: `model` must be the model of the
+    /// session, and outlive the sink. Only a guidance that looks at predictions looks further.
+    void lookAhead(const WorldModel& model, std::uint32_t frames) noexcept {
+        further_ = &model;
+        ahead_ = frames;
+    }
+    /// How many frames further than the one being acquired the guidance looks. 0: at that frame.
+    [[nodiscard]] std::uint32_t ahead() const noexcept { return look_ == GuidanceFrame::Predicted && further_ != nullptr ? ahead_ : 0; }
+
     [[nodiscard]] Result<void> consume(const Step& step) override {
         const std::uint64_t frame = step.observed.sequence();
         const double seconds = static_cast<double>(frame) / probe_->framesPerSecond();
@@ -250,6 +263,19 @@ public:
         const Frame* looked = look_ == GuidanceFrame::Observed ? &step.observed : step.predicted;
         if (looked == nullptr) {
             return {}; // the model is not ready: the arm keeps its command
+        }
+        std::optional<Frame> expected;
+        if (ahead() != 0) {
+            // The frame expected so many frames after the one being acquired, which the model has not observed.
+            auto predicted = further_->predict(1 + ahead_);
+            if (!predicted) {
+                if (predicted.error().code == ErrorCode::NotReady) {
+                    return {};
+                }
+                return std::unexpected(predicted.error());
+            }
+            expected = std::move(*predicted);
+            looked = &*expected;
         }
         const auto columns = cavityOffsetColumns(*looked);
         if (!columns) {
@@ -277,6 +303,8 @@ public:
 private:
     std::shared_ptr<HeldProbe> probe_;
     GuidanceFrame look_;
+    const WorldModel* further_{nullptr};
+    std::uint32_t ahead_{0};
     double metresPerColumn_;
     double gain_;
     GuidanceStatistics statistics_{};

@@ -200,6 +200,33 @@ const speclab::Register guidesTheSameInHalf{"Kept in 16-bit floats, a model guid
         .Execute();
 }};
 
+const speclab::Register anticipatingDoesNotHelp{"Looking further ahead does not make these models better guides", "app,integration", [] {
+    return speclab::Test("APP-LOOP-005")
+        .Then("over four seeds, version 5 looking one frame further than the frame being acquired leaves the cavity farther from the centre than itself looking at that frame, beyond what a seed changes; and persistence, which predicts the same frame however far, is unchanged", [] {
+            if (!hasTheArm()) {
+                return; // nothing guides anything in this build: APP-LOOP-002 covers the refusal
+            }
+            const auto fifth = makerOf(std::filesystem::path{WORLDBOLT_MODELS_DIR} / "patch-predictor-v5.safetensors");
+            Assertions::require(fifth.has_value(), "the committed weights must give a model");
+            LoopConditions conditions{.firstSeed = 131, .runs = 4, .frames = 240, .workers = std::max(1U, std::thread::hardware_concurrency())};
+            LoopConditions further = conditions;
+            further.ahead = 1;
+            const auto atTheFrame = measureLoop(*fifth, conditions);
+            const auto oneFurther = measureLoop(*fifth, further);
+            Assertions::require(atTheFrame.has_value() && oneFurther.has_value(), "both must be judged");
+            const LoopDifference apart = difference(*oneFurther, *atTheFrame);
+            std::println("four runs of 240 frames, seeds 131 to 134: version 5 leaves the cavity {:.3f} mm off centre, and {:.3f} mm looking one frame further: {:+.3f} mm, give "
+                         "or take {:.3f}",
+                         atTheFrame->offset * 1e3, oneFurther->offset * 1e3, apart.mean * 1e3, apart.standardError * 1e3);
+            Assertions::assertTrue(apart.mean > 2.0 * apart.standardError && apart.mean > 2e-5, "looking one frame further is worse, beyond what a seed changes");
+            const auto still = measureLoop(persistence, conditions);
+            const auto stillFurther = measureLoop(persistence, further);
+            Assertions::require(still.has_value() && stillFurther.has_value(), "persistence must be judged both ways");
+            Assertions::assertTrue(still->offsets == stillFurther->offsets, "a model that repeats its last frame guides the same however far it is asked to look");
+        })
+        .Execute();
+}};
+
 const speclab::Register chosenInTheLoop{"The version chosen in the loop guides the arm better than the version chosen on images", "app,integration", [] {
     return speclab::Test("APP-LOOP-003")
         .Then("over eight seeds no training or choice used, version 5 leaves the cavity nearer the centre than version 4 and than shifted persistence, and no farther than persistence beyond what a seed changes", [] {
