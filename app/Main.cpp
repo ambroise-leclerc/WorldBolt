@@ -58,7 +58,11 @@ int runHeadless(const app::Options& options, const app::Experiment* experiment) 
         if (const auto writable = app::givenBack(options); !writable) {
             return report(writable.error());
         }
-        if (const auto saved = app::saveExperiment(options.saveExperiment, app::experimentOf(options, measured)); !saved) {
+        const auto experimentNow = app::experimentOf(options, measured);
+        if (!experimentNow) {
+            return report(experimentNow.error());
+        }
+        if (const auto saved = app::saveExperiment(options.saveExperiment, *experimentNow); !saved) {
             return report(saved.error());
         }
         std::println("experiment  saved to {}, with what this session measured", options.saveExperiment.string());

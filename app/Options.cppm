@@ -645,6 +645,17 @@ template <typename Integer>
             return fail(ErrorCode::InvalidArgument, std::format("--save-experiment and {} name the same file", what));
         }
     }
+    // An experiment saved in the folder its session reads would change what that folder holds, and no longer run.
+    if (within(options.saveExperiment, options.input)) {
+        return fail(ErrorCode::InvalidArgument, "--save-experiment names a file in the folder --input reads: the experiment would no longer be that of what it read");
+    }
+    // The experiment that is run is read, and is not what the run writes.
+    for (const auto& [written, what] : {std::pair{&options.record, "--record"}, std::pair{&options.eventsFile, "--events-file"},
+                                        std::pair{&options.trainOutput, "--train-output"}}) {
+        if (same(options.experiment, *written)) {
+            return fail(ErrorCode::InvalidArgument, std::format("--experiment and {} name the same file: writing it would empty the experiment", what));
+        }
+    }
     if (options.probe && options.ui) {
         return fail(ErrorCode::InvalidArgument, "--probe and --ui cannot be used together");
     }

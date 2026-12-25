@@ -247,7 +247,7 @@ const speclab::Register runsAgainTheSame{"A session run again from its experimen
             Assertions::assertTrue(measured.frames == 12 && measured.scored == 10 && measured.meanSquaredError > 0.0 && measured.plan.size() == 12,
                                    std::format("a learned model scores from its third frame, and has a plan: '{}'", measured.plan));
             const TempFile file{"session.wbexp"};
-            Assertions::require(saveExperiment(file.path(), experimentOf(options, measured)).has_value(), "the experiment must be saved");
+            Assertions::require(saveExperiment(file.path(), *experimentOf(options, measured)).has_value(), "the experiment must be saved");
 
             const std::string name = file.path().string();
             const std::vector<std::string_view> alone{"--experiment", name};
@@ -284,6 +284,7 @@ const speclab::Register runsAgainTheSame{"A session run again from its experimen
             const std::vector<std::string_view> none{"--frames", "3"};
             Assertions::assertTrue(optionsFromExperiment(none).has_value() && !optionsFromExperiment(none)->has_value(), "a command line that names no experiment is left as it is");
 
+            const std::string savedWith = experimentOf(options)->digests.at("weights");
             // The weights are changed: the same path no longer holds what the experiment was saved with.
             {
                 std::fstream changed{weights.path(), std::ios::binary | std::ios::in | std::ios::out};
@@ -292,7 +293,7 @@ const speclab::Register runsAgainTheSame{"A session run again from its experimen
             }
             const auto stale = optionsFromExperiment(alone);
             Assertions::require(!stale.has_value() && stale.error().message.contains("is not the weights the experiment was saved with") &&
-                                    stale.error().message.contains(experimentOf(options).digests.at("weights")),
+                                    stale.error().message.contains(savedWith),
                                 "weights that changed are refused, with both digests: {}", stale ? "" : stale.error().message);
             std::filesystem::remove(weights.path());
             const auto gone = optionsFromExperiment(alone);
@@ -300,8 +301,8 @@ const speclab::Register runsAgainTheSame{"A session run again from its experimen
             // A folder that is read, as a series of images is: its digest is that of the files it holds, by name and by bytes.
             const TempFile folder{"series"};
             std::filesystem::create_directory(folder.path());
-            const auto put = [&](std::string_view name, std::string_view bytes) {
-                std::ofstream written{folder.path() / name, std::ios::binary};
+            const auto put = [&](std::string_view called, std::string_view bytes) {
+                std::ofstream written{folder.path() / called, std::ios::binary};
                 written << bytes;
             };
             put("b.dcm", "second");
@@ -320,14 +321,22 @@ const speclab::Register runsAgainTheSame{"A session run again from its experimen
             Options ofSeries;
             ofSeries.source = SourceKind::Dicom;
             ofSeries.input = folder.path();
-            Assertions::assertTrue(experimentOf(ofSeries).digests.at("input") == *digestOfFile(folder.path()), "an experiment that reads a folder keeps its digest");
+            Assertions::assertTrue(experimentOf(ofSeries)->digests.at("input") == *digestOfFile(folder.path()), "an experiment that reads a folder keeps its digest");
             std::filesystem::remove_all(folder.path());
             Assertions::assertTrue(!digestOfFile(folder.path()).has_value() && !digestOfFile({}).has_value(), "what is not there has no digest");
+            // What a session read and can no longer be read: its experiment is not saved, since it could not say what it read.
+            const auto unreadable = experimentOf(ofSeries);
+            Assertions::require(!unreadable.has_value() && unreadable.error().code == ErrorCode::Io && unreadable.error().message.contains("can no longer be read"),
+                                "an input that is gone leaves no experiment");
+            Options learnedGone = options; // its weights were removed above
+            const auto withoutWeights = experimentOf(learnedGone);
+            Assertions::require(!withoutWeights.has_value() && withoutWeights.error().message.contains("weights"), "nor do weights that are gone");
+            Assertions::assertTrue(experimentOf(Options{}).has_value() && experimentOf(Options{})->digests.empty(), "a session that reads nothing has nothing to say of it");
 
             // An experiment saved before any session ran holds no figure.
             Options plain;
             plain.frames = 4;
-            const std::string before = compareWithSaved("early.wbexp", experimentOf(plain), ran(plain));
+            const std::string before = compareWithSaved("early.wbexp", *experimentOf(plain), ran(plain));
             Assertions::assertTrue(before.contains("holds no figure to compare with"), "and says so when it is run");
         })
         .Execute();

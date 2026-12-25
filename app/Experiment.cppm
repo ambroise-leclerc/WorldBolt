@@ -210,14 +210,24 @@ struct Experiment {
     return compute::sha256(std::span{reinterpret_cast<const std::uint8_t*>(listed.data()), listed.size()});
 }
 
-/// The experiment of `options`, with the digests of the files it reads as they are now, and what
-/// a session of it measured, when one ran.
-[[nodiscard]] Experiment experimentOf(const Options& options, std::optional<ExperimentMeasured> measured = std::nullopt) {
+/// The experiment of `options`, with the digests of what it reads as it is now, and what a
+/// session of it measured, when one ran. Fails when what it reads can no longer be read, the
+/// weights of a learned model or its input: an experiment that could not say what it read would
+/// later run on anything found at that path.
+[[nodiscard]] Result<Experiment> experimentOf(const Options& options, std::optional<ExperimentMeasured> measured = std::nullopt) {
     Experiment experiment{.options = experimentArguments(options), .digests = {}, .measured = std::move(measured)};
-    if (const auto weights = digestOfFile(options.weights); weights && options.model == ModelKind::Learned) {
+    if (options.model == ModelKind::Learned) {
+        const auto weights = digestOfFile(options.weights);
+        if (!weights) {
+            return fail(ErrorCode::Io, std::format("the weights of the session, '{}', can no longer be read: its experiment is not saved", options.weights.string()));
+        }
         experiment.digests["weights"] = *weights;
     }
-    if (const auto input = digestOfFile(options.input); input) {
+    if (!options.input.empty()) {
+        const auto input = digestOfFile(options.input);
+        if (!input) {
+            return fail(ErrorCode::Io, std::format("the input of the session, '{}', can no longer be read: its experiment is not saved", options.input.string()));
+        }
         experiment.digests["input"] = *input;
     }
     return experiment;
