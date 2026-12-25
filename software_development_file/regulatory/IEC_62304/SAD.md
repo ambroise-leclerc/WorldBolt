@@ -32,6 +32,8 @@ flowchart TB
         recording["worldbolt.recording"]
         learned["worldbolt.models.learned"]
         vision["worldbolt.models.vision"]
+        video["worldbolt.models.video"]
+        transformer["worldbolt.models.transformer"]
         compute["worldbolt.compute.* (inventory, links, host, vulkan, machine; tensor, backend, watched, half, avx2, vulkan.backend, bricks, plan, lanes, safetensors, sha256)"]
         events["worldbolt.events"]
         terms["worldbolt.terms"]
@@ -44,7 +46,9 @@ flowchart TB
     learned --> compute
     learned --> terms
     terms --> core
-    vision --> compute
+    vision --> transformer
+    video --> transformer
+    transformer --> compute
     workbench --> learned
     main --> learned
     compute --> core
@@ -99,7 +103,9 @@ flowchart TB
 | `worldbolt.sources.simulated` | Ultrasound frames from a physical model: point scatterers, a pulse, a receiver; the pose of the probe as an input (ADR-016) | core, sources |
 | `worldbolt.models` | `WorldModel`; persistence; linear extrapolation; what a model may be told of an action, and shifted persistence, which uses one | core |
 | `worldbolt.sources.metaimage` | A source that reads a MetaImage file frame by frame: uncompressed elements that follow a header of text (ADR-019) | core, sources |
-| `worldbolt.models.vision` | An image encoder made of the blocks of a transformer, assembled from bricks under the names its publisher gave its tensors: not a world model, the model the operations of a transformer enter the engine for | core, compute |
+| `worldbolt.models.vision` | An image encoder made of the blocks of a transformer, assembled from bricks under the names its publisher gave its tensors: not a world model, the model the operations of a transformer enter the engine for | core, compute, models.transformer |
+| `worldbolt.models.video` | A video encoder made of the same blocks, whose attentions are told the time, the row and the column of their tokens by turning queries and keys: the encoder of a world model, which predicts nothing by itself | core, compute, models.transformer |
+| `worldbolt.models.transformer` | The block of a transformer and the normalisation of rows, with the names of their layers given: what the two encoders are made of | core, compute |
 | `worldbolt.models.learned` | The patch predictor: a learned model assembled from bricks, in two formats of weights: told nothing, or told the motion of the probe, by which it first displaces its frames. Given a stream of events, it says what each of its bricks took, and never reads it | core, events, terms, models, compute |
 | `worldbolt.training` | The workshop's own trainer of the patch predictor (ADR-018): the model as plain arrays, the derivative of its loss written by hand, for one frame ahead or for several carried in the latent space, the optimiser, and a training that is the same for a seed on any number of threads. Not a part of the engine: no backend, no card | core, models, models.learned, compute (tensors, to give its weights) |
 | `models/patch-predictor-v1.safetensors` | The weights of the patch predictor: a configuration item (ADR-013) | - |
