@@ -370,23 +370,45 @@ std::vector<float> videoOfTheExample() {
 /// own, through twenty-four blocks.
 constexpr double publishedTolerance = 5e-4;
 
-/// What computes a published model of 1.2 GiB in a scenario: a card, when the machine has one; else
-/// the fastest of what the processor has. A software rasteriser is left out: it takes minutes.
-std::shared_ptr<const compute::Backend> fastestBackend() {
+/// What may compute a published model of 1.2 GiB in a scenario, in the order it is tried: the cards of
+/// the machine, then the fastest of what its processor has. A software rasteriser is left out: it
+/// takes minutes.
+std::vector<std::shared_ptr<const compute::Backend>> backendsToTry() {
+    std::vector<std::shared_ptr<const compute::Backend>> backends;
     if (const auto adapters = compute::enumerateVulkanAdapters(); adapters) {
         for (std::size_t adapter = 0; adapter < adapters->size(); ++adapter) {
             const std::uint32_t type = (*adapters)[adapter].deviceType;
             if (type == 1 || type == 2) {
                 if (auto card = compute::VulkanBackend::create(adapter, compute::hostDomain); card) {
-                    return std::move(*card);
+                    backends.push_back(std::move(*card));
                 }
             }
         }
     }
     if (auto avx2 = compute::Avx2Backend::create(compute::probeProcessor().vectorUnits); avx2) {
-        return std::move(*avx2);
+        backends.push_back(std::move(*avx2));
+    } else {
+        backends.push_back(std::make_shared<const compute::ReferenceBackend>());
     }
-    return std::make_shared<const compute::ReferenceBackend>();
+    return backends;
+}
+
+/// What `compute` gives on the first backend that can: a card may have too little memory left for the
+/// weights. One that cannot is said, with its reason; when none can, the scenario fails.
+template <typename Compute>
+auto onTheFirstThatCan(Compute&& compute) {
+    std::string reasons;
+    for (const auto& backend : backendsToTry()) {
+        const std::string name = std::format("{}{}", backend->name(), backend->device().empty() ? std::string{} : std::format(" ({})", backend->device()));
+        auto computed = compute(backend);
+        if (computed) {
+            return std::pair{name, std::move(*computed)};
+        }
+        std::println("not computed on {}: {}", name, computed.error().message);
+        reasons += std::format("{}: {}; ", name, computed.error().message);
+    }
+    Assertions::require(false, "no backend computed it: {}", reasons);
+    std::unreachable();
 }
 
 const speclab::Register reproducesAPublishedModel{"The engine gives what the code of its publisher gives of a published video encoder", "models,integration", [] {
@@ -436,21 +458,31 @@ const speclab::Register reproducesAPublishedModel{"The engine gives what the cod
             const auto parts = compute::WeightsByParts::open(std::move(*lane));
             Assertions::require(parts.has_value(), "the fetched weights must be readable by parts: {}", parts ? "" : parts.error().message);
             Assertions::assertEqual(said("weights_sha256"), parts->sha256());
-            const auto backend = fastestBackend();
-            const auto encoder = VideoEncoder::create(*parts, {.heads = 16, .epsilon = 1e-6F}, {.frames = 8, .width = 256, .height = 256}, backend);
-            Assertions::require(encoder.has_value(), "the published weights must give an encoder on {}: {}", backend->name(), encoder ? "" : encoder.error().message);
-            Assertions::assertTrue((*encoder)->blocks() == 24 && (*encoder)->width() == 1024 && (*encoder)->patch() == 16 && (*encoder)->framesTogether() == 2 && (*encoder)->tokens() == 1024,
-                                   "twenty-four blocks, tokens of 1024 numbers, blocks of 2 frames of 16 x 16 pixels, 4 x 16 x 16 of them");
-            const auto began = std::chrono::steady_clock::now();
-            const auto encoded = (*encoder)->encode(pixels);
-            const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
-            Assertions::require(encoded.has_value(), "{} must encode the video: {}", backend->name(), encoded ? "" : encoded.error().message);
+            struct Encoding {
+                VideoEncoder::Encoded tokens;
+                double seconds{0.0};
+            };
+            const auto [backend, encoding] = onTheFirstThatCan([&](const std::shared_ptr<const compute::Backend>& on) -> Result<Encoding> {
+                const auto encoder = VideoEncoder::create(*parts, {.heads = 16, .epsilon = 1e-6F}, {.frames = 8, .width = 256, .height = 256}, on);
+                if (!encoder) {
+                    return std::unexpected(encoder.error());
+                }
+                Assertions::assertTrue((*encoder)->blocks() == 24 && (*encoder)->width() == 1024 && (*encoder)->patch() == 16 && (*encoder)->framesTogether() == 2 && (*encoder)->tokens() == 1024,
+                                       "twenty-four blocks, tokens of 1024 numbers, blocks of 2 frames of 16 x 16 pixels, 4 x 16 x 16 of them");
+                const auto began = std::chrono::steady_clock::now();
+                auto encoded = (*encoder)->encode(pixels);
+                const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+                if (!encoded) {
+                    return std::unexpected(encoded.error());
+                }
+                return Encoding{.tokens = std::move(*encoded), .seconds = seconds};
+            });
             double largest = 0.0;
             for (std::size_t index = 0; index < kept.size(); ++index) {
                 const auto [time, column, row] = kept[index];
-                largest = std::max(largest, largestDifference(ofPlaces->floats()->subspan(index * 1024, 1024), encoded->at(time, column, row)));
+                largest = std::max(largest, largestDifference(ofPlaces->floats()->subspan(index * 1024, 1024), encoding.tokens.at(time, column, row)));
             }
-            const auto tokens = *std::as_const(encoded->tokens).floats();
+            const auto tokens = *encoding.tokens.tokens.floats();
             std::vector<float> averaged(1024);
             for (std::size_t i = 0; i < 1024; ++i) {
                 double sum = 0.0;
@@ -460,9 +492,9 @@ const speclab::Register reproducesAPublishedModel{"The engine gives what the cod
                 averaged[i] = static_cast<float>(sum / 1024.0);
             }
             const double ofTheMean = largestDifference(*mean->floats(), std::span<const float>{averaged});
-            std::println("{} on {}{}: the largest difference from what its publisher's code gives is {:.2e}, of the mean {:.2e}; 8 frames encoded in {:.2f} s; at most {} MiB of the weights held in host memory",
-                         said("model"), backend->name(), backend->device().empty() ? std::string{} : std::format(" ({})", backend->device()), largest, ofTheMean, seconds, parts->mostHeldBytes() >> 20U);
-            Assertions::require(largest <= publishedTolerance && ofTheMean <= publishedTolerance, "{}: the largest differences are {} and {}, above the tolerance of {}", backend->name(), largest,
+            std::println("{} on {}: the largest difference from what its publisher's code gives is {:.2e}, of the mean {:.2e}; 8 frames encoded in {:.2f} s; at most {} MiB of the weights held in host memory",
+                         said("model"), backend, largest, ofTheMean, encoding.seconds, parts->mostHeldBytes() >> 20U);
+            Assertions::require(largest <= publishedTolerance && ofTheMean <= publishedTolerance, "{}: the largest differences are {} and {}, above the tolerance of {}", backend, largest,
                                 ofTheMean, publishedTolerance);
         })
         .Execute();
