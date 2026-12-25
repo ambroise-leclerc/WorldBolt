@@ -107,6 +107,13 @@ tolerates.
     normalises a row for each invocation, and attention is three kernels, each on what the one
     before left on the card. Their tolerances are stated in the backends and held on every
     adapter of the development machine.
+11. *(added on 2026-12-25)* **A position told by turning is an operation; which position is a
+    brick.** The video encoder (roadmap, W4) adds no position to a token: it turns the queries and
+    the keys of each attention. The engine has one operation for it, `turnPairs`, which is given a
+    cosine and a sine for each column, and the brick `PlaceTurns` makes them from the time, the
+    row and the column of a token. The operation does not take one angle for each pair, as a
+    rotation would: the published model it is for has two, and with one the engine would compute
+    another model.
 
 ## Alternatives Considered
 - **ONNX Runtime** (the first text of this record). A model is an opaque graph; two vendor stacks

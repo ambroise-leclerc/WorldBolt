@@ -3,16 +3,17 @@
 Weights published by others are fetched, never committed
 ([ADR-013](../../docs/adr/ADR-013-weights-as-configuration-items.md), addendum). What is kept here
 is not weights: it is, for a published model, **what the code of its publisher gave of it once**,
-on an image whose every number is a formula, so that the engine can be compared with it.
+on an image or a video whose every number is a formula, so that the engine can be compared with it.
 
 | File | Model | Weights it was computed from | Licence its repository states |
 |---|---|---|---|
 | `dinov2-small.example.safetensors` | DINOv2 ViT-S/14, an image encoder: 12 blocks, tokens of 384 numbers, 6 heads, patches of 14 pixels | `facebook/dinov2-small` at revision `ed25f3a31f01632728cabb09d1542f84ab7b0056`, `model.safetensors`, SHA-256 `ae1e99fcefd534ed978cdeb8326f08030c96e28b7a81ffcbc98a857c84d14be1` | `apache-2.0`, as its repository said on 2026-12-24: quoted, not interpreted |
+| `vjepa2-vitl.example.safetensors` | V-JEPA 2 ViT-L/16, its video encoder: 24 blocks, tokens of 1,024 numbers, 16 heads, tokens of 2 frames of 16 x 16 pixels | `facebook/vjepa2-vitl-fpc64-256` at revision `b3c1679b7c34d3255ef3547f27c7b226aefab26f`, `model.safetensors`, SHA-256 `25466aef85727d16546c6cf8c99f12fcfad9cbca8225d45f23685e2e025b786b` | `mit`, as its repository said on 2026-12-25: quoted, not interpreted |
 
-An image encoder is not a world model: it predicts nothing. It is here as the smallest honest
+An encoder is not a world model: it predicts nothing. DINOv2 is here as the smallest honest
 test that the engine computes what someone else trained (roadmap, W3).
 
-## What the example holds
+## DINOv2: what the example holds
 
 The last hidden state the publisher's code gives for one image: the token of the image, the
 tokens of five patches (the four corners but one, the middle, and one more), and the mean of the
@@ -33,7 +34,7 @@ downloaded. The script that did it is not kept: the workshop holds no code that 
 libraries, and this paragraph and the metadata of the file are the record of how. Nothing in the
 workshop builds, runs or needs them.
 
-## What the engine gives
+## DINOv2: what the engine gives
 
 `VisionEncoder` (`worldbolt.models.vision`) assembled from the fetched weights, given the same
 image, on the development machine on 2026-12-24 (MOD-VISION-004). The largest difference of any
@@ -67,7 +68,7 @@ python3 tools/weights/worldbolt_weights.py fetch facebook/dinov2-small model.saf
 ctest --preset gcc -R "publisher"   # compares where the weights were fetched, and says so where they were not
 ```
 
-## What this says and does not say
+## DINOv2: what this says and does not say
 
 - **The engine computes this published model as its publisher's code does**, to five parts in a
   million of its largest number, on every backend: the operations of a transformer, their order,
@@ -80,3 +81,35 @@ ctest --preset gcc -R "publisher"   # compares where the weights were fetched, a
   size of image; the engine does not, and refuses another size.
 - What such an encoder is good for in the workshop, on an ultrasound image or as a part of a world
   model, is not measured here.
+
+## V-JEPA 2: the encoder of a video world model
+
+The example holds, for one video of 8 frames of 256 x 256, the tokens of six places (a time, a
+column and a row each) and the mean of all 1,024 tokens, after the last normalisation. The number
+of frame f, channel c, row y and column x is
+`(((7x + 13y + 101c + 37f + 3((xy) mod 97)) mod 256) / 255) * 4 - 2`: a pattern, not a film of
+anything. It was computed once, on 2026-12-25, outside the workshop, with `transformers` 5.16.1
+(`VJEPA2Model`) and PyTorch 2.13 on the processor, in 32-bit floats, from the fetched safetensors
+file and the `config.json` of its repository. As for DINOv2, the script is not kept and nothing in
+the workshop needs those libraries.
+
+`VideoEncoder` (`worldbolt.models.video`), its weights read part by part, on the development
+machine on 2026-12-25, other tests running beside (MOD-VIDEO-004), among numbers up to 29.9:
+
+| Backend | Largest difference from the example | Time to encode the 8 frames, once |
+|---|---|---|
+| Vulkan, the card of the machine | 8.73e-05 | 2.2 s |
+| AVX2 | 1.59e-04 | 42.5 s |
+
+The stated tolerance is 5e-4. At most 64 MiB of the 1.2 GiB of weights were held in host memory
+while they were read. The reference backend and the software rasteriser were not run on it.
+
+```bash
+python3 tools/weights/worldbolt_weights.py fetch facebook/vjepa2-vitl-fpc64-256 model.safetensors
+```
+
+- **8 frames, where the model was trained on 64.** Its publisher's code takes any even number of
+  them, and so does the engine; what the model makes of 8 was not looked at.
+- **Its predictor is not computed here**: only the encoder is.
+- Nothing was compared on a real video, nor on an ultrasound image, and nothing is said of what
+  this encoder is good for in medicine.

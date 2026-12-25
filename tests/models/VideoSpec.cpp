@@ -4,7 +4,8 @@
 // WorldBolt - tests/models
 // Role: scenarios for the video encoder: what the engine computes of it, against the same model
 //       written out here, straight from its definition and without the engine; on every backend;
-//       and what it refuses.
+//       what the code of its publisher gave of published weights, where they were fetched; and
+//       what it refuses.
 
 import std;
 import speclab;
@@ -17,6 +18,8 @@ import worldbolt.compute.host;
 import worldbolt.compute.vulkan;
 import worldbolt.compute.vulkan.backend;
 import worldbolt.compute.safetensors;
+import worldbolt.compute.sha256;
+import worldbolt.compute.lanes;
 import worldbolt.models.video;
 
 #include "SmallEncoder.hpp"
@@ -338,6 +341,129 @@ const speclab::Register refusesWhatDoesNotFit{"The video encoder refuses what it
             Assertions::require(encoder.has_value(), "the encoder must be assembled");
             const auto shorter = (*encoder)->encode(smallVideo({.frames = 4, .width = 4, .height = 6}));
             Assertions::assertTrue(!shorter.has_value() && shorter.error().code == ErrorCode::ShapeMismatch, "a video of another shape than the encoder was made for is refused");
+        })
+        .Execute();
+}};
+
+/// The video of the example of a published encoder: 8 frames of 256 x 256 numbers between -2 and 2
+/// in three channels, each a formula of whole numbers, so that the code of the publisher and the
+/// workshop are given the same numbers.
+std::vector<float> videoOfTheExample() {
+    constexpr std::size_t side = 256;
+    std::vector<float> pixels;
+    pixels.reserve(8 * 3 * side * side);
+    for (std::size_t f = 0; f < 8; ++f) {
+        for (std::size_t c = 0; c < 3; ++c) {
+            for (std::size_t y = 0; y < side; ++y) {
+                for (std::size_t x = 0; x < side; ++x) {
+                    const std::size_t level = (7 * x + 13 * y + 101 * c + 37 * f + 3 * ((x * y) % 97)) % 256;
+                    pixels.push_back(static_cast<float>(static_cast<double>(level) / 255.0 * 4.0 - 2.0));
+                }
+            }
+        }
+    }
+    return pixels;
+}
+
+/// The tolerance of a published video encoder against the example its publisher's code computed,
+/// for tokens whose numbers go up to about 30. That code sums in 32-bit floats, in an order of its
+/// own, through twenty-four blocks.
+constexpr double publishedTolerance = 5e-4;
+
+/// What computes a published model of 1.2 GiB in a scenario: a card, when the machine has one; else
+/// the fastest of what the processor has. A software rasteriser is left out: it takes minutes.
+std::shared_ptr<const compute::Backend> fastestBackend() {
+    if (const auto adapters = compute::enumerateVulkanAdapters(); adapters) {
+        for (std::size_t adapter = 0; adapter < adapters->size(); ++adapter) {
+            const std::uint32_t type = (*adapters)[adapter].deviceType;
+            if (type == 1 || type == 2) {
+                if (auto card = compute::VulkanBackend::create(adapter, compute::hostDomain); card) {
+                    return std::move(*card);
+                }
+            }
+        }
+    }
+    if (auto avx2 = compute::Avx2Backend::create(compute::probeProcessor().vectorUnits); avx2) {
+        return std::move(*avx2);
+    }
+    return std::make_shared<const compute::ReferenceBackend>();
+}
+
+const speclab::Register reproducesAPublishedModel{"The engine gives what the code of its publisher gives of a published video encoder", "models,integration", [] {
+    return speclab::Test("MOD-VIDEO-004")
+        .Then("the example kept with the workshop is of the video its formula gives; and where the published weights were fetched, read part by part, the tokens of six places and the mean of all the tokens are those of the example within the tolerance", [] {
+            const auto example = compute::readSafetensors(std::filesystem::path{WORLDBOLT_MODELS_DIR} / "published" / "vjepa2-vitl.example.safetensors");
+            Assertions::require(example.has_value(), "the example must be readable: {}", example ? "" : example.error().message);
+            const auto said = [&](std::string_view key) {
+                const auto found = example->metadata.find(key);
+                Assertions::require(found != example->metadata.end(), "the example says its '{}'", key);
+                return found->second;
+            };
+            Assertions::assertEqual(std::string{"worldbolt.published-example.v1"}, said("format"));
+            Assertions::assertTrue(said("model").contains("facebook/vjepa2-vitl-fpc64-256") && said("licence_stated_by_the_repository") == "mit" && said("computed_with").contains("transformers") &&
+                                       said("computed_with").contains("PyTorch") && !said("computed_on").empty() && said("heads") == "16" && said("epsilon") == "1e-6",
+                                   "the example says what it is of, under what licence its repository states, and what computed it");
+            const compute::Tensor* ofPlaces = example->find("example.of_places");
+            const compute::Tensor* mean = example->find("example.mean_of_tokens");
+            Assertions::require(ofPlaces != nullptr && mean != nullptr && ofPlaces->rank() == 2 && ofPlaces->shape()[0] == 6 && ofPlaces->shape()[1] == 1024 && mean->elementCount() == 1024,
+                                "the example holds the tokens of six places and the mean of all");
+            // The places the example kept, as "time,column,row;time,column,row".
+            std::vector<std::array<std::size_t, 3>> kept;
+            for (const auto part : std::views::split(said("places"), ';')) {
+                std::array<std::size_t, 3> place{};
+                std::size_t which = 0;
+                for (const auto number : std::views::split(part, ',')) {
+                    const std::string_view text{number.begin(), number.end()};
+                    Assertions::require(which < 3 && std::from_chars(text.data(), text.data() + text.size(), place[which]).ec == std::errc{}, "a place is a time, a column and a row: '{}'", text);
+                    ++which;
+                }
+                Assertions::require(which == 3, "a place is three numbers");
+                kept.push_back(place);
+            }
+            Assertions::require(kept.size() == 6, "six places were kept");
+            const std::vector<float> pixels = videoOfTheExample();
+            Assertions::assertEqual(said("video_sha256"), compute::sha256(std::span{reinterpret_cast<const std::uint8_t*>(pixels.data()), pixels.size() * sizeof(float)}));
+
+            // The weights are never committed: where they were not fetched, nothing more is checked, and that is said.
+            const auto fetched = std::filesystem::path{WORLDBOLT_FETCHED_WEIGHTS_DIR} / "huggingface" / "facebook" / "vjepa2-vitl-fpc64-256" / said("revision") / "model.safetensors";
+            std::error_code ignored;
+            if (!std::filesystem::exists(fetched, ignored)) {
+                std::println("the weights of {} were not fetched ({}): the engine is not compared with the example here", said("model"), fetched.string());
+                return;
+            }
+            auto lane = compute::MappedLane::open(fetched);
+            Assertions::require(lane.has_value(), "the fetched weights must be mappable");
+            const auto parts = compute::WeightsByParts::open(std::move(*lane));
+            Assertions::require(parts.has_value(), "the fetched weights must be readable by parts: {}", parts ? "" : parts.error().message);
+            Assertions::assertEqual(said("weights_sha256"), parts->sha256());
+            const auto backend = fastestBackend();
+            const auto encoder = VideoEncoder::create(*parts, {.heads = 16, .epsilon = 1e-6F}, {.frames = 8, .width = 256, .height = 256}, backend);
+            Assertions::require(encoder.has_value(), "the published weights must give an encoder on {}: {}", backend->name(), encoder ? "" : encoder.error().message);
+            Assertions::assertTrue((*encoder)->blocks() == 24 && (*encoder)->width() == 1024 && (*encoder)->patch() == 16 && (*encoder)->framesTogether() == 2 && (*encoder)->tokens() == 1024,
+                                   "twenty-four blocks, tokens of 1024 numbers, blocks of 2 frames of 16 x 16 pixels, 4 x 16 x 16 of them");
+            const auto began = std::chrono::steady_clock::now();
+            const auto encoded = (*encoder)->encode(pixels);
+            const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+            Assertions::require(encoded.has_value(), "{} must encode the video: {}", backend->name(), encoded ? "" : encoded.error().message);
+            double largest = 0.0;
+            for (std::size_t index = 0; index < kept.size(); ++index) {
+                const auto [time, column, row] = kept[index];
+                largest = std::max(largest, largestDifference(ofPlaces->floats()->subspan(index * 1024, 1024), encoded->at(time, column, row)));
+            }
+            const auto tokens = *std::as_const(encoded->tokens).floats();
+            std::vector<float> averaged(1024);
+            for (std::size_t i = 0; i < 1024; ++i) {
+                double sum = 0.0;
+                for (std::size_t token = 0; token < 1024; ++token) {
+                    sum += static_cast<double>(tokens[token * 1024 + i]);
+                }
+                averaged[i] = static_cast<float>(sum / 1024.0);
+            }
+            const double ofTheMean = largestDifference(*mean->floats(), std::span<const float>{averaged});
+            std::println("{} on {}{}: the largest difference from what its publisher's code gives is {:.2e}, of the mean {:.2e}; 8 frames encoded in {:.2f} s; at most {} MiB of the weights held in host memory",
+                         said("model"), backend->name(), backend->device().empty() ? std::string{} : std::format(" ({})", backend->device()), largest, ofTheMean, seconds, parts->mostHeldBytes() >> 20U);
+            Assertions::require(largest <= publishedTolerance && ofTheMean <= publishedTolerance, "{}: the largest differences are {} and {}, above the tolerance of {}", backend->name(), largest,
+                                ofTheMean, publishedTolerance);
         })
         .Execute();
 }};
