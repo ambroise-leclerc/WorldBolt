@@ -425,7 +425,17 @@ public:
             if (!options) {
                 return std::unexpected(options.error().message);
             }
-            return told(conductor_.assemble(*options));
+            const auto assembled = told(conductor_.assemble(*options));
+            if (assembled) {
+                const std::lock_guard lock{mutex_};
+                if (!options->robot) {
+                    takenOut_.erase("arm"); // an arm that is no longer there has no window of its own
+                }
+                if (id == "experiment:weights") {
+                    candidateInSession_.clear(); // the learned model of the session is this file now
+                }
+            }
+            return assembled;
         }
         if (id == "path:show" && floatingAt("path").open) {
             const std::vector<std::string> closed = namedAndClosed(pathAt());

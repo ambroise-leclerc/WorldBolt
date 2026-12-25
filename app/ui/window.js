@@ -24,7 +24,7 @@
     const which = /^#[a-z0-9-]{1,32}$/.test(location.hash) ? location.hash.slice(1) : "main";
     const device = which === "main" ? "" : which[0].toUpperCase() + which.slice(1);
 
-    const [origin, layout, heading, note, facts] = await call("window.describe", which);
+    const [layout, heading, note] = await call("window.describe", which);
     const over = layout === "over";
     let kept = {};
     try { kept = JSON.parse(await call("window.places", which) || "{}") ?? {}; } catch { kept = {}; }
@@ -229,18 +229,19 @@
             return row;
         }));
     };
+    // The origin of the data is written with the figures, each time: another source can be chosen while the window is open.
+    const status = element("div", { className: "status", textContent: "Research workshop, not a medical device." });
     const changing = element("dl", { className: "rows" });
     const inScene = element("dl", { className: "rows" });
     const fixed = element("dl", { className: "rows" });
     const explained = element("dl", { className: "rows" });
     const controls = element("div", { className: "controls" });
     const said = element("div", { className: "said" });
-    rows(fixed, fields(facts));
 
     const wide = Math.max(260, innerWidth - 32);
     makePanel("session", device ? `${device}, taken out` : "WorldBolt", heading,
         { left: 16, top: 16, width: wide },
-        element("div", { className: "status", textContent: `Research workshop, not a medical device. Data: ${origin}.` }),
+        status,
         controls, said, changing, inScene);
     const charts = element("div", { className: "chart" });
     if (which === "main") {
@@ -336,7 +337,7 @@
     }
 
     // ----- Controls: buttons and choices as the scene describes them. Using one tells the scene, and nothing else.
-    let controlsShown = "";
+    let controlsShown = [];
     const act = async (id, value) => {
         try {
             const [done, why] = await call("window.act", id, value);
@@ -344,26 +345,36 @@
         } catch (error) {
             said.textContent = String((error && error.message) || error);
         }
+        if (said.textContent !== "") controlsShown = []; // refused: the controls are written again, with the answers in force
         // At once, and not at the next half second: what a control changed, the number of a frame under an image that
         // is about to move on for one, is not left on the screen longer than this reading takes.
         read(true);
     };
-    const showControls = (text) => {
-        if (text === controlsShown) return; // a choice that is open is not replaced under the pointer
-        controlsShown = text;
-        controls.replaceChildren(...fields(text).map(([id, label, value, enabled, choices]) => {
-            if (!choices) {
-                const button = element("button", { type: "button", textContent: label, disabled: enabled !== "1" });
-                button.addEventListener("click", () => act(id, ""));
-                return button;
-            }
-            const select = element("select", { disabled: enabled !== "1" }, ...choices.split("|").map((choice) => {
-                const [answer, words] = choice.split("=");
-                return element("option", { value: answer, textContent: words, selected: answer === value });
-            }));
-            select.addEventListener("change", () => act(id, select.value));
-            return element("label", {}, label, select);
+    const controlOf = ([id, label, value, enabled, choices]) => {
+        if (!choices) {
+            const button = element("button", { type: "button", textContent: label, disabled: enabled !== "1" });
+            button.addEventListener("click", () => act(id, ""));
+            return button;
+        }
+        const select = element("select", { disabled: enabled !== "1" }, ...choices.split("|").map((choice) => {
+            const [answer, words] = choice.split("=");
+            return element("option", { value: answer, textContent: words, selected: answer === value });
         }));
+        select.addEventListener("change", () => act(id, select.value));
+        return element("label", {}, label, select);
+    };
+    const showControls = (text) => {
+        // A choice that is open is not replaced under the pointer: only a control that changed is, when they are as many.
+        const given = text.split("\n").filter((line) => line !== "");
+        const made = (line) => controlOf(line.split("\t"));
+        if (given.length === controlsShown.length) {
+            given.forEach((line, index) => {
+                if (line !== controlsShown[index]) controls.children[index].replaceWith(made(line));
+            });
+        } else {
+            controls.replaceChildren(...given.map(made));
+        }
+        controlsShown = given;
     };
 
     // ----- Charts: the points are between 0 and 1 already; the page joins them across the width.
@@ -432,8 +443,11 @@
         if (now) clearTimeout(again);
         const mine = ++asked;
         try {
-            const [figures, captions, controlLines, chartLines, insetLines] = await call("window.figures", which);
+            const [origin, figures, captions, controlLines, chartLines, insetLines, facts] = await call("window.figures", which);
             if (mine !== asked) return; // the later reading shows its own answer, and asks again
+            const statement = `Research workshop, not a medical device. Data: ${origin}.`;
+            if (status.textContent !== statement) status.textContent = statement;
+            rows(fixed, fields(facts));
             const given = fields(figures);
             rows(changing, given.filter(([, , detail]) => detail !== "1"));
             rows(explained, given.filter(([, , detail]) => detail === "1"));

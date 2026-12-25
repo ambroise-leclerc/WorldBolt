@@ -588,6 +588,25 @@ const speclab::Register assemblesItsExperiment{"What a session is made of is cha
             Assertions::require(run.has_value() && drive(**run, (*read)->options.frames).has_value(), "it runs without a window");
             Assertions::assertTrue(measuredOf((*run)->metrics.statistics(), (*run)->chosen.engine) == *saved->measured,
                                    "and measures what the window measured, to the last digit, with the same plan");
+            // Other weights of the same folder: the session is that of the file, named by its digest.
+            Assertions::require(scene.act("experiment:weights", "patch-predictor-v7.safetensors").has_value(), "version 7 is taken");
+            Assertions::assertTrue(conductor->with().engine.contains(*digestOfFile(sixth.parent_path() / "patch-predictor-v7.safetensors")) && conductor->state().kind == ModelKind::Learned &&
+                                       controlOf(scene, "experiment:weights").value == "patch-predictor-v7.safetensors",
+                                   "the session computes with the weights that were chosen");
+            // The arm, where the build has its simulator: taken out into its window, then taken away with it.
+            if (scene.act("experiment:arm", "").has_value()) {
+                Assertions::require(conductor->state().arm.has_value() && controlOf(scene, "experiment:guide").value == "predicted" && !described(scene, "experiment:scene") &&
+                                        scene.act("takeout:arm", "").has_value() && scene.detached().size() == 1,
+                                    "the simulated arm holds the probe, and can be taken out");
+                beats(*conductor, 3);
+                Assertions::require(scene.act("experiment:guide", "observed").has_value() && conductor->state().arm && !conductor->state().arm->looksAtPrediction, "and is guided by the frame acquired");
+                Assertions::require(scene.act("experiment:arm", "").has_value() && !conductor->state().arm && scene.detached().empty(), "taken away, it leaves no window behind it");
+            }
+            // The other source that makes its frames, compared with shifted persistence before: nothing tells it how a probe moves.
+            Assertions::require(scene.act("compare", "shift").has_value() && scene.act("experiment:source", "synthetic").has_value(), "the test pattern is taken");
+            Assertions::assertTrue(conductor->with().stream.origin == Provenance::Synthetic && !conductor->comparedWith() && scene.origin() == "synthetic" && !described(scene, "experiment:scene"),
+                                   "the session is that of the test pattern, says that its data is synthetic, and is no longer compared with a probe that moves");
+            Assertions::require(scene.act("experiment:source", "simulated").has_value() && scene.origin() == "simulated", "and that it is simulated again");
             // With persistence, no backend is to choose.
             Assertions::require(scene.act("model", "persistence").has_value() && !described(scene, "experiment:backend") && described(scene, "experiment:scene"),
                                 "a model that learned nothing has no backend to choose");

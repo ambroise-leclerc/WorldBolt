@@ -43,14 +43,53 @@ constexpr std::pair<double, double> sweepOffered{0.005, 4.0};
 /// answers and the one in force. A choice that the options do not allow is not offered: the scene
 /// of a source that is no simulation, the backend of a model that learned nothing.
 struct ExperimentChoice {
-    std::string id;    ///< "scene", "second", "probe", "backend".
+    std::string id;    ///< "source", "scene", "second", "probe", "arm", "guide", "weights", "backend".
     std::string label;
     std::vector<std::pair<std::string, std::string>> answers; ///< The value sent back, and its words. Empty: a button.
     std::string value; ///< The answer in force.
 };
 
+/// The most weights files a window offers.
+constexpr std::size_t mostWeightsOffered = 32;
+
+/// The weights files a window offers: those of the folder the session's weights are in, by their
+/// names, in their order, the one in force among them. None when the session was given none. A
+/// name that holds what separates the answers of a choice is left out: it could not be sent
+/// back whole. Whether a file holds the weights of a patch predictor is found when it is chosen.
+[[nodiscard]] std::vector<std::string> weightsBeside(const std::filesystem::path& weights) {
+    std::vector<std::string> names;
+    if (weights.empty()) {
+        return names;
+    }
+    const auto offerable = [](const std::string& name) { return !name.empty() && name.find_first_of("=|\t\n") == std::string::npos; };
+    std::error_code ignored;
+    const std::filesystem::path folder = weights.has_parent_path() ? weights.parent_path() : std::filesystem::path{"."};
+    for (std::filesystem::directory_iterator entry{folder, ignored}, end; !ignored && entry != end; entry.increment(ignored)) {
+        const std::string name = entry->path().filename().string();
+        if (entry->path().extension() == ".safetensors" && entry->is_regular_file(ignored) && offerable(name)) {
+            names.push_back(name);
+        }
+    }
+    std::ranges::sort(names);
+    const std::string current = weights.filename().string();
+    if (names.size() > mostWeightsOffered) {
+        names.resize(mostWeightsOffered);
+    }
+    if (offerable(current) && !std::ranges::contains(names, current)) {
+        names.push_back(current);
+    }
+    return names;
+}
+
 [[nodiscard]] std::vector<ExperimentChoice> experimentChoices(const Options& options) {
     std::vector<ExperimentChoice> choices;
+    if (options.source == SourceKind::Synthetic || options.source == SourceKind::Simulated) {
+        // The two sources that make their frames. A session on a file stays on it: nothing here chooses a file.
+        choices.push_back({.id = "source",
+                           .label = "Source",
+                           .answers = {{"synthetic", "Synthetic test pattern"}, {"simulated", "Simulated ultrasound"}},
+                           .value = options.source == SourceKind::Synthetic ? "synthetic" : "simulated"});
+    }
     if (options.source == SourceKind::Simulated && !options.robot) {
         ExperimentChoice scene{.id = "scene", .label = "Scene", .answers = {}, .value = std::to_string(options.scene)};
         for (std::size_t number = 0; number < scenesOffered; ++number) {
@@ -62,6 +101,22 @@ struct ExperimentChoice {
         choices.push_back(std::move(scene));
         choices.push_back({.id = "second", .label = options.secondCavity ? "Take the second cavity away" : "Add a second cavity", .answers = {}, .value = {}});
         choices.push_back({.id = "probe", .label = options.probeSweep ? "Keep the probe still" : "Sweep the probe", .answers = {}, .value = {}});
+    }
+    if (options.source == SourceKind::Simulated) {
+        choices.push_back({.id = "arm", .label = options.robot ? "Take the simulated arm away" : "Let the simulated arm hold the probe", .answers = {}, .value = {}});
+        if (options.robot) {
+            choices.push_back({.id = "guide",
+                               .label = "Guided by",
+                               .answers = {{"predicted", "the frame predicted"}, {"observed", "the frame just acquired"}, {"none", "nothing"}},
+                               .value = options.guide == GuideKind::Predicted ? "predicted" : options.guide == GuideKind::Observed ? "observed" : "none"});
+        }
+    }
+    if (const std::vector<std::string> files = weightsBeside(options.weights); !files.empty()) {
+        ExperimentChoice weights{.id = "weights", .label = "Weights", .answers = {}, .value = options.weights.filename().string()};
+        for (const std::string& name : files) {
+            weights.answers.emplace_back(name, name);
+        }
+        choices.push_back(std::move(weights));
     }
     if (options.model == ModelKind::Learned) {
         const auto named = [](BackendKind kind) {
@@ -90,7 +145,46 @@ struct ExperimentChoice {
     if (!choice->answers.empty() && !std::ranges::contains(choice->answers, value, [](const auto& answer) { return std::string_view{answer.first}; })) {
         return fail(ErrorCode::InvalidArgument, std::format("'{}' is not an answer of the choice '{}'", value, id));
     }
-    if (id == "scene") {
+    if (id == "source") {
+        options.source = value == "synthetic" ? SourceKind::Synthetic : SourceKind::Simulated;
+        if (options.source == SourceKind::Synthetic) {
+            // What only the simulated source has goes with it, and shifted persistence with the motion of its probe.
+            const Options plain;
+            options.scene = plain.scene;
+            options.secondCavity = plain.secondCavity;
+            options.pulsation = plain.pulsation;
+            options.probeSweep = plain.probeSweep;
+            options.robot = plain.robot;
+            options.guide = plain.guide;
+            options.anticipate = plain.anticipate;
+            options.drift = plain.drift;
+            if (options.model == ModelKind::Shift) {
+                options.model = ModelKind::Persistence;
+            }
+        }
+    } else if (id == "arm") {
+        const Options plain;
+        options.robot = !options.robot;
+        options.guide = plain.guide;
+        options.anticipate = plain.anticipate;
+        options.drift = plain.drift;
+        // The arm holds the probe over the scene of ADR-007, with one cavity: it moves the probe itself.
+        options.scene = plain.scene;
+        options.secondCavity = plain.secondCavity;
+        options.pulsation = plain.pulsation;
+        options.probeSweep = plain.probeSweep;
+        if (!options.robot && options.model == ModelKind::Shift) {
+            options.model = ModelKind::Persistence;
+        }
+    } else if (id == "guide") {
+        options.guide = value == "predicted" ? GuideKind::Predicted : value == "observed" ? GuideKind::Observed : GuideKind::None;
+        if (options.guide != GuideKind::Predicted) {
+            options.anticipate = 0; // only a guide that looks at a prediction looks further ahead
+        }
+    } else if (id == "weights") {
+        options.weights = options.weights.has_parent_path() ? options.weights.parent_path() / value : std::filesystem::path{value};
+        options.model = ModelKind::Learned; // weights are chosen to be computed with
+    } else if (id == "scene") {
         std::uint64_t number = 0;
         if (std::from_chars(value.data(), value.data() + value.size(), number).ec != std::errc{}) {
             return fail(ErrorCode::InvalidArgument, std::format("'{}' is not the number of a scene", value));
