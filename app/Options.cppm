@@ -126,7 +126,8 @@ constexpr std::string_view usage =
     "  --events                    print what the engine published of the run: bytes moved, kernels and\n"
     "                              batches, memory held, and the time of each part of a step\n"
     "  --events-file FILE          write every event the engine publishes during the run to FILE, as\n"
-    "                              text, one event a line\n"
+    "                              text, one event a line. With --view: those of every session started\n"
+    "                              from the window, and of what the window draws\n"
     "  --frames N                  steps to run, 0 until the source ends (default: 300)\n"
     "  --size WIDTHxHEIGHT         geometry of the synthetic or simulated source (default: 128x128)\n"
     "  --seed N                    seed of the synthetic or simulated source (default: 1)\n"
@@ -528,8 +529,19 @@ template <typename Integer>
             return fail(ErrorCode::InvalidArgument, std::format("{} names a file in the folder --input reads: writing it could empty one of its images", what));
         }
     }
-    if (!options.eventsFile.empty() && (options.ui || options.view)) {
-        return fail(ErrorCode::InvalidArgument, "--events-file is not used with --ui or --view: a session of a window is started again, and its file would be");
+    if (!options.eventsFile.empty() && options.ui) {
+        return fail(ErrorCode::InvalidArgument, "--events-file is not used with --ui: the page starts its session again, and its file would be");
+    }
+    // What a training of the window reads or writes is not the file of the events either.
+    for (const std::filesystem::path& read : options.trainOn) {
+        if (same(options.eventsFile, read)) {
+            return fail(ErrorCode::InvalidArgument, "--events-file and --train name the same file: writing the events would empty it");
+        }
+    }
+    for (const auto& [other, what] : {std::pair{&options.trainValidation, "--train-validation"}, std::pair{&options.trainOutput, "--train-output"}}) {
+        if (same(options.eventsFile, *other)) {
+            return fail(ErrorCode::InvalidArgument, std::format("--events-file and {} name the same file", what));
+        }
     }
     if (options.plan && (options.model != ModelKind::Learned || options.ui)) {
         return fail(ErrorCode::InvalidArgument, "--plan is only used with --model learned, without --ui");

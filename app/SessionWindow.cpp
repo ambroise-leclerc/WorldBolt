@@ -706,6 +706,17 @@ int runWindow(const Options& options) {
         std::println("started     {} times from the window: what follows is the last session", starts);
     }
     std::print("{}", *summary);
+    if (!options.eventsFile.empty()) {
+        // Everything is taken down, which the engine publishes too, and the file is closed: a failure to write it is told.
+        const auto ended = conductor.end();
+        if (!ended) {
+            std::println(std::cerr, "worldbolt: the events were not all written to {}: {}", options.eventsFile.string(), ended.error().message);
+            return 1;
+        }
+        std::println("events      {} written to {}, those of {} and of what the window drew{}", ended->written, ended->file.string(),
+                     ended->sessions == 1 ? std::string{"its session"} : std::format("the {} sessions started from it", ended->sessions),
+                     ended->lost != 0 ? std::format("; {} were lost before they could be written", ended->lost) : std::string{});
+    }
     return status;
 }
 

@@ -137,6 +137,7 @@ const speclab::Register everyOption{"Every option is read", "app,unit", [] {
             Assertions::assertTrue(parse({"--view"})->trainOn.empty(), "and no training without --train");
             Assertions::assertTrue(parse({"--view", "--measure-again"}).has_value() && parse({"--view", "--measure-again"})->measureAgain && !parse({"--view"})->measureAgain,
                                    "new measures of the links are asked for with the window");
+            Assertions::assertTrue(parse({"--view", "--events-file", "events.txt"}).has_value(), "a window writes its events to a file too");
             const auto written = parse({"--events-file", "events.txt"});
             Assertions::require(written.has_value() && written->eventsFile == "events.txt" && !written->events, "a file of events is asked for by its own option");
             const auto shiftOnReplay = parse({"--source", "replay", "--input", "in.wbrec", "--model", "shift"});
@@ -220,7 +221,9 @@ const speclab::Register refusals{"A command line that cannot be honoured is refu
                 {"--source", "simulated", "--scene", "third"},
                 {"--source", "simulated", "--robot", "--scene", "3"},
                 {"--measure-again"},
-                {"--view", "--events-file", "events.txt"},
+                {"--ui", "--events-file", "events.txt"},
+                {"--view", "--train", "a.wbrec", "--train-validation", "v.wbrec", "--train-output", "o.safetensors", "--events-file", "a.wbrec"},
+                {"--view", "--train", "a.wbrec", "--train-validation", "v.wbrec", "--train-output", "o.safetensors", "--events-file", "./o.safetensors"},
                 {"--source", "replay", "--input", "run.wbrec", "--events-file", "run.wbrec"},
                 {"--model", "learned", "--weights", "w.safetensors", "--events-file", "./w.safetensors"},
                 {"--record", "out.wbrec", "--events-file", "out.wbrec"},

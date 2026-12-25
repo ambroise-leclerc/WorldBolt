@@ -10,6 +10,7 @@ import std;
 import speclab;
 import worldbolt.core;
 import worldbolt.events;
+import worldbolt.events.file;
 import worldbolt.compute.vulkan.backend;
 import worldbolt.app.options;
 import worldbolt.app.shown;
@@ -42,6 +43,68 @@ bool beat(Conductor& conductor) {
     Assertions::require(done.has_value(), "a beat must not fail: {}", done ? "" : done.error().message);
     return *done;
 }
+
+const speclab::Register writesEventsOfAWindow{"A conducted session writes the events of the engine to one file, whatever is started again", "app,integration", [] {
+    return speclab::Test("APP-EVENTS-002")
+        .Then("the file holds the whole stream, in its order: what prepared the first session, both sessions, what was drawn, and what was given back when everything was taken down; starting a session again empties nothing", [] {
+            const TempFile file{"window.wbevents"};
+            Options options;
+            options.frames = 6;
+            options.geometry = {32, 32};
+            options.model = ModelKind::Learned;
+            options.weights = weights;
+            options.eventsFile = file.path();
+            const auto stream = std::make_shared<EventStream>();
+            auto created = Conductor::create(options, stream);
+            if (!created) {
+                Assertions::require(created.error().code == ErrorCode::Unsupported, "only a machine without a card refuses: {}", created.error().message);
+                return;
+            }
+            std::unique_ptr<Conductor> conductor = std::move(*created);
+            Assertions::assertTrue(beat(*conductor) && beat(*conductor) && beat(*conductor), "three steps of the first session");
+            // What a window would draw is published too.
+            Assertions::require(conductor->pixels(View::Session, 3 * 32 + 4 * ShownSession::gap, 32 + 2 * ShownSession::gap).has_value(), "the scene must be drawn");
+            // The file is written as the session goes: after three beats it holds events, and can be read.
+            const auto early = readEvents(file.path());
+            Assertions::require(early.has_value() && !early->events.empty(), "the file is readable while the session runs: {}", early ? "" : early.error().message);
+            const std::size_t beforeTheSecond = early->events.size();
+            // A second session, with another model: the file goes on.
+            Assertions::require(conductor->restart(ModelKind::Persistence).has_value(), "the session must start again");
+            Assertions::assertTrue(beat(*conductor) && beat(*conductor), "two steps of the second session");
+            conductor->pause(true);
+            Assertions::assertTrue(!beat(*conductor), "a paused session still beats, and its beat still writes");
+            const auto ended = conductor->end();
+            Assertions::require(ended.has_value(), "the conductor must end, its file written whole: {}", ended ? "" : ended.error().message);
+            Assertions::assertTrue(ended->file == file.path() && ended->sessions == 2 && ended->lost == 0, "two sessions, one file, nothing lost");
+            Assertions::assertTrue(!beat(*conductor), "a conductor that ended does nothing");
+
+            const auto read = readEvents(file.path());
+            Assertions::require(read.has_value(), "the file must be read: {}", read ? "" : read.error().message);
+            const std::vector<Event> published = stream->from(0);
+            Assertions::assertEqual(published.size(), read->events.size());
+            Assertions::assertEqual(ended->written, read->events.size());
+            Assertions::assertTrue(read->events == published && read->lost == 0, "the file is the stream, whole and in its order");
+            Assertions::assertTrue(read->events.size() > beforeTheSecond, "what followed the first session was added, and nothing emptied");
+            // It holds the steps of both sessions, what was drawn, and memory given back at the end.
+            const Totals totals = replay(read->events);
+            const auto part = [&](std::string_view name) {
+                const auto found = std::ranges::find_if(read->names, [&](const auto& entry) { return entry.second == name; });
+                return found != read->names.end() && totals.parts.contains(found->first) ? totals.parts.at(found->first).times : 0U;
+            };
+            Assertions::assertEqual(5U, part("source"));
+            std::uint64_t drawn = 0;
+            for (const auto& [executor, did] : totals.executors) {
+                drawn += did.drawn;
+            }
+            Assertions::assertTrue(drawn > 0, "what was drawn for a window is in the file");
+            Assertions::assertTrue(read->events.back().kind == EventKind::Released, "the last event is memory given back when everything was taken down");
+            for (const auto& [domain, held] : totals.held) {
+                Assertions::assertEqual(0, held);
+            }
+            // The summary of a session of a window says nothing of a file of its own: the conductor has the file.
+        })
+        .Execute();
+}};
 
 const speclab::Register beats{"A conducted session runs beat by beat, pauses, and steps once when asked", "app,integration", [] {
     return speclab::Test("APP-COND-001")

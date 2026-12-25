@@ -89,7 +89,20 @@ public:
     /// the card its model is computed on when there is one, the first card otherwise, or the one
     /// the options name. Fails with the reason when no card can draw.
     [[nodiscard]] static Result<std::unique_ptr<Conductor>> create(const Options& options, std::shared_ptr<EventStream> events) {
+        // A file of events is the conductor's, not a session's: a session is started again, and its file would be.
+        std::shared_ptr<EventsFile> file;
+        if (!options.eventsFile.empty()) {
+            if (events == nullptr) {
+                events = std::make_shared<EventStream>();
+            }
+            auto created = EventsFile::create(options.eventsFile, events);
+            if (!created) {
+                return std::unexpected(created.error());
+            }
+            file = std::move(*created);
+        }
         std::unique_ptr<Conductor> conductor{new Conductor{options, std::move(events)}};
+        conductor->eventsFile_ = std::move(file);
         if (auto started = conductor->start(options.model); !started) {
             return std::unexpected(started.error());
         }
@@ -100,6 +113,67 @@ public:
     /// was asked while it is paused. False when nothing was done. A step that fails ends the
     /// session and is told once.
     [[nodiscard]] Result<bool> tick() {
+        const Result<bool> done = beat();
+        // Between two steps, outside what the session measures; and at each beat, whether a step was made or not:
+        // a window draws, and the engine publishes that, while its session is paused or over.
+        drainEvents();
+        return done;
+    }
+
+    /// What the file of events holds, and what it missed.
+    struct EventsEnded {
+        std::filesystem::path file;
+        std::uint64_t written{0};
+        std::uint64_t lost{0};
+        std::uint64_t sessions{0}; ///< How many times a session was started while the file was written.
+    };
+
+    /// Takes everything down, the session, its model and what draws it, which gives back what it
+    /// held, then closes the file of events, which holds that too. Nothing else may be asked of
+    /// the conductor after it. Fails when the file could not be written whole, at any time.
+    [[nodiscard]] Result<EventsEnded> end() {
+        const std::lock_guard session{session_};
+        EventsEnded ended;
+        {
+            const std::lock_guard lock{mutex_};
+            state_.over = true;
+            ended.sessions = state_.starts;
+        }
+        run_.reset(); // the session goes first: its sinks point to what goes next
+        shown_.reset();
+        latents_.reset();
+        kept_.reset();
+        card_.reset();
+        const std::lock_guard events{eventsMutex_};
+        if (eventsFile_ == nullptr) {
+            return ended;
+        }
+        const auto closed = eventsFile_->close();
+        ended.file = eventsPath_;
+        ended.written = eventsFile_->writer().written();
+        ended.lost = eventsFile_->writer().lost();
+        if (eventsFailure_) {
+            return std::unexpected(*eventsFailure_);
+        }
+        if (!closed) {
+            return std::unexpected(closed.error());
+        }
+        return ended;
+    }
+
+private:
+    /// Adds to the file of events what the stream published since the last beat.
+    void drainEvents() {
+        const std::lock_guard events{eventsMutex_};
+        if (eventsFile_ == nullptr || eventsFailure_) {
+            return;
+        }
+        if (const auto written = eventsFile_->drain(); !written) {
+            eventsFailure_ = written.error(); // told when the conductor ends
+        }
+    }
+
+    [[nodiscard]] Result<bool> beat() {
         const std::lock_guard session{session_};
         {
             const std::lock_guard lock{mutex_};
@@ -133,6 +207,8 @@ public:
         state_.over = options_.frames != 0 && state_.steps >= options_.frames;
         return true;
     }
+
+public:
 
     /// Says whether someone looks at the latents of the model. They are followed, at the cost of
     /// computing them again at each step, only while someone does.
@@ -285,7 +361,9 @@ public:
     }
 
 private:
-    Conductor(const Options& options, std::shared_ptr<EventStream> events) : options_{options}, events_{std::move(events)} {}
+    Conductor(const Options& options, std::shared_ptr<EventStream> events) : options_{options}, events_{std::move(events)}, eventsPath_{options.eventsFile} {
+        options_.eventsFile.clear(); // no session makes a file of its own
+    }
 
     /// Makes a session with a model of `kind` and puts it in the place of the one that runs.
     [[nodiscard]] Result<void> start(ModelKind kind) {
@@ -425,6 +503,12 @@ private:
 
     Options options_;
     std::shared_ptr<EventStream> events_;
+    std::filesystem::path eventsPath_;
+    /// The file of the events, when one was asked for. Declared before everything that computes:
+    /// destroyed after it, so that what it gives back is written.
+    std::shared_ptr<EventsFile> eventsFile_;
+    std::mutex eventsMutex_;
+    std::optional<Error> eventsFailure_;
     std::mutex session_;       ///< Held for a step, and while a session takes the place of another.
     mutable std::mutex mutex_; ///< What the other threads read. Taken after `session_`, never before.
     std::optional<LearnedKept> kept_;

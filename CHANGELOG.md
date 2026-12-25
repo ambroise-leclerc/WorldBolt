@@ -39,6 +39,8 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- `--events-file` with `--view`: one file for the life of the window, with every session started
+  from it, what the window drew, and what was given back when it closed.
 - Each line of the panel of a session says where its value comes from: what counted or measured
   it, and when. The words are written by the program beside the figure, and the page shows them
   under a line that is pressed.
