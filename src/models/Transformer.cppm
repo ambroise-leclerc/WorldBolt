@@ -219,4 +219,36 @@ struct TransformerBlock {
     }
 };
 
+/// The blocks a file holds under `prefix`, placed where `backend` computes, each given back to its
+/// source once it is placed. Fails with Format when there is none, or when one is missing or does
+/// not fit tokens of `width` numbers.
+[[nodiscard]] Result<std::vector<TransformerBlock>> placedBlocks(const compute::WeightsSource& weights, std::string_view prefix, const BlockNames& names, std::size_t width,
+                                                                 const compute::Backend& backend) {
+    const auto count = countBlocks(weights.names(), prefix);
+    if (!count) {
+        return std::unexpected(count.error());
+    }
+    if (*count == 0) {
+        return fail(ErrorCode::Format, std::format("the weights hold no block: no tensor is named '{}0.' and what follows", prefix));
+    }
+    std::vector<TransformerBlock> blocks;
+    for (std::size_t index = 0; index < *count; ++index) {
+        const std::string name = std::format("{}{}", prefix, index);
+        const auto part = weights.part(name + "."); // given back at the end of the turn
+        if (!part) {
+            return std::unexpected(part.error());
+        }
+        auto block = TransformerBlock::load(**part, name, names, width);
+        if (!block) {
+            return std::unexpected(block.error());
+        }
+        auto placed = std::move(*block).placedOn(backend);
+        if (!placed) {
+            return std::unexpected(placed.error());
+        }
+        blocks.push_back(std::move(*placed));
+    }
+    return blocks;
+}
+
 } // namespace worldbolt
