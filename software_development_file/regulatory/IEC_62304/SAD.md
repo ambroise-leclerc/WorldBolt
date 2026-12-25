@@ -143,7 +143,8 @@ a card, two bricks, the reading of weights, and the execution plan of one execut
 program, what its plan keeps in each memory and moves over each measured link, the refusal of a
 plan that does not hold, and the choice among plans by the measured time of a step. What does not:
 plans across several executors or several cards, executors that announce which operations they
-accept, measures under load and stored measures. Weights reach memory through a read lane, the
+accept. The links are measured for the view of the machine, at rest and under load, and kept from one
+run to the next; no plan relies on one that was kept. Weights reach memory through a read lane, the
 mapping of the file or direct reads; what is not there: a fast path of a particular operating
 system, a lane chosen by measurement, reading only part of the weights, and reading them straight
 into the memory of a card. The whole file is still brought into host memory. The one learned model runs on one

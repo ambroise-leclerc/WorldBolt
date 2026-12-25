@@ -55,17 +55,61 @@ struct MachineSurvey {
     std::size_t measuredNow{0}; ///< Links measured by this survey.
     std::size_t kept{0};        ///< Links whose measure was kept from an earlier run and used again.
     /// The same links between memories, measured while `loadThreads` other threads computed. Absent:
-    /// it was not asked, or could not be done, and `loadNote` says why. Never kept from one run to
-    /// the next: a measure under load is of that load, now.
+    /// it was not asked, or could not be done, and `loadNote` says why. Kept from one run to the
+    /// next as the others are, with its day and the load it was made under.
     std::optional<compute::Link> hostCopyLoaded{};
     std::vector<std::optional<compute::CardLinks>> cardsLoaded{};
     std::uint32_t loadThreads{0};
     std::string loadNote{};
+    std::string hostCopyLoadedWhen{};
+    std::vector<std::string> cardLoadedWhen{};
+    std::size_t loadedNow{0};  ///< Links measured under load by this survey.
+    std::size_t loadedKept{0}; ///< Links whose measure under the same load was kept from an earlier run.
 };
 
 /// The day of a measure as a view says it.
 [[nodiscard]] std::string whenOf(const compute::KeptMeasure& measure) {
     return measure.kept ? std::format("{}, kept from an earlier run", measure.when) : measure.when;
+}
+
+/// The two links of a card, which are measured together: both are kept, or both are made again.
+/// `measure` gives both, with what the machine was doing already said of them.
+struct KeptCardLinks {
+    compute::KeptMeasure to;
+    compute::KeptMeasure from;
+};
+
+[[nodiscard]] Result<KeptCardLinks> keptCardLinks(compute::MeasureStore* store, std::string_view identity, std::string_view card, std::span<const std::uint64_t> sizes, std::uint32_t passes,
+                                                  std::uint32_t busyThreads, bool again, const std::function<Result<compute::CardLinks>()>& measure) {
+    using namespace worldbolt::compute;
+    const std::string toKey = measureKey(identity, std::format("host memory to {}", card), sizes, passes, 1, busyThreads);
+    const std::string fromKey = measureKey(identity, std::format("{} to host memory", card), sizes, passes, 1, busyThreads);
+    const auto whole = [&](const std::string& key) {
+        const auto found = store != nullptr ? store->find(key) : std::nullopt;
+        return found && std::ranges::equal(found->link.measures, sizes, {}, &LinkMeasure::transferBytes);
+    };
+    const bool bothKept = !again && whole(toKey) && whole(fromKey);
+    std::optional<Result<CardLinks>> both;
+    const auto one = [&](Link CardLinks::*way) -> Result<Link> {
+        if (!both) {
+            both = measure();
+        }
+        return *both ? Result<Link>{(**both).*way} : std::unexpected(both->error());
+    };
+    auto to = keptOrMeasured(store, toKey, sizes, !bothKept, [&] { return one(&CardLinks::toCard); });
+    if (!to) {
+        return std::unexpected(to.error());
+    }
+    auto from = keptOrMeasured(store, fromKey, sizes, !bothKept, [&] { return one(&CardLinks::fromCard); });
+    if (!from) {
+        return std::unexpected(from.error());
+    }
+    return KeptCardLinks{.to = std::move(*to), .from = std::move(*from)};
+}
+
+/// How the measures of a card name it: its number among the accelerators, and its name.
+[[nodiscard]] std::string cardOfMeasures(const compute::Machine& machine, std::size_t accelerator) {
+    return std::format("accelerator {}, {}", accelerator, machine.inventory.accelerators[accelerator].name);
 }
 
 /// Surveys the machine and measures its links, at rest: copies in host memory, transfers between
@@ -123,40 +167,13 @@ struct MachineSurvey {
         transfers.sizes = sizes;
         transfers.passes = 5;
         transfers.largestTransfer = sizes.back();
-        // The two links of a card are measured together: both are kept, or both are made again.
-        const std::string card = std::format("accelerator {}, {}", i, inventory.accelerators[i].name);
-        const std::string toKey = measureKey(identity, std::format("host memory to {}", card), sizes, transfers.passes);
-        const std::string fromKey = measureKey(identity, std::format("{} to host memory", card), sizes, transfers.passes);
-        std::optional<CardLinks> both;
-        std::string failure;
-        const auto measureBoth = [&]() -> bool {
-            if (!both && failure.empty()) {
-                if (auto measured = measureCardLinks(*adapter, transfers); measured) {
-                    both = std::move(*measured);
-                } else {
-                    failure = measured.error().message;
-                }
-            }
-            return both.has_value();
-        };
-        const auto whole = [&](const std::string& key) {
-            const auto found = store != nullptr ? store->find(key) : std::nullopt;
-            return found && std::ranges::equal(found->link.measures, sizes, {}, &LinkMeasure::transferBytes);
-        };
-        const bool bothKept = !again && whole(toKey) && whole(fromKey);
-        const auto to = keptOrMeasured(store, toKey, sizes, !bothKept, [&]() -> Result<Link> {
-            return measureBoth() ? Result<Link>{both->toCard} : fail(ErrorCode::Unsupported, failure);
-        });
-        const auto from = keptOrMeasured(store, fromKey, sizes, !bothKept, [&]() -> Result<Link> {
-            return measureBoth() ? Result<Link>{both->fromCard} : fail(ErrorCode::Unsupported, failure);
-        });
-        if (to && from) {
-            counted(*to);
-            counted(*from);
-            survey.cardWhen[i] = whenOf(*to);
-            survey.cards[i] = CardLinks{.toCard = to->link, .fromCard = from->link};
+        if (auto links = keptCardLinks(store, identity, cardOfMeasures(survey.machine, i), sizes, transfers.passes, 0, again, [&] { return measureCardLinks(*adapter, transfers); }); links) {
+            counted(links->to);
+            counted(links->from);
+            survey.cardWhen[i] = whenOf(links->to);
+            survey.cards[i] = CardLinks{.toCard = std::move(links->to.link), .fromCard = std::move(links->from.link)};
         } else {
-            survey.cardNotes[i] = !to ? to.error().message : from.error().message;
+            survey.cardNotes[i] = links.error().message;
         }
     }
 
@@ -185,10 +202,16 @@ struct MachineSurvey {
 
 /// Measures the links between memories of a survey a second time, at the sizes they were measured
 /// at rest, while `threads` other threads compute a load of the workshop's own; 0 asks for every
-/// logical processor but one. What is not measured has its reason in `loadNote`.
-void surveyUnderLoad(MachineSurvey& survey, std::uint32_t threads = 0) {
+/// logical processor but one. What is not measured has its reason in `loadNote`. With a store, a
+/// measure made under the same load in an earlier run is used again, as `surveyMachineForView`
+/// does of those at rest; when every one is, nothing computes.
+void surveyUnderLoad(MachineSurvey& survey, std::uint32_t threads = 0, compute::MeasureStore* kept = nullptr, bool again = false) {
     using namespace worldbolt::compute;
     const Inventory& inventory = survey.machine.inventory;
+    survey.loadNote.clear();
+    survey.loadedNow = 0;
+    survey.loadedKept = 0;
+    survey.hostCopyLoaded.reset();
     if (threads == 0) {
         const std::uint32_t processors = inventory.processor.logicalProcessors;
         if (processors <= 1) {
@@ -198,12 +221,23 @@ void surveyUnderLoad(MachineSurvey& survey, std::uint32_t threads = 0) {
         }
         threads = processors - 1;
     }
-    const auto busy = Busy::start(threads);
-    if (!busy) {
-        survey.loadNote = busy.error().message;
-        return;
-    }
-    survey.loadThreads = threads;
+    const std::string sinceStart = startOfTheSystem();
+    MeasureStore* const store = sinceStart.empty() ? nullptr : kept;
+    const std::string identity = describeForMeasures(survey.machine, sinceStart);
+    // The load starts with the first link that has to be measured under it, and stays until the last was.
+    std::unique_ptr<Busy> busy;
+    std::string noLoad;
+    const auto loaded = [&]() -> Result<void> {
+        if (!busy && noLoad.empty()) {
+            if (auto started = Busy::start(threads); started) {
+                busy = std::move(*started);
+            } else {
+                noLoad = started.error().message;
+            }
+        }
+        return busy ? Result<void>{} : fail(ErrorCode::Unsupported, noLoad);
+    };
+    const auto counted = [&](const KeptMeasure& measure) { ++(measure.kept ? survey.loadedKept : survey.loadedNow); };
     const auto sizesOf = [](const Link& link) {
         std::vector<std::uint64_t> sizes;
         for (const LinkMeasure& measure : link.measures) {
@@ -211,20 +245,36 @@ void surveyUnderLoad(MachineSurvey& survey, std::uint32_t threads = 0) {
         }
         return sizes;
     };
-    const auto note = [&](std::string_view link, std::string_view why) { survey.loadNote += std::format("{}{}: {}", survey.loadNote.empty() ? "" : "; ", link, why); };
+    const auto note = [&](std::string_view link, std::string_view why) {
+        if (noLoad.empty()) { // without a load no link has a measure: that is said once, below
+            survey.loadNote += std::format("{}{}: {}", survey.loadNote.empty() ? "" : "; ", link, why);
+        }
+    };
     if (survey.hostCopy) {
         HostCopyOptions copies;
         copies.sizes = sizesOf(*survey.hostCopy);
         copies.passes = 5;
         copies.memoryBudget = 1ULL << 30;
-        if (auto measured = measureHostCopy(copies); measured) {
-            (*busy)->mark(*measured);
-            survey.hostCopyLoaded = std::move(*measured);
+        auto measured = keptOrMeasured(store, measureKey(identity, "copies in host memory", copies.sizes, copies.passes, 1, threads), copies.sizes, again, [&]() -> Result<Link> {
+            if (const auto computing = loaded(); !computing) {
+                return std::unexpected(computing.error());
+            }
+            auto link = measureHostCopy(copies);
+            if (link) {
+                busy->mark(*link);
+            }
+            return link;
+        });
+        if (measured) {
+            counted(*measured);
+            survey.hostCopyLoadedWhen = whenOf(*measured);
+            survey.hostCopyLoaded = std::move(measured->link);
         } else {
             note("copies in host memory", measured.error().message);
         }
     }
-    survey.cardsLoaded.resize(survey.cards.size());
+    survey.cardsLoaded.assign(survey.cards.size(), std::nullopt);
+    survey.cardLoadedWhen.resize(survey.cards.size());
     for (std::size_t i = 0; i < survey.cards.size(); ++i) {
         const auto adapter = survey.machine.vulkanAdapterOf(i);
         if (!survey.cards[i] || !adapter) {
@@ -234,14 +284,30 @@ void surveyUnderLoad(MachineSurvey& survey, std::uint32_t threads = 0) {
         transfers.sizes = sizesOf(survey.cards[i]->toCard);
         transfers.passes = 5;
         transfers.largestTransfer = transfers.sizes.empty() ? 0 : std::ranges::max(transfers.sizes);
-        if (auto measured = measureCardLinks(*adapter, transfers); measured) {
-            (*busy)->mark(measured->toCard);
-            (*busy)->mark(measured->fromCard);
-            survey.cardsLoaded[i] = std::move(*measured);
+        auto links = keptCardLinks(store, identity, cardOfMeasures(survey.machine, i), transfers.sizes, transfers.passes, threads, again, [&]() -> Result<CardLinks> {
+            if (const auto computing = loaded(); !computing) {
+                return std::unexpected(computing.error());
+            }
+            auto measured = measureCardLinks(*adapter, transfers);
+            if (measured) {
+                busy->mark(measured->toCard);
+                busy->mark(measured->fromCard);
+            }
+            return measured;
+        });
+        if (links) {
+            counted(links->to);
+            counted(links->from);
+            survey.cardLoadedWhen[i] = whenOf(links->to);
+            survey.cardsLoaded[i] = CardLinks{.toCard = std::move(links->to.link), .fromCard = std::move(links->from.link)};
         } else {
-            note(std::format("accelerator {}", i), measured.error().message);
+            note(std::format("accelerator {}", i), links.error().message);
         }
     }
+    if (!noLoad.empty()) {
+        survey.loadNote += std::format("{}{}", survey.loadNote.empty() ? "" : "; ", noLoad);
+    }
+    survey.loadThreads = noLoad.empty() || survey.loadedKept != 0 ? threads : 0;
 }
 
 /// What is drawn of the machine: shapes for the card, words for the page, each in a rectangle
@@ -552,7 +618,7 @@ public:
             return link && !link->measures.empty() ? throughput(link->measures.back().medianBytesPerSecond()) : std::string{"not measured"};
         };
         const auto measureRow = [&](std::string name, const std::optional<Link>& link, std::string_view whyNot, std::uint64_t moved, std::string_view when,
-                                    const std::optional<Link>& loaded = std::nullopt) {
+                                    const std::optional<Link>& loaded = std::nullopt, std::string_view loadedWhen = {}) {
             std::string text;
             if (link && !link->measures.empty()) {
                 const LinkMeasure& measure = link->measures.back();
@@ -560,8 +626,8 @@ public:
                                    amount(static_cast<double>(measure.transferBytes)), measure.passes, when.empty() ? std::string_view{survey_.when} : when);
                 if (loaded && !loaded->measures.empty()) {
                     const LinkMeasure& busy = loaded->measures.back();
-                    text += std::format("; {} while {} other threads compute, measured when the window opened, {:.0f} % of that", throughput(busy.medianBytesPerSecond()),
-                                        loaded->busyThreads, 100.0 * busy.medianBytesPerSecond() / measure.medianBytesPerSecond());
+                    text += std::format("; {} while {} other threads compute, measured {}, {:.0f} % of that", throughput(busy.medianBytesPerSecond()),
+                                        loaded->busyThreads, loadedWhen.empty() ? std::string_view{"when the window opened"} : loadedWhen, 100.0 * busy.medianBytesPerSecond() / measure.medianBytesPerSecond());
                 }
                 if (events_ && span > 0.0 && moved > 0) {
                     const double now = static_cast<double>(moved) / span;
@@ -621,7 +687,7 @@ public:
         words(fastest(survey_.hostCopyLoaded) > 0.0 ? std::format("{}\n{} under load", measuredWords(survey_.hostCopy), measuredWords(survey_.hostCopyLoaded))
                                                    : measuredWords(survey_.hostCopy),
               centre(1) + u, labelTop, centre(2) - u, labelBottom, CaptionPlace::Middle);
-        measureRow("Copies in host memory", survey_.hostCopy, survey_.hostCopyNote, 0, survey_.hostCopyWhen, survey_.hostCopyLoaded);
+        measureRow("Copies in host memory", survey_.hostCopy, survey_.hostCopyNote, 0, survey_.hostCopyWhen, survey_.hostCopyLoaded, survey_.hostCopyLoadedWhen);
         // Host memory and the card: one link each way.
         if (card) {
             const float apart = std::max(4.0F, 0.16F * size);
@@ -632,8 +698,9 @@ public:
             words(std::format("to {}\nback {}", measuredWords(toCard), measuredWords(fromCard)), centre(2) + u, labelTop, centre(3) - u, labelBottom,
                   CaptionPlace::Middle);
             const std::string_view cardWhen = *card < survey_.cardWhen.size() ? std::string_view{survey_.cardWhen[*card]} : std::string_view{};
-            measureRow("Host memory to the card", toCard, survey_.cardNotes[*card], onCards.bytesPlaced, cardWhen, toCardLoaded);
-            measureRow("The card to host memory", fromCard, survey_.cardNotes[*card], onCards.bytesFetched, cardWhen, fromCardLoaded);
+            const std::string_view loadedWhen = *card < survey_.cardLoadedWhen.size() ? std::string_view{survey_.cardLoadedWhen[*card]} : std::string_view{};
+            measureRow("Host memory to the card", toCard, survey_.cardNotes[*card], onCards.bytesPlaced, cardWhen, toCardLoaded, loadedWhen);
+            measureRow("The card to host memory", fromCard, survey_.cardNotes[*card], onCards.bytesFetched, cardWhen, fromCardLoaded, loadedWhen);
             // The card to the window: images handed over where they are.
             way(centre(3) + gapFrom, row, centre(4) - gapFrom, row, thin, plainLink, onCards.imagesHandedOver > 0);
             words(onCards.imagesHandedOver > 0 ? std::string{"no copy"} : std::string{"nothing shown"}, centre(3) + u, labelTop, centre(4) - u, labelBottom,

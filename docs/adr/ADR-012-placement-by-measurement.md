@@ -92,7 +92,9 @@ their implementations arrive one by one, each with the model that needs it.
    started again. It is used again while those are the same, shown with its
    day and as kept, and made again when they are not or when it is asked. A kept measure is still
    a measure: nothing is estimated. The time of a whole step, on which a plan is preferred, is
-   never kept. The links a plan relies on, the probe, and measures under load are not stored yet.
+   never kept. A measure under load is kept the same way *(2026-12-25)*, with the load and its number
+   of threads in its identity: it is used again under that load only. The links a plan relies on
+   and those of the probe are not stored.
 3. **Executors.** A backend of ADR-006 is an executor. It announces the *segments* it accepts (a
    run of operations taken together, not one operation at a time, so that the cost of going back
    and forth is visible), the precisions it supports, the memory domain its operands must be in,

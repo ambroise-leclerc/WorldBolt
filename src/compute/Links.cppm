@@ -86,6 +86,9 @@ struct Link {
 /// nothing.
 class Busy {
 public:
+    /// What the load is, for whoever keeps a measure made under it: another load is another measure.
+    static constexpr std::string_view what = "each adding up the products of two arrays of 1048576 floats";
+
     /// Starts the load, or says why it cannot be: the arrays of every thread are taken before any
     /// thread starts, so that a machine without the memory for them is told so, and computes
     /// nothing.
