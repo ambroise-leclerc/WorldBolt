@@ -32,6 +32,7 @@ import worldbolt.app.engine;
 import worldbolt.app.run;
 import worldbolt.app.shown;
 import worldbolt.app.devices;
+import worldbolt.app.latentview;
 
 export namespace worldbolt::app {
 
@@ -62,6 +63,8 @@ struct Conducted {
     bool predictionOnAdapter{false};
     /// The simulated arm as it was at the last step, when the session has one.
     std::optional<ArmShown> arm;
+    /// Whether the model has latents a view can follow: it is a learned one.
+    bool hasLatents{false};
 };
 
 /// What a conducted session is made of, in words.
@@ -129,6 +132,22 @@ public:
         state_.predictionOnAdapter = shown_->predictionWasOnTheAdapter();
         state_.over = options_.frames != 0 && state_.steps >= options_.frames;
         return true;
+    }
+
+    /// Says whether someone looks at the latents of the model. They are followed, at the cost of
+    /// computing them again at each step, only while someone does.
+    void wantLatents(bool wanted) {
+        latentsWanted_.store(wanted);
+        const std::lock_guard lock{mutex_};
+        if (latents_) {
+            latents_->want(wanted);
+        }
+    }
+
+    /// The latents of the session as a view shows them, or nothing when its model has none.
+    [[nodiscard]] std::optional<LatentsShown> latents() const {
+        const std::lock_guard lock{mutex_};
+        return latents_ ? std::optional{latents_->shown()} : std::nullopt;
     }
 
     /// Stops the beats from running steps, or lets them again.
@@ -277,6 +296,13 @@ private:
         }
         auto shown = std::make_shared<ShownSession>(*drawing, run->chosen.learned, std::string{run->chosen.model->name()});
         run->session->attach(*shown);
+        // A learned model has latents: they are followed while someone looks, and not otherwise.
+        std::shared_ptr<LatentTrace> latents;
+        if (run->chosen.learned != nullptr) {
+            latents = std::make_shared<LatentTrace>(*run->chosen.learned);
+            latents->want(latentsWanted_.load());
+            run->session->attach(*latents);
+        }
         // What was done to prepare the session is not the session's.
         run->beforeRun = events_ ? events_->totals() : Totals{};
 
@@ -296,11 +322,13 @@ private:
         state_.starts = starts;
         past_.clear();
         state_.arm = armOf(*run, 0, past_);
+        state_.hasLatents = latents != nullptr;
         single_ = false;
         options_.model = kind;
         // The session that ran goes first: its sinks point to what is replaced next.
         run_ = std::move(run);
         shown_ = std::move(shown);
+        latents_ = std::move(latents);
         card_ = std::move(*drawing);
         return {};
     }
@@ -391,6 +419,8 @@ private:
     std::optional<LearnedKept> kept_;
     std::shared_ptr<const compute::VulkanBackend> card_;
     std::shared_ptr<ShownSession> shown_; ///< Declared before the run, whose session points to it: destroyed after.
+    std::shared_ptr<LatentTrace> latents_; ///< The same. Null when the model has no latents.
+    std::atomic<bool> latentsWanted_{false}; ///< Whether someone looks at the latents: kept from one session to the next.
     std::unique_ptr<Run> run_;
     Conducted state_;
     ConductedWith with_;

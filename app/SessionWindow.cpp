@@ -20,6 +20,7 @@ import worldbolt.app.options;
 import worldbolt.app.engine;
 import worldbolt.app.shown;
 import worldbolt.app.devices;
+import worldbolt.app.latentview;
 import worldbolt.app.conductor;
 import worldbolt.app.places;
 import worldbolt.app.machineview;
@@ -229,6 +230,24 @@ public:
             }
             result.push_back(std::move(arm));
         }
+        if (state.hasLatents) {
+            // The latents of a learned model: followed, at a cost, only while their panel is open.
+            window::Inset latents{.id = "latents", .title = "Latents", .note = "what the model holds of the frames, projected"};
+            const bool open = floatingAt("latents").open;
+            conductor_.wantLatents(open);
+            if (open) {
+                if (const auto shown = conductor_.latents(); shown) {
+                    DeviceDrawing drawn = drawLatents(drawnIn("latents", {0.0F, 0.0F, 620.0F, 330.0F}), *shown);
+                    for (Caption& caption : drawn.captions) {
+                        latents.captions.push_back(told(std::move(caption)));
+                    }
+                    for (auto& [label, value] : drawn.rows) {
+                        latents.rows.push_back({std::move(label), std::move(value), true});
+                    }
+                }
+            }
+            result.push_back(std::move(latents));
+        }
         if (machine_ == nullptr) {
             return result;
         }
@@ -249,7 +268,7 @@ public:
     }
 
     void placeInset(const std::string& id, bool open, double x, double y, double width, double height) const override {
-        if (id == "machine" || id == "arm") {
+        if (id == "machine" || id == "arm" || id == "latents") {
             const std::lock_guard lock{mutex_};
             floating_[id] = {.open = open,
                              .x = static_cast<float>(x),
@@ -443,6 +462,14 @@ private:
                                                                  : window::CaptionPlace::Foot};
     }
 
+    /// The size a view that floats was last drawn at over the session, or `usual` before it was: its
+    /// words are placed in that size.
+    [[nodiscard]] Area drawnIn(const std::string& id, Area usual) const {
+        const std::lock_guard lock{mutex_};
+        const auto found = drawn_.find(id);
+        return found != drawn_.end() && found->second.width > 0.0F ? found->second : usual;
+    }
+
     /// The size the view of the arm was last drawn at over the session, or a usual one before it was.
     [[nodiscard]] Area armDrawnIn() const {
         const std::lock_guard lock{mutex_};
@@ -490,6 +517,16 @@ private:
             }
             add(isTakenOut("arm") ? armTakenOut(where).shapes : drawArm(where, *state.arm).shapes);
         }
+        if (const Floating floating = floatingAt("latents"); state.hasLatents && floating.open) {
+            if (const auto shown = conductor_.latents(); shown) {
+                const Area where = placeOf(floating, {0.5F * w - 8.0F, 8.0F, 0.5F * w, 0.42F * h});
+                {
+                    const std::lock_guard lock{mutex_};
+                    drawn_["latents"] = {0.0F, 0.0F, where.width, where.height};
+                }
+                add(drawLatents(where, *shown).shapes);
+            }
+        }
         if (const Floating floating = floatingAt("machine"); machine_ != nullptr && floating.open) {
             add(machine_->draw(placeOf(floating, {0.5F * w - 8.0F, 0.58F * h - 8.0F, 0.5F * w, 0.42F * h}), conductor_.with().stream.framesPerSecond).shapes);
         }
@@ -522,6 +559,7 @@ private:
     mutable std::mutex mutex_;
     mutable std::map<std::string, Floating> floating_; ///< Under the mutex.
     mutable Area armDrawn_{};                          ///< The size the view of the arm was last drawn at. Under the mutex.
+    mutable std::map<std::string, Area> drawn_;        ///< The size other views that float were last drawn at. Under the mutex.
     mutable std::set<std::string> takenOut_;           ///< The devices that are in windows of their own. Under the mutex.
     mutable std::map<std::uint64_t, Handed> out_;
     mutable std::uint64_t tickets_{0};

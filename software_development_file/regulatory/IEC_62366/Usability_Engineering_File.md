@@ -118,6 +118,13 @@ the tip swings about the cavity but not why (H-44); taking a device out and brin
 real pointer events in a GNOME Shell without a screen, not by a person, and never across two
 screens.
 
+With a learned model the window has a panel of the latents, which floats like the machine's: the
+path of the mean latent of a frame over the last steps, along the two directions it varies most
+along, and the patches of the last frame coloured along the first. Known problems of that view:
+it shows nothing for the first 50 steps, while its directions are fitted, and says so; what it
+draws is a projection, told in words only (H-51); it slows nothing down that was measured, and
+costs a second computation of the latents at each step while it is open.
+
 Known problems: over the scene, the panels cover part of the images until they are moved or
 folded; choosing the learned model for the first time stops the panel from answering while
 the model is prepared, a time that was not measured; a session started again shows the figures of the last
