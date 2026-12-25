@@ -24,9 +24,11 @@ import worldbolt.core;
 
 export namespace worldbolt::compute {
 
-/// What else the machine was doing while a link was measured. Only rest is measured so far: a
-/// measure at rest says nothing of the same link under load.
-enum class Load : std::uint8_t { AtRest };
+/// What else the machine was doing while a link was measured: nothing the workshop asked of it,
+/// or computing, on other threads of the processor, with a load of the workshop's own (`Busy`). A
+/// measure at rest says nothing of the same link under load, and a measure under one load says
+/// nothing of another.
+enum class Load : std::uint8_t { AtRest, WhileComputing };
 
 /// The measures of one transfer size. Times are for one transfer of `transferBytes`.
 struct LinkMeasure {
@@ -48,6 +50,7 @@ struct Link {
     std::string from{};
     std::string to{};
     Load load{Load::AtRest};
+    std::uint32_t busyThreads{0};       ///< Under load: the threads that computed while it was measured.
     std::uint32_t parallelTransfers{1}; ///< Transfers made at the same time; a measure is of all of them together.
     bool verified{false};               ///< The bytes that arrived were compared with those that left.
     std::vector<LinkMeasure> measures{};
@@ -74,6 +77,56 @@ struct Link {
                        .medianSeconds = median,
                        .percentile95Seconds = sorted[std::max<std::size_t>(rank, 1) - 1]};
 }
+
+/// A load of the workshop's own, for a measure made while the machine computes: threads that each
+/// add up the products of two arrays of a million 32-bit floats of their own, 8 MiB a thread, over
+/// and over, and write the sum back into one of them, until this object is destroyed. It is
+/// memory and arithmetic both, as a kernel of the engine is; it is not the engine, and not what
+/// any model does. `passes` counts the whole passes made so far: a load that made none loaded
+/// nothing.
+class Busy {
+public:
+    explicit Busy(std::uint32_t threads) {
+        workers_.reserve(threads);
+        for (std::uint32_t thread = 0; thread < threads; ++thread) {
+            workers_.emplace_back([this, thread](const std::stop_token& stop) {
+                std::vector<float> first(elements);
+                std::vector<float> second(elements);
+                for (std::size_t i = 0; i < elements; ++i) {
+                    first[i] = static_cast<float>((i * 7 + thread) % 1013) / 1013.0F;
+                    second[i] = static_cast<float>((i * 13 + 5) % 997) / 997.0F;
+                }
+                started_.fetch_add(1);
+                while (!stop.stop_requested()) {
+                    float sum = 0.0F;
+                    for (std::size_t i = 0; i < elements; ++i) {
+                        sum += first[i] * second[i];
+                    }
+                    first[passes_.fetch_add(1) % elements] = sum / static_cast<float>(elements);
+                }
+            });
+        }
+        // The load is there once every thread has its arrays and computes.
+        while (started_.load() != threads) {
+            std::this_thread::yield();
+        }
+    }
+
+    [[nodiscard]] std::uint32_t threads() const noexcept { return static_cast<std::uint32_t>(workers_.size()); }
+    [[nodiscard]] std::uint64_t passes() const noexcept { return passes_.load(); }
+
+    /// Says of a link that it was measured under this load.
+    void mark(Link& link) const noexcept {
+        link.load = Load::WhileComputing;
+        link.busyThreads = threads();
+    }
+
+private:
+    static constexpr std::size_t elements = std::size_t{1} << 20;
+    std::atomic<std::uint64_t> passes_{0};
+    std::atomic<std::uint32_t> started_{0};
+    std::vector<std::jthread> workers_; ///< Last: they stop and join before what they use is gone.
+};
 
 struct HostCopyOptions {
     std::vector<std::uint64_t> sizes{4ULL << 10, 256ULL << 10, 16ULL << 20, 64ULL << 20};

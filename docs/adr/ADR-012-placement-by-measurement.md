@@ -134,6 +134,26 @@ ended after twenty times the shortest whole encoding so far is told to stop, and
 its block ends: until then it did the work of any encoding, so that what is known of it is that
 its whole encoding takes longer than that. A backend given up is never chosen.
 
+*(added on 2026-12-25)* **A link has a figure under load, and it is another figure.** The probe
+measures each link between memories a second time while every logical processor but one computes
+(`--probe --under-load`): a load of the workshop's own, threads that each add up the products of
+two arrays of a million floats. On the development machine, 24 logical processors and one card,
+one transfer at a time, median of 9 passes:
+
+| Link | Transfer | At rest | While 23 other threads compute |
+|---|---|---|---|
+| Host memory to host memory | 256 KiB | 50.1 GiB/s | 3.9 GiB/s |
+| | 64 MiB | 10.9 GiB/s | 0.7 GiB/s |
+| Host memory to the card | 256 KiB | 1.8 GiB/s | 0.4 GiB/s |
+| | 64 MiB | 6.5 GiB/s | 0.8 GiB/s |
+| The card to host memory | 64 MiB | 6.3 GiB/s | 0.6 GiB/s |
+
+A copy of 64 MiB is fifteen times slower, a transfer to the card eight times. That is one load on
+one machine, chosen to fill the processor and its memory, and no model of the workshop does that
+today: it says how far a figure at rest can be from a machine at work, not what a session gets.
+No plan uses a measure under load: a plan is preferred on the measured time of a whole step,
+which is under the load of that step and of no other.
+
 ## Alternatives Considered
 - **One backend per run**, as ADR-006 first said. A model larger than a card's memory then does
   not run, and a unified-memory machine is treated as a small card.
