@@ -205,6 +205,30 @@ const speclab::Register placesAProgram{"A plan says what each memory keeps and w
         .Execute();
 }};
 
+const speclab::Register countsHalves{"A plan counts two bytes for each element an executor holds in 16-bit floats", "compute,unit", [] {
+    return speclab::Test("CMP-PLAN-009")
+        .Then("on the adapter and on the link everything takes half; what the program reads in host memory does not; an executor that keeps to 16-bit floats in host memory holds 32-bit ones", [] {
+            const Program program = recordedProgram();
+            Executor half = onCard;
+            half.precision = ElementType::Float16;
+            const auto wide = planOn(program, onCard, recordedMachine(), recordedLinks());
+            const auto narrow = planOn(program, half, recordedMachine(), recordedLinks());
+            Assertions::require(wide && narrow, "both plans hold");
+            Assertions::assertEqual(wide->domains[1].bytes / 2, narrow->domains[1].bytes);
+            Assertions::assertTrue(narrow->transfersPerStep[0].bytes == 128 * kibibyte && narrow->transfersPerStep[1].bytes == 32 * kibibyte, "half as much moves, each way");
+            // On their way there and back, half; what is fetched is 32-bit floats again.
+            Assertions::assertEqual(128 * kibibyte + 32 * kibibyte + 64 * kibibyte, narrow->domains[0].bytes);
+            Assertions::assertTrue(narrow->programDigest == wide->programDigest && identityOf(*narrow) != identityOf(*wide) && describe(*narrow).contains("float16"), "the same program, another plan, which says why");
+            // A card with room for half of it only.
+            Assertions::assertTrue(!planOn(program, onCard, recordedMachine(4 * mebibyte), recordedLinks()) && planOn(program, half, recordedMachine(4 * mebibyte), recordedLinks()).has_value(),
+                                   "a model that does not fit in 32-bit floats can fit in 16-bit ones");
+            Executor kept = onProcessor;
+            kept.precision = ElementType::Float16;
+            Assertions::assertEqual(planOn(program, onProcessor, recordedMachine(), {})->domains[0].bytes, planOn(program, kept, recordedMachine(), {})->domains[0].bytes);
+        })
+        .Execute();
+}};
+
 const speclab::Register countsTheReading{"A plan counts what reading the weights takes of host memory", "compute,unit", [] {
     return speclab::Test("CMP-PLAN-008")
         .Then("read whole, the weights are kept there beside those placed, and were taken before the plan was made; read by parts, what they take at most is still to be found; either can refuse a plan, and tells two plans apart", [] {

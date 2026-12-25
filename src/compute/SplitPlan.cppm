@@ -98,6 +98,8 @@ struct SplitPlan {
 /// What moves at each step: what is given to the step goes to the first segment, what the first
 /// gives goes to host memory and from there to the second, and what the last gives comes back.
 /// An executor of the processor computes where these already are, and nothing moves for it.
+/// The three are sizes in 32-bit floats: to and from an accelerator that holds its tensors in
+/// 16-bit ones, half of that moves.
 [[nodiscard]] std::vector<StepTransfer> transfersOf(std::span<const PlanSegment> segments, std::uint64_t given, std::uint64_t between, std::uint64_t result) {
     std::vector<StepTransfer> transfers;
     for (std::size_t i = 0; i < segments.size(); ++i) {
@@ -105,8 +107,9 @@ struct SplitPlan {
             continue;
         }
         const std::string there = std::format("accelerator {}", *segments[i].accelerator);
-        transfers.push_back({.from = "host", .to = there, .bytes = i == 0 ? given : between});
-        transfers.push_back({.from = there, .to = "host", .bytes = i + 1 == segments.size() ? result : between});
+        const auto moved = [&](std::uint64_t bytes) { return segments[i].precision == toString(ElementType::Float16) ? bytes / sizeof(float) * elementSize(ElementType::Float16) : bytes; };
+        transfers.push_back({.from = "host", .to = there, .bytes = moved(i == 0 ? given : between)});
+        transfers.push_back({.from = there, .to = "host", .bytes = moved(i + 1 == segments.size() ? result : between)});
     }
     return transfers;
 }
@@ -138,7 +141,8 @@ struct SplitPlan {
 [[nodiscard]] std::string segmentsInWords(const SplitPlan& plan) {
     std::string words;
     for (const PlanSegment& segment : plan.segments) {
-        words += std::format("{}blocks {} to {} on the {} backend, {}", words.empty() ? "" : "; ", segment.firstBlock, segment.lastBlock, segment.backend,
+        words += std::format("{}blocks {} to {} on the {} backend{}, {}", words.empty() ? "" : "; ", segment.firstBlock, segment.lastBlock, segment.backend,
+                             segment.accelerator && segment.precision == toString(ElementType::Float16) ? " in 16-bit floats" : "",
                              segment.accelerator ? std::format("on accelerator {} ({})", *segment.accelerator, segment.device) : std::string{"on the processor"});
     }
     return words;

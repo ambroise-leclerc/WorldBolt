@@ -317,6 +317,25 @@ The mean squared error over 200 frames is the same to six digits on the four. Th
 one model on one machine: the first step on an adapter, which pays for what the driver prepares,
 is in the worst time and not shown apart.
 
+**In 16-bit floats.** Each kernel that reads or writes tensors is compiled a second time with
+`WORLDBOLT_HALF` (`shaders/precision.glsl`), for buffers of 16-bit floats; the kernels for 32-bit
+floats were compiled to the same words before and after this was added. The linear layer, the
+products of an attention and its sums multiply and add in 16-bit floats by runs of 64 products,
+and add the runs in 32-bit floats: the error of a sum is bounded by that of a run, 0.02 of the
+magnitude of its terms, and does not grow with its length. The softmax, the normalisation, the
+mean and the activation compute in 32-bit floats and round once. `VulkanBackend::create` asks the
+driver for `shaderFloat16` and `storageBuffer16BitAccess` and refuses an adapter without them.
+
+The products of an attention are the exception: they are kept in 32-bit floats until their
+softmax. One beyond 65,504 would be infinite in a 16-bit float, and two such could not be told
+apart (CMP-VKB-008).
+
+Measured on the development machine (2026-12-25, Radeon AI PRO R9700, RADV, Mesa 26.2.4), a
+published image encoder of 84 MiB, one image of 518 x 518, machine not idle, three runs each in
+turn: the backend held 129 MiB at most where it holds 215 MiB in 32-bit floats, 42.1 MiB of them
+weights in place of 84.1; an image took 0.162 to 0.163 s where it takes 0.153 to 0.156 s. **It
+takes three fifths of the memory and is no faster.** What bounds its time was not looked for.
+
 **What the Vulkan backend does not do.** Every tensor is its own allocation, and drivers bound
 their number (4096 is the least a driver must allow): a model of thousands of tensors would be
 refused by the driver. Nothing is checked against the memory the adapter has left: a model that

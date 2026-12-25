@@ -11,6 +11,7 @@
 // pipeline layout serves them all. An invocation computes one element of the result.
 
 #version 450
+#include "precision.glsl"
 
 layout(local_size_x = 64) in;
 
@@ -24,8 +25,8 @@ layout(push_constant) uniform Parameters {
     float high;
 } p;
 
-layout(std430, set = 0, binding = 0) readonly buffer Input { float x[]; };
-layout(std430, set = 0, binding = 1) writeonly buffer Output { float y[]; };
+layout(std430, set = 0, binding = 0) readonly buffer Input { STORED x[]; };
+layout(std430, set = 0, binding = 1) writeonly buffer Output { STORED y[]; };
 
 void main() {
     const uint i = gl_GlobalInvocationID.x + gl_GlobalInvocationID.y * p.stride;
@@ -37,5 +38,5 @@ void main() {
     const float t = 1.0 / (1.0 + 0.3275911 * z);
     const float polynomial = t * (0.254829592 + t * (-0.284496736 + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429))));
     const float complementary = polynomial * exp(-z * z); // erfc(z), for z >= 0
-    y[i] = value >= 0.0 ? value * (1.0 - 0.5 * complementary) : 0.5 * value * complementary;
+    y[i] = STORED(value >= 0.0 ? value * (1.0 - 0.5 * complementary) : 0.5 * value * complementary);
 }

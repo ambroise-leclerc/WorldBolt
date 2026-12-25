@@ -85,6 +85,12 @@ const speclab::Register everyOption{"Every option is read", "app,unit", [] {
             Assertions::assertEqual(std::size_t{6}, parse({"--encoder-info", "e.safetensors"})->encoderHeads);
             const auto half = parse({"--model", "learned", "--weights", "w.safetensors", "--backend", "half"});
             Assertions::require(half.has_value() && half->backend == BackendKind::Half, "half is the reference with every tensor kept in 16-bit floats");
+            const auto onCard = parse({"--model", "learned", "--weights", "w.safetensors", "--backend", "vulkan-half", "--adapter", "1"});
+            Assertions::require(onCard.has_value() && onCard->backend == BackendKind::VulkanHalf && onCard->adapter == std::size_t{1}, "vulkan-half is on a card, which can be named");
+            Assertions::assertTrue(!parse({"--model", "learned", "--weights", "w.safetensors", "--backend", "half", "--adapter", "1"}).has_value(), "half is on none");
+            for (const BackendKind kind : {BackendKind::Reference, BackendKind::Avx2, BackendKind::Vulkan, BackendKind::Half, BackendKind::VulkanHalf}) {
+                Assertions::assertTrue(backendNamed(nameOf(kind)) == kind, "each kind is named, and found by its name");
+            }
             Assertions::assertTrue(reference->backend == BackendKind::Reference && avx2->backend == BackendKind::Avx2, "the one named");
             const auto vulkan = parse({"--model", "learned", "--weights", "w.safetensors", "--backend", "vulkan"});
             const auto second = parse({"--model", "learned", "--weights", "w.safetensors", "--backend", "vulkan", "--adapter", "1"});

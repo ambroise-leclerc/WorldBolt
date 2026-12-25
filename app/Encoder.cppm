@@ -236,9 +236,9 @@ struct EncoderPrepared {
         // The encoder and its backend end here, with what they placed: the next is measured alone.
     };
 
-    if (kind == BackendKind::Vulkan) {
+    if (computesOnACard(kind)) {
         const auto accelerator = adapter ? adapter : machine->firstVulkanAccelerator();
-        offer("Vulkan", [&] { return makeVulkanBackend(*machine, adapter, events); }, accelerator);
+        offer(kind == BackendKind::VulkanHalf ? "Vulkan in 16-bit floats" : "Vulkan", [&] { return makeVulkanBackend(*machine, adapter, events, precisionOf(kind)); }, accelerator);
     } else if (kind != BackendKind::Fastest) {
         offer(kind == BackendKind::Avx2 ? "AVX2" : kind == BackendKind::Half ? "half-precision" : "reference", [&] { return makeBackend(kind, {}, events); }, std::nullopt);
     } else {
@@ -379,7 +379,13 @@ struct EncoderSplitMeasured {
 
 /// A backend as a report names it.
 [[nodiscard]] std::string namedInAReport(const compute::Backend& backend) {
-    return backend.device().empty() ? std::format("the {} backend, on the processor", backend.name()) : std::format("the {} backend, on {}", backend.name(), backend.device());
+    return backend.device().empty() ? std::format("the {} backend, on the processor", backend.name())
+                                    : std::format("the {} backend{}, on {}", backend.name(), backend.precision() == compute::ElementType::Float16 ? " in 16-bit floats" : "", backend.device());
+}
+
+/// What a backend of this kind takes for tensors that take `bytes` in 32-bit floats.
+[[nodiscard]] constexpr std::uint64_t heldBy(BackendKind kind, std::uint64_t bytes) noexcept {
+    return kind == BackendKind::VulkanHalf ? bytes / sizeof(float) * compute::elementSize(compute::ElementType::Float16) : bytes;
 }
 
 /// Computes the encoder with two backends, its first `firstBlocks` blocks on one and the others
@@ -406,6 +412,8 @@ struct EncoderSplitMeasured {
     measured.tokenBytes = (*split)->tokenBytes();
     measured.published = !(*first)->computesAtOnce() || !(*second)->computesAtOnce();
     std::tie(measured.weightsOfFirst, measured.weightsOfSecond) = (*split)->weightBytes(firstBlocks);
+    measured.weightsOfFirst = heldBy(firstKind, measured.weightsOfFirst);
+    measured.weightsOfSecond = heldBy(secondKind, measured.weightsOfSecond);
     // One encoding that is not timed: a card compiles its kernels at the first.
     if (const auto warm = (*split)->encode(image, *side, *side); !warm) {
         return std::unexpected(warm.error());
@@ -509,7 +517,7 @@ struct WayToShare {
     const bool whole = way.firstBlocks == asked.blocks;
     const auto [ofFirstBlocks, ofOthers] = asked.weightsShared[way.firstBlocks];
     if (way.firstBlocks > 0) {
-        one.weightsOfFirst = whole ? ofFirstBlocks + ofOthers : ofFirstBlocks;
+        one.weightsOfFirst = heldBy(way.first, whole ? ofFirstBlocks + ofOthers : ofFirstBlocks);
     }
     if (way.budget && one.weightsOfFirst > *way.budget) {
         one.reason = std::format("not made: its weights alone take {}", compute::planBytes(one.weightsOfFirst));
@@ -558,7 +566,7 @@ struct WayToShare {
         if (!accelerator) {
             return std::unexpected(accelerator.error());
         }
-        plan.segments.push_back(compute::segmentOn(*second, *accelerator, way.firstBlocks + 1, asked.blocks, first ? ofOthers : ofFirstBlocks + ofOthers));
+        plan.segments.push_back(compute::segmentOn(*second, *accelerator, way.firstBlocks + 1, asked.blocks, heldBy(way.second, first ? ofOthers : ofFirstBlocks + ofOthers)));
     }
     plan.transfers = compute::transfersOf(plan.segments, asked.program.placedBytesPerStep, asked.tokenBytes, asked.program.fetchedBytesPerStep);
     if (expected != nullptr) {
@@ -661,7 +669,7 @@ struct WayToShare {
     return segment.backend == "reference"        ? std::optional{BackendKind::Reference}
            : segment.backend == "AVX2"           ? std::optional{BackendKind::Avx2}
            : segment.backend == "half-precision" ? std::optional{BackendKind::Half}
-           : segment.backend == "Vulkan"         ? std::optional{BackendKind::Vulkan}
+           : segment.backend == "Vulkan"         ? std::optional{segment.precision == compute::toString(compute::ElementType::Float16) ? BackendKind::VulkanHalf : BackendKind::Vulkan}
                                                  : std::nullopt;
 }
 

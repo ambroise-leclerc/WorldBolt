@@ -12,6 +12,7 @@
 // variance of a row are computed once for all its elements.
 
 #version 450
+#include "precision.glsl"
 
 layout(local_size_x = 64) in;
 
@@ -25,10 +26,10 @@ layout(push_constant) uniform Parameters {
     float high;
 } p;
 
-layout(std430, set = 0, binding = 0) readonly buffer Input { float x[]; };
-layout(std430, set = 0, binding = 1) readonly buffer Weight { float w[]; };
-layout(std430, set = 0, binding = 2) readonly buffer Bias { float b[]; };
-layout(std430, set = 0, binding = 3) writeonly buffer Output { float y[]; };
+layout(std430, set = 0, binding = 0) readonly buffer Input { STORED x[]; };
+layout(std430, set = 0, binding = 1) readonly buffer Weight { STORED w[]; };
+layout(std430, set = 0, binding = 2) readonly buffer Bias { STORED b[]; };
+layout(std430, set = 0, binding = 3) writeonly buffer Output { STORED y[]; };
 
 // A value divided by the largest magnitude of its row. A driver may divide by multiplying by one over the divisor, and
 // one over a number near the largest a 32-bit float holds is less than a normal one, which an adapter may take for 0:
@@ -74,14 +75,14 @@ void main() {
         // but what is added to the variance, divided twice by it too.
         float largest = 0.0;
         for (k = 0; k < columns; ++k) {
-            largest = max(largest, abs(x[first + k]));
+            largest = max(largest, abs(float(x[first + k])));
         }
         if (largest == 0.0) {
             // A row of nothing: its bias when something is added to its variance, and what is not a number when
             // nothing is, as everywhere.
             const float left = p.low > 0.0 ? 0.0 : p.low / p.low;
             for (k = 0; k < columns; ++k) {
-                y[first + k] = left * w[k] + b[k];
+                y[first + k] = STORED(left * w[k] + b[k]);
             }
             return;
         }
@@ -106,11 +107,11 @@ void main() {
         const bool nothingLeft = scaledDeviation == 0.0 && p.low > 0.0;
         for (k = 0; k < columns; ++k) {
             const float left = nothingLeft ? 0.0 : (over(x[first + k], scale) - scaledMean) / scaledDeviation;
-            y[first + k] = left * w[k] + b[k];
+            y[first + k] = STORED(left * w[k] + b[k]);
         }
         return;
     }
     for (k = 0; k < columns; ++k) {
-        y[first + k] = (x[first + k] - mean) / deviation * w[k] + b[k];
+        y[first + k] = STORED((x[first + k] - mean) / deviation * w[k] + b[k]);
     }
 }

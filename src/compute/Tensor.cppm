@@ -16,8 +16,9 @@ import worldbolt.compute.inventory;
 export namespace worldbolt::compute {
 
 /// 32-bit floats come first. Other precisions are added when an experiment needs them. `Float16`
-/// is a precision a backend keeps its tensors to, and no tensor is stored in it: the values of
-/// such a backend are held as the 32-bit floats they are exactly (`worldbolt.compute.half`).
+/// is a precision a backend keeps its tensors to. In host memory no tensor is stored in it: the
+/// values are held as the 32-bit floats they are exactly (`worldbolt.compute.half`). An adapter
+/// that computes in it holds its tensors in two bytes an element.
 enum class ElementType : std::uint8_t { Float32, Float16 };
 
 [[nodiscard]] constexpr std::size_t elementSize(ElementType type) noexcept {

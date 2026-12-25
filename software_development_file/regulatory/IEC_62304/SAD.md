@@ -89,7 +89,7 @@ flowchart TB
 | `worldbolt.compute.half` | A backend that keeps every tensor in 16-bit floats: the reference, with what it is given and what it gives rounded to the nearest half. No faster: there to measure what the precision costs | core, inventory, tensor, backend |
 | `worldbolt.compute.avx2` | A backend whose linear layer uses 256-bit vector instructions | core, inventory, tensor, backend; `Avx2Kernels.cpp` through a plain header |
 | `worldbolt.compute.vulkan.backend` | A backend that computes on an adapter a Vulkan driver shows; draws a matrix it holds and hands the image over; publishes what it does when given a stream | core, events, inventory, tensor, backend; the Vulkan loader, opened at run time |
-| `src/compute/shaders/*.comp` | The seven kernels of the Vulkan backend, compiled to SPIR-V when the project is built | - |
+| `src/compute/shaders/*.comp`, `precision.glsl` | The kernels of the Vulkan backend, compiled to SPIR-V when the project is built; those that read or write tensors are compiled twice, for 32-bit and for 16-bit floats (`precision.glsl`) | - |
 | `worldbolt.events.file` | The events of a stream kept in a file: a writer that reads the stream a part at a time, as a view does, and a reader that gives the events back to be replayed | core, events |
 | `worldbolt.terms` | The terms a weights file or a recording states for its use, read from its metadata, added up when several are used together, and told in words (ADR-022) | core |
 | `worldbolt.recording` | Reading and writing `.wbrec` files (ADR-011) | core, terms |

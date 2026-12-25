@@ -24,6 +24,7 @@
 // pipeline layout serves them all. An invocation computes one pixel of the rectangle.
 
 #version 450
+#include "precision.glsl"
 
 layout(local_size_x = 64) in;
 
@@ -41,8 +42,8 @@ layout(push_constant) uniform Parameters {
     uint g;
 } p;
 
-layout(std430, set = 0, binding = 0) readonly buffer Shown { float x[]; };
-layout(std430, set = 0, binding = 1) readonly buffer Other { float o[]; };
+layout(std430, set = 0, binding = 0) readonly buffer Shown { STORED x[]; };
+layout(std430, set = 0, binding = 1) readonly buffer Other { STORED o[]; };
 layout(std430, set = 0, binding = 2) writeonly buffer Scene { uint y[]; };
 
 // Where the pixel of an image is in its tensor.

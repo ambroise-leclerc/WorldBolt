@@ -39,6 +39,8 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- `--backend vulkan-half`: a card that computes in 16-bit floats holds the tensors in them and sums in them,
+  in two bytes an element there and over the link. It is not measured to be faster.
 - A plan counts what reading the weights takes of host memory: the file read whole, or the most its parts
   took together, measured while the model is assembled once on a backend that computes nothing.
 - Reads of the weights are events of the engine, counted from a file to host memory; the view of the

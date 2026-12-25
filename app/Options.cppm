@@ -19,7 +19,10 @@ enum class GuideKind : std::uint8_t { Predicted, Observed, None };
 /// measured to be the fastest, among all those this machine can run.
 /// `Half` is the reference backend with every tensor kept in 16-bit floats: never chosen as the
 /// fastest, it is asked for to measure what that precision costs.
-enum class BackendKind : std::uint8_t { Fastest, Reference, Avx2, Vulkan, Half };
+enum class BackendKind : std::uint8_t { Fastest, Reference, Avx2, Vulkan, Half, VulkanHalf };
+
+/// Whether a kind of backend computes on an adapter, which can be named.
+[[nodiscard]] constexpr bool computesOnACard(BackendKind kind) noexcept { return kind == BackendKind::Vulkan || kind == BackendKind::VulkanHalf; }
 /// How the bytes of a weights file reach memory. Mapping: the reference lane.
 enum class LaneKind : std::uint8_t { Mapping, Direct };
 
@@ -171,12 +174,14 @@ constexpr std::string_view usage =
     "                              acquired, to command the arm to where the cavity is expected to be\n"
     "  --drift MM:SECONDS          with --robot, the tissue drifts MM millimetres to each side and back\n"
     "                              in SECONDS (default: 4:4)\n"
-    "  --backend fastest|reference|avx2|vulkan|half\n"
+    "  --backend fastest|reference|avx2|vulkan|half|vulkan-half\n"
     "                              what computes the learned predictor (default: fastest, the one on\n"
     "                              which a step is measured to be the fastest when the workshop starts)\n"
     "                              half is the reference with every tensor kept in 16-bit floats: no\n"
     "                              faster, it is there to measure what that precision costs\n"
-    "  --adapter N                 with --backend vulkan, the accelerator numbered N by --probe\n"
+    "                              vulkan-half holds the tensors in 16-bit floats on a card and sums in\n"
+    "                              them there. Neither is ever chosen by fastest: they give other figures\n"
+    "  --adapter N                 with --backend vulkan or vulkan-half, the accelerator numbered N by --probe\n"
     "                              (default: the first one a Vulkan driver shows that is a card)\n"
     "  --lane mapping|direct       how the weights are read: through the mapping of the file, or by\n"
     "                              direct reads past the page cache (default: mapping)\n"
@@ -252,7 +257,7 @@ constexpr std::string_view usage =
     "                              not say (default: 6)\n"
     "  --encoder-split N:BACKEND   with --encoder-info and --backend, also compute the encoder with two\n"
     "                              backends: its first N blocks on that of --backend, the others on\n"
-    "                              BACKEND (reference, avx2, vulkan or half), and say what one image\n"
+    "                              BACKEND (one of --backend, but fastest), and say what one image\n"
     "                              takes and what crosses from one to the other\n"
     "  --encoder-within MIB:BACKEND\n"
     "                              with --encoder-info and --backend, share the encoder out so that the\n"
@@ -282,7 +287,21 @@ constexpr std::string_view usage =
            : name == "avx2"    ? std::optional{BackendKind::Avx2}
            : name == "vulkan"  ? std::optional{BackendKind::Vulkan}
            : name == "half"    ? std::optional{BackendKind::Half}
-                               : std::nullopt;
+           : name == "vulkan-half" ? std::optional{BackendKind::VulkanHalf}
+                                   : std::nullopt;
+}
+
+/// The name `backendNamed` reads, or "fastest".
+[[nodiscard]] std::string_view nameOf(BackendKind kind) {
+    switch (kind) {
+    case BackendKind::Reference: return "reference";
+    case BackendKind::Avx2: return "avx2";
+    case BackendKind::Vulkan: return "vulkan";
+    case BackendKind::Half: return "half";
+    case BackendKind::VulkanHalf: return "vulkan-half";
+    case BackendKind::Fastest: break;
+    }
+    return "fastest";
 }
 
 /// Whether `file` is, or would be, in `folder` or in a folder of it. False when `folder` is not one.
@@ -386,7 +405,7 @@ template <typename Integer>
             const std::string_view named = colon == std::string_view::npos ? std::string_view{} : text->substr(colon + 1);
             const std::optional<BackendKind> second = backendNamed(named);
             if (!blocks || *blocks == 0 || *blocks > 4096 || !second) {
-                return fail(ErrorCode::InvalidArgument, std::format("'{}' is not a number of blocks, a colon and a backend among reference, avx2, vulkan and half", *text));
+                return fail(ErrorCode::InvalidArgument, std::format("'{}' is not a number of blocks, a colon and a backend among reference, avx2, vulkan, half and vulkan-half", *text));
             }
             options.encoderSplit = std::pair{*blocks, *second};
         } else if (argument == "--encoder-within") {
@@ -396,7 +415,7 @@ template <typename Integer>
             const auto mebibytes = colon == std::string_view::npos ? std::optional<std::uint64_t>{} : parseInteger<std::uint64_t>(text->substr(0, colon));
             const auto second = colon == std::string_view::npos ? std::optional<BackendKind>{} : backendNamed(text->substr(colon + 1));
             if (!mebibytes || *mebibytes == 0 || *mebibytes > (1ULL << 30) || !second) {
-                return fail(ErrorCode::InvalidArgument, std::format("'{}' is not a number of mebibytes, a colon and a backend among reference, avx2, vulkan and half", *text));
+                return fail(ErrorCode::InvalidArgument, std::format("'{}' is not a number of mebibytes, a colon and a backend among reference, avx2, vulkan, half and vulkan-half", *text));
             }
             options.encoderWithin = std::pair{*mebibytes << 20, *second};
         } else if (argument == "--save-plan" || argument == "--encoder-plan") {
@@ -559,14 +578,8 @@ template <typename Integer>
             if (!text) { return std::unexpected(text.error()); }
             if (*text == "fastest") {
                 options.backend = BackendKind::Fastest;
-            } else if (*text == "reference") {
-                options.backend = BackendKind::Reference;
-            } else if (*text == "avx2") {
-                options.backend = BackendKind::Avx2;
-            } else if (*text == "vulkan") {
-                options.backend = BackendKind::Vulkan;
-            } else if (*text == "half") {
-                options.backend = BackendKind::Half;
+            } else if (const auto named = backendNamed(*text)) {
+                options.backend = *named;
             } else {
                 return fail(ErrorCode::InvalidArgument, std::format("unknown backend '{}'", *text));
             }
@@ -803,8 +816,8 @@ template <typename Integer>
     if (options.plan && (options.model != ModelKind::Learned || options.ui)) {
         return fail(ErrorCode::InvalidArgument, "--plan is only used with --model learned, without --ui");
     }
-    if (options.adapter && options.backend != BackendKind::Vulkan) {
-        return fail(ErrorCode::InvalidArgument, "--adapter is only used with --backend vulkan");
+    if (options.adapter && !computesOnACard(options.backend)) {
+        return fail(ErrorCode::InvalidArgument, "--adapter is only used with --backend vulkan or vulkan-half");
     }
     if (!options.weightsInfo.empty() && arguments.size() != 2) {
         return fail(ErrorCode::InvalidArgument, "--weights-info FILE is used alone");

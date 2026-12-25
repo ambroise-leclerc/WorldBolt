@@ -894,6 +894,34 @@ const speclab::Register predictsTheSameInHalf{"Kept in 16-bit floats, the patch 
         .Execute();
 }};
 
+const speclab::Register runsInHalvesOnACard{"A model computed in 16-bit floats on a card keeps its figures", "models,integration", [] {
+    return speclab::Test("MOD-LEARNED-022")
+        .Then("on every adapter that sums in 16-bit floats, over a scene no training used, the mean squared error of version 6 is within a thousandth of that of the same weights in 32-bit floats, and its frames are in 16-bit floats", [] {
+            const auto adapters = compute::enumerateVulkanAdapters();
+            const auto single = loadVersion("v6");
+            constexpr double column = 0.040 / 128.0;
+            single->seesColumnsOf(column);
+            const double inSingle = errorOnScene(*single, 301, true);
+            for (std::size_t adapter = 0; adapters && adapter < adapters->size(); ++adapter) {
+                const auto backend = compute::VulkanBackend::create(adapter, compute::hostDomain, nullptr, compute::ElementType::Float16);
+                if (!backend) {
+                    std::println("adapter {} does not compute in 16-bit floats: {}", adapter, backend.error().message);
+                    continue;
+                }
+                auto loaded = PatchPredictor::load(std::filesystem::path{WORLDBOLT_MODELS_DIR} / "patch-predictor-v6.safetensors", *backend);
+                Assertions::require(loaded.has_value(), "version 6 must load on {}: {}", (*backend)->device(), loaded ? "" : loaded.error().message);
+                (*loaded)->seesColumnsOf(column);
+                const double inHalf = errorOnScene(**loaded, 301, true);
+                std::println("{}: error {:.8f} in 32-bit floats on the reference, {:.8f} summed in 16-bit floats: {:+.4f} % of it", (*backend)->device(), inSingle, inHalf, 100.0 * (inHalf - inSingle) / inSingle);
+                Assertions::assertTrue(std::abs(inHalf - inSingle) < 1e-3 * inSingle, "the error is within a thousandth");
+                const auto step = (*loaded)->step(synthetic(100, 3), synthetic(100, 4), {.toLast = 0.4, .toNext = -1.3});
+                Assertions::require(step.has_value(), "a step must be computable");
+                Assertions::assertTrue(std::ranges::all_of(step->pixels(), [](float pixel) { return compute::keptInHalf(pixel) == pixel; }), "what it gives is in 16-bit floats");
+            }
+        })
+        .Execute();
+}};
+
 const speclab::Register keepsItsNextFrame{"A prediction asked further ahead does not take the place of the next frame the model holds", "models,integration", [] {
     return speclab::Test("MOD-LEARNED-018")
         .Then("on a card, after the next frame is predicted and then the third ahead, what the model holds where it computed is still the next frame; and the third frame ahead is not the next", [] {

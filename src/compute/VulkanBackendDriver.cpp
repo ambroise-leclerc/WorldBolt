@@ -25,6 +25,7 @@ import worldbolt.events;
 import worldbolt.compute.inventory;
 import worldbolt.compute.tensor;
 import worldbolt.compute.backend;
+import worldbolt.compute.half;
 
 #include "VulkanSession.hpp"
 
@@ -77,26 +78,50 @@ enum Kernel : std::size_t {
 const std::uint32_t linearWords[] = {
 #include "linear.spv.inc"
 };
+const std::uint32_t linearHalfWords[] = {
+#include "linear_half.spv.inc"
+};
 const std::uint32_t geluWords[] = {
 #include "gelu.spv.inc"
+};
+const std::uint32_t geluHalfWords[] = {
+#include "gelu_half.spv.inc"
 };
 const std::uint32_t addWords[] = {
 #include "add.spv.inc"
 };
+const std::uint32_t addHalfWords[] = {
+#include "add_half.spv.inc"
+};
 const std::uint32_t copyColumnsWords[] = {
 #include "copy_columns.spv.inc"
+};
+const std::uint32_t copyColumnsHalfWords[] = {
+#include "copy_columns_half.spv.inc"
 };
 const std::uint32_t meanOfRowsWords[] = {
 #include "mean_of_rows.spv.inc"
 };
+const std::uint32_t meanOfRowsHalfWords[] = {
+#include "mean_of_rows_half.spv.inc"
+};
 const std::uint32_t repeatRowWords[] = {
 #include "repeat_row.spv.inc"
+};
+const std::uint32_t repeatRowHalfWords[] = {
+#include "repeat_row_half.spv.inc"
 };
 const std::uint32_t clampWords[] = {
 #include "clamp.spv.inc"
 };
+const std::uint32_t clampHalfWords[] = {
+#include "clamp_half.spv.inc"
+};
 const std::uint32_t tileWords[] = {
 #include "tile.spv.inc"
+};
+const std::uint32_t tileHalfWords[] = {
+#include "tile_half.spv.inc"
 };
 const std::uint32_t fillWords[] = {
 #include "fill.spv.inc"
@@ -107,14 +132,26 @@ const std::uint32_t shapeWords[] = {
 const std::uint32_t normaliseRowsWords[] = {
 #include "normalise_rows.spv.inc"
 };
+const std::uint32_t normaliseRowsHalfWords[] = {
+#include "normalise_rows_half.spv.inc"
+};
 const std::uint32_t attentionScoresWords[] = {
 #include "attention_scores.spv.inc"
+};
+const std::uint32_t attentionScoresHalfWords[] = {
+#include "attention_scores_half.spv.inc"
 };
 const std::uint32_t softmaxRowsWords[] = {
 #include "softmax_rows.spv.inc"
 };
+const std::uint32_t softmaxRowsHalfWords[] = {
+#include "softmax_rows_half.spv.inc"
+};
 const std::uint32_t attentionSumWords[] = {
 #include "attention_sum.spv.inc"
+};
+const std::uint32_t attentionSumHalfWords[] = {
+#include "attention_sum_half.spv.inc"
 };
 
 /// The names the kernels have in what the backend publishes, in the order of `Kernel`.
@@ -122,22 +159,24 @@ constexpr std::array<std::string_view, kernelCount> kernelNames{"linear",       
                                                                 "repeat_row",     "clamp",            "tile",         "fill",         "shape",
                                                                 "normalise_rows", "attention_scores", "softmax_rows", "attention_sum"};
 
-[[nodiscard]] std::span<const std::uint32_t> wordsOf(std::size_t kernel) {
+/// A kernel for tensors of 32-bit floats, or of 16-bit ones. Those that write a scene and read no tensor are the same.
+[[nodiscard]] std::span<const std::uint32_t> wordsOf(std::size_t kernel, bool half) {
+    using Words = std::span<const std::uint32_t>;
     switch (kernel) {
-    case LinearKernel: return linearWords;
-    case GeluKernel: return geluWords;
-    case AddKernel: return addWords;
-    case CopyColumnsKernel: return copyColumnsWords;
-    case MeanOfRowsKernel: return meanOfRowsWords;
-    case RepeatRowKernel: return repeatRowWords;
-    case TileKernel: return tileWords;
+    case LinearKernel: return half ? Words{linearHalfWords} : Words{linearWords};
+    case GeluKernel: return half ? Words{geluHalfWords} : Words{geluWords};
+    case AddKernel: return half ? Words{addHalfWords} : Words{addWords};
+    case CopyColumnsKernel: return half ? Words{copyColumnsHalfWords} : Words{copyColumnsWords};
+    case MeanOfRowsKernel: return half ? Words{meanOfRowsHalfWords} : Words{meanOfRowsWords};
+    case RepeatRowKernel: return half ? Words{repeatRowHalfWords} : Words{repeatRowWords};
+    case TileKernel: return half ? Words{tileHalfWords} : Words{tileWords};
     case FillKernel: return fillWords;
     case ShapeKernel: return shapeWords;
-    case NormaliseRowsKernel: return normaliseRowsWords;
-    case AttentionScoresKernel: return attentionScoresWords;
-    case SoftmaxRowsKernel: return softmaxRowsWords;
-    case AttentionSumKernel: return attentionSumWords;
-    default: return clampWords;
+    case NormaliseRowsKernel: return half ? Words{normaliseRowsHalfWords} : Words{normaliseRowsWords};
+    case AttentionScoresKernel: return half ? Words{attentionScoresHalfWords} : Words{attentionScoresWords};
+    case SoftmaxRowsKernel: return half ? Words{softmaxRowsHalfWords} : Words{softmaxRowsWords};
+    case AttentionSumKernel: return half ? Words{attentionSumHalfWords} : Words{attentionSumWords};
+    default: return half ? Words{clampHalfWords} : Words{clampWords};
     }
 }
 
@@ -246,8 +285,10 @@ public:
     }
 
     [[nodiscard]] Result<std::shared_ptr<Buffer>> allocate(std::uint64_t bytes, Memory kind);
-    [[nodiscard]] Result<std::shared_ptr<const Buffer>> own(const Tensor& tensor, std::string_view what) const;
-    [[nodiscard]] Result<std::uint64_t> bytesOf(std::span<const std::size_t> shape) const;
+    [[nodiscard]] Result<std::shared_ptr<const Buffer>> own(const Tensor& tensor, std::string_view what) const { return own(tensor, what, precision); }
+    [[nodiscard]] Result<std::shared_ptr<const Buffer>> own(const Tensor& tensor, std::string_view what, ElementType kept) const;
+    [[nodiscard]] Result<std::uint64_t> bytesOf(std::span<const std::size_t> shape) const { return bytesOf(shape, precision); }
+    [[nodiscard]] Result<std::uint64_t> bytesOf(std::span<const std::size_t> shape, ElementType kept) const;
     [[nodiscard]] Result<void> begin();
     [[nodiscard]] Result<void> handOver();
     [[nodiscard]] Result<void> run(Kernel kernel, std::initializer_list<const Buffer*> bound, Parameters parameters);
@@ -290,6 +331,8 @@ public:
     };
     [[nodiscard]] Result<Tensor> produce(Kernel kernel, std::initializer_list<std::shared_ptr<const Buffer>> operands,
                                          std::vector<std::size_t> shape, Parameters parameters);
+    [[nodiscard]] Result<Tensor> produce(Kernel kernel, std::initializer_list<std::shared_ptr<const Buffer>> operands,
+                                         std::vector<std::size_t> shape, Parameters parameters, ElementType kept);
     [[nodiscard]] std::vector<std::uint64_t> exportableModifiers() const;
     [[nodiscard]] Result<void> checkScene(std::span<const Tile> tiles, std::span<const Shape> shapes, std::uint32_t width,
                                           std::uint32_t height) const;
@@ -318,6 +361,7 @@ public:
     VkPhysicalDeviceMemoryProperties memory{};
     std::string description;
     DomainId domain{};
+    ElementType precision{ElementType::Float32}; ///< What its tensors are held in.
     std::shared_ptr<EventStream> events;                ///< Where what the adapter does is published. Null: nowhere.
     std::uint32_t executor{0};                          ///< The number of this adapter's name in the stream.
     std::array<std::uint32_t, kernelCount> kernelName{}; ///< The numbers of the kernels' names.
@@ -446,7 +490,7 @@ Result<std::shared_ptr<Buffer>> VulkanBackend::Device::allocate(std::uint64_t by
 }
 
 /// The buffer of a tensor this adapter holds.
-Result<std::shared_ptr<const Buffer>> VulkanBackend::Device::own(const Tensor& tensor, std::string_view what) const {
+Result<std::shared_ptr<const Buffer>> VulkanBackend::Device::own(const Tensor& tensor, std::string_view what, ElementType kept) const {
     const auto& held = tensor.heldElements();
     if (held == nullptr) {
         return fail(ErrorCode::InvalidArgument,
@@ -455,14 +499,14 @@ Result<std::shared_ptr<const Buffer>> VulkanBackend::Device::own(const Tensor& t
     if (held->holder() != this) {
         return fail(ErrorCode::InvalidArgument, std::format("another executor holds {}", what));
     }
-    if (tensor.elementType() != ElementType::Float32) {
-        return fail(ErrorCode::InvalidArgument, std::format("{} does not hold float32 elements", what));
+    if (tensor.elementType() != kept) {
+        return fail(ErrorCode::InvalidArgument, std::format("{} does not hold {} elements", what, toString(kept)));
     }
     return std::static_pointer_cast<const Buffer>(held);
 }
 
-/// The bytes of a tensor of 32-bit floats of this shape, when one buffer of the adapter can hold it.
-Result<std::uint64_t> VulkanBackend::Device::bytesOf(std::span<const std::size_t> shape) const {
+/// The bytes of a tensor of this shape whose elements are `kept`, when one buffer of the adapter can hold it.
+Result<std::uint64_t> VulkanBackend::Device::bytesOf(std::span<const std::size_t> shape, ElementType kept) const {
     std::uint64_t count = 1;
     for (const std::size_t extent : shape) {
         if (extent == 0) {
@@ -474,10 +518,10 @@ Result<std::uint64_t> VulkanBackend::Device::bytesOf(std::span<const std::size_t
         }
         count *= extent;
     }
-    if (count > largestBuffer / sizeof(float)) {
+    if (count > largestBuffer / elementSize(kept)) {
         return fail(ErrorCode::Unsupported, std::format("this adapter lets one tensor hold at most {} bytes", largestBuffer));
     }
-    return count * sizeof(float);
+    return count * elementSize(kept);
 }
 
 Result<void> VulkanBackend::Device::begin() {
@@ -660,7 +704,13 @@ Result<void> VulkanBackend::Device::run(Kernel kernel, std::initializer_list<con
 /// A new tensor of `shape` computed by one kernel from `operands`, bound in their order before it.
 Result<Tensor> VulkanBackend::Device::produce(Kernel kernel, std::initializer_list<std::shared_ptr<const Buffer>> operands,
                                               std::vector<std::size_t> shape, Parameters parameters) {
-    const auto bytes = bytesOf(shape);
+    return produce(kernel, operands, std::move(shape), parameters, precision);
+}
+
+/// The same, whose elements are `kept` whatever the backend holds its tensors in: what only the next kernel reads.
+Result<Tensor> VulkanBackend::Device::produce(Kernel kernel, std::initializer_list<std::shared_ptr<const Buffer>> operands,
+                                              std::vector<std::size_t> shape, Parameters parameters, ElementType kept) {
+    const auto bytes = bytesOf(shape, kept);
     if (!bytes) {
         return std::unexpected(bytes.error());
     }
@@ -684,11 +734,11 @@ Result<Tensor> VulkanBackend::Device::produce(Kernel kernel, std::initializer_li
         inBatch.push_back(operand);
     }
     inBatch.push_back(*output);
-    return Tensor::held(std::move(shape), ElementType::Float32, domain, std::move(*output));
+    return Tensor::held(std::move(shape), kept, domain, std::move(*output));
 }
 
 Result<std::shared_ptr<const VulkanBackend>> VulkanBackend::create(std::size_t adapterIndex, DomainId domain,
-                                                                   std::shared_ptr<EventStream> events) {
+                                                                   std::shared_ptr<EventStream> events, ElementType precision) {
     auto opened = openSession();
     if (!opened) {
         return std::unexpected(opened.error());
@@ -696,6 +746,7 @@ Result<std::shared_ptr<const VulkanBackend>> VulkanBackend::create(std::size_t a
     auto d = std::make_shared<Device>();
     d->session = std::move(*opened);
     d->domain = domain;
+    d->precision = precision;
     const Session& session = *d->session;
     if (adapterIndex >= session.devices.size()) {
         return fail(ErrorCode::InvalidArgument,
@@ -785,8 +836,33 @@ Result<std::shared_ptr<const VulkanBackend>> VulkanBackend::create(std::size_t a
         enabled.push_back(VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME);
         d->foreignQueue = true;
     }
+    // 16-bit floats, in a buffer and in a sum, are two features an adapter may lack: it is asked, and nothing stands in for them.
+    VkPhysicalDevice16BitStorageFeatures halfStored{};
+    halfStored.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_16BIT_STORAGE_FEATURES;
+    VkPhysicalDeviceShaderFloat16Int8Features halfSummed{};
+    halfSummed.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES;
+    halfSummed.pNext = &halfStored;
+    if (precision == ElementType::Float16) {
+        const auto features2 = session.function<PFN_vkGetPhysicalDeviceFeatures2>("vkGetPhysicalDeviceFeatures2");
+        if (features2 != nullptr && has(extensions, VK_KHR_SHADER_FLOAT16_INT8_EXTENSION_NAME)) {
+            VkPhysicalDeviceFeatures2 features{};
+            features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+            features.pNext = &halfSummed;
+            features2(physical, &features);
+        }
+        if (halfSummed.shaderFloat16 != VK_TRUE || halfStored.storageBuffer16BitAccess != VK_TRUE) {
+            return fail(ErrorCode::Unsupported, std::format("{} does not say that it computes in 16-bit floats and reads them from a buffer", d->description));
+        }
+        enabled.push_back(VK_KHR_SHADER_FLOAT16_INT8_EXTENSION_NAME);
+        // Only what the kernels use is asked for.
+        halfSummed.shaderInt8 = VK_FALSE;
+        halfStored.uniformAndStorageBuffer16BitAccess = VK_FALSE;
+        halfStored.storagePushConstant16 = VK_FALSE;
+        halfStored.storageInputOutput16 = VK_FALSE;
+    }
     VkDeviceCreateInfo deviceInfo{};
     deviceInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
+    deviceInfo.pNext = precision == ElementType::Float16 ? &halfSummed : nullptr;
     deviceInfo.queueCreateInfoCount = 1;
     deviceInfo.pQueueCreateInfos = &queueInfo;
     deviceInfo.enabledExtensionCount = static_cast<std::uint32_t>(enabled.size());
@@ -879,7 +955,7 @@ Result<std::shared_ptr<const VulkanBackend>> VulkanBackend::create(std::size_t a
         return fail(ErrorCode::Io, "the adapter refused the layout of the kernels");
     }
     for (std::size_t kernel = 0; kernel < kernelCount; ++kernel) {
-        const std::span<const std::uint32_t> words = wordsOf(kernel);
+        const std::span<const std::uint32_t> words = wordsOf(kernel, precision == ElementType::Float16);
         VkShaderModuleCreateInfo moduleInfo{};
         moduleInfo.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
         moduleInfo.codeSize = words.size_bytes();
@@ -928,6 +1004,7 @@ VulkanBackend::~VulkanBackend() {
 }
 
 DomainId VulkanBackend::domain() const noexcept { return device_->domain; }
+ElementType VulkanBackend::precision() const noexcept { return device_->precision; }
 
 bool VulkanBackend::timesParts() const noexcept { return device_->events != nullptr && device_->times != VK_NULL_HANDLE; }
 
@@ -1001,7 +1078,12 @@ Result<Tensor> VulkanBackend::place(Tensor tensor) const {
     if (!staging || !target) {
         return std::unexpected(!staging ? staging.error() : target.error());
     }
-    std::memcpy((*staging)->mapped, values->data(), static_cast<std::size_t>(*bytes));
+    if (d.precision == ElementType::Float16) {
+        // Rounded here to the nearest half: what crosses the link is what the adapter holds.
+        std::ranges::transform(*values, static_cast<std::uint16_t*>((*staging)->mapped), narrowToHalf);
+    } else {
+        std::memcpy((*staging)->mapped, values->data(), static_cast<std::size_t>(*bytes));
+    }
     if (auto started = d.begin(); !started) {
         return std::unexpected(started.error());
     }
@@ -1013,7 +1095,7 @@ Result<Tensor> VulkanBackend::place(Tensor tensor) const {
     d.stagedBytes += *bytes;
     d.activity.bytesPlaced += *bytes;
     d.publish({.kind = EventKind::Placed, .domain = d.domain.value, .bytes = *bytes});
-    auto placed = Tensor::held({tensor.shape().begin(), tensor.shape().end()}, ElementType::Float32, d.domain, std::move(*target));
+    auto placed = Tensor::held({tensor.shape().begin(), tensor.shape().end()}, d.precision, d.domain, std::move(*target));
     if (d.stagedBytes > stagedBeforeHandover) {
         if (auto handed = d.handOver(); !handed) {
             return std::unexpected(handed.error());
@@ -1064,7 +1146,11 @@ Result<Tensor> VulkanBackend::fetchTimed(Tensor tensor, FetchTook& took) const {
     if (!result) {
         return result;
     }
-    std::memcpy(result->floats()->data(), (*readback)->mapped, static_cast<std::size_t>((*source)->bytes));
+    if (d.precision == ElementType::Float16) {
+        std::ranges::transform(std::span{static_cast<const std::uint16_t*>((*readback)->mapped), result->elementCount()}, result->floats()->begin(), widenFromHalf);
+    } else {
+        std::memcpy(result->floats()->data(), (*readback)->mapped, static_cast<std::size_t>((*source)->bytes));
+    }
     const auto in = [](std::chrono::steady_clock::duration span) { return std::chrono::duration_cast<std::chrono::nanoseconds>(span); };
     took = {.known = true,
             .handingOver = in(d.submittedAt - asked),
@@ -1178,7 +1264,7 @@ Result<Tensor> VulkanBackend::concatenateColumns(std::span<const Tensor* const> 
         d.inBatch.push_back(*output);
         offset += width;
     }
-    return Tensor::held({rows, columns}, ElementType::Float32, d.domain, std::move(*output));
+    return Tensor::held({rows, columns}, d.precision, d.domain, std::move(*output));
 }
 
 Result<Tensor> VulkanBackend::meanOfRows(const Tensor& input) const {
@@ -1252,18 +1338,20 @@ Result<Tensor> VulkanBackend::attention(const Tensor& queries, const Tensor& key
         return fail(ErrorCode::Unsupported, std::format("an attention of {} heads, {} queries and {} keys is more than one kernel computes", heads, asking, asked));
     }
     // Three kernels, each on what the one before left on the adapter: the products of each head, their softmax row by
-    // row, and the values added with those weights. Nothing comes back to host memory between them.
+    // row, and the values added with those weights. Nothing comes back to host memory between them. The products are
+    // kept in 32-bit floats at any precision: one beyond a 16-bit float would be infinite before the softmax.
     const auto scores = d.produce(AttentionScoresKernel, {*q, *k}, {rows, asked},
                                   {.count = static_cast<std::uint32_t>(rows * asked),
                                    .a = static_cast<std::uint32_t>(columns),
                                    .b = static_cast<std::uint32_t>(asked),
                                    .c = static_cast<std::uint32_t>(heads),
                                    .low = static_cast<float>(1.0 / std::sqrt(static_cast<double>(columns / heads))),
-                                   .d = static_cast<std::uint32_t>(asking)});
+                                   .d = static_cast<std::uint32_t>(asking)},
+                                  ElementType::Float32);
     if (!scores) {
         return scores;
     }
-    const auto scored = d.own(*scores, "the products of an attention");
+    const auto scored = d.own(*scores, "the products of an attention", ElementType::Float32);
     if (!scored) {
         return std::unexpected(scored.error());
     }

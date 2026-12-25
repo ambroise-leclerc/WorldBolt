@@ -323,17 +323,15 @@ struct ExperimentOpened {
         choices.push_back(std::move(weights));
     }
     if (options.model == ModelKind::Learned) {
-        const auto named = [](BackendKind kind) {
-            return kind == BackendKind::Reference ? "reference" : kind == BackendKind::Avx2 ? "avx2" : kind == BackendKind::Vulkan ? "vulkan" : kind == BackendKind::Half ? "half" : "fastest";
-        };
         choices.push_back({.id = "backend",
                            .label = "Computed by",
                            .answers = {{"fastest", "the fastest, by measuring a step"},
                                        {"vulkan", "a card (Vulkan)"},
                                        {"avx2", "the processor (AVX2)"},
                                        {"reference", "the processor (reference)"},
-                                       {"half", "the processor, in 16-bit floats"}},
-                           .value = named(options.backend)});
+                                       {"half", "the processor, in 16-bit floats"},
+                                       {"vulkan-half", "a card, in 16-bit floats (Vulkan)"}},
+                           .value = std::string{nameOf(options.backend)}});
     }
     return choices;
 }
@@ -448,12 +446,8 @@ struct ExperimentOpened {
             options.model = ModelKind::Persistence;
         }
     } else {
-        options.backend = value == "reference" ? BackendKind::Reference
-                          : value == "avx2"    ? BackendKind::Avx2
-                          : value == "vulkan"  ? BackendKind::Vulkan
-                          : value == "half"    ? BackendKind::Half
-                                               : BackendKind::Fastest;
-        if (options.backend != BackendKind::Vulkan) {
+        options.backend = backendNamed(value).value_or(BackendKind::Fastest);
+        if (!computesOnACard(options.backend)) {
             options.adapter.reset(); // an adapter is named for a card only
         }
     }
