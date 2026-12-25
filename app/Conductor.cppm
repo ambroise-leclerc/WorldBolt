@@ -59,6 +59,8 @@ struct Conducted {
     std::uint64_t steps{0};       ///< Since it was last started.
     std::uint64_t starts{1};      ///< How many times it was started, the first included.
     PredictionStatistics statistics{};
+    /// The number the last frame observed carries: the frame these figures are of. Nothing before the first.
+    std::optional<std::uint64_t> lastFrame;
     /// The mean squared error of each of the last steps that were scored, oldest first.
     std::vector<float> errors;
     /// Whether the prediction now shown is drawn from where the model computed it.
@@ -206,6 +208,7 @@ private:
             state_.errors.push_back(static_cast<float>(statistics.lastSquaredError));
         }
         state_.statistics = statistics;
+        state_.lastFrame = shown_->lastSequence();
         state_.arm = armOf(*run_, statistics.frames, past_);
         state_.predictionOnAdapter = shown_->predictionWasOnTheAdapter();
         state_.over = options_.frames != 0 && state_.steps >= options_.frames;
@@ -291,8 +294,12 @@ public:
     /// step, when a file the session reads changed since it started, and when one of its numbers
     /// is one the command line would not give back. Asked for only by a conductor that was told
     /// an experiment would be saved: it then hashed what the session reads when it started.
-    [[nodiscard]] Result<Experiment> experimentNow() {
+    /// `start`, when given, is told which start of the session the experiment is of.
+    [[nodiscard]] Result<Experiment> experimentNow(std::uint64_t* start = nullptr) {
         const std::lock_guard session{session_};
+        if (start != nullptr) {
+            *start = state_.starts;
+        }
         if (run_ == nullptr || state_.steps == 0) {
             return fail(ErrorCode::NotReady, "the session has run no frame yet: there is nothing to save of it");
         }

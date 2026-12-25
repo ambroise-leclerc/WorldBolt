@@ -396,7 +396,7 @@
             showCharts(chartLines);
             showInsets(insetLines);
             clearTimeout(again);
-            again = setTimeout(read, 500); // twice a second: the line of the frames says so (app/Explained.cppm)
+            again = setTimeout(read, 500);
         } catch {
             // It is asked again: an answer that was only late, or lost once, does not leave the window blind for good.
             rows(changing, [["State", "the program no longer answers"]]);

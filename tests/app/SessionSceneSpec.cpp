@@ -133,7 +133,9 @@ const speclab::Register saysAndDoes{"The scene of a session says what can be don
             // The words under the observed image name the frame the figures are of, and the line of the frames says how old they can be.
             const auto captions = scene.captions("", 800, 300);
             Assertions::require(captions.size() == 3 && captions.front().text == "observed, frame 2", "the observed image names its frame: {}", captions.empty() ? "" : captions.front().text);
-            Assertions::assertTrue(lineOf("Frames").value.starts_with("3 observed") && lineOf("Frames").from.contains("up to half a second newer"), lineOf("Frames").from);
+            // The figures name the frame they are of themselves: they are read together, and the words under the images apart.
+            Assertions::assertTrue(lineOf("Frames").value == "3 observed, 1 scored, at frame 2" && lineOf("Frames").from.contains("both can be of a later frame"),
+                                   lineOf("Frames").value);
             // Pause, then one step.
             Assertions::require(scene.act("run", "").has_value() && conductor->state().paused, "the control that pauses does");
             Assertions::assertTrue(controlOf(scene, "run").label == "Run" && controlOf(scene, "step").enabled, "paused, it can be run or stepped");
@@ -159,6 +161,11 @@ const speclab::Register saysAndDoes{"The scene of a session says what can be don
             Assertions::require(scene.act("model", "linear").has_value(), "a model the session offers is taken");
             Assertions::assertTrue(conductor->state().kind == ModelKind::Linear && conductor->state().steps == 0 && controlOf(scene, "model").value == "linear",
                                    "the session is that of the model chosen, from its first frame");
+            // What was saved is of the start before: the line says so, and that the session that runs is not saved.
+            Assertions::assertTrue(lineOf("Experiment").value == std::format("{}: 4 frames of an earlier start; the session that runs is not saved", file.path().filename().string()) &&
+                                       lineOf("Experiment").from.contains("start number 1") && lineOf("Experiment").from.contains("now at its start number 2"),
+                                   lineOf("Experiment").value);
+            Assertions::assertEqual(std::string{"0 observed, 0 scored"}, lineOf("Frames").value);
             const auto unknownModel = scene.act("model", "oracle");
             Assertions::require(!unknownModel.has_value() && unknownModel.error() == "'oracle' is not a model this session offers", "a model that is not offered is refused");
             Assertions::assertTrue(conductor->state().kind == ModelKind::Linear, "and the session is left as it was");

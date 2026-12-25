@@ -222,6 +222,11 @@ public:
         const std::lock_guard lock{mutex_};
         return steps_;
     }
+    /// The number the frame now shown carries, or nothing before the first.
+    [[nodiscard]] std::optional<std::uint64_t> lastSequence() const {
+        const std::lock_guard lock{mutex_};
+        return shown_ ? std::optional{shown_->sequence} : std::nullopt;
+    }
     /// Whether the prediction now shown is drawn from where the model computed it.
     [[nodiscard]] bool predictionWasOnTheAdapter() const {
         const std::lock_guard lock{mutex_};

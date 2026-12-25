@@ -125,7 +125,7 @@ is not (ADR-017, point 6).
 | Use error | Consequence | What the window does | Hazard |
 |---|---|---|---|
 | Reading the figures of a session that was started again as those of the whole time the window was open | Two models compared on figures that are not comparable | A line says how many times the session was started and that the figures are of the last; a restart begins at the first frame of the same stream | H-41 |
-| Reading a figure as that of the images beside it | An error attributed to the wrong frame | The figures are the session's own, never read from an image. The page asks for them again every half second, with the words under the images: those words name the frame the figures are of, and the line of the frames says, when it is pressed, that an image can be up to half a second newer | H-40 |
+| Reading a figure as that of the images beside it | An error attributed to the wrong frame | The figures are the session's own, never read from an image. The line of the frames names the frame they are of, and the observed image names its own: the two numbers can be compared. Why they can differ is said where the line is pressed | H-40 |
 | Taking a line's explanation for a measure, or believing it after the code changed | A figure trusted for a reason that no longer holds | The words are kept beside the figure they explain in the code; the figures themselves are compared with a session run without a window | H-60 |
 | Reading the view of the machine as more than what was measured: a link for a limit of the hardware, the dots for a speed | A placement decided on a drawing | The rows give each measure with its conditions and its day, or the reason it has none, and say that the dots are drawn for the eye | H-42 |
 | Reading the view of the arm as that of a real arm, or one of its scales as another | A simulation taken for evidence | The view, its window and its rows say that the arm is simulated and that nothing real is moved; each enlarged line says that it is enlarged, and to how many millimetres | H-32, H-43 |
@@ -183,9 +183,9 @@ one experiment from disk to arm with no other help, was not tried.
   prepared, a time that was not measured.
 - A session started again shows the figures of the last start only (H-41), and the model can be
   changed while it runs, which starts it again without a question.
-- A figure can be half a second older than the images beside it (H-40): the frame it is of is
-  named under the observed image, but that an image can be newer is said only where the line of
-  the frames is pressed.
+- A figure can be of an earlier frame than the images beside it (H-40): the line of the frames
+  names the frame the figures are of and the observed image names its own, but why the two can
+  differ is said only where the line is pressed, and no bound on the difference is enforced.
 - A page whose answer did not come asks again every second, where it used to stay blind: in the
   GNOME Shell without a screen an answer was lost once at a start slowed by the session itself.
 - A window that opens for a device comes over the first one, and its place is the window
@@ -228,7 +228,8 @@ frame without a question: the figures of the session that ran are lost.
 **Of the experiment saved.** The file is named on the command line, and the window cannot choose
 another. The button says the name of the last file and not where it is. What was saved is the
 session since its last start, so that a session whose model was just changed saves a few frames
-only: a line of the panel now says how many, after the saving and not before. A refusal, of a file that changed for one, is said under
+only: a line of the panel now says how many, after the saving and not before, and says so when
+what was saved is of an earlier start. A refusal, of a file that changed for one, is said under
 the controls as any other and is easy to miss. The window cannot open an experiment.
 
 **Of the guided path.** Nothing says that a path is there but its title. The buttons that walk
