@@ -236,7 +236,18 @@ public:
     /// The names the bricks of the model have in a stream of events, as parts of a step.
     static constexpr std::array<std::string_view, 3> brickNames{"brick encoder", "brick predictor", "brick decoder"};
 
-    /// From now on the model says what each of its bricks took, in `events`: a part for the
+    /// Where the time of a prediction goes, on the clock of the machine: spans that follow each
+    /// other without a gap, from when the prediction is asked to when it is a frame, so that they
+    /// add up to it. The frames are displaced and cut into patches; the patches are placed where
+    /// the backend computes; its operations are asked, which on a backend that computes at once is
+    /// computing them, and on one that records them is only writing them down. Then, where there
+    /// is something to bring back (`compute::FetchTook`), the batch is handed over, waited for and
+    /// brought back; and the rows of patches are put back as an image.
+    static constexpr std::array<std::string_view, 7> stageNames{"prediction cut",  "prediction place",      "prediction ask",     "prediction hand over",
+                                                                "prediction wait", "prediction bring back", "prediction put back"};
+
+    /// From now on the model says what each of its bricks took, in `events`, and each stage of a
+    /// prediction that was made, all at its end: a prediction that fails says none. A brick is a part for the
     /// encoder, which both frames go through, one for the predictor with what it is given, and one
     /// for the decoder, at each step. On a backend that computes an operation when it is asked for,
     /// the model reads its own clock around each. On one that records its kernels and computes them
@@ -249,6 +260,9 @@ public:
             for (std::size_t brick = 0; brick < brickNames.size(); ++brick) {
                 brickNumbers_[brick] = bricksTo_->name(brickNames[brick]);
             }
+            for (std::size_t stage = 0; stage < stageNames.size(); ++stage) {
+                stageNumbers_[stage] = bricksTo_->name(stageNames[stage]);
+            }
         }
     }
 
@@ -260,6 +274,9 @@ public:
     /// A model told the motion of the probe first displaces both frames by `motion`, as seen from
     /// where the next frame is taken; a model that is not ignores `motion`.
     [[nodiscard]] Result<Frame> step(const Frame& previous, const Frame& last, Motion motion = {}) const {
+        using Clock = std::chrono::steady_clock;
+        const bool told = bricksTo_ != nullptr;
+        const auto asked = told ? Clock::now() : Clock::time_point{};
         auto ahead = lookAhead(previous, last, motion, true);
         if (!ahead) {
             return std::unexpected(ahead.error());
@@ -284,11 +301,29 @@ public:
         } else {
             held_.reset();
         }
-        const auto readable = compute.fetch(std::move(*bounded));
+        const auto written = told ? Clock::now() : Clock::time_point{};
+        compute::FetchTook fetching;
+        const auto readable = compute.fetchTimed(std::move(*bounded), fetching);
         if (!readable) {
             return std::unexpected(readable.error());
         }
-        return frame(*readable, last);
+        const auto back = told ? Clock::now() : Clock::time_point{};
+        auto predicted = frame(*readable, last);
+        if (told && predicted) {
+            const auto in = [](Clock::duration span) { return std::chrono::duration_cast<std::chrono::nanoseconds>(span); };
+            // What a fetch took beside its three spans, the call itself, is of its last one: nothing falls between two stages.
+            const std::array<std::chrono::nanoseconds, stageNames.size()> took{in(ahead->cutAt - asked),
+                                                                               in(ahead->placedAt - ahead->cutAt),
+                                                                               in(written - ahead->placedAt),
+                                                                               fetching.handingOver,
+                                                                               fetching.waiting,
+                                                                               in(back - written) - fetching.handingOver - fetching.waiting,
+                                                                               in(Clock::now() - back)};
+            for (std::size_t stage = 0; stage < took.size(); ++stage) {
+                bricksTo_->publish({.kind = EventKind::Part, .what = stageNumbers_[stage], .took = took[stage]});
+            }
+        }
+        return predicted;
     }
 
     /// The `steps` frames that follow `previous` and `last`, each with the sequence number and time
@@ -464,6 +499,8 @@ private:
         compute::Tensor latentBefore;
         compute::Tensor latentCurrent;
         compute::Tensor latentNext;
+        std::chrono::steady_clock::time_point cutAt{};    ///< When the frames were rows of patches. Read only when the prediction is told.
+        std::chrono::steady_clock::time_point placedAt{}; ///< When they were where the backend computes. The same.
     };
 
     /// The part of a step `step` and `latents` have in common. With `ofAPrediction`, what its bricks
@@ -484,6 +521,8 @@ private:
         if (!patchesBefore || !patchesCurrent) {
             return std::unexpected(!patchesBefore ? patchesBefore.error() : patchesCurrent.error());
         }
+        const bool told = ofAPrediction && bricksTo_ != nullptr;
+        const auto cutAt = told ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
         // The two frames go where the backend computes; only the predicted frame comes back.
         const compute::Backend& compute = *backend_;
         auto before = compute.place(std::move(*patchesBefore));
@@ -491,6 +530,7 @@ private:
         if (!before || !current) {
             return std::unexpected(!before ? before.error() : current.error());
         }
+        const auto placedAt = told ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
         const std::size_t count = current->shape()[0];
         // Both frames go through the one encoder: its part is the two together.
         Result<compute::Tensor> latentBefore = fail(ErrorCode::NotReady, "not encoded");
@@ -509,7 +549,9 @@ private:
                      .current = std::move(*current),
                      .latentBefore = std::move(*latentBefore),
                      .latentCurrent = std::move(*latentCurrent),
-                     .latentNext = std::move(*latentNext)};
+                     .latentNext = std::move(*latentNext),
+                     .cutAt = cutAt,
+                     .placedAt = placedAt};
     }
 
     /// Computes a brick, and says what it took when it is of a prediction, the model was given a
@@ -646,6 +688,7 @@ private:
     std::optional<Terms> terms_{};
     std::shared_ptr<EventStream> bricksTo_;           ///< Where the bricks say what they took. Nothing: nowhere.
     std::array<std::uint32_t, 3> brickNumbers_{};     ///< The numbers of their names there.
+    std::array<std::uint32_t, stageNames.size()> stageNumbers_{}; ///< And those of the stages of a prediction.
     std::shared_ptr<const compute::Backend> backend_;
     bool withActions_;
     double metresPerColumn_;

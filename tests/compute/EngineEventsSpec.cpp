@@ -410,4 +410,57 @@ const speclab::Register processorMemoryIsCounted{"The host memory of a watched b
         .Execute();
 }};
 
+const speclab::Register fetchesAreTimed{"A fetch says how long it was handed over, waited for and brought back", "compute,integration", [] {
+    return speclab::Test("CMP-EVT-005")
+        .Then("on an adapter the three spans are known, take no more than the fetch and hold the batch it waited for, and the values are those of a fetch that is not timed; where nothing is brought back, nothing is known; a fetch that is refused says nothing either", [] {
+            const Tensor input = ramp({64, 32}, 0.05F);
+            const Tensor other = ramp({64, 32}, 0.02F);
+            const auto events = std::make_shared<EventStream>();
+            const WatchedBackend watched{std::make_shared<const ReferenceBackend>(), events};
+            {
+                FetchTook took{.known = true, .handingOver = std::chrono::nanoseconds{1}};
+                const auto back = watched.fetchTimed(input, took);
+                Assertions::assertTrue(back.has_value() && took == FetchTook{}, "a backend in the memory of the program brings nothing back, and says so");
+            }
+            const auto adapters = enumerateVulkanAdapters();
+            if (!adapters) {
+                return; // no adapter brings anything back on this machine: CMP-VKB-001 checks the refusal
+            }
+            for (std::size_t index = 0; index < adapters->size(); ++index) {
+                const auto cardEvents = std::make_shared<EventStream>();
+                const auto created = VulkanBackend::create(index, DomainId{5}, cardEvents);
+                if (!created) {
+                    continue;
+                }
+                const VulkanBackend& vulkan = **created;
+                const auto placed = vulkan.place(input);
+                const auto placedOther = vulkan.place(other);
+                Assertions::require(placed.has_value() && placedOther.has_value(), "the operands must be placed");
+                const auto sum = vulkan.add(*placed, *placedOther);
+                Assertions::require(sum.has_value(), "the sum must be asked");
+                const Totals before = cardEvents->totals();
+                FetchTook took;
+                const auto began = std::chrono::steady_clock::now();
+                const auto timed = vulkan.fetchTimed(*sum, took);
+                const auto whole = std::chrono::steady_clock::now() - began;
+                Assertions::require(timed.has_value() && took.known, "the fetch says where its time went");
+                const Totals during = since(cardEvents->totals(), before);
+                const auto batch = during.executors.at(cardEvents->name(vulkan.device())).computing;
+                Assertions::assertTrue(took.handingOver.count() > 0 && took.waiting.count() > 0 && took.bringingBack.count() > 0 &&
+                                           took.handingOver + took.waiting + took.bringingBack <= whole && batch <= took.handingOver + took.waiting && took.waiting <= batch,
+                                       std::format("{}: {} + {} + {} ns of {} ns; its batch, {} ns", vulkan.device(), took.handingOver.count(), took.waiting.count(), took.bringingBack.count(),
+                                                   std::chrono::duration_cast<std::chrono::nanoseconds>(whole).count(), batch.count()));
+                const auto plain = vulkan.fetch(*sum);
+                Assertions::assertTrue(plain.has_value() && std::ranges::equal(*plain->floats(), *timed->floats()), "timing a fetch changes nothing of what it gives");
+                // A tensor of another executor is refused, and nothing is said of it.
+                const auto elsewhere = VulkanBackend::create(index, DomainId{5});
+                if (elsewhere) {
+                    FetchTook ofRefusal{.known = true};
+                    Assertions::assertTrue(!(*elsewhere)->fetchTimed(*sum, ofRefusal).has_value() && ofRefusal == FetchTook{}, "a refusal has no time");
+                }
+            }
+        })
+        .Execute();
+}};
+
 } // namespace

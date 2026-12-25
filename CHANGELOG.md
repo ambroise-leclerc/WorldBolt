@@ -39,6 +39,10 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- A prediction says where its time goes, in seven stages, and the view of the bricks shows them as
+  a bar: on a card the three bricks are a small part of it, and most of the rest is what the
+  processor does before and after. A fetch can say how long it was handed over, waited for and
+  brought back.
 - The terms of a published set follow its data: the manifest may say what the licence limits, each
   recording keeps it (version 3 of the recording format, written only then), and the trainer writes
   into the weights the terms of every recording it read.

@@ -166,7 +166,7 @@ Three ways, and no other:
 | The view of a training, started from the window | APP-TRAINWATCH-001, APP-TRAINWATCH-002 | Started with a pointer press | 2026-12-24 |
 | The weights a training wrote put in the session | APP-COND-003 | Pressed | not recorded |
 | A candidate of a training put in the session | APP-TRAIN-002, APP-WINDOW-005 | A training of 600 steps started with the pointer; its choice opened, twelve candidates listed, the one of step 550 pressed: the summary of the session names the digest of that file | 2026-12-25 |
-| The bricks of a model | APP-MODELVIEW-001, APP-MODELVIEW-002, MOD-LEARNED-019, APP-MODELVIEW-003, APP-WINDOW-008 | A capture looked at; with the times of its bricks, on 2026-12-25; with what passes between them, on 2026-12-25; with the times of the card, the same day | not recorded |
+| The bricks of a model | APP-MODELVIEW-001, APP-MODELVIEW-002, MOD-LEARNED-019, APP-MODELVIEW-003, APP-WINDOW-008 | A capture looked at; with the times of its bricks, on 2026-12-25; with what passes between them, on 2026-12-25; with the times of the card, the same day; with the bar of a prediction, the same day | not recorded |
 | A line that says where its value comes from | APP-EXPLAIN-001 | Pressed | 2026-12-25 |
 | The experiment saved from the window | APP-EXPER-004, APP-WINDOW-001 | Pressed once: a session at its frame 488, computed on the graphics card; its file, run again without a window on the same machine, gave the same error to its last digit and the same plan | 2026-12-25 |
 | The experiment changed from the window | APP-EXPVIEW-001, APP-WINDOW-006 | Its view unfolded; a second cavity added with the pointer to scene 5, which the images and the view then showed | 2026-12-25 |

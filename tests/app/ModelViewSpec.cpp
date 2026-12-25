@@ -171,6 +171,50 @@ const speclab::Register drawsBricks{"The view of a model joins its bricks as the
                                                     "are the bricks of the 4 predictions the session asked for, each of which took 1.500 ms as the session timed it: the other "
                                                     "0.530 ms are the frames cut into patches, displaced, placed, summed, bounded and brought back"},
                                         row(timedDrawing, "Time of each brick"));
+                Assertions::assertTrue(!times.stages && row(timedDrawing, "Where the time goes").empty(), "where the time of a prediction goes was not said: no line, and no bar");
+                // Its stages said too: a bar under the bricks, whose parts are as wide as their time, and a line with each.
+                EventStream staged;
+                constexpr std::array<int, 7> spent{100, 200, 300, 40, 1000, 10, 350}; // microseconds: 2000 in all
+                for (int step = 0; step < 2; ++step) {
+                    for (const std::string_view name : PatchPredictor::brickNames) {
+                        staged.publish({.kind = EventKind::Part, .what = staged.name(name), .took = std::chrono::microseconds{50}});
+                    }
+                    for (std::size_t stage = 0; stage < spent.size(); ++stage) {
+                        staged.publish({.kind = EventKind::Part, .what = staged.name(PatchPredictor::stageNames[stage]), .took = std::chrono::microseconds{spent[stage]}});
+                    }
+                }
+                const BrickTimes withStages = brickTimes(staged.totals(), staged);
+                Assertions::require(withStages.stages.has_value() && std::abs(withStages.allStages() - 2000e-6) < 1e-12, "the stages add up to the prediction");
+                BricksShown card = shown;
+                card.computedAtOnce = false;
+                card.timedByAdapter = true;
+                const DeviceDrawing barred = drawModel(where, card, &withStages);
+                float reached = where.x + 14.0F;
+                for (std::size_t stage = 0; stage < spent.size(); ++stage) {
+                    const auto piece = std::ranges::find_if(barred.shapes, [&](const Shape& shape) {
+                        return shape.kind == Shape::Kind::Box && shape.outline == 0.0F && shape.colour == ModelColours::stages[stage] && std::abs(shape.x0 - reached) < 0.01F;
+                    });
+                    const float wide = 872.0F * static_cast<float>(spent[stage]) / 2000.0F;
+                    Assertions::require(piece != barred.shapes.end() && std::abs(piece->x1 - piece->x0 - wide) < 0.01F && piece->y1 <= where.y + where.height, "stage {} is as wide as its time", stage);
+                    reached = piece->x1;
+                }
+                for (const Shape& shape : barred.shapes) {
+                    Assertions::assertTrue(shape.outline == 0.0F || shape.y1 < where.y + where.height - 40.0F, "the bricks are above the bar");
+                }
+                Assertions::assertTrue(std::ranges::any_of(barred.captions,
+                                                           [](const Caption& caption) {
+                                                               return caption.text == "a prediction, 2.000 ms: frames cut 0.100, patches placed 0.200, written down 0.300, handed over 0.040, waited for "
+                                                                                      "1.000, put back as an image 0.350";
+                                                           }) &&
+                                           row(barred, "Where the time goes").contains("1.000 ms to wait until it is done, 0.010 ms to give back that memory and copy the result") &&
+                                           row(barred, "Where the time goes").contains("the card spent 0.150 ms on the three bricks, by its own clock"),
+                                       row(barred, "Where the time goes"));
+                Assertions::assertTrue(row(drawModel(where, shown, &withStages), "Where the time goes").contains("nothing is moved"), "on the processor, nothing is said to be moved");
+                // One prediction whose stages were not said: none is shown, rather than a mean over others.
+                for (const std::string_view name : PatchPredictor::brickNames) {
+                    staged.publish({.kind = EventKind::Part, .what = staged.name(name), .took = std::chrono::microseconds{50}});
+                }
+                Assertions::assertTrue(!brickTimes(staged.totals(), staged).stages, "stages of fewer predictions than the bricks are not shown");
                 // Something else asked the model to predict, as a guidance that looks further ahead does: its runs are in the means,
                 // and the means are no longer compared with the time of a prediction of the session.
                 for (int extra = 0; extra < 8; ++extra) {

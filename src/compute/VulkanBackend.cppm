@@ -221,6 +221,7 @@ public:
     [[nodiscard]] Result<Tensor> place(Tensor tensor) const override;
     /// Hands the adapter every operation asked so far, waits for it, and copies the values back.
     [[nodiscard]] Result<Tensor> fetch(Tensor tensor) const override;
+    [[nodiscard]] Result<Tensor> fetchTimed(Tensor tensor, FetchTook& took) const override;
 
     [[nodiscard]] Result<Tensor> linear(const Tensor& input, const Tensor& weight, const Tensor& bias) const override;
     [[nodiscard]] Result<Tensor> gelu(const Tensor& input) const override;

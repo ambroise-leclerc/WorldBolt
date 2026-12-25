@@ -66,6 +66,7 @@ public:
         return placed;
     }
     [[nodiscard]] Result<Tensor> fetch(Tensor tensor) const override { return watched_->fetch(std::move(tensor)); }
+    [[nodiscard]] Result<Tensor> fetchTimed(Tensor tensor, FetchTook& took) const override { return watched_->fetchTimed(std::move(tensor), took); }
 
     [[nodiscard]] Result<Tensor> linear(const Tensor& input, const Tensor& weight, const Tensor& bias) const override {
         return told(0, [&] { return watched_->linear(input, weight, bias); });
