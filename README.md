@@ -127,6 +127,12 @@ patch by its mean. `worldbolt --view --train scene1.wbrec ... --train-validation
 
 <sub>The view of the arm in the same session. Blue, where the cavity is; green, where the guidance
 saw it in the frame the model predicted; white, the tip. Simulated: nothing real is moved.</sub>
+
+![The simulated arm in three dimensions: under its probe, enlarged, the plane of the image, the cavity in it and where the guidance saw it; beside it, the whole arm](docs/images/arm-in-three-dimensions.png)
+
+<sub>The same arm in three dimensions, from behind on the left. Brown: the surface of the tissue, a
+stroke every 10 mm. Under the probe, the plane of the image, with the cavity in blue and, in green,
+where along the line the guidance saw it. Simulated: nothing real is moved.</sub>
 `worldbolt-native-trial` is the
 trial that measured, on the development machine, that this route holds. The
 [roadmap](docs/roadmap.md) gives the epics that lead to it, and [datasets](docs/datasets.md) lists

@@ -172,7 +172,7 @@ Three ways, and no other:
 | The machine with its links under load | APP-MACHINE-004 | A capture looked at: a thin line in each link, and both measures in words for copies in host memory; for the card, the measure under load is in its line only | 2026-12-25 |
 | A session compared with persistence | APP-COMPARE-001, APP-COMPARE-002, APP-WINDOW-001 | A capture looked at: two lines, their words, and the line of the panel | 2026-12-25 |
 | The source, the arm and the weights chosen from the window | APP-EXPVIEW-001, APP-WINDOW-006 | A capture looked at: the choices, on two rows of the panel. They were not used by hand | 2026-12-25 |
-| The arm in three dimensions | APP-DEVICE-005 | Two of the three places chosen with the pointer in the list, on a build before the last changes of the drawing; captures looked at | 2026-12-25 |
+| The arm in three dimensions | APP-DEVICE-005 | From behind on the left and facing the image plane, chosen with the pointer in the list; captures looked at. From the right was not looked at | 2026-12-25 |
 | The guided path | APP-PATH-001 to APP-PATH-003, APP-WINDOW-002 to APP-WINDOW-004 | Walked: the button that goes on, a press on a station, the fold of its lines and a press on one of them; the button that opens what a station names, pressed at the third station, which opened the bricks and the latents | 2026-12-25 |
 | The colours of the page: the contrast of its words | APP-PAGE-001, a computation on the colours of the style | Captures looked at | 2026-12-25 |
 | The statement of status and the origin of the data on every window | APP-WINDOW-001 for the origin the scene states | Looked at on captures | not recorded |
