@@ -117,7 +117,7 @@ int main(int argc, char** argv) {
         std::print("{}", *report);
         return 0;
     }
-    if (!options->eventsRead.empty()) {
+    if (!options->eventsRead.empty() && !options->view) {
         const auto report = worldbolt::app::eventsReadReport(options->eventsRead, options->eventsStep);
         if (!report) {
             std::println(std::cerr, "worldbolt: {}: {}", worldbolt::toString(report.error().code), report.error().message);

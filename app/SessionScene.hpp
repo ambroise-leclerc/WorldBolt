@@ -14,7 +14,7 @@
 //
 //   std, worldbolt.core, worldbolt.events, worldbolt.sinks, worldbolt.compute.vulkan.backend,
 //   worldbolt.app.options, .engine, .compared, .shown, .devices, .latentview, .modelview, .conductor,
-//   .explained, .guided, .experiment, .experimentview, .places, .machineview, .train, .trainingwatch
+//   .explained, .guided, .eventsread, .eventsview, .experiment, .experimentview, .places, .machineview, .train, .trainingwatch
 
 #pragma once
 
@@ -41,9 +41,13 @@ public:
     /// `sourceOut` is whether the source starts in a window of its own.
     /// `training` is a training the window can start and follow, or nothing.
     /// `saveTo` is the file the experiment of the session is saved to when it is asked, or nothing.
+    /// `run` is a run told again beside the session, or nothing; `runStep` the step of it shown first.
     SessionScene(Conductor& conductor, Places& places, const MachineView* machine, bool sourceOut, TrainingWatch* training = nullptr,
-                 std::filesystem::path saveTo = {})
-        : conductor_{conductor}, places_{places}, machine_{machine}, training_{training}, saveTo_{std::move(saveTo)} {
+                 std::filesystem::path saveTo = {}, const RunRead* run = nullptr, std::size_t runStep = 0)
+        : conductor_{conductor}, places_{places}, machine_{machine}, training_{training}, saveTo_{std::move(saveTo)}, run_{run}, runStep_{runStep} {
+        if (run_ != nullptr) {
+            asked_.insert("events"); // it was asked for when the window was: its view opens with it
+        }
         if (sourceOut) {
             takenOut_.insert("source");
         }
@@ -293,6 +297,20 @@ public:
             }
             result.push_back(std::move(path));
         }
+        if (run_ != nullptr) {
+            // A run that is over, read from the file of its events: nothing of it is of this session.
+            window::Inset events{.id = "events", .title = "Run told again", .note = "read from a file, and not the session of this window"};
+            if (floatingAt("events").open) {
+                DeviceDrawing drawn = drawRun(drawnIn("events", {0.0F, 0.0F, 700.0F, 330.0F}), *run_, runMoment());
+                for (Caption& caption : drawn.captions) {
+                    events.captions.push_back(told(std::move(caption)));
+                }
+                for (auto& [label, value] : drawn.rows) {
+                    events.rows.push_back({std::move(label), std::move(value), true});
+                }
+            }
+            result.push_back(std::move(events));
+        }
         if (training_ != nullptr) {
             // A training is its own thread of work beside the session: its view floats over it.
             window::Inset training{.id = "training", .title = "Training", .note = "a patch predictor trained here, as worldbolt-train does"};
@@ -319,7 +337,7 @@ public:
     }
 
     void placeInset(const std::string& id, bool open, double x, double y, double width, double height) const override {
-        if (id == "machine" || id == "arm" || id == "latents" || id == "training" || id == "model" || id == "path" || id == "experiment" || id == "recorder") {
+        if (id == "machine" || id == "arm" || id == "latents" || id == "training" || id == "model" || id == "path" || id == "experiment" || id == "recorder" || id == "events") {
             const std::lock_guard lock{mutex_};
             if (open) {
                 asked_.erase(id); // it is open: the page did what was asked, or the user did
@@ -413,6 +431,13 @@ public:
                 }
                 result.push_back({.id = "path:show", .label = std::format("Path: open {}", names)});
             }
+        }
+        if (run_ != nullptr && floatingAt("events").open) {
+            const RunMoment moment = runMoment();
+            result.push_back({.id = "events:back", .label = "Run: step before", .enabled = moment.step > 0});
+            result.push_back({.id = "events:next", .label = "Run: next step", .enabled = moment.step + 1 < run_->steps.size()});
+            result.push_back({.id = "events:longest", .label = "Run: the longest step", .enabled = moment.step != run_->longest || moment.within});
+            result.push_back({.id = "events:play", .label = moment.within ? "Run: stop" : "Run: play it slowly"});
         }
         if (!saveTo_.empty()) {
             // The session as it stands, up to the frame it has reached, saved as an experiment the command line runs again.
@@ -573,6 +598,28 @@ public:
             }
             return {};
         }
+        if (id.starts_with("events:") && run_ != nullptr && floatingAt("events").open) {
+            const RunMoment moment = runMoment();
+            const std::size_t last = run_->steps.size() - 1;
+            const std::lock_guard lock{mutex_};
+            if (id == "events:play") {
+                if (moment.within) {
+                    runPlayed_.reset(); // the step it had reached stays, whole
+                    runStep_ = moment.step;
+                } else {
+                    // From the step shown; from the first when the last one is.
+                    runStep_ = moment.step == last ? 0 : moment.step;
+                    runPlayed_ = std::chrono::steady_clock::now();
+                }
+                return {};
+            }
+            if (id == "events:back" || id == "events:next" || id == "events:longest") {
+                runPlayed_.reset();
+                runStep_ = id == "events:longest" ? run_->longest : id == "events:back" ? moment.step - std::min<std::size_t>(moment.step, 1) : std::min(moment.step + 1, last);
+                return {};
+            }
+            return std::unexpected(std::format("the session has no control '{}'", id));
+        }
         if (id == "experiment:save" && !saveTo_.empty()) {
             std::uint64_t start = 0;
             const auto experiment = conductor_.experimentNow(&start);
@@ -715,6 +762,20 @@ public:
                     pathAt_ = *station;
                 }
                 return; // on the path: what is under it is not pointed at
+            }
+        }
+        // A bar of the run told again is the step laid out under them.
+        if (const Floating floating = floatingAt("events"); view.empty() && run_ != nullptr && floating.open) {
+            const Area where = floatingPlace(floating, runCorner(scene.width, scene.height), scene.width, scene.height);
+            const float atX = static_cast<float>(x) * scene.width;
+            const float atY = static_cast<float>(y) * scene.height;
+            if (atX >= where.x && atX < where.x + where.width && atY >= where.y && atY < where.y + where.height) {
+                if (const auto step = stepAt(where, *run_, atX, atY); step) {
+                    const std::lock_guard lock{mutex_};
+                    runPlayed_.reset();
+                    runStep_ = *step;
+                }
+                return;
             }
         }
         if (!shown || !shown->fitted || shown->across == 0 || shown->patch == 0) {
@@ -914,7 +975,7 @@ private:
     /// The title a view that floats has in the window.
     [[nodiscard]] static std::string titleOf(std::string_view id) {
         return id == "machine" ? "Machine" : id == "arm" ? "Arm" : id == "recorder" ? "Recorder" : id == "latents" ? "Latents" : id == "model" ? "Model" : id == "training" ? "Training"
-               : id == "experiment" ? "Experiment" : "Guided path";
+               : id == "experiment" ? "Experiment" : id == "events" ? "Run told again" : "Guided path";
     }
 
     /// Whether the session has a view that floats: the arm with an arm, the recorder when it is recorded or can be, the latents and the bricks
@@ -935,7 +996,7 @@ private:
         if (id == "machine") {
             return machine_ != nullptr;
         }
-        return id == "path" || id == "experiment" || (id == "training" && training_ != nullptr);
+        return id == "path" || id == "experiment" || (id == "training" && training_ != nullptr) || (id == "events" && run_ != nullptr);
     }
 
     /// The views a station of the path names that this session has and that are closed, in the
@@ -972,6 +1033,15 @@ private:
 
     /// Where the path is drawn when its panel is not over the scene.
     [[nodiscard]] static Area pathCorner(float width, float height) { return {8.0F, 8.0F, 0.6F * width, 0.44F * height}; }
+
+    /// Where the run told again is drawn when its panel is not over the scene.
+    [[nodiscard]] static Area runCorner(float width, float height) { return {8.0F, 0.5F * height - 8.0F, 0.6F * width, 0.5F * height}; }
+
+    /// What is shown of the run told again: the step that was asked, whole, or where playing it has come to.
+    [[nodiscard]] RunMoment runMoment() const {
+        const std::lock_guard lock{mutex_};
+        return runPlayed_ ? playedAt(*run_, runStep_, std::chrono::duration<double>(std::chrono::steady_clock::now() - *runPlayed_).count()) : RunMoment{.step = runStep_};
+    }
 
     [[nodiscard]] Floating floatingAt(const std::string& id) const {
         const std::lock_guard lock{mutex_};
@@ -1084,6 +1154,14 @@ private:
             }
             add(drawPath(where, guidedPath(conductor_), pathAt()).shapes);
         }
+        if (const Floating floating = floatingAt("events"); run_ != nullptr && floating.open) {
+            const Area where = placeOf(floating, runCorner(w, h));
+            {
+                const std::lock_guard lock{mutex_};
+                drawn_["events"] = {0.0F, 0.0F, where.width, where.height};
+            }
+            add(drawRun(where, *run_, runMoment()).shapes);
+        }
         if (const Floating floating = floatingAt("training"); training_ != nullptr && floating.open) {
             const Area where = placeOf(floating, {8.0F, 0.5F * h - 8.0F, 0.56F * w, 0.5F * h});
             {
@@ -1122,6 +1200,9 @@ private:
     const MachineView* machine_;
     TrainingWatch* training_;
     std::filesystem::path saveTo_;
+    const RunRead* run_;
+    mutable std::size_t runStep_; ///< The step of the run told again that was asked, or that it is played from. Under the mutex.
+    mutable std::optional<std::chrono::steady_clock::time_point> runPlayed_{}; ///< When it was asked to be played, or nothing. Under the mutex.
     mutable std::vector<std::filesystem::path> saved_; ///< The experiments saved from the window so far. Under the mutex.
     /// An experiment that was saved: its file, the frames it holds, and which start of the session it is of.
     struct Saved {

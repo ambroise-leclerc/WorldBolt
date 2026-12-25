@@ -181,6 +181,9 @@ build-gcc/app/worldbolt --view --model learned --weights models/patch-predictor-
 build-gcc/app/worldbolt --events-read run.events
 build-gcc/app/worldbolt --events-read run.events --events-step 82
 
+# The same run in the window, beside a session: its steps, and one of them over its own time, played slowly
+build-gcc/app/worldbolt --view --source simulated --events-read run.events
+
 # Another scene of the simulated source, drawn from its number: the summary gives its figures
 build-gcc/app/worldbolt --source simulated --scene 7 --frames 120
 

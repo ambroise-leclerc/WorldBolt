@@ -58,7 +58,7 @@ worldbolt_add_spec(training_spec training/TrainingSpec.cpp)
 worldbolt_add_spec(robot_spec robot/RobotSpec.cpp)
 
 if(WORLDBOLT_BUILD_APP)
-    worldbolt_add_spec(app_spec app/OptionsSpec.cpp app/ProbeSpec.cpp app/WorkbenchSpec.cpp app/ShownSpec.cpp app/ConductorSpec.cpp app/PlacesSpec.cpp app/MachineViewSpec.cpp app/DevicesSpec.cpp app/RunSpec.cpp app/TrainSpec.cpp app/LoopSpec.cpp app/LatentsSpec.cpp app/LatentViewSpec.cpp app/TrainingWatchSpec.cpp app/ExplainedSpec.cpp app/ModelViewSpec.cpp app/EncoderSpec.cpp app/ExperimentSpec.cpp app/GuidedPathSpec.cpp app/SessionSceneSpec.cpp app/PageSpec.cpp app/DatasetSpec.cpp app/ExperimentViewSpec.cpp app/ComparedSpec.cpp app/TermsSpec.cpp app/EventsReadSpec.cpp)
+    worldbolt_add_spec(app_spec app/OptionsSpec.cpp app/ProbeSpec.cpp app/WorkbenchSpec.cpp app/ShownSpec.cpp app/ConductorSpec.cpp app/PlacesSpec.cpp app/MachineViewSpec.cpp app/DevicesSpec.cpp app/RunSpec.cpp app/TrainSpec.cpp app/LoopSpec.cpp app/LatentsSpec.cpp app/LatentViewSpec.cpp app/TrainingWatchSpec.cpp app/ExplainedSpec.cpp app/ModelViewSpec.cpp app/EncoderSpec.cpp app/ExperimentSpec.cpp app/GuidedPathSpec.cpp app/SessionSceneSpec.cpp app/PageSpec.cpp app/DatasetSpec.cpp app/ExperimentViewSpec.cpp app/ComparedSpec.cpp app/TermsSpec.cpp app/EventsReadSpec.cpp app/EventsViewSpec.cpp)
     target_link_libraries(app_spec PRIVATE worldbolt_app_support)
     target_compile_definitions(app_spec PRIVATE WORLDBOLT_MODELS_DIR="${PROJECT_SOURCE_DIR}/models" WORLDBOLT_APP_DIR="${PROJECT_SOURCE_DIR}/app")
 
