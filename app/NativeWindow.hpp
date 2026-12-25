@@ -117,6 +117,9 @@ struct Inset {
     std::string id;
     std::string title;
     std::string note; ///< What the view is, beside its title.
+    /// The scene asks that the view be opened: a page unfolds its panel, once, and tells the scene
+    /// where it is, which ends the asking. The user folds it again as any other.
+    bool asked{false};
     std::vector<Caption> captions{};
     std::vector<Row> rows{}; ///< What says more than the picture, folded under it.
 };

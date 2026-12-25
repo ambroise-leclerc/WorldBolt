@@ -308,6 +308,63 @@ const speclab::Register drawsWhatFloats{"What floats over a session is listed, d
         .Execute();
 }};
 
+const speclab::Register pathOpensWhatItNames{"A station of the path opens the views it names", "app,integration", [] {
+    return speclab::Test("APP-WINDOW-004")
+        .Then("at a station that names views the session has and that are closed, a control offers to open them, by their titles; using it asks the page for each, until the page says the view is open; a station that names none, or only views the session has not, offers nothing", [] {
+            Options options;
+            options.source = SourceKind::Simulated;
+            options.geometry = {64, 64};
+            options.frames = 0;
+            options.model = ModelKind::Learned;
+            options.weights = sixth;
+            const auto conductor = conducting(options);
+            if (!conductor) {
+                return;
+            }
+            Places places{{}};
+            const SessionScene scene{*conductor, places, nullptr, false};
+            beats(*conductor, 3);
+            const auto askedFor = [&] {
+                std::vector<std::string> ids;
+                for (const window::Inset& inset : scene.insets()) {
+                    if (inset.asked) {
+                        ids.push_back(inset.id);
+                    }
+                }
+                return ids;
+            };
+            Assertions::assertTrue(!described(scene, "path:show") && !scene.act("path:show", "").has_value(), "a path that is closed opens nothing");
+            scene.placeInset("path", true, 0.1, 0.1, 0.8, 0.6);
+            // The frames name no view. The weights name the machine, which was not surveyed here: nothing to open.
+            Assertions::assertTrue(!described(scene, "path:show"), "the first station names no view");
+            Assertions::require(scene.act("path:next", "").has_value(), "to the weights");
+            Assertions::assertTrue(!described(scene, "path:show") && !scene.act("path:show", "").has_value(), "a view the session has not is not offered");
+            // A latent names the bricks and the latents, both closed.
+            Assertions::require(scene.act("path:next", "").has_value(), "to a latent");
+            Assertions::assertEqual(std::string{"Path: open Model and Latents"}, controlOf(scene, "path:show").label);
+            Assertions::assertTrue(askedFor().empty(), "nothing is asked of the page before the control is used");
+            Assertions::require(scene.act("path:show", "").has_value(), "the control that opens");
+            Assertions::assertTrue(askedFor() == std::vector<std::string>{"latents", "model"}, "the page is asked for both");
+            // The page opens one, and says where it is: it is no longer asked for, and no longer offered.
+            scene.placeInset("model", true, 0.2, 0.3, 0.5, 0.4);
+            Assertions::assertTrue(askedFor() == std::vector<std::string>{"latents"} && controlOf(scene, "path:show").label == "Path: open Latents", "one remains");
+            scene.placeInset("latents", true, 0.3, 0.3, 0.5, 0.4);
+            Assertions::assertTrue(askedFor().empty() && !described(scene, "path:show"), "both are open: nothing is asked, nothing offered");
+            // Folded again by the user, a view is offered again, and not opened against them.
+            scene.placeInset("model", false, 0.0, 0.0, 0.0, 0.0);
+            Assertions::assertTrue(askedFor().empty() && controlOf(scene, "path:show").label == "Path: open Model", "a view that was folded is offered, not asked for");
+            // The score names no view; the arm names one this session has not.
+            Assertions::require(scene.act("path:next", "").has_value() && !described(scene, "path:show"), "the score names no view");
+            Assertions::require(scene.act("path:next", "").has_value() && !described(scene, "path:show"), "this session has no arm to open");
+            // A view asked for, then lost with its model, is not asked for when the model comes back.
+            Assertions::require(scene.act("path:back", "").has_value() && scene.act("path:back", "").has_value() && scene.act("path:show", "").has_value(), "the bricks are asked for");
+            Assertions::assertTrue(askedFor() == std::vector<std::string>{"model"}, "asked");
+            Assertions::require(scene.act("model", "persistence").has_value() && askedFor().empty(), "persistence has no bricks: nothing is asked");
+            Assertions::require(scene.act("model", "learned").has_value() && askedFor().empty(), "and nothing opens by itself when the learned model is back");
+        })
+        .Execute();
+}};
+
 const speclab::Register hasItsArm{"The scene of a session with the simulated arm offers its view and its window", "app,integration", [] {
     return speclab::Test("APP-WINDOW-003")
         .Then("the arm is the first of the views that float and a device that can be taken out; its view, opened, says that nothing real is moved; the path then has its last station", [] {
@@ -338,6 +395,10 @@ const speclab::Register hasItsArm{"The scene of a session with the simulated arm
             for (int station = 0; station < 4; ++station) {
                 Assertions::require(scene.act("path:next", "").has_value(), "the path is walked to its end");
             }
+            // The arm is open: its station has nothing to open. Folded, it offers it.
+            Assertions::assertTrue(!described(scene, "path:show"), "a view that is open is not offered");
+            scene.placeInset("arm", false, 0.0, 0.0, 0.0, 0.0);
+            Assertions::assertEqual(std::string{"Path: open Arm"}, controlOf(scene, "path:show").label);
             const std::string told = scene.insets().back().captions.back().text;
             Assertions::assertTrue(told.starts_with("5 of 5. Why a model that predicts well can guide badly") && told.contains("nothing real is moved") &&
                                        told.contains("over 6 frames"),

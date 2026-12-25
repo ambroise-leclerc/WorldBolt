@@ -99,6 +99,10 @@ const speclab::Register saysTheSession{"A guided path says the figures of its se
                     Assertions::assertTrue(!line.from.empty(), std::format("the line '{}' of the station {} says where it comes from", line.label, ids[station]));
                 }
             }
+            // The views of the window each station names, for a window to open them.
+            Assertions::assertTrue(path[0].views.empty() && path[1].views == std::vector<std::string>{"machine"} && path[2].views == std::vector<std::string>{"model", "latents"} &&
+                                       path[3].views.empty() && path[4].views == std::vector<std::string>{"arm"},
+                                   "the weights name the machine, a latent the bricks and the latents, the arm its view");
             // The frames: what the stream says of itself, and its origin.
             Assertions::assertEqual(std::string{"96 x 64, simulated"}, path[0].figure);
             Assertions::assertTrue(path[0].text.contains("synthetic ultrasound") && path[0].text.contains("Its data is simulated") && path[0].text.contains("40 frames were taken") &&
@@ -159,7 +163,7 @@ const speclab::Register saysTheSession{"A guided path says the figures of its se
             Assertions::assertEqual(std::string{"96 x 64, synthetic"}, bare[0].figure);
             for (const std::size_t station : {std::size_t{1}, std::size_t{2}, std::size_t{4}}) {
                 Assertions::assertEqual(std::string{"none in this session"}, bare[station].figure);
-                Assertions::assertTrue(bare[station].lines.empty() && bare[station].look.empty(), "a station that is not there lists no figure");
+                Assertions::assertTrue(bare[station].lines.empty() && bare[station].look.empty() && bare[station].views.empty(), "a station that is not there lists no figure and names no view");
             }
             Assertions::assertTrue(bare[1].text.contains("persistence, has no weights") && bare[1].text.contains("Choose the learned patch predictor"), bare[1].text);
             Assertions::assertTrue(bare[2].text.contains("has no latent"), bare[2].text);
