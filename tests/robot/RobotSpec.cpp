@@ -128,6 +128,8 @@ const speclab::Register armAlone{"The arm goes where it is commanded, in time", 
             Assertions::assertNear(0.25, apart(joints.elbow, joints.wrist), 1e-9, "and so is the forearm");
             Assertions::assertNear(arm->lateralMetres(), joints.wrist[0], 1e-9, "the wrist is over the tip, along the line");
             Assertions::assertNear(arm->outOfPlaneMetres(), joints.wrist[1], 1e-9, "and across it");
+            Assertions::assertNear(0.12, joints.linksAboveTip, 1e-9, "the links turn 120 mm above the face of the probe");
+            Assertions::assertTrue(joints.probeHalf == std::array{0.03, 0.01} && joints.yawRadians == arm->yawRadians(), "whose box is 60 mm by 20 mm, turned as the tip is");
 
             const auto beyond = arm->command(0.2);
             Assertions::require(!beyond.has_value() && beyond.error().code == ErrorCode::InvalidArgument, "20 cm is beyond its reach");

@@ -641,6 +641,10 @@ private:
                      .tissueMetres = held.drift().at(frames > 0 ? static_cast<double>(frames - 1) / held.framesPerSecond() : 0.0),
                      .reachMetres = ProbeHolder::reachMetres,
                      .imageMetres = run.scene.metresPerColumn * static_cast<double>(run.scene.source->description().geometry.width),
+                     .imageDepthMetres = run.scene.simulated ? run.scene.simulated->depthMetres : 0.0,
+                     .cavityDepthMetres = run.scene.simulated ? run.scene.simulated->cavityDepthMetres : 0.0,
+                     .cavityRadiusMetres =
+                         run.scene.simulated ? cavityRadiusAt(*run.scene.simulated, frames > 0 ? static_cast<double>(frames - 1) / held.framesPerSecond() : 0.0) : 0.0,
                      .seenMetres = std::nullopt,
                      .looksAtPrediction = run.guidance == nullptr || run.guidance->look() == GuidanceFrame::Predicted,
                      .guided = run.guidance != nullptr && run.guidance->commands(),

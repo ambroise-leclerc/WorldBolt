@@ -39,6 +39,8 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- The simulated arm in three dimensions, from three places: the tissue, the plane of the image, the
+  cavity and where the guidance saw it, enlarged under the probe and with the whole arm.
 - `--view --experiments FOLDER`: the window opens an experiment file of a folder, runs it for the
   frames it was saved with, and says whether it gives the same figures.
 - `--view --recordings FOLDER`: the window offers the recordings of a folder as the source of its

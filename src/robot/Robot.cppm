@@ -88,6 +88,12 @@ struct ArmJoints {
     std::array<double, 2> shoulder{};
     std::array<double, 2> elbow{};
     std::array<double, 2> wrist{};
+    /// How far above the face of the probe the links turn, in metres: the joints are all at that height.
+    double linksAboveTip{0.0};
+    /// Half of what the probe measures along the line and across it, as it is simulated.
+    std::array<double, 2> probeHalf{};
+    /// How far the probe has turned about the vertical from the way it faces at rest.
+    double yawRadians{0.0};
 };
 
 class ProbeHolder {

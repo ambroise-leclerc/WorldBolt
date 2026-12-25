@@ -116,7 +116,7 @@ public:
         std::vector<window::Caption> result;
         if (view == "arm") {
             if (const auto arm = conductor_.state().arm; arm) {
-                for (Caption& caption : drawArm(whole(width, height), *arm).captions) {
+                for (Caption& caption : drawArm(whole(width, height), *arm, armEye()).captions) {
                     result.push_back(told(std::move(caption)));
                 }
             }
@@ -173,7 +173,7 @@ public:
                 // The words of the arm depend on the size of its view, which lays itself out by it: they are placed
                 // in the size it was last drawn at.
                 const Area place = armDrawnIn();
-                DeviceDrawing drawn = isTakenOut("arm") ? armTakenOut(place) : drawArm(place, *state.arm);
+                DeviceDrawing drawn = isTakenOut("arm") ? armTakenOut(place) : drawArm(place, *state.arm, armEye());
                 for (Caption& caption : drawn.captions) {
                     arm.captions.push_back(told(std::move(caption)));
                 }
@@ -321,6 +321,14 @@ public:
         result.push_back({.id = "takeout:source", .label = isTakenOut("source") ? "Bring the source back" : "Take the source out"});
         if (state.arm) {
             result.push_back({.id = "takeout:arm", .label = isTakenOut("arm") ? "Bring the arm back" : "Take the arm out"});
+            if (floatingAt("arm").open || isTakenOut("arm")) {
+                // From where it is looked at, in its panel or in its window.
+                window::Control eye{.id = "arm:eye", .label = "The arm seen", .value = std::string{nameOf(armEye())}};
+                for (const auto& [name, label, from] : armEyes) {
+                    eye.choices.push_back({.value = std::string{name}, .label = std::string{label}});
+                }
+                result.push_back(std::move(eye));
+            }
         }
         if (floatingAt("experiment").open) {
             // An experiment file of the folder the window was given.
@@ -435,6 +443,15 @@ public:
             if (!takenOut_.erase(device)) {
                 takenOut_.insert(device);
             }
+            return {};
+        }
+        if (id == "arm:eye" && conductor_.state().arm) {
+            const auto chosen = std::ranges::find(armEyes, std::string_view{value}, &ArmEyeOffered::name);
+            if (chosen == armEyes.end()) {
+                return std::unexpected(std::format("'{}' is nowhere to look at the arm from", value));
+            }
+            const std::lock_guard lock{mutex_};
+            armEye_ = chosen->from;
             return {};
         }
         if (id == "training" && training_ != nullptr) {
@@ -799,6 +816,22 @@ private:
         return armDrawn_.width > 0.0F ? armDrawn_ : Area{0.0F, 0.0F, 620.0F, 400.0F};
     }
 
+    /// The places the arm can be looked at from, as the window offers them.
+    struct ArmEyeOffered {
+        std::string_view name;
+        std::string_view label;
+        ArmEye from;
+    };
+    static constexpr std::array<ArmEyeOffered, 4> armEyes{{{"line", "its line enlarged, and from above", ArmEye::Line},
+                                                           {"left", "from behind, on the left", ArmEye::Left},
+                                                           {"right", "from behind, on the right", ArmEye::Right},
+                                                           {"facing", "facing the image plane", ArmEye::Facing}}};
+    [[nodiscard]] static std::string_view nameOf(ArmEye eye) { return std::ranges::find(armEyes, eye, &ArmEyeOffered::from)->name; }
+    [[nodiscard]] ArmEye armEye() const {
+        const std::lock_guard lock{mutex_};
+        return armEye_;
+    }
+
     /// The title a view that floats has in the window.
     [[nodiscard]] static std::string titleOf(std::string_view id) {
         return id == "machine" ? "Machine" : id == "arm" ? "Arm" : id == "latents" ? "Latents" : id == "model" ? "Model" : id == "training" ? "Training"
@@ -894,7 +927,7 @@ private:
         }
         if (view == "arm") {
             if (state.arm) {
-                add(drawArm(whole(width, height), *state.arm).shapes);
+                add(drawArm(whole(width, height), *state.arm, armEye()).shapes);
             }
             return shapes;
         }
@@ -915,7 +948,7 @@ private:
                 const std::lock_guard lock{mutex_};
                 armDrawn_ = {0.0F, 0.0F, where.width, where.height};
             }
-            add(isTakenOut("arm") ? armTakenOut(where).shapes : drawArm(where, *state.arm).shapes);
+            add(isTakenOut("arm") ? armTakenOut(where).shapes : drawArm(where, *state.arm, armEye()).shapes);
         }
         if (const Floating floating = floatingAt("latents"); state.hasLatents && floating.open) {
             if (const auto shown = conductor_.latents(); shown) {
@@ -1005,6 +1038,7 @@ private:
     mutable std::mutex mutex_;
     mutable std::map<std::string, Floating> floating_; ///< Under the mutex.
     mutable Area armDrawn_{};                          ///< The size the view of the arm was last drawn at. Under the mutex.
+    mutable ArmEye armEye_{ArmEye::Line};              ///< From where the arm is looked at. Under the mutex.
     mutable std::size_t pathAt_{0};                    ///< The station of the path that is explained. Under the mutex.
     mutable std::set<std::string> asked_;              ///< The views the page is asked to open. Under the mutex.
     mutable std::string candidateInSession_;           ///< The step of the candidate whose weights are the learned model of the session. Under the mutex.
