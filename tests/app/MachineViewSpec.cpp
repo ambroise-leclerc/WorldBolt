@@ -410,6 +410,66 @@ const speclab::Register gaugesWhatIsHeld{"The machine shows what the engine hold
         .Execute();
 }};
 
+const speclab::Register drawsUnderLoad{"The machine is drawn with its links under load, when they were measured so", "app,integration", [] {
+    return speclab::Test("APP-MACHINE-004")
+        .Then("inside a link, a line of its own colour is as wide as the measure under load against the one scale of the view; the words and the line give both measures and the threads that computed; without a measure under load nothing is drawn or said of it, and a load that could not be is said with its reason; this machine is measured so with a load of two threads", [] {
+            const auto widthOf = [](const Shape& line) { return 2.0F * line.radius; };
+            MachineSurvey survey = chosen();
+            const MachineView atRest{survey, nullptr};
+            const MachineInset plain = atRest.drawWith(area, 0.0, {}, 0.0, 30.0);
+            Assertions::assertTrue(coloured(plain, MachineView::loadedLink).empty() && rowOf(plain, "Under load").empty() && !rowOf(plain, "Copies in host memory").contains("other threads"),
+                                   "measured at rest only, nothing is said of a load");
+
+            // Copies in host memory fall from 8 to 2 GiB/s, transfers to the card from 4 to 1 and back from 2 to 0.5.
+            const auto under = [](double rate) {
+                Link link = measured(rate);
+                link.load = Load::WhileComputing;
+                link.busyThreads = 7;
+                return link;
+            };
+            survey.hostCopyLoaded = under(2.0);
+            survey.cardsLoaded = {CardLinks{.toCard = under(1.0), .fromCard = under(0.5)}, std::nullopt};
+            survey.loadThreads = 7;
+            const MachineView loaded{survey, nullptr};
+            const MachineInset inset = loaded.drawWith(area, 0.0, {}, 0.0, 30.0);
+            const auto rest = coloured(inset, MachineView::measuredLink);
+            const auto busy = coloured(inset, MachineView::loadedLink);
+            Assertions::require(rest.size() == 3 && busy.size() == 3, "three links are drawn at rest, and three under load inside them: {} and {}", rest.size(), busy.size());
+            for (std::size_t i = 0; i < 3; ++i) {
+                Assertions::assertTrue(rest[i].x0 == busy[i].x0 && rest[i].y0 == busy[i].y0 && rest[i].x1 == busy[i].x1, "the one inside the other");
+            }
+            // The scale is the fastest link at rest, 8 GiB/s: under load a quarter of the widest, an eighth, a sixteenth but never under a pixel.
+            Assertions::assertNear(0.25, static_cast<double>(widthOf(busy[0]) / widthOf(rest[0])), 1e-4, "2 of 8 GiB/s is a quarter of the width");
+            Assertions::assertTrue(widthOf(busy[1]) < widthOf(rest[1]) && widthOf(busy[2]) < widthOf(rest[2]) && widthOf(busy[2]) >= 1.0F, "each is narrower than its link, and can be seen");
+            Assertions::assertTrue(std::ranges::any_of(inset.captions, [](const Caption& caption) { return caption.text == "8.0 GiB/s\n2.0 GiB/s under load"; }), "the words give both");
+            Assertions::require(rowOf(inset, "Copies in host memory").contains("8.0 GiB/s at 16.0 MiB a transfer (median of 5), measured at rest") &&
+                                    rowOf(inset, "Copies in host memory").contains("2.0 GiB/s while 7 other threads compute, measured when the window opened, 25 % of that"),
+                                "the line gives both, with the threads that computed: {}", rowOf(inset, "Copies in host memory"));
+            Assertions::assertTrue(rowOf(inset, "Host memory to the card").contains("1.0 GiB/s while 7 other threads compute") && rowOf(inset, "The card to host memory").contains("512.0 MiB/s while 7") &&
+                                       rowOf(inset, "Under load").contains("a load of the workshop's own, and not what the session does"),
+                                   rowOf(inset, "The card to host memory"));
+            // A load that could not be: said, and nothing drawn.
+            MachineSurvey failed = chosen();
+            failed.loadNote = "the machine has not the memory for a load of 7 threads, 8 MiB each";
+            const MachineView without{failed, nullptr};
+            const MachineInset said = without.drawWith(area, 0.0, {}, 0.0, 30.0);
+            Assertions::assertTrue(coloured(said, MachineView::loadedLink).empty() && rowOf(said, "Under load").starts_with("not measured: the machine has not the memory"), rowOf(said, "Under load"));
+
+            // This machine, with a load of two threads: what was measured at rest is measured again at the same sizes, and says under which load.
+            auto here = surveyMachineForView({});
+            Assertions::require(here.has_value(), "the machine must be surveyed");
+            surveyUnderLoad(*here, 2);
+            Assertions::require(here->loadThreads == 2 && here->hostCopyLoaded.has_value() == here->hostCopy.has_value() && here->cardsLoaded.size() == here->cards.size(),
+                                "the links measured at rest are measured under load: {}", here->loadNote);
+            if (here->hostCopy) {
+                Assertions::assertTrue(here->hostCopyLoaded->load == Load::WhileComputing && here->hostCopyLoaded->busyThreads == 2 && here->hostCopy->load == Load::AtRest &&
+                                           std::ranges::equal(here->hostCopy->measures, here->hostCopyLoaded->measures, {}, &LinkMeasure::transferBytes, &LinkMeasure::transferBytes),
+                                       "at the same sizes, and each says what the machine was doing");
+            }
+        })
+        .Execute();
+}};
+
 const speclab::Register surveysThisMachine{"The machine the workshop runs on is surveyed for its view", "app,integration", [] {
     return speclab::Test("APP-MACHINE-002")
         .Then("every link has a measure or the reason it has none, the measures have their day, and the view of the survey can be drawn", [] {

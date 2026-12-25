@@ -218,7 +218,8 @@ measured. Its rows are folded, so that the conditions of a measure are one click
 picture (H-42). Beside the scene, the pictures are drawn in a corner of the scene and their words
 listed in the column, apart from them. One card only is drawn; with two cards of one model, what
 each holds is told apart, what each computes is not: their kernels bear one name in the stream.
-The gauge of a memory is small, and what a model of a few megabytes holds of a card of gigabytes
+Links are drawn at rest unless `--under-load` asks for the other measure too, and nothing in the
+view says that it exists. The gauge of a memory is small, and what a model of a few megabytes holds of a card of gigabytes
 is two pixels of it; under host memory the word "counted" says little without the line that
 explains it, which is folded.
 

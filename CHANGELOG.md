@@ -39,6 +39,8 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- The view of the machine can draw each link under load inside the link at rest (`--view
+  --under-load`).
 - What the backends of the processor hold in host memory is published and drawn in the view of the
   machine: the weights of a model between two steps, and more while it predicts.
 - ADR-021, proposed: the engine does not learn yet, and training stays in the workshop's own

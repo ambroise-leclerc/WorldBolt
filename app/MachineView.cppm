@@ -54,6 +54,13 @@ struct MachineSurvey {
     std::vector<std::string> cardWhen{};
     std::size_t measuredNow{0}; ///< Links measured by this survey.
     std::size_t kept{0};        ///< Links whose measure was kept from an earlier run and used again.
+    /// The same links between memories, measured while `loadThreads` other threads computed. Absent:
+    /// it was not asked, or could not be done, and `loadNote` says why. Never kept from one run to
+    /// the next: a measure under load is of that load, now.
+    std::optional<compute::Link> hostCopyLoaded{};
+    std::vector<std::optional<compute::CardLinks>> cardsLoaded{};
+    std::uint32_t loadThreads{0};
+    std::string loadNote{};
 };
 
 /// The day of a measure as a view says it.
@@ -176,6 +183,67 @@ struct MachineSurvey {
     return survey;
 }
 
+/// Measures the links between memories of a survey a second time, at the sizes they were measured
+/// at rest, while `threads` other threads compute a load of the workshop's own; 0 asks for every
+/// logical processor but one. What is not measured has its reason in `loadNote`.
+void surveyUnderLoad(MachineSurvey& survey, std::uint32_t threads = 0) {
+    using namespace worldbolt::compute;
+    const Inventory& inventory = survey.machine.inventory;
+    if (threads == 0) {
+        const std::uint32_t processors = inventory.processor.logicalProcessors;
+        if (processors <= 1) {
+            survey.loadNote = processors == 1 ? "this machine has one logical processor, and nothing else to compute on"
+                                              : "the system does not say how many logical processors this machine has";
+            return;
+        }
+        threads = processors - 1;
+    }
+    const auto busy = Busy::start(threads);
+    if (!busy) {
+        survey.loadNote = busy.error().message;
+        return;
+    }
+    survey.loadThreads = threads;
+    const auto sizesOf = [](const Link& link) {
+        std::vector<std::uint64_t> sizes;
+        for (const LinkMeasure& measure : link.measures) {
+            sizes.push_back(measure.transferBytes);
+        }
+        return sizes;
+    };
+    const auto note = [&](std::string_view link, std::string_view why) { survey.loadNote += std::format("{}{}: {}", survey.loadNote.empty() ? "" : "; ", link, why); };
+    if (survey.hostCopy) {
+        HostCopyOptions copies;
+        copies.sizes = sizesOf(*survey.hostCopy);
+        copies.passes = 5;
+        copies.memoryBudget = 1ULL << 30;
+        if (auto measured = measureHostCopy(copies); measured) {
+            (*busy)->mark(*measured);
+            survey.hostCopyLoaded = std::move(*measured);
+        } else {
+            note("copies in host memory", measured.error().message);
+        }
+    }
+    survey.cardsLoaded.resize(survey.cards.size());
+    for (std::size_t i = 0; i < survey.cards.size(); ++i) {
+        const auto adapter = survey.machine.vulkanAdapterOf(i);
+        if (!survey.cards[i] || !adapter) {
+            continue; // not measured at rest either: its reason is already said
+        }
+        CardLinkOptions transfers;
+        transfers.sizes = sizesOf(survey.cards[i]->toCard);
+        transfers.passes = 5;
+        transfers.largestTransfer = transfers.sizes.empty() ? 0 : std::ranges::max(transfers.sizes);
+        if (auto measured = measureCardLinks(*adapter, transfers); measured) {
+            (*busy)->mark(measured->toCard);
+            (*busy)->mark(measured->fromCard);
+            survey.cardsLoaded[i] = std::move(*measured);
+        } else {
+            note(std::format("accelerator {}", i), measured.error().message);
+        }
+    }
+}
+
 /// What is drawn of the machine: shapes for the card, words for the page, each in a rectangle
 /// given in fractions of the area of the view, and the lines that say more.
 struct MachineInset {
@@ -276,6 +344,7 @@ public:
     static constexpr std::uint32_t computing = 0xFFF2CC60U;    ///< Around the picture where the model is computed: amber.
     static constexpr std::uint32_t slowest = 0xFFFF7B72U;      ///< Around the picture of the longest part of a step: red.
     static constexpr std::uint32_t measuredLink = 0xD058A6FFU; ///< A link with a measure: blue.
+    static constexpr std::uint32_t loadedLink = 0xFFFFA657U;   ///< Inside a link: the same link while the processor computes, as wide as that measure. Orange.
     static constexpr std::uint32_t plainLink = 0xFF7D8894U;    ///< A way that is not a measured link, or a link without a measure: grey, thin.
     static constexpr std::uint32_t moving = 0xFFFFFFFFU;       ///< The dots of what moves.
     /// The parts of the time of a step, in the order of StepPart.
@@ -448,13 +517,21 @@ public:
         const std::optional<Link> toCard = card && survey_.cards[*card] ? std::optional<Link>{survey_.cards[*card]->toCard} : std::nullopt;
         const std::optional<Link> fromCard = card && survey_.cards[*card] ? std::optional<Link>{survey_.cards[*card]->fromCard} : std::nullopt;
         const double scale = std::max({fastest(survey_.hostCopy), fastest(survey_.storageRead), fastest(toCard), fastest(fromCard)});
+        const std::optional<Link> toCardLoaded =
+            card && *card < survey_.cardsLoaded.size() && survey_.cardsLoaded[*card] ? std::optional<Link>{survey_.cardsLoaded[*card]->toCard} : std::nullopt;
+        const std::optional<Link> fromCardLoaded =
+            card && *card < survey_.cardsLoaded.size() && survey_.cardsLoaded[*card] ? std::optional<Link>{survey_.cardsLoaded[*card]->fromCard} : std::nullopt;
         const auto wideAs = [&](const std::optional<Link>& link) {
             const double rate = fastest(link);
             return rate > 0.0 && scale > 0.0 ? std::max(thin, widest * static_cast<float>(rate / scale)) : thin;
         };
-        /// A way from one picture to the next: dots go along it while something moves.
-        const auto way = [&](float x0, float y0, float x1, float y1, float wide, std::uint32_t colour, bool moves) {
+        /// A way from one picture to the next: dots go along it while something moves. A link that
+        /// was measured under load too has that measure inside it, against the same scale.
+        const auto way = [&](float x0, float y0, float x1, float y1, float wide, std::uint32_t colour, bool moves, const std::optional<Link>& loaded = std::nullopt) {
             line(x0, y0, x1, y1, wide, colour);
+            if (fastest(loaded) > 0.0) {
+                line(x0, y0, x1, y1, std::max(1.0F, widest * static_cast<float>(fastest(loaded) / scale)), loadedLink);
+            }
             if (moves) {
                 constexpr int dots = 3;
                 const float phase = static_cast<float>(seconds * 0.8 - std::floor(seconds * 0.8));
@@ -467,12 +544,18 @@ public:
         const auto measuredWords = [&](const std::optional<Link>& link) {
             return link && !link->measures.empty() ? throughput(link->measures.back().medianBytesPerSecond()) : std::string{"not measured"};
         };
-        const auto measureRow = [&](std::string name, const std::optional<Link>& link, std::string_view whyNot, std::uint64_t moved, std::string_view when) {
+        const auto measureRow = [&](std::string name, const std::optional<Link>& link, std::string_view whyNot, std::uint64_t moved, std::string_view when,
+                                    const std::optional<Link>& loaded = std::nullopt) {
             std::string text;
             if (link && !link->measures.empty()) {
                 const LinkMeasure& measure = link->measures.back();
                 text = std::format("{} at {} a transfer (median of {}), measured at rest, {}", throughput(measure.medianBytesPerSecond()),
                                    amount(static_cast<double>(measure.transferBytes)), measure.passes, when.empty() ? std::string_view{survey_.when} : when);
+                if (loaded && !loaded->measures.empty()) {
+                    const LinkMeasure& busy = loaded->measures.back();
+                    text += std::format("; {} while {} other threads compute, measured when the window opened, {:.0f} % of that", throughput(busy.medianBytesPerSecond()),
+                                        loaded->busyThreads, 100.0 * busy.medianBytesPerSecond() / measure.medianBytesPerSecond());
+                }
                 if (events_ && span > 0.0 && moved > 0) {
                     const double now = static_cast<double>(moved) / span;
                     text += std::format("; now {}, {:.2f} % of that measure", throughput(now), 100.0 * now / measure.medianBytesPerSecond());
@@ -526,21 +609,24 @@ public:
                                              : std::string{"no frame enters"},
               centre(0) + u, labelTop, centre(1) - u, labelBottom, CaptionPlace::Middle);
         // The processor and host memory.
-        way(centre(1) + gapFrom, row, centre(2) - gapFrom, row, wideAs(survey_.hostCopy), fastest(survey_.hostCopy) > 0.0 ? measuredLink : plainLink, false);
-        words(measuredWords(survey_.hostCopy), centre(1) + u, labelTop, centre(2) - u, labelBottom, CaptionPlace::Middle);
-        measureRow("Copies in host memory", survey_.hostCopy, survey_.hostCopyNote, 0, survey_.hostCopyWhen);
+        way(centre(1) + gapFrom, row, centre(2) - gapFrom, row, wideAs(survey_.hostCopy), fastest(survey_.hostCopy) > 0.0 ? measuredLink : plainLink, false,
+            survey_.hostCopyLoaded);
+        words(fastest(survey_.hostCopyLoaded) > 0.0 ? std::format("{}\n{} under load", measuredWords(survey_.hostCopy), measuredWords(survey_.hostCopyLoaded))
+                                                   : measuredWords(survey_.hostCopy),
+              centre(1) + u, labelTop, centre(2) - u, labelBottom, CaptionPlace::Middle);
+        measureRow("Copies in host memory", survey_.hostCopy, survey_.hostCopyNote, 0, survey_.hostCopyWhen, survey_.hostCopyLoaded);
         // Host memory and the card: one link each way.
         if (card) {
             const float apart = std::max(4.0F, 0.16F * size);
             way(centre(2) + gapFrom, row - apart, centre(3) - gapFrom, row - apart, wideAs(toCard), fastest(toCard) > 0.0 ? measuredLink : plainLink,
-                onCards.bytesPlaced > 0);
+                onCards.bytesPlaced > 0, toCardLoaded);
             way(centre(3) - gapFrom, row + apart, centre(2) + gapFrom, row + apart, wideAs(fromCard), fastest(fromCard) > 0.0 ? measuredLink : plainLink,
-                onCards.bytesFetched > 0);
+                onCards.bytesFetched > 0, fromCardLoaded);
             words(std::format("to {}\nback {}", measuredWords(toCard), measuredWords(fromCard)), centre(2) + u, labelTop, centre(3) - u, labelBottom,
                   CaptionPlace::Middle);
             const std::string_view cardWhen = *card < survey_.cardWhen.size() ? std::string_view{survey_.cardWhen[*card]} : std::string_view{};
-            measureRow("Host memory to the card", toCard, survey_.cardNotes[*card], onCards.bytesPlaced, cardWhen);
-            measureRow("The card to host memory", fromCard, survey_.cardNotes[*card], onCards.bytesFetched, cardWhen);
+            measureRow("Host memory to the card", toCard, survey_.cardNotes[*card], onCards.bytesPlaced, cardWhen, toCardLoaded);
+            measureRow("The card to host memory", fromCard, survey_.cardNotes[*card], onCards.bytesFetched, cardWhen, fromCardLoaded);
             // The card to the window: images handed over where they are.
             way(centre(3) + gapFrom, row, centre(4) - gapFrom, row, thin, plainLink, onCards.imagesHandedOver > 0);
             words(onCards.imagesHandedOver > 0 ? std::string{"no copy"} : std::string{"nothing shown"}, centre(3) + u, labelTop, centre(4) - u, labelBottom,
@@ -780,6 +866,14 @@ public:
             }
             inset.rows.emplace_back("The bar", "the parts of a step from left to right: the source in blue, the model in amber, the sinks in green, "
                                                "the observation in violet; its whole width is the time between two frames of the source");
+        }
+        if (survey_.loadThreads != 0 || !survey_.loadNote.empty()) {
+            inset.rows.emplace_back("Under load",
+                                    survey_.loadThreads != 0
+                                        ? std::format("the orange inside a link is the same link while {} other threads each add up the products of two arrays of a million "
+                                                      "floats: a load of the workshop's own, and not what the session does{}",
+                                                      survey_.loadThreads, survey_.loadNote.empty() ? std::string{} : std::format(". Not measured: {}", survey_.loadNote))
+                                        : std::format("not measured: {}", survey_.loadNote));
         }
         inset.rows.emplace_back("The rings", "amber around where the model is computed, red around the longest part of a step");
         inset.rows.emplace_back("The dots", "drawn for the eye while bytes move: their speed says nothing");
