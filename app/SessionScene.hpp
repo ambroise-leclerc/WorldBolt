@@ -57,6 +57,8 @@ public:
                                                   : std::format("{}, {}", toString(stream.origin), toString(stream.provenance));
     }
 
+    [[nodiscard]] std::string terms() const override { return statementOf(conductor_.with().terms); }
+
     [[nodiscard]] std::vector<window::Row> facts(const window::View& view) const override { return told(explainedFacts(conductor_, view)); }
 
     /// Every line of the session comes with where its value comes from (`worldbolt.app.explained`).

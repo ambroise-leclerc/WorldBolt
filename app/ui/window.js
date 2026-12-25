@@ -66,7 +66,10 @@
         button:hover:not(:disabled), select:hover { background-color: rgb(var(--button-hover)); }
         button:disabled { color: var(--muted); cursor: default; }
         select option { background: rgb(var(--panel)); }
-        .status { padding: 6px 12px; background: rgba(var(--status), var(--veil-status)); color: var(--warn); font-weight: 600; }
+        /* What is stated of the data and of the weights stays in sight, folded or not: in a panel too small for all of it, it is scrolled. */
+        .statements { flex: 0 1 auto; min-height: 32px; overflow: auto; }
+        .panel:has(> .statements) { min-height: 76px; }
+        .status { overflow-wrap: anywhere; padding: 6px 12px; background: rgba(var(--status), var(--veil-status)); color: var(--warn); font-weight: 600; }
         .rows { margin: 0; padding: 8px 12px; display: grid; gap: 4px 28px;
                 grid-template-columns: ${over ? "repeat(auto-fill, minmax(300px, 1fr))" : "1fr"}; }
         .rows:empty { display: none; }
@@ -138,6 +141,18 @@
     const number = (value, fallback) => (Number.isFinite(value) ? value : fallback);
     // A panel named `name`, titled, at the place it was left or at `place`: left, top, width in pixels, a height when
     // it has one of its own, folded or not.
+    // Statements are for whoever looks at the window: wherever their panel is put, and however they grow, they are whole in it
+    // as far as it can hold them.
+    const keepStatements = (panel) => {
+        const stated = panel.querySelector(":scope > .statements");
+        if (!over || !stated) return;
+        const head = panel.querySelector(":scope > header");
+        const box = panel.getBoundingClientRect();
+        const lowest = Math.max(0, innerHeight - head.offsetHeight - stated.offsetHeight - 2);
+        const furthest = Math.max(0, innerWidth - box.width);
+        if (box.top > lowest) panel.style.top = `${lowest}px`;
+        if (box.left > furthest) panel.style.left = `${furthest}px`;
+    };
     const makePanel = (name, title, small, place, ...body) => {
         // `place.changed`, when given, is told each time the panel is moved, resized, folded or unfolded.
         const changed = () => { if (place.changed) place.changed(); };
@@ -181,6 +196,7 @@
                 if (!grip) return;
                 panel.style.left = `${Math.min(Math.max(0, event.clientX - grip.x), innerWidth - 80)}px`;
                 panel.style.top = `${Math.min(Math.max(0, event.clientY - grip.y), innerHeight - head.offsetHeight)}px`;
+                keepStatements(panel);
                 changed();
             });
             const drop = () => { if (grip) { grip = null; head.style.cursor = "grab"; keep(); } };
@@ -230,7 +246,9 @@
         }));
     };
     // The origin of the data is written with the figures, each time: another source can be chosen while the window is open.
+    // What limits the use of the weights that predict is under it, for the same reason.
     const status = element("div", { className: "status", textContent: "Research workshop, not a medical device." });
+    const limits = element("div", { className: "status", hidden: true });
     const changing = element("dl", { className: "rows" });
     const inScene = element("dl", { className: "rows" });
     const fixed = element("dl", { className: "rows" });
@@ -239,10 +257,11 @@
     const said = element("div", { className: "said" });
 
     const wide = Math.max(260, innerWidth - 32);
-    makePanel("session", device ? `${device}, taken out` : "WorldBolt", heading,
+    const session = makePanel("session", device ? `${device}, taken out` : "WorldBolt", heading,
         { left: 16, top: 16, width: wide },
-        status,
         controls, said, changing, inScene);
+    // Between the heading and the body: folding the panel does not hide them.
+    session.querySelector("header").after(element("div", { className: "statements" }, status, limits));
     const charts = element("div", { className: "chart" });
     if (which === "main") {
         makePanel("chart", "Over time", "", { left: Math.max(16, innerWidth - 416), top: Math.max(16, innerHeight - 200), width: 400, height: 160 }, charts);
@@ -443,10 +462,13 @@
         if (now) clearTimeout(again);
         const mine = ++asked;
         try {
-            const [origin, figures, captions, controlLines, chartLines, insetLines, facts] = await call("window.figures", which);
+            const [origin, figures, captions, controlLines, chartLines, insetLines, facts, terms] = await call("window.figures", which);
             if (mine !== asked) return; // the later reading shows its own answer, and asks again
             const statement = `Research workshop, not a medical device. Data: ${origin}.`;
             if (status.textContent !== statement) status.textContent = statement;
+            if (limits.textContent !== terms) limits.textContent = terms;
+            limits.hidden = terms === "";
+            keepStatements(session);
             rows(fixed, fields(facts));
             const given = fields(figures);
             rows(changing, given.filter(([, , detail]) => detail !== "1"));

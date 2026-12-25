@@ -11,6 +11,11 @@ A file here states, in its own metadata, its licence, what that licence limits, 
 imposes it and the day it was read. Every command that uses its weights says so again. What is
 written is a quotation, not advice: read the licence.
 
+![The window with weights whose use is limited: under the origin of the data, their licence and each limit in words](../../docs/images/limits-of-the-weights.png)
+
+<sub>Weights of version 6, whose use nothing limits, in a copy made to state the terms of a set that
+does not exist, for this picture only.</sub>
+
 | File | SHA-256 | Licence | What it limits | Trained on | Read on |
 |---|---|---|---|---|---|
 

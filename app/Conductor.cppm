@@ -17,6 +17,7 @@ export module worldbolt.app.conductor;
 import std;
 import worldbolt.core;
 import worldbolt.events;
+import worldbolt.terms;
 import worldbolt.sources;
 import worldbolt.models;
 import worldbolt.models.learned;
@@ -79,6 +80,8 @@ struct ConductedWith {
     StreamDescription stream;
     std::string engine; ///< The lines that say what a learned model is computed with. Empty for the others.
     std::string robot;  ///< The simulated arm, when the session has one.
+    /// The terms the weights file of a learned model states for its use, when it states any.
+    std::optional<Terms> terms{};
     /// The bricks of a learned model, for the frames of the session. Nothing for the others.
     std::optional<BricksShown> bricks;
 };
@@ -610,6 +613,7 @@ private:
         with_ = {.stream = run->scene.source->description(),
                  .engine = run->chosen.engine,
                  .robot = run->guidance ? std::string{run->scene.held->holder().description()} : std::string{},
+                 .terms = run->chosen.learned != nullptr ? run->chosen.learned->terms() : std::nullopt,
                  .bricks = std::nullopt};
         if (const PatchPredictor* const learned = run->chosen.learned; learned != nullptr) {
             const compute::Backend& backend = *learned->sharedBackend();
