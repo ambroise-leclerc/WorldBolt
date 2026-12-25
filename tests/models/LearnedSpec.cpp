@@ -925,7 +925,7 @@ const speclab::Register keepsItsNextFrame{"A prediction asked further ahead does
 
 const speclab::Register saysWhatItsBricksTook{"The patch predictor says what each of its bricks took, where that can be read", "models,integration", [] {
     return speclab::Test("MOD-LEARNED-019")
-        .Then("on a backend that computes at once, each prediction publishes three parts, the encoder, the predictor and the decoder, whose times add up to no more than the prediction took and to no less than the kernels they ran; the frame predicted is the same with and without a stream; on a backend that records its kernels nothing is said", [] {
+        .Then("on a backend that computes at once, each prediction publishes three parts, the encoder, the predictor and the decoder, whose times add up to no more than the prediction took and to no less than the kernels they ran; the frame predicted is the same with and without a stream; on a card the three parts are said by its backend, from its own clock, when it keeps one", [] {
             const std::filesystem::path sixth = std::filesystem::path{WORLDBOLT_MODELS_DIR} / "patch-predictor-v6.safetensors";
             const auto events = std::make_shared<EventStream>();
             const auto watched = std::make_shared<const compute::WatchedBackend>(std::make_shared<const compute::ReferenceBackend>(), events);
@@ -1004,11 +1004,25 @@ const speclab::Register saysWhatItsBricksTook{"The patch predictor says what eac
             auto onCard = PatchPredictor::load(sixth, *card);
             Assertions::require(onCard.has_value(), "version 6 must load on the card");
             (*onCard)->tellBricks(cardEvents);
-            Assertions::require((*onCard)->observe(synthetic(100, 3)).has_value() && (*onCard)->observe(synthetic(100, 4)).has_value() && (*onCard)->predict(1).has_value(),
-                                "the model must predict on the card");
+            Assertions::require((*onCard)->observe(synthetic(100, 3)).has_value() && (*onCard)->observe(synthetic(100, 4)).has_value(), "the model must observe two frames");
+            const Totals idle = cardEvents->totals();
+            const auto start = std::chrono::steady_clock::now();
+            const auto once = (*onCard)->predict(1);
+            const auto took = std::chrono::steady_clock::now() - start;
+            Assertions::require(once.has_value() && (*onCard)->latentsOfPrediction().has_value() && (*onCard)->passesOfPrediction().has_value(), "the model must predict on the card, and be looked at");
+            const Totals of = since(cardEvents->totals(), idle);
+            std::chrono::nanoseconds onItsClock{0};
             for (const std::string_view name : PatchPredictor::brickNames) {
-                Assertions::assertTrue(!cardEvents->totals().parts.contains(cardEvents->name(name)), std::format("on a card '{}' is not said: its time is not known", name));
+                const auto part = of.parts.find(cardEvents->name(name));
+                const bool said = part != of.parts.end() && part->second.times > 0;
+                Assertions::assertTrue(said == (*card)->timesParts(), std::format("'{}' is said if the card keeps time, and not if it does not", name));
+                if (said) {
+                    Assertions::assertTrue(part->second.times == 1 && part->second.total > std::chrono::nanoseconds{0}, std::format("'{}' is said once, for the prediction and not for who looks", name));
+                    onItsClock += part->second.total;
+                    std::println("{} on {}: {:.4f} ms", name, (*card)->device(), std::chrono::duration<double, std::milli>(part->second.total).count());
+                }
             }
+            Assertions::assertTrue(onItsClock <= took, "the bricks took no more than the prediction they are parts of");
         })
         .Execute();
 }};

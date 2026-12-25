@@ -45,6 +45,7 @@ namespace {
     X(UpdateDescriptorSets)                                                                                            \
     X(CmdCopyBuffer) X(CmdBindPipeline) X(CmdBindDescriptorSets) X(CmdPushConstants) X(CmdDispatch)                    \
     X(CmdPipelineBarrier)                                                                                              \
+    X(CreateQueryPool) X(DestroyQueryPool) X(CmdResetQueryPool) X(CmdWriteTimestamp) X(GetQueryPoolResults)            \
     X(CreateImage) X(DestroyImage) X(GetImageMemoryRequirements) X(BindImageMemory) X(CmdCopyBufferToImage)            \
     X(GetImageSubresourceLayout)
 
@@ -162,6 +163,7 @@ struct Parameters {
 };
 
 constexpr std::uint32_t bindingsPerKernel = 4;       ///< The most buffers a kernel is given.
+constexpr std::uint32_t piecesPerBatch = 64;         ///< The parts of a batch that are timed: the next ones are not.
 constexpr std::uint32_t kernelsPerBatch = 256;       ///< A batch with this many kernels is handed over before the next.
 constexpr std::uint32_t invocationsPerGroup = 64;    ///< local_size_x of every kernel.
 constexpr std::uint32_t widestRowOfGroups = 16384;
@@ -220,6 +222,9 @@ public:
                 api.DestroyPipeline(device, pipeline, nullptr);
             }
         }
+        if (times != VK_NULL_HANDLE && api.DestroyQueryPool != nullptr) {
+            api.DestroyQueryPool(device, times, nullptr);
+        }
         if (api.DestroyDescriptorPool != nullptr) {
             api.DestroyDescriptorPool(device, descriptors, nullptr);
         }
@@ -247,6 +252,35 @@ public:
     [[nodiscard]] Result<void> handOver();
     [[nodiscard]] Result<void> run(Kernel kernel, std::initializer_list<const Buffer*> bound, Parameters parameters);
     void separate();
+    void markStart();
+    void markEnd(bool last);
+    void sayParts(bool done);
+    /// While it lasts, what is recorded is not of the part that is open: a window may ask for a drawing, from a thread of
+    /// its own, while a model asks for a part of a prediction. Taken and let go under the mutex.
+    class PartAside {
+    public:
+        explicit PartAside(Device& device) : device_{device} {
+            if (device_.openPart) {
+                if (device_.recording) {
+                    device_.markEnd(false);
+                }
+                device_.partAside = std::exchange(device_.openPart, std::nullopt);
+            }
+        }
+        PartAside(const PartAside&) = delete;
+        PartAside& operator=(const PartAside&) = delete;
+        ~PartAside() {
+            if (device_.partAside) {
+                device_.openPart = std::exchange(device_.partAside, std::nullopt);
+                if (device_.recording) {
+                    device_.markStart();
+                }
+            }
+        }
+
+    private:
+        Device& device_;
+    };
     [[nodiscard]] Result<Tensor> produce(Kernel kernel, std::initializer_list<std::shared_ptr<const Buffer>> operands,
                                          std::vector<std::size_t> shape, Parameters parameters);
     [[nodiscard]] std::vector<std::uint64_t> exportableModifiers() const;
@@ -297,6 +331,19 @@ public:
     bool recording{false};
     std::uint32_t kernelsRecorded{0};
     std::uint64_t stagedBytes{0};
+    /// A piece of a part between two times the adapter writes, the first at `2 * piece` in `times`.
+    struct Piece {
+        std::uint32_t part{0}; ///< The number of the part's name in the stream.
+        bool ended{false};     ///< Its second time was asked for.
+        bool last{false};      ///< The part ends with it: what it took is then known.
+    };
+    VkQueryPool times{VK_NULL_HANDLE};  ///< Null: this queue keeps no time.
+    double nanosecondsPerTick{0.0};
+    std::uint64_t ticksKept{0};         ///< The bits of a time that count.
+    std::vector<Piece> pieces;          ///< Of the batch, in their order.
+    std::optional<std::uint32_t> openPart;
+    std::optional<std::uint32_t> partAside; ///< The one that is open again once a drawing is done.
+    double tookBefore{0.0};             ///< Nanoseconds of the pieces, in the batches before, of the part this batch starts in.
     std::vector<std::shared_ptr<const HeldElements>> inBatch; ///< The buffers the batch refers to, kept until it is done.
     Activity activity;
 };
@@ -434,7 +481,59 @@ Result<void> VulkanBackend::Device::begin() {
         return fail(ErrorCode::Io, "the adapter refused to start a batch of commands");
     }
     recording = true;
+    if (openPart) {
+        markStart(); // the part goes on in this batch
+    }
     return {};
+}
+
+/// Asks the adapter for the time at which what was recorded so far is done. The batch is being recorded.
+void VulkanBackend::Device::markStart() {
+    if (pieces.size() == piecesPerBatch) {
+        openPart.reset(); // not said, rather than said without a piece
+        return;
+    }
+    const auto first = static_cast<std::uint32_t>(2 * pieces.size());
+    api.CmdResetQueryPool(commands, times, first, 2);
+    api.CmdWriteTimestamp(commands, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, times, first);
+    pieces.push_back({.part = *openPart});
+}
+
+/// Asks for the time at which the piece of the open part is done.
+void VulkanBackend::Device::markEnd(bool last) {
+    api.CmdWriteTimestamp(commands, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, times, static_cast<std::uint32_t>(2 * pieces.size() - 1));
+    pieces.back().ended = true;
+    pieces.back().last = last;
+}
+
+/// Once the batch is done, says what the parts that ended in it took.
+void VulkanBackend::Device::sayParts(bool done) {
+    for (std::size_t piece = 0; piece < pieces.size(); ++piece) {
+        const Piece& of = pieces[piece];
+        if (!of.ended) {
+            tookBefore = 0.0; // another part was started before this one ended: it is not said
+            continue;
+        }
+        std::array<std::uint64_t, 2> written{};
+        const bool read = done && api.GetQueryPoolResults(device, times, static_cast<std::uint32_t>(2 * piece), 2, sizeof(written), written.data(), sizeof(std::uint64_t),
+                                                          VK_QUERY_RESULT_64_BIT) == VK_SUCCESS;
+        if (!read) {
+            if (!of.last) {
+                openPart.reset(); // a part that lost a piece is not said
+                partAside.reset();
+            }
+            tookBefore = 0.0;
+            continue;
+        }
+        const double took = static_cast<double>((written[1] - written[0]) & ticksKept) * nanosecondsPerTick;
+        if (of.last) {
+            publish({.kind = EventKind::Part, .what = of.part, .took = std::chrono::nanoseconds{static_cast<std::int64_t>(std::llround(tookBefore + took))}});
+            tookBefore = 0.0;
+        } else {
+            tookBefore += took;
+        }
+    }
+    pieces.clear();
 }
 
 /// Hands the batch to the adapter and waits until it is done. The buffers it referred to are
@@ -444,6 +543,9 @@ Result<void> VulkanBackend::Device::handOver() {
         return {};
     }
     recording = false;
+    if (openPart) {
+        markEnd(false); // it goes on in the next batch
+    }
     const auto handedAt = std::chrono::steady_clock::now();
     VkSubmitInfo submission{};
     submission.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
@@ -460,6 +562,7 @@ Result<void> VulkanBackend::Device::handOver() {
     publish({.kind = EventKind::Batch,
              .count = kernelsRecorded,
              .took = std::chrono::duration_cast<std::chrono::nanoseconds>(waited)});
+    sayParts(done);
     kernelsRecorded = 0;
     stagedBytes = 0;
     inBatch.clear();
@@ -639,6 +742,7 @@ Result<std::shared_ptr<const VulkanBackend>> VulkanBackend::create(std::size_t a
         return fail(ErrorCode::Unsupported, std::format("{} has no queue that computes", d->description));
     }
     const auto familyIndex = static_cast<std::uint32_t>(family - families.begin());
+    const std::uint32_t bitsOfTime = family->timestampValidBits;
 
     const float priority = 1.0F;
     VkDeviceQueueCreateInfo queueInfo{};
@@ -710,6 +814,19 @@ Result<std::shared_ptr<const VulkanBackend>> VulkanBackend::create(std::size_t a
     if (api.AllocateCommandBuffers(d->device, &commandInfo, &d->commands) != VK_SUCCESS ||
         api.CreateFence(d->device, &fenceInfo, nullptr, &d->fence) != VK_SUCCESS) {
         return fail(ErrorCode::Io, "the adapter refused a command buffer or a fence");
+    }
+
+    // The time of a part, on the clock of the adapter: without one, the backend computes as before and says that it times nothing.
+    if (bitsOfTime != 0 && limits.timestampPeriod > 0.0F) {
+        VkQueryPoolCreateInfo timesInfo{};
+        timesInfo.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
+        timesInfo.queryType = VK_QUERY_TYPE_TIMESTAMP;
+        timesInfo.queryCount = 2 * piecesPerBatch;
+        if (api.CreateQueryPool(d->device, &timesInfo, nullptr, &d->times) != VK_SUCCESS) {
+            d->times = VK_NULL_HANDLE;
+        }
+        d->nanosecondsPerTick = static_cast<double>(limits.timestampPeriod);
+        d->ticksKept = bitsOfTime >= 64 ? ~std::uint64_t{0} : (std::uint64_t{1} << bitsOfTime) - 1;
     }
 
     // One layout for every kernel: up to four buffers and the same parameters.
@@ -793,6 +910,43 @@ VulkanBackend::~VulkanBackend() {
 }
 
 DomainId VulkanBackend::domain() const noexcept { return device_->domain; }
+
+bool VulkanBackend::timesParts() const noexcept { return device_->events != nullptr && device_->times != VK_NULL_HANDLE; }
+
+void VulkanBackend::startPart(std::string_view name) const {
+    if (!timesParts()) {
+        return;
+    }
+    Device& d = *device_;
+    const std::uint32_t part = d.events->name(name);
+    const std::lock_guard lock{d.mutex};
+    if (d.openPart && !d.recording) {
+        d.tookBefore = 0.0; // the part that was open ends here, unsaid; in a batch, its piece without an end says so
+    }
+    d.openPart.reset();
+    // A batch that cannot be started is refused again to the next operation, which says so.
+    if (d.begin()) {
+        d.openPart = part;
+        d.markStart();
+    }
+}
+
+void VulkanBackend::endPart() const {
+    if (!timesParts()) {
+        return;
+    }
+    Device& d = *device_;
+    const std::lock_guard lock{d.mutex};
+    if (!d.openPart) {
+        return;
+    }
+    if (!d.begin()) {
+        d.tookBefore = 0.0;
+    } else if (d.openPart) {
+        d.markEnd(true);
+    }
+    d.openPart.reset();
+}
 std::string VulkanBackend::device() const { return device_->description; }
 std::uint64_t VulkanBackend::largestTensorBytes() const noexcept { return device_->largestBuffer; }
 
@@ -1500,6 +1654,7 @@ Result<VulkanBackend::ExportedImage> VulkanBackend::exportDrawing(const Drawing&
         return std::unexpected(target.error());
     }
     Target& image = **target;
+    const Device::PartAside aside{d};
     const auto pixels = d.draw(tiles, drawing.shapes, width, height, background);
     if (!pixels) {
         return std::unexpected(pixels.error());
@@ -1563,6 +1718,7 @@ Result<std::vector<std::uint8_t>> VulkanBackend::drawDrawingToHost(const Drawing
     if (auto checked = d.checkScene(drawing.tiles, drawing.shapes, width, height); !checked) {
         return std::unexpected(checked.error());
     }
+    const Device::PartAside aside{d};
     const auto pixels = d.draw(drawing.tiles, drawing.shapes, width, height, drawing.background);
     if (!pixels) {
         return std::unexpected(pixels.error());

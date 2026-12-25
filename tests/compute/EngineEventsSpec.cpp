@@ -127,6 +127,171 @@ const speclab::Register adapterTellsWhatItDoes{"What an adapter publishes agrees
         .Execute();
 }};
 
+const speclab::Register adapterTimesParts{"An adapter writes the time of a part of what it is asked, on its own clock", "compute,integration", [] {
+    return speclab::Test("CMP-EVT-004")
+        .Then("a part is said once, when its batch is done, with no more time than the batch was waited for; one cut by the end of a batch is said once, whole; one left open is not said; and what is computed is the same", [] {
+            Assertions::assertTrue(!ReferenceBackend{}.timesParts(), "a backend that computes at once leaves the clock to whoever asks");
+            ReferenceBackend{}.startPart("nothing");
+            ReferenceBackend{}.endPart();
+            const auto adapters = enumerateVulkanAdapters();
+            if (!adapters) {
+                return; // no adapter keeps time on this machine: CMP-VKB-001 checks the refusal
+            }
+            for (std::size_t index = 0; index < adapters->size(); ++index) {
+                const auto silent = VulkanBackend::create(index, DomainId{5});
+                const auto events = std::make_shared<EventStream>();
+                const auto created = VulkanBackend::create(index, DomainId{5}, events);
+                if (!silent || !created) {
+                    continue;
+                }
+                Assertions::assertTrue(!(*silent)->timesParts(), "without a stream there is nowhere to say it");
+                const VulkanBackend& vulkan = **created;
+                if (!vulkan.timesParts()) {
+                    std::println("{} keeps no time for its queue: nothing is said of a part", vulkan.device());
+                    continue;
+                }
+                const auto large = vulkan.place(ramp({1024, 1024}, 0.01F));
+                const auto bias = vulkan.place(ramp({1024}, 0.1F));
+                const auto small = vulkan.place(ramp({4, 4}, 0.2F));
+                Assertions::require(large.has_value() && bias.has_value() && small.has_value(), "the operands must be placed");
+                const auto partsSince = [&](const Totals& before) {
+                    const Totals during = since(events->totals(), before);
+                    std::map<std::string, PartTotals> named;
+                    for (const auto& [part, took] : during.parts) {
+                        if (took.times > 0) {
+                            named[events->nameOf(part)] = took;
+                        }
+                    }
+                    return std::pair{named, during};
+                };
+                const auto waited = [&](std::uint64_t from) {
+                    std::chrono::nanoseconds whole{0};
+                    std::size_t batches = 0;
+                    for (const Event& event : events->from(from)) {
+                        if (event.kind == EventKind::Batch) {
+                            whole += event.took;
+                            ++batches;
+                        }
+                    }
+                    return std::pair{whole, batches};
+                };
+                Assertions::require(vulkan.fetch(*small).has_value(), "what was placed is on the adapter before anything is timed");
+
+                // Two parts of one batch, one with a thousand million products, one with sixteen numbers.
+                {
+                    const Totals before = events->totals();
+                    const std::uint64_t from = events->published();
+                    vulkan.startPart("heavy");
+                    const auto product = vulkan.linear(*large, *large, *bias);
+                    vulkan.endPart();
+                    vulkan.startPart("light");
+                    const auto unit = vulkan.gelu(*small);
+                    vulkan.endPart();
+                    vulkan.endPart(); // nothing is open: nothing happens
+                    Assertions::assertTrue(partsSince(before).first.empty(), "nothing is known before the adapter is done");
+                    const auto read = vulkan.fetch(*unit);
+                    Assertions::require(product.has_value() && read.has_value(), "the adapter must compute");
+                    const auto [parts, during] = partsSince(before);
+                    const auto [whole, batches] = waited(from);
+                    Assertions::require(parts.size() == 2 && parts.at("heavy").times == 1 && parts.at("light").times == 1, "each part is said once: {}", parts.size());
+                    const auto heavy = parts.at("heavy").total;
+                    const auto light = parts.at("light").total;
+                    std::println("{}: a product of matrices of 1024 took {:.3f} ms and a unit of 16 numbers {:.4f} ms on its clock, in {} batch waited for {:.3f} ms", vulkan.device(),
+                                 std::chrono::duration<double, std::milli>(heavy).count(), std::chrono::duration<double, std::milli>(light).count(), batches,
+                                 std::chrono::duration<double, std::milli>(whole).count());
+                    Assertions::assertTrue(heavy + light <= whole, "the parts of a batch take no more than the batch was waited for");
+                    Assertions::assertTrue(heavy > 2 * light && heavy > std::chrono::nanoseconds{0}, "and the heavy one takes longer than the light one");
+                    const auto expected = ReferenceBackend{}.gelu(ramp({4, 4}, 0.2F));
+                    Assertions::require(expected.has_value(), "the reference must compute");
+                    for (std::size_t i = 0; i < 16; ++i) {
+                        Assertions::assertNear((*expected->floats())[i], (*read->floats())[i], 1e-5F, "timing a part changes nothing of what is computed");
+                    }
+                }
+                // A part of 600 kernels is cut twice: a batch holds 256. The part that follows it starts in the batch that has its end.
+                {
+                    const Totals before = events->totals();
+                    const std::uint64_t from = events->published();
+                    const auto lap = [&](std::string_view name, int kernels) {
+                        vulkan.startPart(name);
+                        Tensor carried = *large;
+                        for (int kernel = 0; kernel < kernels; ++kernel) {
+                            auto next = vulkan.clamp(carried, -1.0F, 1.0F);
+                            Assertions::require(next.has_value(), "the adapter must compute");
+                            carried = std::move(*next);
+                        }
+                        vulkan.endPart();
+                        return carried;
+                    };
+                    static_cast<void>(lap("long", 600));
+                    const Tensor last = lap("short", 10);
+                    Assertions::require(vulkan.fetch(last).has_value(), "the adapter must finish");
+                    const auto parts = partsSince(before).first;
+                    const auto [whole, batches] = waited(from);
+                    Assertions::require(parts.size() == 2 && parts.at("long").times == 1 && parts.at("short").times == 1 && batches == 3, "each is said once, over three batches: {}", batches);
+                    std::println("{}: 600 kernels took {:.3f} ms over {} batches, and the 10 that follow {:.3f} ms", vulkan.device(),
+                                 std::chrono::duration<double, std::milli>(parts.at("long").total).count(), batches,
+                                 std::chrono::duration<double, std::milli>(parts.at("short").total).count());
+                    Assertions::assertTrue(parts.at("long").total + parts.at("short").total <= whole, "the pieces are within the batches");
+                    // Sixty times the kernels: were a piece lost, or given to the part that follows, this would not hold.
+                    Assertions::assertTrue(parts.at("long").total > 20 * parts.at("short").total, "the pieces of the part are added, and none goes to the next");
+                }
+                // A window draws on the same adapter from a thread of its own: a drawing asked in the middle of a part is not in its time.
+                {
+                    const std::uint64_t from = events->published();
+                    const Totals before = events->totals();
+                    vulkan.startPart("around a drawing");
+                    const auto one = vulkan.gelu(*small);
+                    const std::vector<VulkanBackend::Shape> shapes(60, {.x0 = 0.0F, .y0 = 0.0F, .x1 = 1024.0F, .y1 = 1024.0F, .radius = 4.0F, .colour = 0x40FFFFFFU});
+                    const auto drawn = vulkan.drawDrawingToHost({.shapes = shapes}, 1024, 1024);
+                    Assertions::require(one.has_value() && drawn.has_value(), "the adapter must draw: {}", drawn ? "" : drawn.error().message);
+                    const auto two = vulkan.gelu(*one);
+                    vulkan.endPart();
+                    Assertions::require(two.has_value() && vulkan.fetch(*two).has_value(), "the adapter must compute");
+                    const auto parts = partsSince(before).first;
+                    const auto whole = waited(from).first;
+                    Assertions::require(parts.size() == 1 && parts.at("around a drawing").times == 1, "the part is said once");
+                    std::println("{}: two units of 16 numbers with a drawing between them took {:.4f} ms, in batches waited for {:.3f} ms", vulkan.device(),
+                                 std::chrono::duration<double, std::milli>(parts.at("around a drawing").total).count(), std::chrono::duration<double, std::milli>(whole).count());
+                    Assertions::assertTrue(4 * parts.at("around a drawing").total < whole, "the drawing is not in the time of the part");
+                }
+                // A part left open by another is not said, nor is what it had taken given to the other.
+                {
+                    const Totals before = events->totals();
+                    vulkan.startPart("left");
+                    const auto one = vulkan.linear(*large, *large, *bias);
+                    vulkan.startPart("kept");
+                    const auto two = vulkan.gelu(*small);
+                    vulkan.endPart();
+                    Assertions::require(one.has_value() && two.has_value() && vulkan.fetch(*two).has_value(), "the adapter must compute");
+                    vulkan.startPart("never ended");
+                    const auto three = vulkan.gelu(*small);
+                    Assertions::require(three.has_value() && vulkan.fetch(*three).has_value(), "the adapter must compute");
+                    vulkan.startPart("after it");
+                    const auto four = vulkan.gelu(*small);
+                    vulkan.endPart();
+                    Assertions::require(four.has_value() && vulkan.fetch(*four).has_value(), "the adapter must compute");
+                    const auto parts = partsSince(before).first;
+                    Assertions::assertTrue(parts.size() == 2 && parts.contains("kept") && parts.contains("after it"), "a part that was not ended is not said");
+                }
+                // More parts than a batch times: the first are said, the others are not, and nothing fails.
+                {
+                    const Totals before = events->totals();
+                    std::optional<Tensor> last;
+                    for (int part = 0; part < 70; ++part) {
+                        vulkan.startPart("many");
+                        auto made = vulkan.gelu(*small);
+                        vulkan.endPart();
+                        Assertions::require(made.has_value(), "the adapter must compute");
+                        last = std::move(*made);
+                    }
+                    Assertions::require(vulkan.fetch(*last).has_value(), "the adapter must finish");
+                    Assertions::assertEqual(64U, partsSince(before).first.at("many").times);
+                }
+            }
+        })
+        .Execute();
+}};
+
 const speclab::Register processorIsWatched{"A backend in host memory is told of without knowing it", "compute,unit", [] {
     return speclab::Test("CMP-EVT-002")
         .Then("a watched backend gives what the backend gives, publishes each operation that succeeded with the size of its result, and nothing for a refusal; the memory of its results is said as it is taken and given back", [] {

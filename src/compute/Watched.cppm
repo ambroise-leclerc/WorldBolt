@@ -53,6 +53,9 @@ public:
     [[nodiscard]] DomainId domain() const noexcept override { return watched_->domain(); }
     [[nodiscard]] std::string device() const override { return watched_->device(); }
     [[nodiscard]] bool computesAtOnce() const noexcept override { return watched_->computesAtOnce(); }
+    [[nodiscard]] bool timesParts() const noexcept override { return watched_->timesParts(); }
+    void startPart(std::string_view name) const override { watched_->startPart(name); }
+    void endPart() const override { watched_->endPart(); }
 
     [[nodiscard]] Result<Tensor> place(Tensor tensor) const override {
         auto placed = watched_->place(std::move(tensor));

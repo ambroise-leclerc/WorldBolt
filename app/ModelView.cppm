@@ -34,6 +34,8 @@ struct BricksShown {
     /// Whether what computes it computes an operation when it is asked for: only then can the time
     /// of one brick be read around it.
     bool computedAtOnce{true};
+    /// Or whether the adapter that computes it writes the time of each brick on its own clock.
+    bool timedByAdapter{false};
 
     /// Patches in a frame.
     [[nodiscard]] std::size_t patches() const noexcept {
@@ -275,22 +277,25 @@ struct ModelColours {
         drawing.rows.emplace_back(
             "Time of each brick",
             std::format("encoder {} for both frames, predictor {} with what it is given, decoder {}: the mean over the {} times each ran for a prediction since the "
-                        "session was last started, read by the model on the clock of the machine around each brick{}",
+                        "session was last started, {}{}",
                         took(times->seconds[0]), took(times->seconds[1]), took(times->seconds[2]), times->runs,
+                        shown.computedAtOnce ? "read by the model on the clock of the machine around each brick"
+                                             : "written by the card on its own clock, when it is done with what was asked before a brick and when it is done with the brick",
                         times->ofThePredictions()
                             ? std::format(". They are the bricks of the {} predictions the session asked for, each of which took {} as the session timed it: the other {} "
-                                          "are the frames cut into patches, displaced, placed, summed, bounded and brought back",
-                                          times->predictions, took(times->wholeSeconds), took(std::max(0.0, times->wholeSeconds - times->bricks())))
+                                          "are the frames cut into patches, displaced, placed, summed, bounded and brought back{}",
+                                          times->predictions, took(times->wholeSeconds), took(std::max(0.0, times->wholeSeconds - times->bricks())),
+                                          shown.computedAtOnce ? "" : ", and the kernels recorded, handed to the card and waited for")
                             : std::format(". The session asked for {} predictions and timed them; the bricks ran {} times: something else asked the model to predict, "
                                           "the guidance of the arm looking further ahead for one, and its runs are in these means. They are not compared with the time "
                                           "of a prediction of the session",
                                           times->predictions, times->runs)));
     } else {
         drawing.rows.emplace_back("Time of each brick",
-                                  !shown.computedAtOnce ? std::string{"not measured: what computes this model records its kernels and computes them together, once they are "
-                                                                      "handed over, so that the time around one brick is not the time it takes. On a backend of the "
-                                                                      "processor each brick is timed"}
-                                                        : std::string{"not measured: the model said nothing of its bricks yet, or was given no stream to say it in"});
+                                  !shown.computedAtOnce && !shown.timedByAdapter
+                                      ? std::string{"not measured: what computes this model records its kernels and computes them together, once they are handed over, so that the "
+                                                    "time around one brick is not the time it takes; and it does not write the time of a part on its own clock"}
+                                      : std::string{"not measured: the model said nothing of its bricks yet, or was given no stream to say it in"});
     }
     // What passes is drawn when it is of these patches: a trace may still hold what another geometry gave.
     const bool passes = passing != nullptr && patches != 0 && passing->patches() == patches && passing->across == across;

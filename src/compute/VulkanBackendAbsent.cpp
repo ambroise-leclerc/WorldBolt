@@ -32,6 +32,9 @@ VulkanBackend::VulkanBackend(std::shared_ptr<Device> device) : device_{std::move
 VulkanBackend::~VulkanBackend() = default;
 
 DomainId VulkanBackend::domain() const noexcept { return hostDomain; }
+bool VulkanBackend::timesParts() const noexcept { return false; }
+void VulkanBackend::startPart(std::string_view) const {}
+void VulkanBackend::endPart() const {}
 std::string VulkanBackend::device() const { return {}; }
 Result<Tensor> VulkanBackend::place(Tensor) const { return std::unexpected(absent()); }
 Result<Tensor> VulkanBackend::fetch(Tensor) const { return std::unexpected(absent()); }

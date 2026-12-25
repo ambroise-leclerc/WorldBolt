@@ -201,6 +201,15 @@ const speclab::Register drawsBricks{"The view of a model joins its bricks as the
                 Assertions::assertTrue(row(deferred, "Time of each brick").starts_with("not measured: what computes this model records its kernels and computes them together") &&
                                            std::ranges::none_of(deferred.captions, [](const Caption& caption) { return caption.text.contains(" ms "); }),
                                        row(deferred, "Time of each brick"));
+                // Unless the card writes it on its own clock: then it is drawn, and the line says whose clock it is.
+                onCard.timedByAdapter = true;
+                Assertions::assertTrue(row(drawModel(where, onCard), "Time of each brick").starts_with("not measured: the model said nothing of its bricks yet"), "nothing was said yet");
+                const BrickTimes times{.seconds = {20e-6, 30e-6, 10e-6}, .runs = 4, .predictions = 4, .wholeSeconds = 400e-6};
+                const DeviceDrawing timed = drawModel(where, onCard, &times);
+                Assertions::assertTrue(std::ranges::any_of(timed.captions, [](const Caption& caption) { return caption.text.contains("0.030 ms each time"); }) &&
+                                           row(timed, "Time of each brick").contains("written by the card on its own clock") &&
+                                           row(timed, "Time of each brick").contains("the other 0.340 ms are") && row(timed, "Time of each brick").ends_with("handed to the card and waited for"),
+                                       row(timed, "Time of each brick"));
             }
 
             // Told nothing: no word of a motion.
