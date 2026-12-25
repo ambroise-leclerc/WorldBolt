@@ -326,17 +326,148 @@ struct EncoderPrepared {
     return text;
 }
 
-/// Reads a weights file, prepares its encoder and describes it.
-[[nodiscard]] Result<std::string> encoderReport(const std::filesystem::path& file, std::size_t heads, BackendKind kind, std::optional<std::size_t> adapter) {
+/// An encoder computed by two backends, as it was measured: one whole encoding of an image, what
+/// the backends said they moved during it, and how far its tokens are from those of an encoder
+/// computed by the first backend alone.
+struct EncoderSplitMeasured {
+    std::size_t blocks{0};
+    std::size_t firstBlocks{0}; ///< The blocks the first backend computes.
+    std::string first;          ///< The two backends, as they name themselves, with their devices.
+    std::string second;
+    double seconds{0.0};        ///< One whole encoding, after one that was not timed.
+    double aloneSeconds{0.0};   ///< The same by the first backend alone, measured the same way.
+    std::uint64_t tokenBytes{0}; ///< The tokens of an image: what crosses from the first to the second.
+    std::uint64_t placedBytes{0};  ///< What the backends published of that encoding.
+    std::uint64_t fetchedBytes{0};
+    bool published{false};         ///< Whether one of the two is on an adapter, which says what it moves.
+    std::uint64_t weightsOfFirst{0}; ///< The bytes of the weights of the blocks each computes.
+    std::uint64_t weightsOfSecond{0};
+    double farthest{0.0};           ///< The largest difference of a number of a token from the first backend alone.
+};
+
+/// Computes the encoder with two backends, its first `firstBlocks` blocks on one and the others
+/// on the other, and measures one encoding of an image. Each backend is made new for it. A split
+/// that leaves one of the two no block is refused with its reason, not moved.
+[[nodiscard]] Result<EncoderSplitMeasured> measureSplitEncoder(const compute::WeightsFile& weights, VisionEncoderConfig config, BackendKind firstKind,
+                                                               BackendKind secondKind, std::size_t firstBlocks, std::optional<std::size_t> adapter = std::nullopt) {
+    const auto events = std::make_shared<EventStream>();
+    auto first = makeBackend(firstKind, adapter, events);
+    auto second = makeBackend(secondKind, adapter, events);
+    if (!first || !second) {
+        return std::unexpected(!first ? first.error() : second.error());
+    }
+    const auto named = [](const compute::Backend& backend) {
+        return backend.device().empty() ? std::format("the {} backend, on the processor", backend.name()) : std::format("the {} backend, on {}", backend.name(), backend.device());
+    };
+    auto split = VisionEncoder::create(weights, config, *first, VisionEncoder::Split{.from = firstBlocks, .backend = *second});
+    if (!split) {
+        return std::unexpected(split.error());
+    }
+    const auto side = sideOf(**split);
+    if (!side) {
+        return std::unexpected(side.error());
+    }
+    const std::vector<float> image = patternedImage(*side);
+    EncoderSplitMeasured measured{.blocks = (*split)->blocks(), .firstBlocks = firstBlocks, .first = named(**first), .second = named(**second)};
+    measured.tokenBytes = (*split)->tokenBytes();
+    measured.published = !(*first)->computesAtOnce() || !(*second)->computesAtOnce();
+    // The weights of the blocks each backend computes: the tensors of a block bear its number.
+    for (const auto& [name, tensor] : weights.tensors) {
+        constexpr std::string_view ofBlocks = "encoder.layer.";
+        std::size_t number = 0;
+        const bool ofABlock = name.starts_with(ofBlocks) &&
+                              std::from_chars(name.data() + ofBlocks.size(), name.data() + name.size(), number).ec == std::errc{};
+        const std::uint64_t bytes = static_cast<std::uint64_t>(tensor.elementCount()) * sizeof(float);
+        if ((ofABlock && number >= firstBlocks) || name.starts_with("layernorm")) {
+            measured.weightsOfSecond += bytes;
+        } else {
+            measured.weightsOfFirst += bytes;
+        }
+    }
+    // One encoding that is not timed: a card compiles its kernels at the first.
+    if (const auto warm = (*split)->encode(image, *side, *side); !warm) {
+        return std::unexpected(warm.error());
+    }
+    const Totals before = events->totals();
+    const auto began = std::chrono::steady_clock::now();
+    const auto encoded = (*split)->encode(image, *side, *side);
+    measured.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+    if (!encoded) {
+        return std::unexpected(encoded.error());
+    }
+    const Totals during = since(events->totals(), before);
+    for (const auto& [executor, did] : during.executors) {
+        measured.placedBytes += did.bytesPlaced;
+        measured.fetchedBytes += did.bytesFetched;
+    }
+    // Against the first backend alone, made new: the same image.
+    split->reset();
+    auto alone = makeBackend(firstKind, adapter);
+    if (!alone) {
+        return std::unexpected(alone.error());
+    }
+    auto whole = VisionEncoder::create(weights, config, *alone);
+    if (!whole) {
+        return std::unexpected(whole.error());
+    }
+    if (const auto warm = (*whole)->encode(image, *side, *side); !warm) {
+        return std::unexpected(warm.error());
+    }
+    const auto aloneBegan = std::chrono::steady_clock::now();
+    const auto expected = (*whole)->encode(image, *side, *side);
+    measured.aloneSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - aloneBegan).count();
+    if (!expected) {
+        return std::unexpected(expected.error());
+    }
+    const auto wanted = *expected->tokens.floats();
+    const auto computed = *encoded->tokens.floats();
+    for (std::size_t i = 0; i < wanted.size() && i < computed.size(); ++i) {
+        const double apart = std::abs(static_cast<double>(wanted[i]) - static_cast<double>(computed[i]));
+        measured.farthest = apart > measured.farthest || std::isnan(apart) ? apart : measured.farthest;
+    }
+    return measured;
+}
+
+/// What a measured split says, as the lines a report prints.
+[[nodiscard]] std::string describeSplit(const EncoderSplitMeasured& split) {
+    std::string text = std::format("split       blocks 1 to {} on {}; blocks {} to {} on {}\n", split.firstBlocks, split.first, split.firstBlocks + 1, split.blocks, split.second);
+    text += std::format("            one image: {:.3f} s, where the first backend alone takes {:.3f} s; each measured once, after an encoding that was not timed\n", split.seconds,
+                        split.aloneSeconds);
+    text += std::format("            between the two, at each image, the tokens are fetched from the first and placed on the second: {}\n", compute::planBytes(split.tokenBytes));
+    text += split.published ? std::format("            during that image the backend on an adapter said it placed {} and brought back {}: what it was given, and what was read from it\n",
+                                          compute::planBytes(split.placedBytes), compute::planBytes(split.fetchedBytes))
+                            : std::string{"            both compute in host memory the program reads: nothing moves, and nothing is published of a transfer\n"};
+    text += std::format("            weights: {} with the first, {} with the second; those of one never go to the other\n", compute::planBytes(split.weightsOfFirst),
+                        compute::planBytes(split.weightsOfSecond));
+    text += std::format("            its tokens are within {:.1e} of those of the first backend alone\n", split.farthest);
+    text += "            it is not a plan: nothing chose where to split, and a split is not preferred to a backend alone unless a measure says so\n";
+    return text;
+}
+
+/// Reads a weights file, prepares its encoder and describes it. With `split`, the encoder is also
+/// computed by two backends, that of `kind` for its first blocks and the one named for the rest.
+[[nodiscard]] Result<std::string> encoderReport(const std::filesystem::path& file, std::size_t heads, BackendKind kind, std::optional<std::size_t> adapter,
+                                                std::optional<std::pair<std::size_t, BackendKind>> split = std::nullopt) {
     const auto weights = compute::readSafetensors(file);
     if (!weights) {
         return std::unexpected(weights.error());
     }
-    const auto prepared = prepareEncoder(*weights, {.heads = heads}, kind, adapter);
-    if (!prepared) {
-        return std::unexpected(prepared.error());
+    std::string text;
+    {
+        const auto prepared = prepareEncoder(*weights, {.heads = heads}, kind, adapter);
+        if (!prepared) {
+            return std::unexpected(prepared.error());
+        }
+        text = describeEncoder(*prepared, file.string(), weights->sha256);
+    } // what it placed is given back before the split places its own
+    if (split) {
+        const auto measured = measureSplitEncoder(*weights, {.heads = heads}, kind, split->second, split->first, adapter);
+        if (!measured) {
+            return fail(measured.error().code, std::format("the split that was asked for does not hold: {}", measured.error().message));
+        }
+        text += describeSplit(*measured);
     }
-    return describeEncoder(*prepared, file.string(), weights->sha256);
+    return text;
 }
 
 } // namespace worldbolt::app

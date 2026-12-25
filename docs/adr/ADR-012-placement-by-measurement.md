@@ -154,6 +154,29 @@ today: it says how far a figure at rest can be from a machine at work, not what 
 No plan uses a measure under load: a plan is preferred on the measured time of a whole step,
 which is under the load of that step and of no other.
 
+*(added on 2026-12-25)* **A model can be computed by two executors, and it is not yet a plan.**
+The image encoder takes a second backend for its blocks from a given one on. Each block's weights
+are placed where it is computed, and at each image the tokens are fetched from the first backend
+and placed on the second: a transfer that is asked for, counted by the backend that makes it. On
+the development machine, the published encoder of 12 blocks, an image of 518 x 518, one encoding
+after one that was not timed (`--encoder-info ... --backend FIRST --encoder-split N:SECOND`):
+
+| Computed by | One image |
+|---|---|
+| The card alone | 0.160 s |
+| The AVX2 backend alone | 4.636 s |
+| 11 blocks on the card, 1 on AVX2 | 0.545 s |
+| 6 blocks on the card, 6 on AVX2 | 2.511 s |
+| 6 blocks on AVX2, 6 on the card | 2.331 s |
+| 6 blocks on the card, 6 on the reference | 19.210 s |
+
+The tokens that cross are 2.0 MiB, which the card says it brought back, and the tokens of a split
+are within 3.2e-05 of those of the card alone. A split costs what its slower half costs: the
+transfer is not what is paid here. This model fits the card, so nothing is gained, and that is
+not what a split is for. What is missing for a plan across executors: a model that does not fit
+one memory, a place to split chosen on a measure and not on the command line, and a plan that
+states each transfer as it states the transfers of a step today.
+
 ## Alternatives Considered
 - **One backend per run**, as ADR-006 first said. A model larger than a card's memory then does
   not run, and a unified-memory machine is treated as a small card.

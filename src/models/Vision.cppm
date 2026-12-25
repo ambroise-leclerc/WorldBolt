@@ -59,13 +59,27 @@ public:
         }
     };
 
+    /// An encoder computed by two backends, one after the other: its blocks from `from` on, and
+    /// its last normalisation, are computed by `backend`; what comes before, by the backend the
+    /// encoder is created on. Between the two, at each encoding, the tokens are fetched from the
+    /// first and placed on the second: a transfer that is asked for, and that each backend says
+    /// when it moves bytes (ADR-012).
+    struct Split {
+        std::size_t from{0}; ///< The first block the second backend computes, counted from 0. Between 1 and the last.
+        std::shared_ptr<const compute::Backend> backend;
+    };
+
     /// Assembles the encoder from the content of a weights file. Fails with Format when a tensor
     /// is missing or when the shapes do not fit each other, and with InvalidArgument when the
-    /// width of a token cannot be shared out to the heads.
+    /// width of a token cannot be shared out to the heads. With `split`, the encoder is computed
+    /// by two backends; a split that leaves one of them no block is refused, not moved.
     [[nodiscard]] static Result<std::unique_ptr<VisionEncoder>> create(const compute::WeightsFile& weights, VisionEncoderConfig config,
-                                                                       std::shared_ptr<const compute::Backend> backend) {
+                                                                       std::shared_ptr<const compute::Backend> backend, std::optional<Split> split = std::nullopt) {
         if (backend == nullptr) {
             return fail(ErrorCode::InvalidArgument, "an image encoder needs a backend to compute on");
+        }
+        if (split && split->backend == nullptr) {
+            return fail(ErrorCode::InvalidArgument, "an image encoder that is split needs a second backend to compute on");
         }
         const auto named = [&](std::string_view name, std::size_t rank) -> Result<const compute::Tensor*> {
             const compute::Tensor* tensor = weights.find(name);
@@ -144,6 +158,13 @@ public:
             }
             count = std::max(count, number + 1);
         }
+        if (split && (split->from == 0 || split->from >= count)) {
+            return fail(ErrorCode::InvalidArgument, std::format("an encoder of {} blocks is split before its block 2 to {}: before block {} one of its two backends "
+                                                                "would compute none",
+                                                                count, count, split->from + 1));
+        }
+        // Each block is placed where it is computed: the weights of the second backend never go to the first.
+        const compute::Backend& later = split ? *split->backend : compute;
         std::vector<Block> blocks;
         for (std::size_t index = 0; index < count; ++index) {
             const std::string prefix = std::format("encoder.layer.{}", index);
@@ -151,7 +172,7 @@ public:
             if (!block) {
                 return std::unexpected(block.error());
             }
-            auto placed = std::move(*block).placedOn(compute);
+            auto placed = std::move(*block).placedOn(split && index >= split->from ? later : compute);
             if (!placed) {
                 return std::unexpected(placed.error());
             }
@@ -164,12 +185,17 @@ public:
         if (!last) {
             return std::unexpected(last.error());
         }
-        auto placedLast = std::move(*last).placedOn(compute);
+        auto placedLast = std::move(*last).placedOn(later);
         if (!placedLast) {
             return std::unexpected(placedLast.error());
         }
-        return std::unique_ptr<VisionEncoder>{new VisionEncoder{config, width, patch, positionCount, std::move(*embedding), std::move(*placedAdded),
-                                                                std::move(blocks), std::move(*placedLast), std::move(backend)}};
+        std::unique_ptr<VisionEncoder> encoder{new VisionEncoder{config, width, patch, positionCount, std::move(*embedding), std::move(*placedAdded),
+                                                                 std::move(blocks), std::move(*placedLast), std::move(backend)}};
+        if (split) {
+            encoder->splitFrom_ = split->from;
+            encoder->second_ = std::move(split->backend);
+        }
+        return encoder;
     }
 
     /// The side of a patch, in pixels.
@@ -181,6 +207,13 @@ public:
     [[nodiscard]] std::size_t patches() const noexcept { return positions_ - 1; }
     [[nodiscard]] std::size_t heads() const noexcept { return config_.heads; }
     [[nodiscard]] const compute::Backend& backend() const noexcept { return *backend_; }
+    /// The first block the second backend computes, counted from 0, when the encoder is split.
+    [[nodiscard]] std::optional<std::size_t> splitFrom() const noexcept { return second_ ? std::optional{splitFrom_} : std::nullopt; }
+    /// The backend that computes from that block on, or nothing.
+    [[nodiscard]] const compute::Backend* secondBackend() const noexcept { return second_.get(); }
+    /// The bytes of the tokens of an image: what goes from the first backend to the second at
+    /// each encoding of a split encoder, a row for the image and one for each patch.
+    [[nodiscard]] std::uint64_t tokenBytes() const noexcept { return static_cast<std::uint64_t>(positions_) * width_ * sizeof(float); }
 
     /// Encodes an image given as its three channels one after the other, each `height` rows of
     /// `width` numbers, already brought to the scale its publisher trained on. Fails with
@@ -237,8 +270,22 @@ public:
         if (!tokens) {
             return std::unexpected(tokens.error());
         }
+        const compute::Backend* computing = &compute;
         for (std::size_t index = 0; index < blocks_.size(); ++index) {
-            auto next = blocks_[index].apply(compute, *tokens, config_);
+            if (second_ && index == splitFrom_) {
+                // The tokens go from the first backend to the second: fetched to be read, then placed where the
+                // second computes. Neither backend moves them by itself.
+                auto fetched = compute.fetch(std::move(*tokens));
+                if (!fetched) {
+                    return std::unexpected(fetched.error());
+                }
+                tokens = second_->place(std::move(*fetched));
+                if (!tokens) {
+                    return std::unexpected(tokens.error());
+                }
+                computing = second_.get();
+            }
+            auto next = blocks_[index].apply(*computing, *tokens, config_);
             if (!next) {
                 return std::unexpected(next.error());
             }
@@ -247,11 +294,11 @@ public:
                 return fail(ErrorCode::NotReady, std::format("given up after {} of {} blocks", index + 1, blocks_.size()));
             }
         }
-        auto normalised = last_.apply(compute, *tokens, config_.epsilon);
+        auto normalised = last_.apply(*computing, *tokens, config_.epsilon);
         if (!normalised) {
             return std::unexpected(normalised.error());
         }
-        auto readable = compute.fetch(std::move(*normalised));
+        auto readable = computing->fetch(std::move(*normalised));
         if (!readable) {
             return std::unexpected(readable.error());
         }
@@ -434,6 +481,8 @@ private:
     std::vector<Block> blocks_;
     Normalisation last_;
     std::shared_ptr<const compute::Backend> backend_;
+    std::size_t splitFrom_{0};                        ///< The first block of the second backend, when there is one.
+    std::shared_ptr<const compute::Backend> second_; ///< What computes from that block on. Nothing: the encoder is not split.
 };
 
 } // namespace worldbolt
