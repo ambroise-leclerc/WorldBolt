@@ -434,7 +434,7 @@ const speclab::Register laterVersionsReproduceTraining{"Every committed version 
     return speclab::Test("MOD-LEARNED-007")
         .Then("on the example each file carries, with the motion it carries when the model is told one, no pixel differs by more than the stated tolerance, and each model names its own file", [] {
             std::set<std::string> digests;
-            for (const std::string_view version : {"v1", "v2", "v3", "v4", "v5"}) {
+            for (const std::string_view version : {"v1", "v2", "v3", "v4", "v5", "v6"}) {
                 const auto path = std::filesystem::path{WORLDBOLT_MODELS_DIR} / std::format("patch-predictor-{}.safetensors", version);
                 const auto weights = compute::readSafetensors(path);
                 Assertions::require(weights.has_value(), "the weights of {} must be readable", version);
@@ -464,7 +464,7 @@ const speclab::Register laterVersionsReproduceTraining{"Every committed version 
                 Assertions::require(largest <= goldenTolerance, "{}: the largest difference is {}, above the tolerance of {}", version, largest,
                                     goldenTolerance);
             }
-            Assertions::assertEqual(5, digests.size());
+            Assertions::assertEqual(6, digests.size());
             const auto fourth = loadVersion("v4");
             const auto third = loadVersion("v3");
             Assertions::assertTrue(fourth->usesActions() && !third->usesActions(), "version 4 is the first that is told the motion of the probe");
@@ -533,6 +533,69 @@ const speclab::Register toldTheMotion{"Told how the probe moves, the patch predi
             // And not knowing what a column covers is being told nothing.
             fourth->seesColumnsOf(0.0);
             Assertions::assertNear(untold, errorUnderSweep(*fourth, 0.2, 8.0, 3.0), 1e-12, "without the width of a column, a motion in metres tells nothing");
+        })
+        .Execute();
+}};
+
+/// What a model scores over 30 frames, a second, of a scene of the simulated source, with the seed
+/// of its number: scenes from 301 on were used by no training, no validation and no choice.
+double errorOnScene(WorldModel& model, std::uint64_t scene, bool swept) {
+    model.reset();
+    SimulatedUltrasoundConfig config = sceneOf(scene, {.frameCount = 30, .seed = scene});
+    const auto sweep = swept ? std::make_shared<SweepingProbe>(0.005, 4.0) : nullptr;
+    auto source = SimulatedUltrasoundSource::create(config, sweep);
+    Assertions::require(source.has_value(), "scene {} must be a source", scene);
+    MetricsSink metrics;
+    Session session{**source, model};
+    session.attach(metrics);
+    std::optional<ScriptedActions> actions;
+    if (sweep) {
+        actions.emplace(sweep, config.framesPerSecond);
+        session.setActions(*actions);
+    }
+    Assertions::require(session.run().has_value(), "the session must run");
+    return metrics.statistics().meanSquaredError;
+}
+
+const speclab::Register holdsOnUnseenScenes{"Trained on many scenes, the patch predictor does better than both persistences on scenes it never saw", "models,integration", [] {
+    return speclab::Test("MOD-LEARNED-014")
+        .Then("on six scenes no training used, with the probe still and with it swept, version 6 is below persistence and below shifted persistence on every one, and below version 4, trained on one scene, on their sum", [] {
+            constexpr double column = 0.040 / 128.0;
+            PersistenceModel persistence;
+            auto shifted = ProbeShiftModel::create(column);
+            Assertions::require(shifted.has_value(), "the model must be creatable");
+            const auto sixth = loadVersion("v6");
+            sixth->seesColumnsOf(column);
+            const auto fourth = loadVersion("v4");
+            fourth->seesColumnsOf(column);
+            Assertions::assertTrue(sixth->usesActions(), "version 6 is told the motion of the probe, as version 4 is");
+            std::size_t sixthBelow = 0;
+            std::size_t fourthBelow = 0;
+            double sumSixth = 0.0;
+            double sumFourth = 0.0;
+            double sumPersistence = 0.0;
+            constexpr std::size_t runs = 12;
+            for (const std::uint64_t scene : {301U, 302U, 303U, 304U, 305U, 306U}) {
+                for (const bool swept : {false, true}) {
+                    const double still = errorOnScene(persistence, scene, swept);
+                    const double reference = swept ? std::min(still, errorOnScene(**shifted, scene, swept)) : still;
+                    const double bySixth = errorOnScene(*sixth, scene, swept);
+                    const double byFourth = errorOnScene(*fourth, scene, swept);
+                    std::println("scene {}, probe {}: persistence {:.6f}, the better of the two persistences {:.6f}, v4 {:.6f}, v6 {:.6f}", scene,
+                                 swept ? "swept" : "still", still, reference, byFourth, bySixth);
+                    Assertions::assertTrue(bySixth < reference, std::format("version 6 is below both persistences on scene {}, probe {}", scene, swept ? "swept" : "still"));
+                    sixthBelow += bySixth < reference ? 1U : 0U;
+                    fourthBelow += byFourth < reference ? 1U : 0U;
+                    sumSixth += bySixth;
+                    sumFourth += byFourth;
+                    sumPersistence += still;
+                }
+            }
+            std::println("twelve runs on six unseen scenes: mean error of persistence {:.6f}, v4 {:.6f}, v6 {:.6f}; below both persistences: v4 {} of {}, v6 {} of {}",
+                         sumPersistence / runs, sumFourth / runs, sumSixth / runs, fourthBelow, runs, sixthBelow, runs);
+            Assertions::assertEqual(runs, sixthBelow);
+            Assertions::assertTrue(sumSixth < sumFourth, "on scenes neither saw, the model trained on many scenes has the lower error");
+            Assertions::assertTrue(sumSixth < 0.75 * sumPersistence, "and is a quarter below persistence at least, on average");
         })
         .Execute();
 }};

@@ -227,4 +227,84 @@ const speclab::Register trainsFromTheCommandLine{"The trainer writes a weights f
         .Execute();
 }};
 
+const speclab::Register scoresOnRecordings{"Weights are scored on recordings, beside the two persistences", "app,integration", [] {
+    return speclab::Test("APP-SCORE-001")
+        .Then("each recording is replayed with its actions to the references and to each weights file; a recording that tells no motion has no shifted persistence; and the count of those below both is that of the figures", [] {
+            const TempFile told{"told.wbrec"};
+            const TempFile untold{"untold.wbrec"};
+            record(told.path(), 11, true);
+            record(untold.path(), 12, false);
+            const std::vector<std::filesystem::path> weights{std::filesystem::path{WORLDBOLT_MODELS_DIR} / "patch-predictor-v3.safetensors",
+                                                             std::filesystem::path{WORLDBOLT_MODELS_DIR} / "patch-predictor-v4.safetensors"};
+            const std::vector<std::filesystem::path> recordings{told.path(), untold.path()};
+            const auto scored = score(weights, recordings, 2);
+            Assertions::require(scored.has_value(), "the weights must be scored: {}", scored ? "" : scored.error().message);
+            Assertions::require(scored->recordings.size() == 2 && scored->belowBoth.size() == 2, "a line for each recording, a count for each weights file");
+            const Scored::OnOne& first = scored->recordings[0];
+            const Scored::OnOne& second = scored->recordings[1];
+            Assertions::assertTrue(first.recording == told.path().filename() && second.recording == untold.path().filename(), "in the order they were given");
+            Assertions::assertTrue(first.shifted.has_value() && !second.shifted.has_value(), "shifted persistence is scored where the recording tells the motion, and only there");
+            Assertions::assertTrue(first.persistence > 0.0 && second.persistence > 0.0 && first.learned.size() == 2 && second.learned.size() == 2 &&
+                                       std::ranges::all_of(first.learned, [](double error) { return error > 0.0; }),
+                                   "every figure is an error");
+            // The motion this recording tells is not the motion of its frames: shifted persistence is not persistence there.
+            Assertions::assertTrue(*first.shifted != first.persistence, "a recording that tells a motion is replayed with it");
+            for (std::size_t file = 0; file < 2; ++file) {
+                std::size_t below = 0;
+                for (const Scored::OnOne& on : scored->recordings) {
+                    below += on.learned[file] < on.persistence && (!on.shifted || on.learned[file] < *on.shifted) ? 1U : 0U;
+                }
+                Assertions::assertEqual(below, scored->belowBoth[file]);
+            }
+            const auto again = score(weights, recordings, 1);
+            Assertions::require(again.has_value(), "the same must be scored on one thread");
+            Assertions::assertTrue(again->recordings[0].learned == first.learned && again->recordings[1].persistence == second.persistence,
+                                   "the figures do not depend on the threads");
+
+            TrainOptions options;
+            options.score = weights;
+            options.scoreOn = recordings;
+            options.threads = 2;
+            std::ostringstream said;
+            Assertions::require(runScoring(options, said).has_value(), "the scoring must run from the options");
+            const std::string text = said.str();
+            Assertions::assertTrue(text.contains("scored      on 2 recordings") && text.contains("patch-predictor-v3.safetensors") && text.contains("the same") &&
+                                       text.contains("\n  mean ") && text.contains("below both, of 2"),
+                                   std::format("what was scored is said: {}", text));
+
+            const auto parse = [](std::initializer_list<std::string_view> arguments) { return parseTrainOptions(std::vector<std::string_view>{arguments}); };
+            const auto parsed = parse({"--score", "a.safetensors", "b.safetensors", "--on", "x.wbrec", "y.wbrec", "z.wbrec"});
+            Assertions::require(parsed.has_value() && parsed->score.size() == 2 && parsed->scoreOn.size() == 3 && parsed->recordings.empty(), "weights, then the recordings to score them on");
+            Assertions::assertTrue(!parse({"--score", "a.safetensors"}).has_value() && !parse({"--score", "--on", "x.wbrec"}).has_value() &&
+                                       !parse({"x.wbrec", "--score", "a.safetensors", "--on", "y.wbrec"}).has_value(),
+                                   "weights without recordings, recordings without weights and a training with them are refused");
+            // A figure that was not measured is not given: a recording too short to score a prediction on, and one
+            // that tells a motion without what a column covers, on which shifted persistence cannot be scored.
+            const TempFile oneFrame{"one-frame.wbrec"};
+            {
+                auto source = SyntheticUltrasoundSource::create({.geometry = {32, 32}, .frameCount = 1, .seed = 13});
+                Assertions::require(source.has_value(), "the synthetic source must be creatable");
+                auto writer = RecordingWriter::create(oneFrame.path(), (*source)->description(), false);
+                Assertions::require(writer.has_value() && writer->write(*(*source)->next(), nullptr).has_value() && writer->close().has_value(),
+                                    "a recording of one frame must be written");
+            }
+            const std::vector<std::filesystem::path> tooShort{told.path(), oneFrame.path()};
+            const auto unscored = score(weights, tooShort, 2);
+            Assertions::require(!unscored.has_value() && unscored.error().message.contains("one-frame.wbrec") &&
+                                    unscored.error().message.contains("no frame a prediction was scored on"),
+                                "a recording with no scored prediction is refused, by its name: {}", unscored ? "" : unscored.error().message);
+            const TempFile noColumn{"no-column.wbrec"};
+            record(noColumn.path(), 14, true, 0.0);
+            const std::vector<std::filesystem::path> unsized{noColumn.path()};
+            const auto unshifted = score(weights, unsized, 1);
+            Assertions::require(!unshifted.has_value() && unshifted.error().message.contains("no-column.wbrec") &&
+                                    unshifted.error().message.contains("shifted persistence cannot be scored"),
+                                "a recording that tells a motion and not what a column covers is refused: {}", unshifted ? "" : unshifted.error().message);
+            const std::vector<std::filesystem::path> missing{"/nonexistent/recording.wbrec"};
+            const auto refused = score(weights, missing, 1);
+            Assertions::require(!refused.has_value() && refused.error().message.contains("recording.wbrec"), "a recording that cannot be read stops the scoring, by its name");
+        })
+        .Execute();
+}};
+
 } // namespace
