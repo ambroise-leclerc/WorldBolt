@@ -300,9 +300,11 @@ private:
             }
         }
         if (!(low < high)) {
+            // The span is that of the smallest value its neighbours are apart by: one, or more for a value so large
+            // that adding one to it changes nothing.
             // A file of one value, or with no finite value: shown black, over a span that divides.
             low_ = std::isfinite(low) ? low : 0.0;
-            high_ = low_ + 1.0;
+            high_ = std::max(low_ + 1.0, std::nextafter(low_, std::numeric_limits<double>::infinity()));
             return {};
         }
         low_ = low;

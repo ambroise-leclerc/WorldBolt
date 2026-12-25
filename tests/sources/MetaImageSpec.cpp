@@ -154,6 +154,20 @@ const speclab::Register readsEveryType{"A MetaImage file is read in each of the 
             auto source = MetaImageSource::open(flat.path());
             Assertions::require(source.has_value(), "a file of one value must open");
             Assertions::assertTrue(std::ranges::all_of(pixelsOf(**source), [](float pixel) { return pixel == 0.0F; }), "a file of one value is shown black");
+            // A value so large that adding one to it changes nothing: its range still divides, and it is black, not what is not a number.
+            std::vector<std::uint8_t> huge;
+            for (int element = 0; element < 2; ++element) {
+                const auto bits = std::bit_cast<std::uint64_t>(1e20);
+                for (std::size_t i = 0; i < 8; ++i) {
+                    huge.push_back(static_cast<std::uint8_t>(bits >> (8 * i)));
+                }
+            }
+            const TempFile large{"large.mha"};
+            write(large.path(), "NDims = 2\nDimSize = 2 1\nElementType = MET_DOUBLE\nElementDataFile = LOCAL\n", huge);
+            auto ofLarge = MetaImageSource::open(large.path());
+            Assertions::require(ofLarge.has_value(), "a file of one large value must open");
+            Assertions::assertTrue((*ofLarge)->window().first < (*ofLarge)->window().second, "its window has a span");
+            Assertions::assertTrue(std::ranges::all_of(pixelsOf(**ofLarge), [](float pixel) { return pixel == 0.0F; }), "one large value is shown black too");
         })
         .Execute();
 }};

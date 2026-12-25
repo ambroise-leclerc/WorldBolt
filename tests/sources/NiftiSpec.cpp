@@ -229,6 +229,21 @@ const speclab::Register windows{"A window chooses what is black and what is whit
             auto one = NiftiSource::open(flatFile.path());
             Assertions::require(one.has_value(), "a volume of one value must open");
             Assertions::assertTrue(std::ranges::all_of(allFrames(**one)[0].pixels(), [](float p) { return p == 0.0F; }), "it is black");
+            // A value so large that adding one to it changes nothing: its range still divides, and it is black.
+            Volume huge;
+            huge.extents = {2, 1, 1, 1};
+            huge.datatype = 64;
+            huge.bitsPerVoxel = 64;
+            Bytes large = header(huge);
+            large.append(std::bit_cast<std::uint64_t>(1e20), 8);
+            large.append(std::bit_cast<std::uint64_t>(1e20), 8);
+            const TempFile largeFile{"large.nii"};
+            write(largeFile.path(), large.data);
+            auto ofLarge = NiftiSource::open(largeFile.path());
+            Assertions::require(ofLarge.has_value(), "a volume of one large value must open");
+            Assertions::assertTrue((*ofLarge)->window().first < (*ofLarge)->window().second &&
+                                       std::ranges::all_of(allFrames(**ofLarge)[0].pixels(), [](float p) { return p == 0.0F; }),
+                                   "one large value is black too, and not what is not a number");
 
             Volume floating;
             floating.extents = {3, 1, 1, 1};
