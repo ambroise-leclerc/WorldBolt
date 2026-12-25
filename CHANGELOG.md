@@ -41,6 +41,8 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   where it was computed.
 - The window chooses the source that makes the frames, the simulated arm with its guide, and the
   weights among those of their folder.
+- What a training on scenes with a second cavity brings, beside a control on as many recordings with
+  one: nothing that can be told (`models/README.md`). No version of the weights was made of it.
 - `--compare`: a predictor that learns nothing is run beside the model on the same frames, and both
   errors are given over the frames both had predicted; in the window, two lines on one scale.
 - The view of the machine can draw each link under load inside the link at rest (`--view
