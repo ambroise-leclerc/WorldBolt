@@ -66,7 +66,10 @@
         button:hover:not(:disabled), select:hover { background-color: rgb(var(--button-hover)); }
         button:disabled { color: var(--muted); cursor: default; }
         select option { background: rgb(var(--panel)); }
-        .status { flex: none; padding: 6px 12px; background: rgba(var(--status), var(--veil-status)); color: var(--warn); font-weight: 600; }
+        /* What is stated of the data and of the weights stays in sight, folded or not: in a panel too small for all of it, it is scrolled. */
+        .statements { flex: 0 1 auto; min-height: 32px; overflow: auto; }
+        .panel:has(> .statements) { min-height: 76px; }
+        .status { overflow-wrap: anywhere; padding: 6px 12px; background: rgba(var(--status), var(--veil-status)); color: var(--warn); font-weight: 600; }
         .rows { margin: 0; padding: 8px 12px; display: grid; gap: 4px 28px;
                 grid-template-columns: ${over ? "repeat(auto-fill, minmax(300px, 1fr))" : "1fr"}; }
         .rows:empty { display: none; }
@@ -245,7 +248,7 @@
         { left: 16, top: 16, width: wide },
         controls, said, changing, inScene);
     // Between the heading and the body: folding the panel does not hide them.
-    session.querySelector("header").after(status, limits);
+    session.querySelector("header").after(element("div", { className: "statements" }, status, limits));
     const charts = element("div", { className: "chart" });
     if (which === "main") {
         makePanel("chart", "Over time", "", { left: Math.max(16, innerWidth - 416), top: Math.max(16, innerHeight - 200), width: 400, height: 160 }, charts);
