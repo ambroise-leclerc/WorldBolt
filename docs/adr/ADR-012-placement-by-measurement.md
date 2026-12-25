@@ -187,14 +187,15 @@ The same encoder, a card allowed 180 MiB, the rest on AVX2:
 |---|---|---|
 | 12, all | 215 MiB, of which 84.1 of weights | refused |
 | 11 to 7 | 208 to 181 MiB | refused |
-| 6 | 175 MiB, of which 43.5 of weights | @T6 |
-| 5 to 1 | 168 to 113 MiB | given up: longer |
-| none: AVX2 alone | | given up: longer |
+| 6 | 175 MiB, of which 43.5 of weights | 2.467 s: taken |
+| 5 | 168 MiB, of which 36.7 of weights | 2.655 s |
+| 4 to 1 | 161 to 113 MiB | given up after 2.7 to 2.8 s |
+| none: AVX2 alone | | given up after 2.7 s |
 
 **The weights do not say what a card holds.** Computing an image takes about 130 MiB more, the
 tensors of a batch of its kernels, whatever the blocks: on their weights, eight blocks were within
 60 MiB, and the card held 188. Allowed 60 MiB, no way with the card holds, and AVX2 alone is
-taken. A budget is found out to be passed by passing it: on a card that has no more, the driver
+taken: 4.563 s. A budget is found out to be passed by passing it: on a card that has no more, the driver
 would refuse. It is still not a plan: it is made and measured again at each run, and is kept
 nowhere.
 
