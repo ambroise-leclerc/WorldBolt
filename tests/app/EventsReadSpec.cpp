@@ -167,9 +167,12 @@ const speclab::Register stepsAreFound{"The steps of a file of events are the who
                                                                                                     {"--events-read", "a.wbevents", "--events-step", "0"},
                                                                                                     {"--events-read", "a.wbevents", "--events-step", "x"},
                                                                                                     {"--events-read", "a.wbevents", "--frames", "3"},
-                                                                                                    {"--events-read", "a.wbevents", "--view"}}) {
+                                                                                                    {"--view", "--events-read", "a.wbevents", "--events-file", "./a.wbevents"},
+                                                                                                    {"--view", "--events-read", "a.wbevents", "--record", "a.wbevents"}}) {
                 Assertions::assertTrue(!parse(wrong).has_value(), "a command line that means nothing is refused");
             }
+            const auto shown = parse({"--view", "--source", "simulated", "--events-read", "a.wbevents", "--events-step", "3", "--events-file", "b.wbevents"});
+            Assertions::assertTrue(shown.has_value() && shown->view && shown->eventsRead == "a.wbevents" && shown->eventsStep == 3U, "in a window, the run is shown beside a session");
         })
         .Execute();
 }};

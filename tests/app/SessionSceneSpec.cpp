@@ -30,6 +30,8 @@ import worldbolt.app.modelview;
 import worldbolt.app.conductor;
 import worldbolt.app.explained;
 import worldbolt.app.guided;
+import worldbolt.app.eventsread;
+import worldbolt.app.eventsview;
 import worldbolt.app.experiment;
 import worldbolt.app.experimentview;
 import worldbolt.app.places;
@@ -1098,6 +1100,90 @@ const speclab::Register takesASeries{"The session of a window takes a series of 
             Assertions::assertNear(0.25 * 63.0 / 64.0, conductor->state().statistics.lastSquaredError, 1e-7, "its images come in the order of their numbers, not of their names");
             beats(*conductor, 1);
             Assertions::assertTrue(conductor->state().over && conductor->state().steps == 2, "and end with the last");
+        })
+        .Execute();
+}};
+
+const speclab::Register showsARunToldAgain{"A window shows a run told again from its events beside its session", "app,integration", [] {
+    return speclab::Test("APP-WINDOW-013")
+        .Then("its view is asked to be open and has controls that walk its steps, find the longest and play it; a press on a bar takes that step; the session goes on as it would without; and without a run there is no such view", [] {
+            // A run of nine steps, with a learned model, written down as it was made.
+            const TempFile file{"told.wbevents"};
+            Options written;
+            written.source = SourceKind::Simulated;
+            written.geometry = {64, 64};
+            written.model = ModelKind::Learned;
+            written.weights = sixth;
+            written.backend = BackendKind::Reference;
+            written.frames = 9;
+            written.eventsFile = file.path();
+            {
+                auto made = prepareRun(written, nullptr);
+                Assertions::require(made.has_value() && drive(**made, written.frames).has_value() && takeDown(std::move(*made)).has_value(), "the run must be driven and written down");
+            }
+            const auto run = readRun(file.path());
+            Assertions::require(run.has_value() && run->steps.size() == 9, "its nine steps are read");
+
+            Options options;
+            options.source = SourceKind::Simulated;
+            options.geometry = {64, 64};
+            options.frames = 0;
+            const auto conductor = conducting(options);
+            if (!conductor) {
+                return;
+            }
+            Places places{{}};
+            const SessionScene without{*conductor, places, nullptr, false};
+            Assertions::assertTrue(!std::ranges::contains(insetIds(without), "events") && !without.act("events:next", "").has_value(), "no run, no view of one");
+            const SessionScene scene{*conductor, places, nullptr, false, nullptr, {}, &*run, 3};
+            const auto view = [&] {
+                const auto all = scene.insets();
+                const auto found = std::ranges::find(all, std::string{"events"}, &window::Inset::id);
+                Assertions::require(found != all.end(), "the run has its view");
+                return *found;
+            };
+            const auto stepShown = [&] {
+                const auto shown = view();
+                const auto line = std::ranges::find(shown.rows, std::string{"Step shown"}, &window::Row::label);
+                Assertions::require(line != shown.rows.end(), "the step shown is said");
+                return line->value.substr(0, line->value.find(','));
+            };
+            Assertions::assertTrue(view().asked && view().rows.empty() && !described(scene, "events:next") && !scene.act("events:next", "").has_value(), "it is asked to be open, and closed says nothing");
+            scene.placeInset("events", true, 0.05, 0.45, 0.8, 0.5);
+            Assertions::assertTrue(!view().asked && stepShown() == "4 of 9", stepShown());
+            beats(*conductor, 3);
+            Assertions::require(scene.act("events:next", "").has_value(), "the next step");
+            Assertions::assertTrue(stepShown() == "5 of 9", stepShown());
+            Assertions::require(scene.act("events:longest", "").has_value(), "the longest step");
+            Assertions::assertTrue(stepShown() == std::format("{} of 9", run->longest + 1) && !controlOf(scene, "events:longest").enabled, stepShown());
+
+            // A press on the bar of the first step, where the view is drawn.
+            constexpr std::uint32_t width = 1000;
+            constexpr std::uint32_t height = 700;
+            const auto pixels = scene.drawToHost("", width, height);
+            Assertions::require(pixels.has_value(), "the scene must be drawn: {}", pixels ? "" : pixels.error());
+            const RunBars bars = barsOf({50.0F, 315.0F, 800.0F, 350.0F}, 9);
+            scene.point("", static_cast<double>(bars.where.x + 2.0F) / width, static_cast<double>(bars.where.y + 5.0F) / height);
+            Assertions::assertTrue(stepShown() == "1 of 9" && !controlOf(scene, "events:back").enabled, stepShown());
+            // Its bar is in amber on the card, at its foot; the one beside it is not.
+            const auto inAmber = [&](std::size_t bar) {
+                const auto now = scene.drawToHost("", width, height);
+                Assertions::require(now.has_value(), "the scene must be drawn");
+                const auto x = static_cast<std::size_t>(bars.where.x + (static_cast<float>(bar) + 0.5F) * bars.pitch);
+                const auto y = static_cast<std::size_t>(bars.where.y + bars.where.height - 1.0F);
+                const std::size_t at = 4 * (y * width + x);
+                return (*now)[at] == (RunColours::shown & 0xFFU) && (*now)[at + 1] == ((RunColours::shown >> 8) & 0xFFU) && (*now)[at + 2] == ((RunColours::shown >> 16) & 0xFFU);
+            };
+            Assertions::assertTrue(inAmber(0) && !inAmber(1), "the step shown is the one in amber, read back from the card");
+
+            // Played, then stopped: the step it had reached stays, whole.
+            Assertions::assertTrue(controlOf(scene, "events:play").label == "Run: play it slowly", "it can be played");
+            Assertions::require(scene.act("events:play", "").has_value(), "play it");
+            Assertions::assertTrue(controlOf(scene, "events:play").label == "Run: stop" && stepShown() == "1 of 9", "it is played from the step shown");
+            Assertions::require(scene.act("events:play", "").has_value(), "stop it");
+            Assertions::assertTrue(controlOf(scene, "events:play").label == "Run: play it slowly" && stepShown() == "1 of 9", "and stopped there");
+            Assertions::assertTrue(!scene.act("events:jump", "").has_value(), "a control that is not described does nothing");
+            Assertions::assertTrue(conductor->state().steps == 3 && !conductor->state().over, "the session is where its beats took it");
         })
         .Execute();
 }};

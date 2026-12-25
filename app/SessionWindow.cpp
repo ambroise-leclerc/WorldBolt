@@ -26,6 +26,8 @@ import worldbolt.app.modelview;
 import worldbolt.app.conductor;
 import worldbolt.app.explained;
 import worldbolt.app.guided;
+import worldbolt.app.eventsread;
+import worldbolt.app.eventsview;
 import worldbolt.app.experiment;
 import worldbolt.app.experimentview;
 import worldbolt.app.places;
@@ -38,6 +40,19 @@ import worldbolt.app.trainingwatch;
 namespace worldbolt::app {
 
 int runWindow(const Options& options) {
+    // A run told again is read before anything is started: a file that is not one is said at once.
+    std::optional<RunRead> run;
+    if (!options.eventsRead.empty()) {
+        auto read = readRun(options.eventsRead);
+        if (read && options.eventsStep && *options.eventsStep > read->steps.size()) {
+            read = fail(ErrorCode::InvalidArgument, std::format("'{}' has {} whole steps: there is no step {}", options.eventsRead.string(), read->steps.size(), *options.eventsStep));
+        }
+        if (!read) {
+            std::println(std::cerr, "worldbolt: {}: {}", toString(read.error().code), read.error().message);
+            return 1;
+        }
+        run = std::move(*read);
+    }
     // The engine always tells what it does here: the window shows it.
     auto made = Conductor::create(options, std::make_shared<EventStream>());
     if (!made) {
@@ -97,7 +112,11 @@ int runWindow(const Options& options) {
         std::println("training    {} recordings, {} steps, to be started from the window; its weights go to {}", options.trainOn.size(), options.trainSteps,
                      options.trainOutput.string());
     }
-    SessionScene scene{conductor, places, machine ? &*machine : nullptr, options.detachSource, training ? &*training : nullptr, options.saveExperiment};
+    SessionScene scene{conductor, places, machine ? &*machine : nullptr, options.detachSource, training ? &*training : nullptr, options.saveExperiment,
+                       run ? &*run : nullptr, static_cast<std::size_t>(options.eventsStep.value_or(1) - 1)};
+    if (run) {
+        std::println("run         {} whole steps read from {}, shown beside the session", run->steps.size(), run->file.string());
+    }
 
     const StreamDescription stream = conductor.with().stream;
     std::println("source      {} ({}x{}, {}), data {}", stream.name, stream.geometry.width, stream.geometry.height, toString(stream.modality),

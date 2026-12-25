@@ -100,7 +100,7 @@ struct Options {
     std::filesystem::path weightsInfo; ///< Print what this weights file holds, then stop.
     /// Print what the image encoder of this weights file is, what it asks of a backend, and the
     /// plan it is given on this machine, then stop.
-    std::filesystem::path eventsRead;           ///< Tell the run whose events this file holds, then stop.
+    std::filesystem::path eventsRead;           ///< Tell the run whose events this file holds, then stop; in a window, show it beside the session.
     std::optional<std::uint64_t> eventsStep;    ///< And of that run, this step only, event by event. Counted from 1.
     std::filesystem::path encoderInfo;
     std::size_t encoderHeads{6}; ///< The heads of each of its attentions, which its weights do not say.
@@ -212,8 +212,10 @@ constexpr std::string_view usage =
     "                              from the window, and of what the window draws\n"
     "  --events-read FILE          tell again the run whose events FILE holds: what each executor did,\n"
     "                              what each memory held, how long its steps took and which was the\n"
-    "                              longest. Nothing is computed again. Used alone\n"
-    "  --events-step N             with --events-read, tell the step numbered N, event by event\n"
+    "                              longest. Nothing is computed again. Used alone, or with --view: the\n"
+    "                              window then has a view of that run beside its session, step by step\n"
+    "  --events-step N             with --events-read, tell the step numbered N, event by event; with\n"
+    "                              --view, the step that is shown first\n"
     "  --frames N                  steps to run, 0 until the source ends (default: 300)\n"
     "  --size WIDTHxHEIGHT         geometry of the synthetic or simulated source (default: 128x128)\n"
     "  --seed N                    seed of the synthetic or simulated source (default: 1)\n"
@@ -810,11 +812,18 @@ template <typename Integer>
     if (options.eventsStep && options.eventsRead.empty()) {
         return fail(ErrorCode::InvalidArgument, "--events-step is only used with --events-read");
     }
-    if (!options.eventsRead.empty()) {
+    if (!options.eventsRead.empty() && options.view) {
+        // The window shows the run beside its session, and does not write over it.
+        for (const auto& [written, what] : {std::pair{&options.eventsFile, "--events-file"}, std::pair{&options.record, "--record"}, std::pair{&options.trainOutput, "--train-output"}}) {
+            if (same(options.eventsRead, *written)) {
+                return fail(ErrorCode::InvalidArgument, std::format("--events-read and {} name the same file: writing it would empty the run it holds", what));
+            }
+        }
+    } else if (!options.eventsRead.empty()) {
         // It tells a run that is over, and starts none.
         for (const std::string_view argument : arguments) {
             if (argument.starts_with("--") && argument != "--events-read" && argument != "--events-step") {
-                return fail(ErrorCode::InvalidArgument, std::format("--events-read is used with --events-step only, not with {}", argument));
+                return fail(ErrorCode::InvalidArgument, std::format("--events-read is used with --events-step only, or in a window (--view), not with {}", argument));
             }
         }
     }

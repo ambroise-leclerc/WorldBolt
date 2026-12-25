@@ -53,6 +53,7 @@
 | `worldbolt.app.compared` | `app/Compared.cppm` | `app_spec` (APP-COMPARE-001, APP-COMPARE-002) |
 | `worldbolt.app.encoder` | `app/Encoder.cppm` | `app_spec` (APP-ENCODER-001 to APP-ENCODER-006) |
 | `worldbolt.app.eventsread` | `app/EventsRead.cppm` | `app_spec` (APP-EVREAD-001, APP-EVREAD-002) |
+| `worldbolt.app.eventsview` | `app/EventsView.cppm` | `app_spec` (APP-EVVIEW-001, APP-WINDOW-013) |
 | `worldbolt.app.experiment` | `app/Experiment.cppm` | `app_spec` (APP-EXPER-001 to APP-EXPER-004) |
 | `worldbolt.app.loop` | `app/Loop.cppm` | `app_spec` (APP-LOOP-001 to APP-LOOP-003) |
 | `worldbolt.app.latents` | `app/Latents.cppm` | `app_spec` (APP-LATENT-001 to APP-LATENT-003) |
