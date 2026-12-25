@@ -129,6 +129,16 @@ nothing on the screen says that the images can be pressed, and beside the scene 
 page whose answer did not come asks again every second, where it used to stay blind: in the
 GNOME Shell without a screen an answer was lost once at a start slowed by the session itself.
 
+With `--train` the window has a button that starts a training and a panel that shows it: the
+loss of its batches, each candidate beside the two persistences, a sample of what goes in, and
+how far it is. It was started with a real pointer press in the GNOME Shell without a screen, on
+the development machine, on 2026-12-24: no person used it. Known problems of that view: the loss is drawn against its
+largest mean, the first, so that what follows lies low in its plot; two candidates whose errors
+differ in the fourth decimal are one line; the session and the training share the processor, and
+each slows the other, which nothing on the screen says; the window cannot choose the recordings,
+which are given on the command line; and closing the window stops a training that runs, with
+nothing written and no question asked.
+
 Known problems: over the scene, the panels cover part of the images until they are moved or
 folded; choosing the learned model for the first time stops the panel from answering while
 the model is prepared, a time that was not measured; a session started again shows the figures of the last

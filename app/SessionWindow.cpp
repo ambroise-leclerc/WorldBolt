@@ -25,6 +25,8 @@ import worldbolt.app.latentview;
 import worldbolt.app.conductor;
 import worldbolt.app.places;
 import worldbolt.app.machineview;
+import worldbolt.app.train;
+import worldbolt.app.trainingwatch;
 
 namespace worldbolt::app {
 
@@ -50,8 +52,9 @@ public:
     /// `machine` is the view of the machine, or nothing when the machine could not be surveyed:
     /// the window then shows the session only.
     /// `sourceOut` is whether the source starts in a window of its own.
-    SessionScene(Conductor& conductor, Places& places, const MachineView* machine, bool sourceOut)
-        : conductor_{conductor}, places_{places}, machine_{machine} {
+    /// `training` is a training the window can start and follow, or nothing.
+    SessionScene(Conductor& conductor, Places& places, const MachineView* machine, bool sourceOut, TrainingWatch* training = nullptr)
+        : conductor_{conductor}, places_{places}, machine_{machine}, training_{training} {
         if (sourceOut) {
             takenOut_.insert("source");
         }
@@ -265,11 +268,25 @@ public:
             }
         }
         result.push_back(std::move(inset));
+        if (training_ != nullptr) {
+            // A training is its own thread of work beside the session: its view floats over it.
+            window::Inset training{.id = "training", .title = "Training", .note = "a patch predictor trained here, as worldbolt-train does"};
+            if (floatingAt("training").open) {
+                DeviceDrawing drawn = drawTraining(drawnIn("training", {0.0F, 0.0F, 660.0F, 380.0F}), training_->watched());
+                for (Caption& caption : drawn.captions) {
+                    training.captions.push_back(told(std::move(caption)));
+                }
+                for (auto& [label, value] : drawn.rows) {
+                    training.rows.push_back({std::move(label), std::move(value), true});
+                }
+            }
+            result.push_back(std::move(training));
+        }
         return result;
     }
 
     void placeInset(const std::string& id, bool open, double x, double y, double width, double height) const override {
-        if (id == "machine" || id == "arm" || id == "latents") {
+        if (id == "machine" || id == "arm" || id == "latents" || id == "training") {
             const std::lock_guard lock{mutex_};
             floating_[id] = {.open = open,
                              .x = static_cast<float>(x),
@@ -295,6 +312,17 @@ public:
         result.push_back({.id = "takeout:source", .label = isTakenOut("source") ? "Bring the source back" : "Take the source out"});
         if (state.arm) {
             result.push_back({.id = "takeout:arm", .label = isTakenOut("arm") ? "Bring the arm back" : "Take the arm out"});
+        }
+        if (training_ != nullptr) {
+            const TrainingWatched watched = training_->watched();
+            const TrainingWatched::State training = watched.state;
+            const bool runs = training == TrainingWatched::State::Reading || training == TrainingWatched::State::Training;
+            // A training asked to stop does so after what it is doing: until then the button says so and does nothing.
+            result.push_back({.id = "training",
+                              .label = watched.stopAsked ? "Stopping the training"
+                                       : runs            ? "Stop the training"
+                                                         : training == TrainingWatched::State::Waiting ? "Start the training" : "Train again",
+                              .enabled = !watched.stopAsked});
         }
         return result;
     }
@@ -322,6 +350,16 @@ public:
             const std::lock_guard lock{mutex_};
             if (!takenOut_.erase(device)) {
                 takenOut_.insert(device);
+            }
+            return {};
+        }
+        if (id == "training" && training_ != nullptr) {
+            const TrainingWatched::State training = training_->watched().state;
+            if (training == TrainingWatched::State::Reading || training == TrainingWatched::State::Training) {
+                // The window does not wait for it: a training that reads or measures finishes that first.
+                training_->askToStop();
+            } else {
+                training_->start();
             }
             return {};
         }
@@ -596,6 +634,14 @@ private:
                 add(drawLatents(where, *shown).shapes);
             }
         }
+        if (const Floating floating = floatingAt("training"); training_ != nullptr && floating.open) {
+            const Area where = placeOf(floating, {8.0F, 0.5F * h - 8.0F, 0.56F * w, 0.5F * h});
+            {
+                const std::lock_guard lock{mutex_};
+                drawn_["training"] = {0.0F, 0.0F, where.width, where.height};
+            }
+            add(drawTraining(where, training_->watched()).shapes);
+        }
         if (const Floating floating = floatingAt("machine"); machine_ != nullptr && floating.open) {
             add(machine_->draw(placeOf(floating, {0.5F * w - 8.0F, 0.58F * h - 8.0F, 0.5F * w, 0.42F * h}), conductor_.with().stream.framesPerSecond).shapes);
         }
@@ -624,6 +670,7 @@ private:
     Conductor& conductor_;
     Places& places_;
     const MachineView* machine_;
+    TrainingWatch* training_;
     std::chrono::steady_clock::time_point opened_{std::chrono::steady_clock::now()};
     mutable std::mutex mutex_;
     mutable std::map<std::string, Floating> floating_; ///< Under the mutex.
@@ -672,7 +719,22 @@ int runWindow(const Options& options) {
     } else {
         std::println("machine     its view cannot be opened: {}", survey.error().message);
     }
-    SessionScene scene{conductor, places, machine ? &*machine : nullptr, options.detachSource};
+    // A training the window can start and follow: the one worldbolt-train would run with the same recordings.
+    std::optional<TrainingWatch> training;
+    if (!options.trainOn.empty()) {
+        TrainOptions asked;
+        asked.recordings = options.trainOn;
+        asked.validation = options.trainValidation;
+        asked.output = options.trainOutput;
+        asked.steps = options.trainSteps;
+        asked.latentSteps = options.trainAhead;
+        asked.actions = options.trainActions;
+        asked.report = std::max<std::uint64_t>(1, options.trainSteps / 12);
+        training.emplace(std::move(asked));
+        std::println("training    {} recordings, {} steps, to be started from the window; its weights go to {}", options.trainOn.size(), options.trainSteps,
+                     options.trainOutput.string());
+    }
+    SessionScene scene{conductor, places, machine ? &*machine : nullptr, options.detachSource, training ? &*training : nullptr};
 
     const StreamDescription stream = conductor.with().stream;
     std::println("source      {} ({}x{}, {}), data {}", stream.name, stream.geometry.width, stream.geometry.height, toString(stream.modality),
@@ -704,6 +766,16 @@ int runWindow(const Options& options) {
                                            .report = options.events});
     beating.request_stop();
     beating.join();
+    if (training) {
+        // A training still running when the window closes is stopped: nothing is written of it.
+        const TrainingWatched::State left = training->watched().state;
+        training->stop();
+        const TrainingWatched ended = training->watched();
+        if (left != TrainingWatched::State::Waiting) {
+            std::print("{}", training->report());
+            std::println("training    {}{}", toString(ended.state), ended.state == TrainingWatched::State::Failed ? std::format(": {}", ended.said) : std::string{});
+        }
+    }
     // The summary of the session that ran last, with what the engine published of it.
     const auto summary = conductor.finish();
     if (!summary) {

@@ -1009,6 +1009,9 @@ public:
             const bool carried = further != 0 && (stream.columns.empty() ||
                                                   std::ranges::all_of(std::span{stream.columns}.subspan(last + 2, further), [](double moved) { return moved == 0.0; }));
             addSample(batch, config_.shape, stream.frames[last - 1], stream.frames[last], stream.frames[last + 1], stream.motionAt(last), later, carried);
+            if (sample == 0) {
+                drawn_ = Drawn{.stream = &stream, .last = last};
+            }
         }
         Weights<float> gradient;
         const Losses losses = lossOf(weights_, target_, batch, &gradient, config_.workers);
@@ -1030,6 +1033,15 @@ public:
 
     [[nodiscard]] const Weights<float>& weights() const noexcept { return weights_; }
     [[nodiscard]] std::uint64_t stepsDone() const noexcept { return done_; }
+
+    /// A sample as it was drawn: its stream, and the place in it of the second of its frames.
+    struct Drawn {
+        const Stream* stream{nullptr};
+        std::size_t last{0};
+    };
+    /// The first sample of the batch of the last step: what went in, for whoever shows it.
+    /// Nothing before the first step.
+    [[nodiscard]] const std::optional<Drawn>& firstOfLastBatch() const noexcept { return drawn_; }
     [[nodiscard]] const Config& config() const noexcept { return config_; }
 
 private:
@@ -1044,6 +1056,7 @@ private:
     Perceptron<float> target_;
     AdamW<float> optimiser_;
     std::uint64_t done_{0};
+    std::optional<Drawn> drawn_;
 };
 
 } // namespace worldbolt::training
