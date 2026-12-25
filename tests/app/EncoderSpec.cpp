@@ -441,4 +441,52 @@ const speclab::Register videoAsksWhatItsSizesSay{"A video encoder asks of a back
         .Execute();
 }};
 
+const speclab::Register videoPlannedAndChosen{"A video encoder is given a plan, and its backend is chosen on the measure of an encoding", "app,integration", [] {
+    return speclab::Test("APP-ENCODER-008")
+        .Then("on the backend that is asked for the plan is that backend's; left to choose, the one taken has the shortest encoding and gives the tokens of the reference; a backend that says what it holds held no more than its plan counts; an encoding is given up when a block ends", [] {
+            const test::VideoSizes sizes{.hidden = 96, .blocks = 2, .shape = {.frames = 8, .width = 16, .height = 16}};
+            const compute::WeightsFile weights = asFile(test::smallVideoEncoder(sizes));
+            const auto asked = prepareVideoEncoder(weights, {.heads = 2}, sizes.shape, BackendKind::Reference);
+            Assertions::require(asked.has_value(), "the encoder must be prepared on the reference: {}", asked ? "" : asked.error().message);
+            Assertions::assertTrue(asked->backend->name() == "reference" && asked->offers.size() == 1 && !asked->offers[0].candidate.step && asked->plan.executor.name == "reference",
+                                   "asked for, a backend is taken without a measure, and the plan is its own");
+            const auto chosen = prepareVideoEncoder(weights, {.heads = 2}, sizes.shape);
+            Assertions::require(chosen.has_value(), "left to choose, the encoder must be prepared: {}", chosen ? "" : chosen.error().message);
+            const compute::Candidate& taken = chosen->offers.front().candidate;
+            Assertions::require(taken.plan.has_value() && taken.step.has_value() && chosen->choice == "by measuring one encoding", "the one taken has a plan and a measure");
+            for (const EncoderOffer& offer : chosen->offers) {
+                const compute::Candidate& candidate = offer.candidate;
+                Assertions::assertTrue(candidate.step.has_value() || !candidate.reason.empty(), std::format("{} is measured, or says why not", candidate.label));
+                if (candidate.step && !offer.givenUp) {
+                    Assertions::assertTrue(candidate.step->medianSeconds >= taken.step->medianSeconds, std::format("{} is no faster than the one taken", candidate.label));
+                }
+                Assertions::assertTrue(offer.held.has_value() || !candidate.label.starts_with("Vulkan") || !candidate.step.has_value(), std::format("{} is on an adapter and says what it held", candidate.label));
+                if (offer.held) {
+                    // What is on the adapter: the domain of the executor. In host memory the plan counts more than the backend says.
+                    const auto there = std::ranges::find_if(candidate.plan->domains, [&](const auto& domain) { return domain.domain == candidate.plan->executor.domain; });
+                    Assertions::require(there != candidate.plan->domains.end(), "the plan says what it keeps where it computes");
+                    Assertions::assertTrue(*offer.held <= there->bytes, std::format("{} held {} bytes, and its plan counts {}", candidate.label, *offer.held, there->bytes));
+                }
+            }
+            const std::string text = describeEncoder(*chosen, "v.safetensors", weights.sha256);
+            Assertions::assertTrue(text.contains(" s for one video") && text.contains("a video of 8 frames of 16 x 16 is 256 tokens") && text.contains("\nplan        "), std::format("what was measured is said: {}", text));
+
+            const std::vector<float> video = patternedVideo(sizes.shape);
+            const auto wanted = asked->encoder->encode(video);
+            const auto computed = chosen->encoder->encode(video);
+            Assertions::require(wanted.has_value() && computed.has_value(), "both must encode");
+            double largest = 0.0;
+            for (std::size_t i = 0; i < wanted->tokens.floats()->size(); ++i) {
+                const double apart = std::abs(static_cast<double>((*wanted->tokens.floats())[i]) - static_cast<double>((*computed->tokens.floats())[i]));
+                Assertions::require(std::isfinite(apart), "a token is a number");
+                largest = std::max(largest, apart);
+            }
+            Assertions::assertTrue(largest <= 5e-5, std::format("the encoder taken gives the tokens of the reference: {}", largest));
+            const std::atomic<bool> stop{true};
+            const auto stopped = asked->encoder->encode(video, &stop);
+            Assertions::assertTrue(!stopped && stopped.error().code == ErrorCode::NotReady && stopped.error().message == "given up after 1 of 2 blocks", "told to stop, it ends with its block and says how far it went");
+        })
+        .Execute();
+}};
+
 } // namespace

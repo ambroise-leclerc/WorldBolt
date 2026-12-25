@@ -258,9 +258,9 @@ constexpr std::string_view usage =
     "                              --backend, on that one. An image encoder predicts nothing\n"
     "  --encoder-heads N           with --encoder-info, the heads of its attentions, which the weights do\n"
     "                              not say (default: 6, and 16 with --encoder-video)\n"
-    "  --encoder-video FRAMES:SIDE with --encoder-info, for the weights of a video encoder: what it is, and\n"
-    "                              what it asks of a backend for a video of FRAMES frames of SIDE x SIDE\n"
-    "                              pixels. Nothing is computed, and no plan is made for it yet\n"
+    "  --encoder-video FRAMES:SIDE with --encoder-info, for the weights of a video encoder: what it is,\n"
+    "                              what it asks for a video of FRAMES frames of SIDE x SIDE pixels, and the\n"
+    "                              plan it is given, as for an image encoder\n"
     "  --encoder-split N:BACKEND   with --encoder-info and --backend, also compute the encoder with two\n"
     "                              backends: its first N blocks on that of --backend, the others on\n"
     "                              BACKEND (one of --backend, but fastest), and say what one image\n"
@@ -864,8 +864,9 @@ template <typename Integer>
             return fail(ErrorCode::InvalidArgument, "--encoder-video is used with --encoder-info");
         }
         for (const std::string_view argument : arguments) {
-            if (argument.starts_with("--") && argument != "--encoder-info" && argument != "--encoder-video" && argument != "--encoder-heads" && argument != "--by-parts" && argument != "--lane") {
-                return fail(ErrorCode::InvalidArgument, std::format("--encoder-video says what an encoder asks and computes nothing: it is not used with {}", argument));
+            if (argument.starts_with("--") && argument != "--encoder-info" && argument != "--encoder-video" && argument != "--encoder-heads" && argument != "--backend" && argument != "--adapter" &&
+                argument != "--by-parts" && argument != "--lane") {
+                return fail(ErrorCode::InvalidArgument, std::format("a video encoder is computed whole, by one backend: --encoder-video is not used with {}", argument));
             }
         }
         if (!headsGiven) {

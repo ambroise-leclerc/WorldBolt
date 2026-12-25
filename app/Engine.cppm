@@ -586,7 +586,8 @@ struct PreparedModel {
         made.backend = std::move(*backend);
         const auto vulkan = std::dynamic_pointer_cast<const VulkanBackend>(made.backend);
         const Executor executor =
-            executorOf(*made.backend, accelerator, vulkan ? std::optional{vulkan->largestTensorBytes()} : std::nullopt);
+            executorOf(*made.backend, accelerator, vulkan ? std::optional{vulkan->largestTensorBytes()} : std::nullopt,
+                                             vulkan ? std::optional{VulkanBackend::largeAttention} : std::nullopt);
         auto plan = planOn(*program, executor, machine->inventory, measureLinksFor(*program, executor, *machine), reading);
         if (!plan) {
             refuse(plan.error());
