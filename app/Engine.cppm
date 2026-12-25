@@ -555,6 +555,7 @@ struct PreparedModel {
         return std::unexpected(machine.error());
     }
 
+    const WeightsInHost reading{.bytes = WeightsSource{*weights}.hostBytes(), .byParts = false}; // kept: another model can be made of them
     struct Offer {
         Candidate candidate;
         std::shared_ptr<const Backend> backend;
@@ -580,7 +581,7 @@ struct PreparedModel {
         const auto vulkan = std::dynamic_pointer_cast<const VulkanBackend>(made.backend);
         const Executor executor =
             executorOf(*made.backend, accelerator, vulkan ? std::optional{vulkan->largestTensorBytes()} : std::nullopt);
-        auto plan = planOn(*program, executor, machine->inventory, measureLinksFor(*program, executor, *machine));
+        auto plan = planOn(*program, executor, machine->inventory, measureLinksFor(*program, executor, *machine), reading);
         if (!plan) {
             refuse(plan.error());
             return;
