@@ -21,6 +21,7 @@ import worldbolt.app.run;
 import worldbolt.app.probe;
 import worldbolt.app.experiment;
 import worldbolt.app.encoder;
+import worldbolt.app.eventsread;
 import worldbolt.robot;
 
 namespace worldbolt::app {
@@ -109,6 +110,15 @@ int main(int argc, char** argv) {
     }
     if (!options->weightsInfo.empty()) {
         const auto report = worldbolt::app::weightsReport(options->weightsInfo);
+        if (!report) {
+            std::println(std::cerr, "worldbolt: {}: {}", worldbolt::toString(report.error().code), report.error().message);
+            return 1;
+        }
+        std::print("{}", *report);
+        return 0;
+    }
+    if (!options->eventsRead.empty()) {
+        const auto report = worldbolt::app::eventsReadReport(options->eventsRead, options->eventsStep);
         if (!report) {
             std::println(std::cerr, "worldbolt: {}: {}", worldbolt::toString(report.error().code), report.error().message);
             return 1;

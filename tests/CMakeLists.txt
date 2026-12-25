@@ -57,7 +57,7 @@ worldbolt_add_spec(training_spec training/TrainingSpec.cpp)
 worldbolt_add_spec(robot_spec robot/RobotSpec.cpp)
 
 if(WORLDBOLT_BUILD_APP)
-    worldbolt_add_spec(app_spec app/OptionsSpec.cpp app/ProbeSpec.cpp app/WorkbenchSpec.cpp app/ShownSpec.cpp app/ConductorSpec.cpp app/PlacesSpec.cpp app/MachineViewSpec.cpp app/DevicesSpec.cpp app/RunSpec.cpp app/TrainSpec.cpp app/LoopSpec.cpp app/LatentsSpec.cpp app/LatentViewSpec.cpp app/TrainingWatchSpec.cpp app/ExplainedSpec.cpp app/ModelViewSpec.cpp app/EncoderSpec.cpp app/ExperimentSpec.cpp app/GuidedPathSpec.cpp app/SessionSceneSpec.cpp app/PageSpec.cpp app/DatasetSpec.cpp app/ExperimentViewSpec.cpp app/ComparedSpec.cpp app/TermsSpec.cpp)
+    worldbolt_add_spec(app_spec app/OptionsSpec.cpp app/ProbeSpec.cpp app/WorkbenchSpec.cpp app/ShownSpec.cpp app/ConductorSpec.cpp app/PlacesSpec.cpp app/MachineViewSpec.cpp app/DevicesSpec.cpp app/RunSpec.cpp app/TrainSpec.cpp app/LoopSpec.cpp app/LatentsSpec.cpp app/LatentViewSpec.cpp app/TrainingWatchSpec.cpp app/ExplainedSpec.cpp app/ModelViewSpec.cpp app/EncoderSpec.cpp app/ExperimentSpec.cpp app/GuidedPathSpec.cpp app/SessionSceneSpec.cpp app/PageSpec.cpp app/DatasetSpec.cpp app/ExperimentViewSpec.cpp app/ComparedSpec.cpp app/TermsSpec.cpp app/EventsReadSpec.cpp)
     target_link_libraries(app_spec PRIVATE worldbolt_app_support)
     target_compile_definitions(app_spec PRIVATE WORLDBOLT_MODELS_DIR="${PROJECT_SOURCE_DIR}/models" WORLDBOLT_APP_DIR="${PROJECT_SOURCE_DIR}/app")
 
@@ -134,7 +134,7 @@ if(WORLDBOLT_BUILD_APP)
         COMMAND worldbolt_app --model learned --weights ${PROJECT_SOURCE_DIR}/models/patch-predictor-v1.safetensors
                 --backend reference --frames 12 --events)
     set_tests_properties(cli.events PROPERTIES
-        PASS_REGULAR_EXPRESSION "events      [0-9]+ published by the engine during the run.*processor \\(reference backend\\).*computed  190 kernels in [0-9.]+ ms.*source    [0-9.]+ ms over 12 times.*predict   [0-9.]+ ms over 10 times")
+        PASS_REGULAR_EXPRESSION "events      [0-9]+ published by the engine during the run.*processor \\(reference backend\\).*computed  190 kernels in [0-9.]+ ms.*source +[0-9.]+ ms over 12 times.*predict +[0-9.]+ ms over 10 times")
     # What a weights file holds, from its header alone.
     add_test(NAME cli.weights_info
         COMMAND worldbolt_app --weights-info ${PROJECT_SOURCE_DIR}/models/patch-predictor-v3.safetensors)
@@ -171,6 +171,12 @@ if(WORLDBOLT_BUILD_APP)
     set(worldbolt_cli_events "${CMAKE_CURRENT_BINARY_DIR}/cli.wbevents")
     add_test(NAME cli.events_file COMMAND worldbolt_app --frames 6 --size 32x32 --events-file ${worldbolt_cli_events})
     set_tests_properties(cli.events_file PROPERTIES PASS_REGULAR_EXPRESSION "events      [0-9]+ written to [^\n]* by the end of the session")
+    # And that file told again, by a command that runs nothing.
+    add_test(NAME cli.events_read COMMAND worldbolt_app --events-read ${worldbolt_cli_events})
+    set_tests_properties(cli.events_read PROPERTIES
+        PASS_REGULAR_EXPRESSION "events      [0-9]+ read from [^\n]*.*steps       6 whole: .*longest     step [1-6], [0-9.]+ ms: source ")
+    set_tests_properties(cli.events_file PROPERTIES FIXTURES_SETUP worldbolt_cli_events)
+    set_tests_properties(cli.events_read PROPERTIES FIXTURES_REQUIRED worldbolt_cli_events)
 
     # The trainer from its command line: what it is asked without recordings is refused with its usage.
     add_test(NAME cli.train_help COMMAND worldbolt_train --help)

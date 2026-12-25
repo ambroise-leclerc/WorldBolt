@@ -87,6 +87,8 @@ struct Options {
     std::filesystem::path weightsInfo; ///< Print what this weights file holds, then stop.
     /// Print what the image encoder of this weights file is, what it asks of a backend, and the
     /// plan it is given on this machine, then stop.
+    std::filesystem::path eventsRead;           ///< Tell the run whose events this file holds, then stop.
+    std::optional<std::uint64_t> eventsStep;    ///< And of that run, this step only, event by event. Counted from 1.
     std::filesystem::path encoderInfo;
     std::size_t encoderHeads{6}; ///< The heads of each of its attentions, which its weights do not say.
     /// With --encoder-info and --backend: the encoder is also computed by two backends, that one
@@ -186,6 +188,10 @@ constexpr std::string_view usage =
     "  --events-file FILE          write every event the engine publishes during the run to FILE, as\n"
     "                              text, one event a line. With --view: those of every session started\n"
     "                              from the window, and of what the window draws\n"
+    "  --events-read FILE          tell again the run whose events FILE holds: what each executor did,\n"
+    "                              what each memory held, how long its steps took and which was the\n"
+    "                              longest. Nothing is computed again. Used alone\n"
+    "  --events-step N             with --events-read, tell the step numbered N, event by event\n"
     "  --frames N                  steps to run, 0 until the source ends (default: 300)\n"
     "  --size WIDTHxHEIGHT         geometry of the synthetic or simulated source (default: 128x128)\n"
     "  --seed N                    seed of the synthetic or simulated source (default: 1)\n"
@@ -299,6 +305,18 @@ template <typename Integer>
             const auto text = value();
             if (!text) { return std::unexpected(text.error()); }
             options.weightsInfo = *text;
+        } else if (argument == "--events-read") {
+            const auto text = value();
+            if (!text) { return std::unexpected(text.error()); }
+            options.eventsRead = *text;
+        } else if (argument == "--events-step") {
+            const auto text = value();
+            if (!text) { return std::unexpected(text.error()); }
+            const auto step = parseInteger<std::uint64_t>(*text);
+            if (!step || *step == 0) {
+                return fail(ErrorCode::InvalidArgument, std::format("'{}' is not the number of a step, counted from 1", *text));
+            }
+            options.eventsStep = *step;
         } else if (argument == "--encoder-info") {
             const auto text = value();
             if (!text) { return std::unexpected(text.error()); }
@@ -726,6 +744,17 @@ template <typename Integer>
     }
     if (!options.weightsInfo.empty() && arguments.size() != 2) {
         return fail(ErrorCode::InvalidArgument, "--weights-info FILE is used alone");
+    }
+    if (options.eventsStep && options.eventsRead.empty()) {
+        return fail(ErrorCode::InvalidArgument, "--events-step is only used with --events-read");
+    }
+    if (!options.eventsRead.empty()) {
+        // It tells a run that is over, and starts none.
+        for (const std::string_view argument : arguments) {
+            if (argument.starts_with("--") && argument != "--events-read" && argument != "--events-step") {
+                return fail(ErrorCode::InvalidArgument, std::format("--events-read is used with --events-step only, not with {}", argument));
+            }
+        }
     }
     if (headsGiven && options.encoderInfo.empty()) {
         return fail(ErrorCode::InvalidArgument, "--encoder-heads is only used with --encoder-info");

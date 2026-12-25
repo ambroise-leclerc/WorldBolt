@@ -176,6 +176,9 @@ build-gcc/app/worldbolt --frames 120 --model linear
 build-gcc/app/worldbolt --frames 120 --model learned --weights models/patch-predictor-v3.safetensors --events-file run.events
 # The same from a window: every session started from it, and what the window drew
 build-gcc/app/worldbolt --view --model learned --weights models/patch-predictor-v6.safetensors --events-file window.events
+# And tell a run again from that file, its longest step, or one step event by event: nothing is computed
+build-gcc/app/worldbolt --events-read run.events
+build-gcc/app/worldbolt --events-read run.events --events-step 82
 
 # Another scene of the simulated source, drawn from its number: the summary gives its figures
 build-gcc/app/worldbolt --source simulated --scene 7 --frames 120
