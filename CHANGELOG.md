@@ -39,6 +39,8 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- Compressed MetaImage sequences (`.mha`) are read, by a decoder of the zlib format written here: no dependency is added. A damaged file is
+  refused when it is opened.
 - While a session runs, the observed image of the window says the oldest frame it can be of, "frame N or later"; paused or over, it
   still names its frame.
 - `--second-pulsates` has the second cavity of a scene pulsate by a cycle of its own, in tissue that keeps its area; the window has a

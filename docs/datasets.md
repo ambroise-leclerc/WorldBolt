@@ -44,9 +44,9 @@ by a third party under a more permissive tag: the tag is not the owner's.
   on every real set, as on the simulated one.
 - **Split by subject**, never by clip: several sets hold many clips of one person.
 - **Formats.** The workshop reads its own recordings, NIfTI-1, uncompressed monochrome DICOM, and
-  uncompressed MetaImage sequences whose elements follow their header (`.mha`,
-  [ADR-019](adr/ADR-019-metaimage-sequences.md)): a compressed one, or one whose elements are in
-  another file, is not read. HDF5 and MP4 need a converter that does not exist yet
+  MetaImage sequences, compressed or not, whose elements follow their header (`.mha`,
+  [ADR-019](adr/ADR-019-metaimage-sequences.md)): one whose elements are in another file is not
+  read. HDF5 and MP4 need a converter that does not exist yet
   ([roadmap](roadmap.md), track D). No set of this survey was read yet.
 
 ## Sequences that come with the motion of the probe
@@ -124,8 +124,8 @@ build-gcc/app/worldbolt-data set.wbset --from fetched --into recordings
 
 Every file is checked against its digest before anything is written. Each sequence becomes a
 recording whose stream names its set, its version and its licence as stated, and an index says
-what each recording was made from and what was lost on the way. Only uncompressed MetaImage
-sequences are read (ADR-019). **No set of this page was imported**: the tool was tried on
+what each recording was made from and what was lost on the way. Only MetaImage sequences are
+read, compressed or not (ADR-019). **No set of this page was imported**: the tool was tried on
 files built for it.
 
 ## What could not be verified

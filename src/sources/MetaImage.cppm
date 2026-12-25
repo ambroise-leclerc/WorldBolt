@@ -7,11 +7,12 @@
 //       "Key = Value" a line, then the elements. A file of two dimensions is one frame; of three,
 //       one frame for each plane along the last, in the order they are stored.
 //
-// What is read: uncompressed elements that follow the header in the same file, of one channel,
-// as integers of 8, 16 or 32 bits or floats of 32 or 64 bits, in either byte order.
+// What is read: elements that follow the header in the same file, of one channel, as integers of
+// 8, 16 or 32 bits or floats of 32 or 64 bits, in either byte order; as they are, or compressed in
+// the zlib format, all frames in one stream, which is how the format does it. A compressed file is
+// read once whole when it is opened, to find it damaged there and not in the middle of a session.
 //
-// What is not, and is refused with the reason: compressed elements; elements in another file;
-// several channels. And what is ignored: every other line of the header. A file of a tracked
+// What is not, and is refused with the reason: elements in another file; several channels. And what is ignored: every other line of the header. A file of a tracked
 // sequence states a pose of the probe for each frame there: it is not read, and no action is
 // made of it. The format gives the spacing of the elements and no unit for it: nothing is stated
 // of what a column covers.
@@ -25,6 +26,7 @@ export module worldbolt.sources.metaimage;
 import std;
 import worldbolt.core;
 import worldbolt.sources;
+import worldbolt.sources.inflate;
 
 namespace worldbolt {
 
@@ -121,6 +123,8 @@ public:
         std::optional<MetaElement> element;
         bool bigEndian = false;
         bool binary = true;
+        bool compressed = false;
+        std::optional<std::uint64_t> compressedBytes; // as the header says it, when it does
         bool located = false;
         std::string line;
         std::size_t read = 0;
@@ -198,8 +202,11 @@ public:
             } else if (key == "BinaryDataByteOrderMSB" || key == "ElementByteOrderMSB") {
                 bigEndian = yes();
             } else if (key == "CompressedData") {
-                if (yes()) {
-                    return wrong(ErrorCode::Unsupported, "holds compressed elements: only uncompressed MetaImage files are read");
+                compressed = yes();
+            } else if (key == "CompressedDataSize") {
+                compressedBytes = whole(value);
+                if (!compressedBytes) {
+                    return wrong(ErrorCode::Format, std::format("declares compressed elements of '{}' bytes", value));
                 }
             } else if (key == "HeaderSize") {
                 return wrong(ErrorCode::Unsupported, "places its elements by a header size: only elements that follow the header are read");
@@ -229,10 +236,24 @@ public:
         std::error_code sizeError;
         const std::uintmax_t fileBytes = std::filesystem::file_size(path, sizeError);
         const std::uint64_t frameBytes = static_cast<std::uint64_t>(geometry.pixelCount()) * bytesOf(*element);
-        if (sizeError || frames > (std::numeric_limits<std::uint64_t>::max() - dataOffset) / frameBytes || fileBytes < dataOffset + frames * frameBytes) {
+        if (sizeError || fileBytes < dataOffset || frames > (std::numeric_limits<std::uint64_t>::max() - dataOffset) / frameBytes) {
+            return wrong(ErrorCode::Format, "is shorter than the frames it declares");
+        }
+        std::uint64_t stored = fileBytes - dataOffset;
+        if (compressed) {
+            if (compressedBytes && *compressedBytes > stored) {
+                return wrong(ErrorCode::Format, "is shorter than the compressed elements it declares");
+            }
+            stored = compressedBytes.value_or(stored);
+        }
+        // Before anything is held for a frame: a few bytes cannot stand for the frames of a large header.
+        if (compressed ? frames * frameBytes / mostInflation > stored : stored < frames * frameBytes) {
             return wrong(ErrorCode::Format, "is shorter than the frames it declares");
         }
         std::unique_ptr<MetaImageSource> source{new MetaImageSource{std::move(file), path, geometry, frames, dataOffset, *element, bigEndian}};
+        if (compressed) {
+            source->compressedBytes_ = stored;
+        }
         source->description_ = {.name = "MetaImage, frames as stored (orientation and spacing not applied)",
                                 .geometry = geometry,
                                 .modality = options.modality,
@@ -242,6 +263,9 @@ public:
         if (options.window) {
             source->low_ = options.window->first;
             source->high_ = options.window->second;
+            if (auto whole = source->readWhole(); !whole) {
+                return std::unexpected(whole.error());
+            }
         } else if (auto ranged = source->findRange(); !ranged) {
             return std::unexpected(ranged.error());
         }
@@ -280,7 +304,42 @@ private:
         : file_{std::move(file)}, path_{std::move(path)}, frames_{frames}, dataOffset_{dataOffset}, element_{element}, bigEndian_{bigEndian},
           buffer_(geometry.pixelCount() * bytesOf(element)) {}
 
+    /// The next frame of the compressed stream, which is read in order: from its beginning again when a frame before is asked.
+    [[nodiscard]] Result<void> inflateFrame(std::uint64_t index) {
+        const auto named = [&](const Error& error) { return fail(error.code, std::format("'{}' cannot be read: {}", path_.string(), error.message)); };
+        if (!inflater_ || index < inflated_) {
+            inflater_.emplace([this, at = dataOffset_, left = *compressedBytes_](std::span<std::uint8_t> into) mutable -> std::size_t {
+                const auto asked = static_cast<std::streamsize>(std::min<std::uint64_t>(into.size(), left));
+                file_.clear();
+                file_.seekg(static_cast<std::streamoff>(at));
+                file_.read(reinterpret_cast<char*>(into.data()), asked);
+                const auto got = static_cast<std::uint64_t>(std::max<std::streamsize>(file_.gcount(), 0));
+                at += got;
+                left -= got;
+                return static_cast<std::size_t>(got);
+            });
+            inflated_ = 0;
+        }
+        for (; inflated_ <= index; ++inflated_) {
+            if (auto read = inflater_->read(buffer_); !read) {
+                return named(read.error());
+            }
+        }
+        if (inflated_ == frames_) {
+            if (auto ended = inflater_->finish(); !ended) {
+                return named(ended.error());
+            }
+        }
+        return {};
+    }
+
+    /// Reads a compressed file whole, so that it is found damaged when it is opened. One that is not compressed has its size alone checked.
+    [[nodiscard]] Result<void> readWhole() { return compressedBytes_ ? inflateFrame(frames_ - 1) : Result<void>{}; }
+
     [[nodiscard]] Result<void> readFrame(std::uint64_t index) {
+        if (compressedBytes_) {
+            return inflateFrame(index);
+        }
         file_.clear();
         file_.seekg(static_cast<std::streamoff>(dataOffset_ + index * buffer_.size()));
         file_.read(reinterpret_cast<char*>(buffer_.data()), static_cast<std::streamsize>(buffer_.size()));
@@ -338,6 +397,9 @@ private:
     double high_{1.0};
     bool flat_{false}; ///< The file holds one value, the largest there is: it is shown black, under its window.
     std::vector<std::uint8_t> buffer_;
+    std::optional<std::uint64_t> compressedBytes_; ///< The size of the compressed elements. None: they are not compressed.
+    std::optional<Inflater> inflater_;
+    std::uint64_t inflated_{0}; ///< Frames that came out of `inflater_`.
     std::uint64_t index_{0};
 };
 
