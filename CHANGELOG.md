@@ -39,6 +39,8 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- `worldbolt-data --describe` writes the manifest of a published set from the folder it was fetched to. Two sequences of a published set were
+  imported with it, the first acquired images the workshop read: no version of the patch predictor comes near persistence on them.
 - Compressed MetaImage sequences (`.mha`) are read, by a decoder of the zlib format written here: no dependency is added. A damaged file is
   refused when it is opened.
 - While a session runs, the observed image of the window says the oldest frame it can be of, "frame N or later"; paused or over, it

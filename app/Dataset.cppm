@@ -77,6 +77,24 @@ constexpr std::size_t mostDatasetFiles = 100000;
 /// four in the 256 bytes a recording keeps of its name.
 constexpr std::size_t longestSetWord = 40;
 
+/// The origin of a word of a manifest: real, simulated or synthetic. Nothing for another.
+[[nodiscard]] std::optional<Provenance> originOf(std::string_view word) {
+    return word == "real"        ? std::optional{Provenance::Real}
+           : word == "simulated" ? std::optional{Provenance::Simulated}
+           : word == "synthetic" ? std::optional{Provenance::Synthetic}
+                                 : std::nullopt;
+}
+
+/// The modality of a word of a manifest, as the workshop names it.
+[[nodiscard]] std::optional<Modality> modalityOf(std::string_view word) {
+    for (const Modality each : {Modality::Unknown, Modality::Ultrasound, Modality::MagneticResonance, Modality::ComputedTomography}) {
+        if (toString(each) == word) {
+            return each;
+        }
+    }
+    return std::nullopt;
+}
+
 /// The name the stream of a recording made from a file of a set bears.
 [[nodiscard]] std::string streamNameOf(const Dataset& set, const DatasetFile& file) {
     return std::format("{} {}, {}; licence as stated: {}; frames as stored (orientation and spacing not applied)", set.name, set.version,
@@ -162,15 +180,11 @@ constexpr std::size_t longestSetWord = 40;
             std::string origin;
             read = word("the origin of its data", origin, 16);
             if (read) {
-                if (origin == "real") {
-                    set.origin = Provenance::Real;
-                } else if (origin == "simulated") {
-                    set.origin = Provenance::Simulated;
-                } else if (origin == "synthetic") {
-                    set.origin = Provenance::Synthetic;
-                } else {
+                const auto known = originOf(origin);
+                if (!known) {
                     return fail(ErrorCode::Format, std::format("line {} of the manifest: '{}' is not real, simulated or synthetic", lines + 1, origin));
                 }
+                set.origin = *known;
             }
         } else if (kind == "f") {
             if (fields.size() != 4) {
@@ -186,12 +200,7 @@ constexpr std::size_t longestSetWord = 40;
             if (fields[2].size() != 64 || !std::ranges::all_of(fields[2], [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); })) {
                 return fail(ErrorCode::Format, std::format("line {} of the manifest: the SHA-256 of a file is 64 digits, 0 to 9 and a to f", lines + 1));
             }
-            std::optional<Modality> modality;
-            for (const Modality each : {Modality::Unknown, Modality::Ultrasound, Modality::MagneticResonance, Modality::ComputedTomography}) {
-                if (toString(each) == fields[3]) {
-                    modality = each;
-                }
-            }
+            const std::optional<Modality> modality = modalityOf(fields[3]);
             if (!modality) {
                 return fail(ErrorCode::Format, std::format("line {} of the manifest: '{}' is not a modality the workshop names", lines + 1, fields[3]));
             }
@@ -269,6 +278,92 @@ constexpr std::size_t longestSetWord = 40;
         hashed.add(std::span{reinterpret_cast<const std::uint8_t*>(piece.data()), static_cast<std::size_t>(file.gcount())});
     }
     return file.bad() ? std::nullopt : std::optional{hashed.digest()};
+}
+
+/// A manifest written from the files of a folder: the set it states, and what it left out.
+struct Described {
+    Dataset set;
+    std::vector<std::string> left; ///< Files under the folder that the manifest does not name, by their paths there.
+};
+
+/// Writes at `manifest` the manifest of the set `stated`, whose files are the MetaImage sequences under `from`: each with
+/// its SHA-256, in the order of their paths, all of `modality`. What the set is, its version and its licence, is what
+/// whoever writes it states: the folder says none of it. A file or a folder whose name begins with a dot is left out, as are
+/// links and files of other formats, and each is given back. A sequence the reader cannot read, or two that would
+/// make one recording, stop it: the import would refuse them. Nothing is written over.
+[[nodiscard]] Result<Described> writeManifest(Dataset stated, Modality modality, const std::filesystem::path& from, const std::filesystem::path& manifest) {
+    std::error_code error;
+    Described described;
+    std::vector<std::string> paths;
+    for (auto entry = std::filesystem::recursive_directory_iterator{from, error}; !error && entry != std::filesystem::recursive_directory_iterator{}; entry.increment(error)) {
+        const std::string name = entry->path().filename().string();
+        const std::string path = entry->path().lexically_relative(from).generic_string();
+        std::error_code asked;
+        const auto kind = entry->symlink_status(asked).type();
+        if (asked) {
+            return fail(ErrorCode::Io, std::format("'{}' cannot be read: {}", entry->path().string(), asked.message()));
+        }
+        if (kind == std::filesystem::file_type::directory) {
+            if (name.starts_with('.')) {
+                entry.disable_recursion_pending();
+                described.left.push_back(path + "/");
+            }
+        } else if (kind == std::filesystem::file_type::regular && !name.starts_with('.') && entry->path().extension() == ".mha") {
+            if (paths.size() == mostDatasetFiles) {
+                return fail(ErrorCode::InvalidArgument, std::format("'{}' holds more than {} sequences, which is the most a manifest names", from.string(), mostDatasetFiles));
+            }
+            paths.push_back(path);
+        } else {
+            described.left.push_back(path);
+        }
+    }
+    if (error) {
+        return fail(ErrorCode::Io, std::format("'{}' cannot be read as a folder: {}", from.string(), error.message()));
+    }
+    if (paths.empty()) {
+        return fail(ErrorCode::InvalidArgument, std::format("'{}' holds no MetaImage sequence (.mha): there is no set to describe", from.string()));
+    }
+    std::ranges::sort(paths);
+    std::ranges::sort(described.left);
+    // The words first: hashing a set takes minutes, and a word that is refused is known at once.
+    stated.files = {{.path = "any.mha", .sha256 = std::string(64, '0'), .modality = modality}};
+    if (const auto read = parseDataset(encodeDataset(stated)); !read || *read != stated) {
+        return fail(ErrorCode::InvalidArgument, read ? std::string{"a word of the manifest holds what a manifest cannot"} : read.error().message);
+    }
+    stated.files.clear();
+    std::map<std::string, std::string> recordings;
+    for (const std::string& path : paths) {
+        const auto [other, first] = recordings.emplace(std::filesystem::path{path}.stem().string(), path);
+        if (!first) {
+            return fail(ErrorCode::InvalidArgument, std::format("'{}' and '{}' would make one recording: the set cannot be imported as it is", other->second, path));
+        }
+    }
+    for (const std::string& path : paths) {
+        if (const auto source = MetaImageSource::open(from / path, {.modality = modality, .origin = stated.origin, .window = std::nullopt}); !source) {
+            return fail(source.error().code, std::format("{}. No manifest is written: the import would stop there", source.error().message));
+        }
+        const auto digest = digestOf(from / path);
+        if (!digest) {
+            return fail(ErrorCode::Io, std::format("'{}' cannot be read", (from / path).string()));
+        }
+        stated.files.push_back({.path = path, .sha256 = *digest, .modality = modality});
+    }
+    const std::string text = encodeDataset(stated);
+    if (const auto read = parseDataset(text); !read || *read != stated) {
+        return fail(ErrorCode::InvalidArgument, read ? std::string{"the path of a file holds what a manifest cannot"} : read.error().message);
+    }
+    std::ofstream written{manifest, std::ios::binary | std::ios::noreplace};
+    if (!written) {
+        return fail(ErrorCode::Io, std::format("cannot create '{}': its folder must exist, and a manifest is not written over", manifest.string()));
+    }
+    written << text;
+    written.close();
+    if (!written) {
+        std::filesystem::remove(manifest, error);
+        return fail(ErrorCode::Io, std::format("cannot write '{}'", manifest.string()));
+    }
+    described.set = std::move(stated);
+    return described;
 }
 
 /// A recording made from a file of a set.
@@ -452,6 +547,9 @@ struct Imported {
 
 constexpr std::string_view dataUsage =
     "Usage: worldbolt-data MANIFEST --from FOLDER --into FOLDER\n"
+    "       worldbolt-data --describe MANIFEST --from FOLDER --name NAME --set-version VERSION\n"
+    "                      --address URL --licence LICENCE --licence-read DAY --origin ORIGIN\n"
+    "                      --modality MODALITY [--limits WORDS]\n"
     "\n"
     "Brings a published set of images into the workshop as recordings. The workshop fetches\n"
     "nothing: FOLDER holds the files as they were fetched, and MANIFEST says which set they are of,\n"
@@ -463,6 +561,17 @@ constexpr std::string_view dataUsage =
     "\n"
     "  --from FOLDER       where the files of the set are\n"
     "  --into FOLDER       where the recordings and their index go\n"
+    "  --describe MANIFEST write the manifest of the MetaImage sequences (.mha) that are under FOLDER, each\n"
+    "                      with its SHA-256. What the set is, is what you state: the workshop quotes the\n"
+    "                      licence, as its publisher states it, and does not interpret it\n"
+    "  --name, --set-version, --address, --licence, --licence-read\n"
+    "                      the name of the set, its version, where it was fetched from, its licence, and\n"
+    "                      the day that was read, such as 2026-12-26\n"
+    "  --origin ORIGIN     what its data is: real, simulated or synthetic\n"
+    "  --modality MODALITY what its images are: ultrasound, \"magnetic resonance\",\n"
+    "                      \"computed tomography\" or unknown\n"
+    "  --limits WORDS      what the licence limits, as you read it: attribution, non-commercial, share-alike,\n"
+    "                      research-only, separated by commas, or none. Left out: said to be unread\n"
     "  --digest FILE...    print the SHA-256 of files, to write a manifest with\n"
     "  --help              print this text\n"
     "\n"

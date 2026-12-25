@@ -34,14 +34,17 @@ int main(int argc, char** argv) {
         return 0;
     }
     std::filesystem::path manifest;
-    std::filesystem::path from;
-    std::filesystem::path into;
+    // Each option, with what was given for it: none is given twice, and none is left without its value.
+    std::map<std::string_view, std::string> given;
+    static constexpr std::array<std::string_view, 11> known{"--from", "--into", "--describe", "--name", "--set-version", "--address", "--licence", "--licence-read", "--origin", "--modality", "--limits"};
     for (std::size_t i = 0; i < arguments.size(); ++i) {
-        if (arguments[i] == "--from" || arguments[i] == "--into") {
+        if (std::ranges::contains(known, arguments[i])) {
             if (i + 1 == arguments.size()) {
-                return refused(std::format("{} takes a folder", arguments[i]));
+                return refused(std::format("{} takes a value", arguments[i]));
             }
-            (arguments[i] == "--from" ? from : into) = arguments[i + 1];
+            if (!given.emplace(arguments[i], arguments[i + 1]).second) {
+                return refused(std::format("{} is given twice", arguments[i]));
+            }
             ++i;
         } else if (arguments[i].starts_with("--")) {
             return refused(std::format("unknown option '{}'", arguments[i]));
@@ -51,9 +54,51 @@ int main(int argc, char** argv) {
             return refused("one manifest at a time");
         }
     }
-    if (manifest.empty() || from.empty() || into.empty()) {
+    if (given.contains("--describe")) {
+        if (!manifest.empty() || given.contains("--into")) {
+            return refused("--describe writes a manifest and imports nothing: it takes no other manifest, and no --into");
+        }
+        for (const std::string_view needed : known | std::views::drop(3) | std::views::take(7)) {
+            if (!given.contains(needed)) {
+                return refused(std::format("--describe needs {}: the files of a set do not say it", needed));
+            }
+        }
+        if (!given.contains("--from")) {
+            return refused("--describe needs --from");
+        }
+        const auto origin = app::originOf(given["--origin"]);
+        const auto modality = app::modalityOf(given["--modality"]);
+        if (!origin || !modality) {
+            return refused(!origin ? std::format("'{}' is not real, simulated or synthetic", given["--origin"]) : std::format("'{}' is not a modality the workshop names", given["--modality"]));
+        }
+        const auto described = app::writeManifest({.name = given["--name"],
+                                                   .version = given["--set-version"],
+                                                   .address = given["--address"],
+                                                   .licence = given["--licence"],
+                                                   .limits = given["--limits"],
+                                                   .read = given["--licence-read"],
+                                                   .origin = *origin,
+                                                   .files = {}},
+                                                  *modality, given["--from"], given["--describe"]);
+        if (!described) {
+            std::cerr << "worldbolt-data: " << toString(described.error().code) << ": " << described.error().message << '\n';
+            return 1;
+        }
+        std::cout << std::format("described   {} sequences of \"{}\", version {}, in {}\n", described->set.files.size(), described->set.name, described->set.version, given["--describe"]);
+        if (!described->left.empty()) {
+            std::cout << std::format("left out    {} files or folders: other formats, links, or names that begin with a dot; the first is {}\n", described->left.size(), described->left.front());
+        }
+        std::cout << "The name, the version, the origin and the licence are what you stated: read them again. The workshop checked none of them.\n";
+        return 0;
+    }
+    if (const auto stray = std::ranges::find_if(given, [](const auto& entry) { return entry.first != "--from" && entry.first != "--into"; }); stray != given.end()) {
+        return refused(std::format("{} is only used with --describe", stray->first));
+    }
+    if (manifest.empty() || !given.contains("--from") || !given.contains("--into")) {
         return refused("a manifest, --from and --into are needed");
     }
+    const std::filesystem::path from = given["--from"];
+    const std::filesystem::path into = given["--into"];
     const auto set = app::readDataset(manifest);
     if (!set) {
         std::cerr << "worldbolt-data: " << toString(set.error().code) << ": " << set.error().message << '\n';

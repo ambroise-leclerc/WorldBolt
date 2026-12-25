@@ -25,11 +25,11 @@ periodic motion of tissue.
 
 | Order | Set | Why | What it costs |
 |---|---|---|---|
-| 1 | **Freehand ultrasound without external trackers** (Zenodo 7740734), then TUS-REC2024 | Real B-mode frames with a tracked pose for every frame, uncompressed. The anatomy is a forearm, so the image moves because the probe does: the cleanest test of a model that is told the action | 8.5 GB under CC BY 4.0 for the first. TUS-REC2024 is 89 GB under CC BY-NC-SA 4.0, with a policy that forbids commercial use |
+| 1 | **Freehand ultrasound without external trackers** (Zenodo 7740734), then TUS-REC2024 | Real B-mode frames with a tracked pose for every frame. Its 228 sequences are `.mha` files; the two that were read are compressed (2026-12-26). The anatomy is a forearm, so the image moves because the probe does: the cleanest test of a model that is told the action | 8.5 GB under CC BY 4.0 for the first. TUS-REC2024 is 89 GB under CC BY-NC-SA 4.0, with a policy that forbids commercial use |
 | 2 | **Open-H-Embodiment**, its `Ultrasound/` folder | The only source found with ultrasound video paired with the state and the actions of a robot, at scale, under CC BY 4.0; its card names world models as an intended use | Video is MP4, so lossy; the actions come in several conventions that must be mapped to the workshop's arm |
 | 3 | **Open-H-RF**, subset `tue-carotid` | A pulsating vessel under a linear probe, as raw channel data: the real counterpart of the simulated source. It lets the physics of the simulation be compared with a measurement before anything is learned | About 5 GB a file, and a beamforming step |
 | 4 | **EchoXFlow** | The largest echocardiography video set that needs no registration: 26,356 B-mode recordings with ECG | CC BY-NC-SA 4.0: weights trained on it would have to be kept apart from weights meant for release. A decision to take first |
-| 5 | **PhysioNet gastric cine loops**, **ThrombUS+** | Small, CC BY 4.0. The gastric set (1.3 GB, healthy volunteers) is the lowest-risk real video to build the import path with; ThrombUS+ is the only open set already in DICOM | Their pixel formats were not checked against the workshop's DICOM reader |
+| 5 | **PhysioNet gastric cine loops**, **ThrombUS+** | Small, CC BY 4.0. The gastric set (1.3 GB, healthy volunteers) is the lowest-risk real video to build the import path with; ThrombUS+ is the only open set already in DICOM | The gastric set is 480 MP4 and 242 PNG files, by the list of digests its publisher gives (read on 2026-12-26): the workshop reads neither. The pixel format of ThrombUS+ was not checked against the workshop's DICOM reader |
 
 **To avoid for now:** the EchoNet family (a personal agreement, no redistribution, no derivative
 works); MIMIC-IV-ECHO (personal credentialing, access that cannot be shared); CLUST (use limited
@@ -47,7 +47,8 @@ by a third party under a more permissive tag: the tag is not the owner's.
   MetaImage sequences, compressed or not, whose elements follow their header (`.mha`,
   [ADR-019](adr/ADR-019-metaimage-sequences.md)): one whose elements are in another file is not
   read. HDF5 and MP4 need a converter that does not exist yet
-  ([roadmap](roadmap.md), track D). No set of this survey was read yet.
+  ([roadmap](roadmap.md), track D). Of this survey, two sequences of
+  the forearm set were read, and no set whole.
 
 ## Sequences that come with the motion of the probe
 
@@ -118,14 +119,18 @@ It may be left out: the licence is then said, everywhere, to be one to read. Eac
 these terms, and weights trained on it state them.
 
 ```bash
-build-gcc/app/worldbolt-data --digest fetched/*.mha          # the digests, to write the manifest with
+build-gcc/app/worldbolt-data --describe set.wbset --from fetched --name "Name of the set" --set-version v1.2 \
+    --address https://example.org/the-set --licence "CC BY-NC-SA 4.0" --licence-read 2026-12-25 \
+    --limits "attribution, non-commercial, share-alike" --origin real --modality ultrasound
 build-gcc/app/worldbolt-data set.wbset --from fetched --into recordings
 ```
 
-Every file is checked against its digest before anything is written. Each sequence becomes a
+The first command writes the manifest: it finds the sequences and their digests, and states of the
+set what it is told. Every file is checked against its digest before anything is written. Each sequence becomes a
 recording whose stream names its set, its version and its licence as stated, and an index says
 what each recording was made from and what was lost on the way. Only MetaImage sequences are
-read, compressed or not (ADR-019). **No set of this page was imported**: the tool was tried on
+read, compressed or not (ADR-019). **No set of this page was imported whole**: two sequences
+of the forearm set were ([what the models made of them](../models/README.md#on-acquired-images)), and the tool was tried on
 files built for it.
 
 ## What could not be verified
