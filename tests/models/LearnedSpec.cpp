@@ -952,6 +952,40 @@ const speclab::Register saysWhatItsBricksTook{"The patch predictor says what eac
         .Execute();
 }};
 
+const speclab::Register holdsItsWeightsAndNoMore{"A model on a watched backend holds its weights between two steps, and nothing once it is gone", "models,integration", [] {
+    return speclab::Test("MOD-LEARNED-020")
+        .Then("what the stream says is held after the model is loaded is the bytes of its weights, as its bricks count them; a prediction takes more while it is made, and gives all of it back", [] {
+            const auto events = std::make_shared<EventStream>();
+            const auto watched = std::make_shared<const compute::WatchedBackend>(std::make_shared<const compute::ReferenceBackend>(), events);
+            const auto held = [&] {
+                const Totals totals = events->totals();
+                const auto found = totals.held.find(compute::hostDomain.value);
+                return found != totals.held.end() ? found->second : std::int64_t{0};
+            };
+            {
+                auto loaded = PatchPredictor::load(std::filesystem::path{WORLDBOLT_MODELS_DIR} / "patch-predictor-v6.safetensors", watched);
+                Assertions::require(loaded.has_value(), "version 6 must load");
+                PatchPredictor& model = **loaded;
+                const PatchPredictor::Bricks bricks = model.bricks();
+                const auto numbers = [](std::size_t inputs, std::size_t hidden, std::size_t outputs) { return inputs * hidden + hidden + hidden * outputs + outputs; };
+                const auto weights = static_cast<std::int64_t>(4 * (numbers(bricks.pixels, bricks.encoderHidden, bricks.latent) +
+                                                                    numbers(bricks.predictorInputs, bricks.predictorHidden, bricks.latent) +
+                                                                    numbers(bricks.latent, bricks.decoderHidden, bricks.pixels)));
+                Assertions::assertEqual(weights, held());
+                Assertions::require(model.observe(synthetic(100, 3)).has_value() && model.observe(synthetic(100, 4)).has_value(), "the model must observe two frames");
+                for (int step = 0; step < 3; ++step) {
+                    Assertions::require(model.predict(1).has_value(), "the next frame must be predicted");
+                    Assertions::assertEqual(weights, held());
+                }
+                const std::int64_t most = events->totals().mostHeld.at(compute::hostDomain.value);
+                std::println("version 6 on a watched reference backend: {} bytes of weights held, {} at most while it predicts", weights, most);
+                Assertions::assertTrue(most > weights, "a prediction takes memory while it is made");
+            }
+            Assertions::assertEqual(std::int64_t{0}, held());
+        })
+        .Execute();
+}};
+
 const speclab::Register trainedOnTheSimulatedSource{"Trained on the simulated source, the patch predictor does better than both references on it", "models,integration", [] {
     return speclab::Test("MOD-LEARNED-008")
         .Then("on a simulated stream kept out of training, versions 2 and 3 are below 0.8 times persistence, itself below linear extrapolation; version 1 is not", [] {

@@ -218,9 +218,9 @@ measured. Its rows are folded, so that the conditions of a measure are one click
 picture (H-42). Beside the scene, the pictures are drawn in a corner of the scene and their words
 listed in the column, apart from them. One card only is drawn; with two cards of one model, what
 each holds is told apart, what each computes is not: their kernels bear one name in the stream.
-The gauge of a memory is small,
-and what a model of a few megabytes holds of a card of gigabytes is two pixels of it; under host
-memory the words "0 B counted" say little without the line that explains them, which is folded.
+The gauge of a memory is small, and what a model of a few megabytes holds of a card of gigabytes
+is two pixels of it; under host memory the word "counted" says little without the line that
+explains it, which is folded.
 
 **Of the arm.** The three scales of its view are told in words and by two faint strokes only
 (H-43), and the scale of its past changes when the cavity, the tip or an estimate goes further.
