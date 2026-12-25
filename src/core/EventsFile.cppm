@@ -158,6 +158,12 @@ struct EventsRead {
     std::map<std::uint32_t, std::string> names;    ///< The names the numbers of the events stand for.
     std::map<std::uint32_t, std::string> domains;  ///< What the memory domains are.
     std::uint64_t lost{0};                         ///< Events the file says it does not have.
+
+    /// What a memory domain is, in the words of the file; the host's when no event of the file was about it.
+    [[nodiscard]] std::string domainName(std::uint32_t domain) const {
+        const auto found = domains.find(domain);
+        return found != domains.end() ? found->second : domain == hostMemory ? std::string{"host memory"} : std::format("memory domain {}", domain);
+    }
 };
 
 /// Reads an events file. Fails with Format, and the number of the line, when the file is not one

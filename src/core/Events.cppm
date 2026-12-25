@@ -87,6 +87,70 @@ struct PartTotals {
     bool operator==(const PartTotals&) const = default;
 };
 
+/// The number of the memory domain of the host, as the compute engine has it.
+constexpr std::uint32_t hostMemory = 0;
+
+/// The two ends of a link (ADR-012, point 2), as the memory domains it goes between. A link has a
+/// direction: to a card and back from it are two.
+struct LinkEnds {
+    std::uint32_t from{0};
+    std::uint32_t to{0};
+
+    auto operator<=>(const LinkEnds&) const = default;
+};
+
+/// The link an event says bytes went over, or nothing for one that moved none between two memories.
+/// Host memory is one end of each: an operand is placed from it, and fetched back to it, so that what
+/// goes from a card to another is two transfers over two links.
+[[nodiscard]] constexpr std::optional<LinkEnds> linkOf(const Event& event) noexcept {
+    if (event.domain == hostMemory) {
+        return std::nullopt;
+    }
+    switch (event.kind) {
+    case EventKind::Placed: return LinkEnds{.from = hostMemory, .to = event.domain};
+    case EventKind::Fetched: return LinkEnds{.from = event.domain, .to = hostMemory};
+    default: return std::nullopt;
+    }
+}
+
+/// What went over one link. What a link gives depends on the size of a transfer, so that the
+/// transfers are counted by their size too: by the power of two each is at or above.
+struct LinkTotals {
+    struct Size {
+        std::uint64_t transfers{0};
+        std::uint64_t bytes{0};
+
+        bool operator==(const Size&) const = default;
+    };
+    std::uint64_t transfers{0};
+    std::uint64_t bytes{0};
+    std::uint64_t largest{0};              ///< The bytes of the largest one.
+    std::map<std::uint32_t, Size> bySize{}; ///< By the exponent: 10 for 1024 bytes and more, under 2048.
+
+    void add(std::uint64_t moved) {
+        ++transfers;
+        bytes += moved;
+        largest = std::max(largest, moved);
+        Size& size = bySize[moved == 0 ? 0U : static_cast<std::uint32_t>(std::bit_width(moved) - 1)];
+        ++size.transfers;
+        size.bytes += moved;
+    }
+
+    /// The size most of the bytes went by: the mean of the transfers of the power of two that moved
+    /// the most. 0 when nothing moved.
+    [[nodiscard]] std::uint64_t usualBytes() const {
+        const Size* most = nullptr;
+        for (const auto& [exponent, size] : bySize) {
+            if (size.transfers != 0 && (most == nullptr || size.bytes > most->bytes)) {
+                most = &size;
+            }
+        }
+        return most != nullptr ? most->bytes / most->transfers : 0;
+    }
+
+    bool operator==(const LinkTotals&) const = default;
+};
+
 /// What a sequence of events amounts to. Keys are the numbers the events carry.
 struct Totals {
     std::uint64_t events{0};
@@ -97,9 +161,13 @@ struct Totals {
     /// The most that was held at once.
     std::map<std::uint32_t, std::int64_t> mostHeld;
     std::map<std::uint32_t, PartTotals> parts;
+    std::map<LinkEnds, LinkTotals> links; ///< What went from one memory to another.
 
     void add(const Event& event) {
         ++events;
+        if (const auto link = linkOf(event)) {
+            links[*link].add(event.bytes);
+        }
         switch (event.kind) {
         case EventKind::Placed: executors[event.executor].bytesPlaced += event.bytes; break;
         case EventKind::Fetched: executors[event.executor].bytesFetched += event.bytes; break;
@@ -150,8 +218,8 @@ struct Totals {
 }
 
 /// What happened between two totals of the same stream, `earlier` taken before `later`: counts and
-/// times are the differences, what is held is the change, and the most held and the longest time
-/// are `later`'s, since a peak cannot be taken apart.
+/// times are the differences, what is held is the change, and the most held, the longest time and the
+/// largest transfer are `later`'s, since a peak cannot be taken apart.
 [[nodiscard]] Totals since(const Totals& later, const Totals& earlier) {
     Totals result = later;
     result.events -= earlier.events;
@@ -172,6 +240,19 @@ struct Totals {
         PartTotals& now = result.parts[part];
         now.times -= before.times;
         now.total -= before.total;
+    }
+    for (const auto& [link, before] : earlier.links) {
+        LinkTotals& now = result.links[link];
+        now.transfers -= before.transfers;
+        now.bytes -= before.bytes;
+        for (const auto& [exponent, size] : before.bySize) {
+            LinkTotals::Size& left = now.bySize[exponent];
+            left.transfers -= size.transfers;
+            left.bytes -= size.bytes;
+            if (left.transfers == 0) {
+                now.bySize.erase(exponent);
+            }
+        }
     }
     return result;
 }

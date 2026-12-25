@@ -190,7 +190,9 @@ const speclab::Register drawsWhatWasMeasured{"The machine is drawn from what was
             for (int kernel = 0; kernel < 66; ++kernel) {
                 events->publish({.kind = EventKind::Kernel, .executor = cardExecutor});
             }
-            events->publish({.kind = EventKind::Placed, .executor = cardExecutor, .domain = 1, .bytes = 2 * mebibyte});
+            events->describeDomain(1, "memory of Test Card (a driver 1.0)");
+            events->publish({.kind = EventKind::Placed, .executor = cardExecutor, .domain = 1, .bytes = mebibyte});
+            events->publish({.kind = EventKind::Placed, .executor = cardExecutor, .domain = 1, .bytes = mebibyte});
             for (int image = 0; image < 6; ++image) {
                 events->publish({.kind = EventKind::Drawn, .executor = cardExecutor});
                 events->publish({.kind = EventKind::HandedOver, .executor = cardExecutor, .domain = 1, .count = 1});
@@ -213,9 +215,17 @@ const speclab::Register drawsWhatWasMeasured{"The machine is drawn from what was
             Assertions::require(rowOf(inset, "A step") == "source 10.00 ms, model 2.00 ms of which 1.00 ms waiting for a card, sinks 1.00 ms, observation 0.00 ms: "
                                                           "the mean over 3 steps, in 1.0 s",
                                 "the row says each part of a step: {}", rowOf(inset, "A step"));
-            Assertions::assertTrue(rowOf(inset, "Host memory to the card").ends_with("; now 2.0 MiB/s, 0.05 % of that measure") &&
+            Assertions::assertTrue(rowOf(inset, "Host memory to the card").ends_with("; now 2.0 MiB/s, 0.05 % of that measure, most of it 1.0 MiB at a time") &&
                                        rowOf(inset, "The card to host memory").ends_with("; now nothing moves"),
                                    "what moves is set against what the link was measured at");
+            // A link that was not measured has nothing to set it against, and what moves over it is said all the same.
+            MachineSurvey unmeasured = chosen();
+            unmeasured.cards = {std::nullopt, std::nullopt};
+            unmeasured.cardNotes[0] = "the driver refused";
+            const MachineInset without = MachineView{unmeasured, events}.drawWith(area, 0.2, recent, 1.0, 30.0);
+            Assertions::require(rowOf(without, "Host memory to the card") == "not measured: the driver refused; now 2.0 MiB/s, most of it 1.0 MiB at a time" &&
+                                    rowOf(without, "The card to host memory") == "not measured: the driver refused",
+                                "{}", rowOf(without, "Host memory to the card"));
 
             // Dots where something moves: the frames that enter, the bytes to the card, the images to the window; none back from the card.
             const auto links = coloured(inset, MachineView::measuredLink);

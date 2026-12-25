@@ -121,8 +121,15 @@ export namespace worldbolt::app {
     return std::format("{} B", bytes);
 }
 
-/// What the engine published over a span, as lines: each executor that did something, the mean time
-/// of each part of a step, and what each memory domain holds at the end, with the most it held
+/// What went over a link, in words: "23.1 MiB in 354 transfers, most of it 64 KiB at a time".
+[[nodiscard]] std::string toldOf(const LinkTotals& link) {
+    const auto bytes = [](std::uint64_t count) { return byteCount(static_cast<std::int64_t>(std::min<std::uint64_t>(count, std::numeric_limits<std::int64_t>::max()))); };
+    return link.transfers == 1 ? std::format("{} in one transfer", bytes(link.bytes))
+                               : std::format("{} in {} transfers, most of it {} at a time", bytes(link.bytes), link.transfers, bytes(link.usualBytes()));
+}
+
+/// What the engine published over a span, as lines: each executor that did something, what went over
+/// each link between two memories (ADR-012), the mean time of each part of a step, and what each memory domain holds at the end, with the most it held
 /// since the stream was opened. `during` is the totals of the span, `after` those at its end;
 /// `nameOf` and `domainName` say what the numbers stand for, from a stream or from a file.
 [[nodiscard]] std::string toldByTheEngine(const Totals& during, const Totals& after, const std::function<std::string(std::uint32_t)>& nameOf,
@@ -147,6 +154,11 @@ export namespace worldbolt::app {
         }
         if (did.imagesHandedOver != 0 || did.drawn != 0) {
             text += std::format("    shown     {} images handed over, made of {} images and shapes drawn\n", did.imagesHandedOver, did.drawn);
+        }
+    }
+    for (const auto& [ends, link] : during.links) {
+        if (link.transfers != 0) {
+            text += std::format("  {} to {}: {}\n", domainName(ends.from), domainName(ends.to), toldOf(link));
         }
     }
     if (!during.parts.empty()) {

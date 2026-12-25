@@ -628,7 +628,7 @@ public:
             return link && !link->measures.empty() ? throughput(link->measures.back().medianBytesPerSecond()) : std::string{"not measured"};
         };
         const auto measureRow = [&](std::string name, const std::optional<Link>& link, std::string_view whyNot, std::uint64_t moved, std::string_view when,
-                                    const std::optional<Link>& loaded = std::nullopt, std::string_view loadedWhen = {}) {
+                                    const std::optional<Link>& loaded = std::nullopt, std::string_view loadedWhen = {}, const LinkTotals& went = {}) {
             std::string text;
             if (link && !link->measures.empty()) {
                 const LinkMeasure& measure = link->measures.back();
@@ -642,13 +642,33 @@ public:
                 if (events_ && span > 0.0 && moved > 0) {
                     const double now = static_cast<double>(moved) / span;
                     text += std::format("; now {}, {:.2f} % of that measure", throughput(now), 100.0 * now / measure.medianBytesPerSecond());
+                    if (went.transfers != 0) {
+                        // A measure is of one size: what goes over the link goes by its own.
+                        text += std::format(", most of it {} at a time", amount(static_cast<double>(went.usualBytes())));
+                    }
                 } else if (events_) {
                     text += "; now nothing moves";
                 }
             } else {
                 text = std::format("not measured: {}", whyNot.empty() ? std::string_view{"unknown"} : whyNot);
+                // What moves is known from the events, whether or not the link was measured: there is only nothing to set it against.
+                if (events_ && span > 0.0 && moved > 0) {
+                    text += std::format("; now {}{}", throughput(static_cast<double>(moved) / span),
+                                        went.transfers != 0 ? std::format(", most of it {} at a time", amount(static_cast<double>(went.usualBytes()))) : std::string{});
+                }
             }
             inset.rows.emplace_back(std::move(name), std::move(text));
+        };
+        /// What went over a link of a card lately: to its memory, or from it, by the name that memory has in the stream.
+        const auto overLink = [&](std::size_t of, bool to) {
+            for (const auto& [ends, went] : recent.links) {
+                constexpr std::string_view memoryOf{"memory of "};
+                const std::string name = events_ && (to ? ends.from : ends.to) == hostMemory ? events_->domainName(to ? ends.to : ends.from) : std::string{};
+                if (name.starts_with(memoryOf) && namesCard(std::string_view{name}.substr(memoryOf.size()), inventory.accelerators[of].name)) {
+                    return went;
+                }
+            }
+            return LinkTotals{};
         };
         const float gapFrom = u + 7.0F;
         const float underRings = row + 1.45F * u + 3.0F;
@@ -709,8 +729,8 @@ public:
                   CaptionPlace::Middle);
             const std::string_view cardWhen = *card < survey_.cardWhen.size() ? std::string_view{survey_.cardWhen[*card]} : std::string_view{};
             const std::string_view loadedWhen = *card < survey_.cardLoadedWhen.size() ? std::string_view{survey_.cardLoadedWhen[*card]} : std::string_view{};
-            measureRow("Host memory to the card", toCard, *card < survey_.cardNotes.size() ? std::string_view{survey_.cardNotes[*card]} : std::string_view{}, onCards.bytesPlaced, cardWhen, toCardLoaded, loadedWhen);
-            measureRow("The card to host memory", fromCard, *card < survey_.cardNotes.size() ? std::string_view{survey_.cardNotes[*card]} : std::string_view{}, onCards.bytesFetched, cardWhen, fromCardLoaded, loadedWhen);
+            measureRow("Host memory to the card", toCard, *card < survey_.cardNotes.size() ? std::string_view{survey_.cardNotes[*card]} : std::string_view{}, onCards.bytesPlaced, cardWhen, toCardLoaded, loadedWhen, overLink(*card, true));
+            measureRow("The card to host memory", fromCard, *card < survey_.cardNotes.size() ? std::string_view{survey_.cardNotes[*card]} : std::string_view{}, onCards.bytesFetched, cardWhen, fromCardLoaded, loadedWhen, overLink(*card, false));
             // The card to the window: images handed over where they are.
             way(centre(3) + gapFrom, row, centre(4) - gapFrom, row, thin, plainLink, onCards.imagesHandedOver > 0);
             words(onCards.imagesHandedOver > 0 ? std::string{"no copy"} : std::string{"nothing shown"}, centre(3) + u, labelTop, centre(4) - u, labelBottom,
@@ -946,8 +966,8 @@ public:
                 }
                 const auto when = [&](const std::vector<std::string>& days) { return i < days.size() ? std::string_view{days[i]} : std::string_view{}; };
                 const std::string_view whyNot = i < survey_.cardNotes.size() ? std::string_view{survey_.cardNotes[i]} : std::string_view{};
-                measureRow(std::format("Host memory to card {}", i), to, whyNot, did.bytesPlaced, when(survey_.cardWhen), toLoaded, when(survey_.cardLoadedWhen));
-                measureRow(std::format("Card {} to host memory", i), from, whyNot, did.bytesFetched, when(survey_.cardWhen), fromLoaded, when(survey_.cardLoadedWhen));
+                measureRow(std::format("Host memory to card {}", i), to, whyNot, did.bytesPlaced, when(survey_.cardWhen), toLoaded, when(survey_.cardLoadedWhen), overLink(i, true));
+                measureRow(std::format("Card {} to host memory", i), from, whyNot, did.bytesFetched, when(survey_.cardWhen), fromLoaded, when(survey_.cardLoadedWhen), overLink(i, false));
                 inset.rows.emplace_back(std::format("Held on card {}", i), heldLine(held, accelerator.memoryBytes, "this card", "not published: no backend on this card said what it takes there",
                                                                                     "What the backend of this card took of its memory"));
                 // Said in the line too: a card without room has no picture and no words to say it.

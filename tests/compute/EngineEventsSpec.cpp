@@ -94,6 +94,12 @@ const speclab::Register adapterTellsWhatItDoes{"What an adapter publishes agrees
                     Assertions::assertEqual(activity.imagesExported, told.imagesHandedOver);
                     Assertions::assertEqual(static_cast<std::uint64_t>(placedBytes), told.bytesPlaced);
                     Assertions::assertEqual(16 * 4 * 4 + 4 * 4 * 4, told.bytesFetched);
+                    // By link: three operands one way, a result and a drawing the other, between host memory and that of the adapter.
+                    Assertions::assertEqual(2U, totals.links.size());
+                    const LinkTotals& there = totals.links.at({.from = hostMemory, .to = domainOfTheTest});
+                    const LinkTotals& back = totals.links.at({.from = domainOfTheTest, .to = hostMemory});
+                    Assertions::assertTrue(there.transfers == 3 && there.bytes == activity.bytesPlaced && there.largest == 16 * 8 * 4 && back.transfers == 2 && back.bytes == activity.bytesFetched,
+                                           "each transfer is over the link of its direction");
                     Assertions::assertTrue(told.computing > std::chrono::nanoseconds{0}, "waiting for a batch took time");
                     Assertions::assertEqual(1U, totals.executors.size());
 
