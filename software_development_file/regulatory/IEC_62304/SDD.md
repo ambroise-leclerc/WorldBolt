@@ -39,7 +39,7 @@
 | `worldbolt.sources.simulated` | `src/sources/Simulated.cppm` | `sources_spec`, `cli.simulated` |
 | `worldbolt.models` | `src/models/Models.cppm` | `models_spec` |
 | `worldbolt.models.learned` | `src/models/Learned.cppm` | `models_spec`, `cli.learned` |
-| `worldbolt.models.vision` | `src/models/Vision.cppm` | `models_spec` (MOD-VISION-001, MOD-VISION-002) |
+| `worldbolt.models.vision` | `src/models/Vision.cppm` | `models_spec` (MOD-VISION-001 to MOD-VISION-006) |
 | `worldbolt.sources.metaimage` | `src/sources/MetaImage.cppm` | `sources_spec` (SRC-MHA-001 to SRC-MHA-003) |
 | `worldbolt.training` | `src/training/Training.cppm` | `training_spec` |
 | `worldbolt.app.train`, `worldbolt-train` | `app/Train.cppm`, `app/TrainMain.cpp` | `app_spec` (APP-TRAIN-001, APP-TRAIN-002, APP-TRAIN-003, APP-TRAIN-004, APP-LOOP-001, APP-LOOP-002) |
@@ -51,7 +51,7 @@
 | `worldbolt.app.guided` | `app/GuidedPath.cppm` | `app_spec` (APP-PATH-001 to APP-PATH-003) |
 | `worldbolt.app.experimentview` | `app/ExperimentView.cppm` | `app_spec` (APP-EXPVIEW-001, APP-EXPVIEW-002, APP-EXPVIEW-003, APP-WINDOW-006, APP-WINDOW-007) |
 | `worldbolt.app.compared` | `app/Compared.cppm` | `app_spec` (APP-COMPARE-001, APP-COMPARE-002) |
-| `worldbolt.app.encoder` | `app/Encoder.cppm` | `app_spec` (APP-ENCODER-001, APP-ENCODER-002) |
+| `worldbolt.app.encoder` | `app/Encoder.cppm` | `app_spec` (APP-ENCODER-001 to APP-ENCODER-006) |
 | `worldbolt.app.eventsread` | `app/EventsRead.cppm` | `app_spec` (APP-EVREAD-001, APP-EVREAD-002) |
 | `worldbolt.app.experiment` | `app/Experiment.cppm` | `app_spec` (APP-EXPER-001 to APP-EXPER-004) |
 | `worldbolt.app.loop` | `app/Loop.cppm` | `app_spec` (APP-LOOP-001 to APP-LOOP-003) |

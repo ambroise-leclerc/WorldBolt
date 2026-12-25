@@ -75,6 +75,10 @@ const speclab::Register everyOption{"Every option is read", "app,unit", [] {
             const auto splitAsked = parse({"--encoder-info", "e.safetensors", "--backend", "vulkan", "--encoder-split", "6:avx2"});
             Assertions::require(splitAsked.has_value() && splitAsked->encoderSplit == std::pair{std::size_t{6}, BackendKind::Avx2} && !parse({"--encoder-info", "e.safetensors"})->encoderSplit,
                                 "a split is asked as the blocks of the first backend and the name of the second");
+            const auto byParts = parse({"--encoder-info", "e.safetensors", "--by-parts", "--lane", "direct"});
+            Assertions::require(byParts.has_value() && byParts->encoderByParts && byParts->lane == LaneKind::Direct && !parse({"--encoder-info", "e.safetensors"})->encoderByParts &&
+                                    parse({"--encoder-info", "e.safetensors", "--encoder-plan", "p.wbplan", "--by-parts"}).has_value(),
+                                "the weights of an encoder are read by parts when it is asked, through the lane that is named, and not otherwise");
             const auto ofAnEncoder = parse({"--encoder-info", "e.safetensors", "--encoder-heads", "12", "--backend", "avx2"});
             Assertions::require(ofAnEncoder.has_value() && ofAnEncoder->encoderInfo == "e.safetensors" && ofAnEncoder->encoderHeads == 12 && ofAnEncoder->backend == BackendKind::Avx2,
                                 "an encoder is described with its heads, on a backend that is asked for or left to choose");
@@ -291,6 +295,9 @@ const speclab::Register refusals{"A command line that cannot be honoured is refu
                 {"--encoder-info", "e.safetensors", "--backend", "vulkan", "--encoder-within", "40:vulkan"},
                 {"--encoder-info", "e.safetensors", "--backend", "vulkan", "--encoder-within", "40:avx2", "--encoder-split", "3:avx2"},
                 {"--frames", "3", "--encoder-within", "40:avx2"},
+                {"--by-parts"},
+                {"--model", "learned", "--weights", "w.safetensors", "--by-parts"},
+                {"--encoder-info", "e.safetensors", "--lane", "direct"},
                 {"--encoder-info", "e.safetensors", "--view"},
                 {"--encoder-info"},
                 {"--view", "--train-validation", "v.wbrec"},
