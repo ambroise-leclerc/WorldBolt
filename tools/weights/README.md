@@ -14,6 +14,7 @@ python3 tools/weights/worldbolt_weights.py inspect FILE                        #
 python3 tools/weights/worldbolt_weights.py list                                # what was fetched so far
 build-gcc/app/worldbolt --weights-info FILE                                    # the same question, asked of the engine
 build-gcc/app/worldbolt --encoder-info FILE                                    # an image encoder: its plan on this machine
+build-gcc/app/worldbolt --encoder-info FILE --encoder-video 16:256             # a video encoder: what it asks for such a video
 ```
 
 ## What it does, and what it leaves to you

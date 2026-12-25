@@ -107,6 +107,9 @@ struct Options {
     std::optional<std::uint64_t> eventsStep;    ///< And of that run, this step only, event by event. Counted from 1.
     std::filesystem::path encoderInfo;
     std::size_t encoderHeads{6}; ///< The heads of each of its attentions, which its weights do not say.
+    /// With --encoder-info: the weights are those of a video encoder, described for a video of this many frames, each a
+    /// square of this side in pixels.
+    std::optional<std::pair<std::size_t, std::size_t>> encoderVideo;
     /// With --encoder-info and --backend: the encoder is also computed by two backends, that one
     /// for its first blocks, as many as the number here, and the backend named here for the rest.
     std::optional<std::pair<std::size_t, BackendKind>> encoderSplit;
@@ -254,7 +257,10 @@ constexpr std::string_view usage =
     "                              on the backend where one encoding is measured to be the fastest; with\n"
     "                              --backend, on that one. An image encoder predicts nothing\n"
     "  --encoder-heads N           with --encoder-info, the heads of its attentions, which the weights do\n"
-    "                              not say (default: 6)\n"
+    "                              not say (default: 6, and 16 with --encoder-video)\n"
+    "  --encoder-video FRAMES:SIDE with --encoder-info, for the weights of a video encoder: what it is, and\n"
+    "                              what it asks of a backend for a video of FRAMES frames of SIDE x SIDE\n"
+    "                              pixels. Nothing is computed, and no plan is made for it yet\n"
     "  --encoder-split N:BACKEND   with --encoder-info and --backend, also compute the encoder with two\n"
     "                              backends: its first N blocks on that of --backend, the others on\n"
     "                              BACKEND (one of --backend, but fastest), and say what one image\n"
@@ -397,6 +403,16 @@ template <typename Integer>
             }
             options.encoderHeads = *heads;
             headsGiven = true;
+        } else if (argument == "--encoder-video") {
+            const auto text = value();
+            if (!text) { return std::unexpected(text.error()); }
+            const std::size_t colon = text->find(':');
+            const auto frames = colon == std::string_view::npos ? std::optional<std::size_t>{} : parseInteger<std::size_t>(text->substr(0, colon));
+            const auto side = colon == std::string_view::npos ? std::optional<std::size_t>{} : parseInteger<std::size_t>(text->substr(colon + 1));
+            if (!frames || !side || *frames == 0 || *side == 0 || *frames > 256 || *side > 1024) {
+                return fail(ErrorCode::InvalidArgument, std::format("'{}' is not a number of frames up to 256, a colon and a side in pixels up to 1024", *text));
+            }
+            options.encoderVideo = std::pair{*frames, *side};
         } else if (argument == "--encoder-split") {
             const auto text = value();
             if (!text) { return std::unexpected(text.error()); }
@@ -843,13 +859,26 @@ template <typename Integer>
     if (headsGiven && options.encoderInfo.empty()) {
         return fail(ErrorCode::InvalidArgument, "--encoder-heads is only used with --encoder-info");
     }
+    if (options.encoderVideo) {
+        if (options.encoderInfo.empty()) {
+            return fail(ErrorCode::InvalidArgument, "--encoder-video is used with --encoder-info");
+        }
+        for (const std::string_view argument : arguments) {
+            if (argument.starts_with("--") && argument != "--encoder-info" && argument != "--encoder-video" && argument != "--encoder-heads" && argument != "--by-parts" && argument != "--lane") {
+                return fail(ErrorCode::InvalidArgument, std::format("--encoder-video says what an encoder asks and computes nothing: it is not used with {}", argument));
+            }
+        }
+        if (!headsGiven) {
+            options.encoderHeads = 16;
+        }
+    }
     if (!options.encoderInfo.empty()) {
         // It describes an encoder and stops: nothing of a session goes with it.
         for (const std::string_view argument : arguments) {
-            if (argument.starts_with("--") && argument != "--encoder-info" && argument != "--encoder-heads" && argument != "--backend" && argument != "--adapter" &&
+            if (argument.starts_with("--") && argument != "--encoder-info" && argument != "--encoder-heads" && argument != "--encoder-video" && argument != "--backend" && argument != "--adapter" &&
                 argument != "--encoder-split" && argument != "--encoder-within" && argument != "--save-plan" && argument != "--encoder-plan" && argument != "--by-parts" && argument != "--lane") {
                 return fail(ErrorCode::InvalidArgument,
-                            std::format("--encoder-info is used with --encoder-heads, --encoder-split, --encoder-within, --save-plan, --encoder-plan, --by-parts, --lane, --backend and --adapter only, not with {}", argument));
+                            std::format("--encoder-info is used with --encoder-heads, --encoder-video, --encoder-split, --encoder-within, --save-plan, --encoder-plan, --by-parts, --lane, --backend and --adapter only, not with {}", argument));
             }
         }
     }

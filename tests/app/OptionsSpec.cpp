@@ -83,6 +83,14 @@ const speclab::Register everyOption{"Every option is read", "app,unit", [] {
             Assertions::require(ofAnEncoder.has_value() && ofAnEncoder->encoderInfo == "e.safetensors" && ofAnEncoder->encoderHeads == 12 && ofAnEncoder->backend == BackendKind::Avx2,
                                 "an encoder is described with its heads, on a backend that is asked for or left to choose");
             Assertions::assertEqual(std::size_t{6}, parse({"--encoder-info", "e.safetensors"})->encoderHeads);
+            const auto ofVideos = parse({"--encoder-info", "e.safetensors", "--encoder-video", "16:256"});
+            Assertions::require(ofVideos.has_value() && ofVideos->encoderVideo == std::pair{std::size_t{16}, std::size_t{256}} && ofVideos->encoderHeads == 16 &&
+                                    parse({"--encoder-info", "e.safetensors", "--encoder-heads", "12", "--encoder-video", "16:256"})->encoderHeads == 12,
+                                "a video encoder is described for a number of frames and a side, with sixteen heads unless told otherwise");
+            Assertions::assertTrue(!parse({"--encoder-video", "16:256"}).has_value() && !parse({"--encoder-info", "e.safetensors", "--encoder-video", "16"}).has_value() &&
+                                       !parse({"--encoder-info", "e.safetensors", "--encoder-video", "0:256"}).has_value() &&
+                                       !parse({"--encoder-info", "e.safetensors", "--encoder-video", "16:256", "--backend", "avx2"}).has_value(),
+                                   "it is said with an encoder, in full, and computes nothing");
             const auto half = parse({"--model", "learned", "--weights", "w.safetensors", "--backend", "half"});
             Assertions::require(half.has_value() && half->backend == BackendKind::Half, "half is the reference with every tensor kept in 16-bit floats");
             const auto onCard = parse({"--model", "learned", "--weights", "w.safetensors", "--backend", "vulkan-half", "--adapter", "1"});
