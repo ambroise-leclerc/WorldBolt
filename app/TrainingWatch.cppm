@@ -31,6 +31,7 @@ struct CandidateWatched {
     double persistence{0.0}; ///< That of the last frame, on the same frames.
     double shifted{0.0};     ///< And of the last frame displaced as the probe moved.
     std::optional<double> offsetMetres; ///< In the loop of the simulated arm, when the training judges there.
+    std::optional<double> persistenceOffsetMetres; ///< What the last frame leaves on the same runs of the arm.
     bool best{false};
 };
 
@@ -52,6 +53,7 @@ struct TrainingWatched {
     std::uint64_t step{0};
     std::uint64_t steps{0};
     std::size_t latentSteps{1};
+    bool inTheLoop{false}; ///< Its candidates are judged as guides of the simulated arm, and its weights chosen on both.
     std::size_t recordings{0};
     std::size_t frames{0};
     std::size_t validationFrames{0};
@@ -113,6 +115,7 @@ public:
     explicit TrainingWatch(TrainOptions options) : options_{std::move(options)} {
         watched_.steps = options_.steps;
         watched_.latentSteps = options_.latentSteps;
+        watched_.inTheLoop = options_.loop;
         watched_.lossesOver = std::max<std::uint64_t>(1, (options_.steps + lossesKept - 1) / lossesKept);
         watched_.output = options_.output;
     }
@@ -142,6 +145,7 @@ public:
             fresh.state = TrainingWatched::State::Reading;
             fresh.steps = watched_.steps;
             fresh.latentSteps = watched_.latentSteps;
+            fresh.inTheLoop = watched_.inTheLoop;
             fresh.lossesOver = watched_.lossesOver;
             fresh.output = watched_.output;
             watched_ = std::move(fresh);
@@ -244,6 +248,7 @@ private:
                                            .persistence = candidate.measured.persistence,
                                            .shifted = candidate.measured.shifted,
                                            .offsetMetres = candidate.offsetMetres,
+                                           .persistenceOffsetMetres = candidate.persistenceOffsetMetres,
                                            .best = candidate.best});
         };
         const auto done = runTraining(options_, out, &followed);
@@ -275,6 +280,7 @@ struct TrainingColours {
     static constexpr std::uint32_t persistence = 0xFFC9D4E0U; ///< The error of the last frame.
     static constexpr std::uint32_t shifted = 0xFF58A6FFU;     ///< And of the last frame displaced: blue.
     static constexpr std::uint32_t done = 0xFF58A6FFU;        ///< What is done of the steps.
+    static constexpr std::uint32_t best = 0xFFFFFFFFU;        ///< The ring of the candidate that guides the simulated arm best so far.
 };
 
 /// What a number of steps reads as.
@@ -312,6 +318,10 @@ struct TrainingColours {
     drawing.rows.emplace_back("Training", watched.state == TrainingWatched::State::Failed ? std::format("failed: {}", watched.said)
                                           : watched.stopAsked ? std::format("{}; asked to stop, which it does after what it is doing", toString(watched.state))
                                                               : std::string{toString(watched.state)});
+    if (watched.inTheLoop) {
+        drawing.rows.emplace_back("Judged", "each candidate also guides the simulated arm, and the weights written are those of the candidate that leaves the cavity "
+                                            "nearest the centre among those below both persistences: nothing real is moved");
+    }
     if (watched.recordings != 0) {
         drawing.rows.emplace_back("Learns from", std::format("{} recordings, {} frames; measured on a recording kept apart, {} frames", watched.recordings,
                                                              stepsSaid(watched.frames), stepsSaid(watched.validationFrames)));
@@ -331,9 +341,13 @@ struct TrainingColours {
         drawing.rows.emplace_back(std::format("Candidate of step {}", stepsSaid(candidate.step)),
                                   std::format("error {:.6f} on the recording kept apart; the last frame {:.6f}, displaced as the probe moved {:.6f}: {}{}",
                                               candidate.error, candidate.persistence, candidate.shifted, below ? "below both" : "not below both",
-                                              candidate.offsetMetres ? std::format("; guiding the simulated arm, the cavity {:.3f} mm off centre{}",
-                                                                                   *candidate.offsetMetres * 1e3, candidate.best ? ", the best so far" : "")
-                                                                     : std::string{}));
+                                              candidate.offsetMetres
+                                                  ? std::format("; guiding the simulated arm, the cavity {:.3f} mm off centre{}{}", *candidate.offsetMetres * 1e3,
+                                                                candidate.persistenceOffsetMetres
+                                                                    ? std::format(", against {:.3f} mm with the last frame", *candidate.persistenceOffsetMetres * 1e3)
+                                                                    : std::string{},
+                                                                candidate.best ? ": the best so far among those below both" : below ? "" : ": not counted")
+                                                  : std::string{}));
     }
     drawing.rows.emplace_back("Weights", watched.state == TrainingWatched::State::Written
                                              ? std::format("written to {}", watched.output.string())
@@ -447,8 +461,10 @@ struct TrainingColours {
         }
         const CandidateWatched& newest = watched.candidates.back();
         const bool told = newest.shifted != newest.persistence;
-        words(std::format("the error of each candidate on the recording kept apart; top {:.6f}, bottom 0\nwhite, the last frame {:.6f}{}", largest, newest.persistence,
-                          told ? std::format("; blue, displaced as the probe moved {:.6f}", newest.shifted) : std::string{}),
+        const bool judged = std::ranges::any_of(watched.candidates, [](const CandidateWatched& candidate) { return candidate.offsetMetres.has_value(); });
+        words(std::format("the error of each candidate on the recording kept apart; top {:.6f}, bottom 0\nwhite, the last frame {:.6f}{}{}", largest, newest.persistence,
+                          told ? std::format("; blue, displaced as the probe moved {:.6f}", newest.shifted) : std::string{},
+                          judged ? "; ringed, the best guide of the simulated arm so far" : ""),
               plotLeft, candidatesTop - title, plotRight, candidatesTop - 1.0F, CaptionPlace::Foot);
         const auto level = [&](double value, std::uint32_t colour) {
             const auto [x0, y] = at(candidatesTop, 0.0, value, largest);
@@ -469,6 +485,12 @@ struct TrainingColours {
             const bool below = candidate.error < candidate.persistence && candidate.error < candidate.shifted;
             shapes.push_back({.x0 = x - 3.0F, .y0 = y - 3.0F, .x1 = x + 3.0F, .y1 = y + 3.0F, .radius = 3.0F,
                               .colour = below ? TrainingColours::candidate : TrainingColours::above});
+        }
+        // Judged in the loop of the simulated arm: the one that guides best so far is ringed, the last to have been.
+        const auto ringed = std::ranges::find_if(watched.candidates.rbegin(), watched.candidates.rend(), [](const CandidateWatched& candidate) { return candidate.best; });
+        if (ringed != watched.candidates.rend()) {
+            const auto [x, y] = at(candidatesTop, static_cast<double>(ringed->step), ringed->error, largest);
+            shapes.push_back({.x0 = x - 6.0F, .y0 = y - 6.0F, .x1 = x + 6.0F, .y1 = y + 6.0F, .radius = 6.0F, .outline = 1.5F, .colour = TrainingColours::best});
         }
     }
     return drawing;

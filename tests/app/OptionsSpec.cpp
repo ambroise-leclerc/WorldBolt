@@ -127,12 +127,12 @@ const speclab::Register everyOption{"Every option is read", "app,unit", [] {
             }
             std::filesystem::remove_all(series);
             const auto trained = parse({"--view", "--train", "a.wbrec", "--train", "b.wbrec", "--train-validation", "v.wbrec", "--train-output", "o.safetensors",
-                                        "--train-steps", "1200", "--train-ahead", "3", "--train-actions"});
-            Assertions::require(trained.has_value() && trained->trainOn.size() == 2 && trained->trainOn[1] == "b.wbrec" && trained->trainValidation == "v.wbrec" &&
+                                        "--train-steps", "1200", "--train-ahead", "3", "--train-actions", "--train-loop"});
+            Assertions::require(trained.has_value() && trained->trainLoop && trained->trainOn.size() == 2 && trained->trainOn[1] == "b.wbrec" && trained->trainValidation == "v.wbrec" &&
                                     trained->trainOutput == "o.safetensors" && trained->trainSteps == 1200 && trained->trainAhead == 3 && trained->trainActions,
                                 "a training the window starts is asked with its recordings, the one kept apart, its file, its steps and its frames ahead");
             const auto trainedPlainly = parse({"--view", "--train", "a.wbrec", "--train-validation", "v.wbrec", "--train-output", "o.safetensors"});
-            Assertions::require(trainedPlainly.has_value() && trainedPlainly->trainSteps == 6000 && trainedPlainly->trainAhead == 1 && !trainedPlainly->trainActions,
+            Assertions::require(trainedPlainly.has_value() && trainedPlainly->trainSteps == 6000 && trainedPlainly->trainAhead == 1 && !trainedPlainly->trainActions && !trainedPlainly->trainLoop,
                                 "by default 6,000 steps, one frame ahead, told nothing");
             Assertions::assertTrue(parse({"--view"})->trainOn.empty(), "and no training without --train");
             Assertions::assertTrue(parse({"--view", "--measure-again"}).has_value() && parse({"--view", "--measure-again"})->measureAgain && !parse({"--view"})->measureAgain,
@@ -213,6 +213,7 @@ const speclab::Register refusals{"A command line that cannot be honoured is refu
                 {"--view", "--train", "a.wbrec", "--train-validation", "v.wbrec"},
                 {"--view", "--train-steps", "100"},
                 {"--view", "--train-actions"},
+                {"--view", "--train-loop"},
                 {"--view", "--train-validation", "v.wbrec"},
                 {"--view", "--train", "a.wbrec", "--train-validation", "v.wbrec", "--train-output", "o.safetensors", "--train-steps", "0"},
                 {"--view", "--train", "a.wbrec", "--train-validation", "v.wbrec", "--train-output", "o.safetensors", "--train-ahead", "17"},

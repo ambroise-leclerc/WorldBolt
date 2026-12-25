@@ -137,7 +137,9 @@ largest mean, the first, so that what follows lies low in its plot; two candidat
 differ in the fourth decimal are one line; the session and the training share the processor, and
 each slows the other, which nothing on the screen says; the window cannot choose the recordings,
 which are given on the command line; and closing the window stops a training that runs, with
-nothing written and no question asked.
+nothing written and no question asked. With `--train-loop` a candidate takes seconds to be
+judged in the loop of the arm, during which the bar of the steps does not move and nothing says
+why.
 
 A line of the panel of the session says where its value comes from when it is pressed: words
 appear under it, and stay while the figures are read again. It was pressed with a real pointer in

@@ -178,6 +178,42 @@ const speclab::Register watchingChangesNothing{"A training that is watched write
                                        std::format("and says where it stopped: {}", told.str()));
             }
 
+            // Judged in the loop of the simulated arm: each candidate comes with how it guides, beside the last frame on
+            // the same runs. A build without the simulator fails the training with the reason, and writes nothing.
+            {
+                const TempFile judged{"judged.safetensors"};
+                TrainOptions inTheLoop = options;
+                inTheLoop.recordings = {first.path(), second.path()};
+                inTheLoop.output = judged.path();
+                inTheLoop.steps = 6;
+                inTheLoop.report = 3;
+                inTheLoop.loop = true;
+                inTheLoop.loopRuns = 1;
+                inTheLoop.loopFrames = 6;
+                TrainingWatch guided{inTheLoop};
+                Assertions::assertTrue(guided.watched().inTheLoop && !watch.watched().inTheLoop, "a training says whether it judges in the loop");
+                guided.start();
+                guided.wait();
+                const TrainingWatched ended = guided.watched();
+                if (ended.candidates.empty()) {
+                    Assertions::assertTrue(ended.state == TrainingWatched::State::Failed && !ended.said.empty() && !std::filesystem::exists(judged.path()),
+                                           std::format("without the simulator of the arm the training fails with the reason: {}", ended.said));
+                } else {
+                    Assertions::require(ended.candidates.size() == 2, "a candidate each three steps");
+                    for (const CandidateWatched& candidate : ended.candidates) {
+                        Assertions::assertTrue(candidate.offsetMetres.has_value() && candidate.persistenceOffsetMetres.has_value() && *candidate.offsetMetres >= 0.0 &&
+                                                   *candidate.persistenceOffsetMetres == *ended.candidates.front().persistenceOffsetMetres,
+                                               "a candidate comes with how it guides and how the last frame does, on the same runs");
+                        const bool below = candidate.error < candidate.persistence && candidate.error < candidate.shifted;
+                        Assertions::assertTrue(below || !candidate.best, "a candidate that is not below both persistences is never the best");
+                    }
+                    // Six steps teach nothing: whether a candidate was below both decides whether a file was written.
+                    const bool any = std::ranges::any_of(ended.candidates, [](const CandidateWatched& candidate) { return candidate.best; });
+                    Assertions::assertTrue((ended.state == TrainingWatched::State::Written) == any && std::filesystem::exists(judged.path()) == any,
+                                           std::format("weights are written when, and only when, a candidate counted: {} {}", toString(ended.state), ended.said));
+                }
+            }
+
             // A recording that does not exist: the training fails and says which.
             options.recordings = {"/nonexistent/recording.wbrec"};
             options.steps = 10;
@@ -336,17 +372,41 @@ const speclab::Register drawsATraining{"The view of a training draws its loss, i
             // Trained several frames ahead and judged in the loop, the words say it.
             watched.latentSteps = 3;
             watched.last.ahead = 0.02;
+            watched.inTheLoop = true;
+            watched.candidates[0].offsetMetres = 0.000190; // the nearest, and not counted: its error is not below both persistences
+            watched.candidates[0].persistenceOffsetMetres = 0.000208;
             watched.candidates.back().offsetMetres = 0.000201;
+            watched.candidates.back().persistenceOffsetMetres = 0.000208;
             watched.candidates.back().best = true;
             const DeviceDrawing ahead = drawTraining(where, watched);
+            // The best guide so far is ringed, around its dot; without the loop nothing was.
+            // A ring is an outline of its colour: a white square of the sample is filled.
+            const auto ringsOf = [](const DeviceDrawing& drawn) {
+                std::vector<Shape> found;
+                for (const Shape& shape : drawn.shapes) {
+                    if (shape.kind == Shape::Kind::Box && shape.colour == TrainingColours::best && shape.outline > 0.0F) {
+                        found.push_back(shape);
+                    }
+                }
+                return found;
+            };
+            const std::vector<Shape> rings = ringsOf(ahead);
+            Assertions::require(rings.size() == 1 && ringsOf(drawing).empty(), "one candidate is ringed, when candidates are judged in the loop");
+            Assertions::assertNear(static_cast<double>(middle(dots[2]).first), static_cast<double>(0.5F * (rings[0].x0 + rings[0].x1)), 1e-3, "the ring is around the best guide");
+            Assertions::assertNear(static_cast<double>(middle(dots[2]).second), static_cast<double>(0.5F * (rings[0].y0 + rings[0].y1)), 1e-3, "at its height too");
+            Assertions::assertTrue(std::ranges::any_of(ahead.captions, [](const Caption& caption) { return caption.text.contains("ringed, the best guide of the simulated arm so far"); }) &&
+                                       !says("ringed"),
+                                   "and the words say what the ring is");
             const auto rowOf = [](const DeviceDrawing& drawn, std::string_view label) {
                 const auto found = std::ranges::find_if(drawn.rows, [&](const auto& line) { return line.first == label; });
                 return found != drawn.rows.end() ? found->second : std::string{};
             };
             Assertions::assertTrue(rowOf(ahead, "Steps").contains("each 3 frames ahead where the probe stays in place") &&
                                        rowOf(ahead, "Loss of the last batch").contains("0.020000 on the frames after it") &&
-                                       rowOf(ahead, "Candidate of step 50").contains("the cavity 0.201 mm off centre, the best so far"),
-                                   "frames ahead and the loop of the arm are said");
+                                       rowOf(ahead, "Candidate of step 50").contains("the cavity 0.201 mm off centre, against 0.208 mm with the last frame: the best so far among those below both") &&
+                                       rowOf(ahead, "Candidate of step 20").contains("the cavity 0.190 mm off centre, against 0.208 mm with the last frame: not counted") &&
+                                       rowOf(ahead, "Judged").contains("nothing real is moved") && rowOf(drawing, "Judged").empty(),
+                                   "frames ahead and the loop of the arm are said, with what is not counted and why");
 
             // A training not started, one that failed before a step, and a view too small: words, and no plot.
             TrainingWatched waiting;
