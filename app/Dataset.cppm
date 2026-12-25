@@ -333,8 +333,13 @@ struct Imported {
     };
     for (const DatasetFile& file : set.files) {
         const std::filesystem::path recording = into / (std::filesystem::path{file.path}.stem().string() + ".wbrec");
+        // A recording is removed on failure only once this import has created it: what is at its name before that is
+        // someone else's.
+        bool created = false;
         const auto failed = [&](const Error& error) {
-            std::filesystem::remove(recording, ignored);
+            if (created) {
+                std::filesystem::remove(recording, ignored);
+            }
             undo();
             return fail(error.code, std::format("'{}': {}. Nothing of the set is kept", (from / file.path).string(), error.message));
         };
@@ -344,6 +349,15 @@ struct Imported {
         }
         StreamDescription described = (*source)->description();
         described.name = streamNameOf(set, file);
+        {
+            // The name is taken first, and only if nothing has it: a file or a link that appeared since the check above
+            // is not written over. The writer of recordings then writes into what this import created.
+            std::ofstream taken{recording, std::ios::binary | std::ios::noreplace};
+            if (!taken) {
+                return failed(Error{ErrorCode::Io, std::format("'{}' appeared during the import, and a recording is not written over", recording.string())});
+            }
+            created = true;
+        }
         auto writer = RecordingWriter::create(recording, described, false);
         if (!writer) {
             return failed(writer.error());

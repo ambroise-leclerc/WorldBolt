@@ -219,6 +219,19 @@ const speclab::Register setBecomesRecordings{"A set is imported as recordings th
             Assertions::require(!unread.has_value() && unread.error().message.contains("Nothing of the set is kept") && !std::filesystem::exists(into.path() / "first.wbrec") &&
                                     !std::filesystem::exists(into.path() / "second.wbrec") && !std::filesystem::exists(into.path() / indexNameOf(set)),
                                 "a file that cannot be read leaves no recording, not even of the files before it: {}", unread ? "" : unread.error().message);
+            // A link where a recording would go, even one that leads nowhere, is not written through: the import stops, and the link stays.
+            {
+                std::error_code noLink;
+                std::filesystem::create_symlink(into.path() / "elsewhere.wbrec", into.path() / "first.wbrec", noLink);
+                if (!noLink) {
+                    Dataset alone = set;
+                    alone.files = {set.files[0]};
+                    const auto through = importDataset(alone, fetched.path(), into.path(), quiet);
+                    Assertions::require(!through.has_value() && std::filesystem::is_symlink(into.path() / "first.wbrec") && !std::filesystem::exists(into.path() / "elsewhere.wbrec"),
+                                        "a link at the name of a recording is neither followed nor removed: {}", through ? "" : through.error().message);
+                    std::filesystem::remove(into.path() / "first.wbrec");
+                }
+            }
             // A link in the folder of the set that leads out of it: the file it names is not of the set.
             {
                 const TempFile outside{"outside.mha"};
