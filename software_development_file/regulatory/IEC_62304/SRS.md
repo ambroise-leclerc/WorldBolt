@@ -129,7 +129,7 @@
 | REQ-APP-03 | The workbench gives each step as 8-bit images that are the rounded intensities of the frames, with an error image that is the amplified absolute difference. | APP-BENCH-001, APP-BENCH-002 |
 | REQ-APP-04 | A restart goes back to the first frame with the chosen model. | APP-BENCH-003 |
 | REQ-APP-05 | A workbench on a source that cannot be opened is refused with the source's error. | APP-BENCH-004 |
-| REQ-APP-06 | The interface shows the origin of the data and that the workshop is not a medical device, on every screen. | - (no automated test: checked by hand, see the usability file) |
+| REQ-APP-06 | The interface shows the origin of the data and that the workshop is not a medical device, on every screen; when another source is chosen in the window, the origin is that of the new one. | - (no automated test: checked by hand, see the usability file) |
 | REQ-APP-07 | The interface listens on the loopback address only. | - (property of the pinned WebFront default; no test here) |
 | REQ-APP-08 | A simulated robot is an output of a session: with the simulated source, `--robot` has a simulated arm hold the probe over tissue that drifts, guided by the frame the model predicts, by the frame just acquired or by nothing. The summary names what simulates the arm, says that nothing real is moved, and gives how far the cavity was from the centre of the frames. A build without MuJoCo says why it has no arm. | APP-ENGINE-008, cli.robot |
 | REQ-APP-16 | With the simulated source, `--model shift` runs persistence told how far the probe moved, by a sweep or by the arm. | APP-ENGINE-008, cli.shift |

@@ -72,10 +72,11 @@ using App = webfront::WebFrontWithFrontend<ServerOnly>;
 /// The order of the fields is the contract with app/ui/window.js. Rows travel as lines: a label,
 /// its value, and 1 when the row is a detail, with a tabulation between them.
 
-/// origin of the data, "over" or "beside", heading of the panel, a note, the rows that do not change
-using WireDescription = std::tuple<std::string, std::string, std::string, std::string, std::string>;
-/// the rows that change, the captions of the scene, the controls, the charts, the views that float over the scene
-using WireFigures = std::tuple<std::string, std::string, std::string, std::string, std::string>;
+/// "over" or "beside", heading of the panel, a note
+using WireDescription = std::tuple<std::string, std::string, std::string>;
+/// the origin of the data, the rows that change, the captions of the scene, the controls, the charts, the views that float over the
+/// scene, the facts. The origin and the facts are asked again with the rest: another source can be chosen while the window is open.
+using WireFigures = std::tuple<std::string, std::string, std::string, std::string, std::string, std::string, std::string>;
 /// done, and the reason when it was not
 using WireOutcome = std::tuple<bool, std::string>;
 
@@ -583,8 +584,8 @@ int run(const Scene& scene, const Options& options) {
 
     Board board;
     App app{webfront::WebFrontConfig{.port = "0"}};
-    app.cppFunction("window.describe", [&](std::string which) -> WireDescription {
-        const View view = viewOf(which);
+    // What a window shows, with what, and how it reaches it.
+    const auto factsOf = [&](const View& view) {
         std::vector<Row> rows = scene.facts(view);
         const std::scoped_lock lock{board.mutex};
         const Facts& facts = view.empty() ? board.main : board.detached[view];
@@ -594,7 +595,13 @@ int run(const Scene& scene, const Options& options) {
                         "brought back through host memory (ADR-017)"});
         rows.push_back({"Page", facts.layout == "over" ? "over the scene" : "beside the scene", true,
                         "whether the display lets this page lie over the scene, or only beside it: found by the window when it opened"});
-        return {scene.origin(), facts.layout, facts.heading, facts.note, lines(rows)};
+        return lines(rows);
+    };
+    app.cppFunction("window.describe", [&](std::string which) -> WireDescription {
+        const View view = viewOf(which);
+        const std::scoped_lock lock{board.mutex};
+        const Facts& facts = view.empty() ? board.main : board.detached[view];
+        return {facts.layout, facts.heading, facts.note};
     });
     app.cppFunction("window.figures", [&](std::string which) -> WireFigures {
         const View view = viewOf(which);
@@ -623,9 +630,9 @@ int run(const Scene& scene, const Options& options) {
             }
         }
         // The controls and the charts are the session's: they are in the first window.
-        return {lines(rows), width != 0 && height != 0 ? lines(scene.captions(view, width, height)) : std::string{},
+        return {scene.origin(), lines(rows), width != 0 && height != 0 ? lines(scene.captions(view, width, height)) : std::string{},
                 source ? std::string{} : lines(scene.controls()), source ? std::string{} : lines(scene.charts()),
-                source ? std::string{} : lines(scene.insets())};
+                source ? std::string{} : lines(scene.insets()), factsOf(view)};
     });
     // Where the panel of a view that floats is: the scene draws the view there.
     app.cppFunction("window.placeInset", [&](App::UI ui, std::string id, bool open, double x, double y, double width, double height) -> bool {
@@ -742,7 +749,8 @@ int run(const Scene& scene, const Options& options) {
         one->view = wanted.view;
         one->asked = Clock::now();
         gtk::Options detached;
-        detached.title = wanted.title + " (" + scene.origin() + " data; research workshop, not a medical device)";
+        // The origin of the data is on its page, which follows the source; the title of a window that is open is not changed.
+        detached.title = wanted.title + " (research workshop, not a medical device)";
         detached.width = 900;
         detached.height = 600;
         detached.panelWidth = 300;

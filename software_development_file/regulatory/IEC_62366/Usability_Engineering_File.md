@@ -33,7 +33,8 @@
 
 A session in a window of the desktop (ADR-017). The scene is drawn on the card; a page laid over
 it writes every word, at the places the scene gives, and computes nothing. Every window carries
-the statement of status and the origin of the data, in its title and in its page.
+the statement of status in its title and in its page, and the origin of the data in its page, where
+it follows the source when another is chosen.
 
 | Part | What it shows | What the user does | Requirement |
 |---|---|---|---|
