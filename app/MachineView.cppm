@@ -950,7 +950,8 @@ public:
                 measureRow(std::format("Card {} to host memory", i), from, whyNot, did.bytesFetched, when(survey_.cardWhen), fromLoaded, when(survey_.cardLoadedWhen));
                 inset.rows.emplace_back(std::format("Held on card {}", i), heldLine(held, accelerator.memoryBytes, "this card", "not published: no backend on this card said what it takes there",
                                                                                     "What the backend of this card took of its memory"));
-                inset.rows.emplace_back(std::format("Card {}", i), cardLine(i));
+                // Said in the line too: a card without room has no picture and no words to say it.
+                inset.rows.emplace_back(std::format("Card {}", i), std::format("{}{}", did.kernels > 0 ? "the model runs here; " : did.drawn > 0 ? "it draws, no model; " : "", cardLine(i)));
             }
             if (drawn < otherCards.size()) {
                 inset.rows.emplace_back("Not drawn", std::format("{} of the {} cards of this machine: the view has no room for them, and a taller one does", otherCards.size() - drawn, cards.size()));

@@ -592,6 +592,10 @@ const speclab::Register drawsEveryCard{"A machine of several cards is drawn with
             const MachineView many{survey, stream};
             const MachineInset crowded = many.drawWith(area, 0.0, recent, 1.0, 30.0);
             Assertions::assertTrue(rowOf(crowded, "Not drawn").contains(" of the 4 cards of this machine") && !rowOf(crowded, "Host memory to card 4").empty() && !rowOf(crowded, "Card 4").empty(), rowOf(crowded, "Not drawn"));
+            // One that computes without room to be drawn says so in its line.
+            Totals last = recent;
+            last.executors[stream->name("Fourth Card (a driver)")].kernels = 7;
+            Assertions::assertTrue(rowOf(many.drawWith(area, 0.0, last, 1.0, 30.0), "Card 4").starts_with("the model runs here; ") && !rowOf(crowded, "Card 4").contains("the model runs here"), "a card that computes says so even when it is not drawn");
             // Two cards of one name: each is known by its memory, and the line says that they are alike.
             MachineSurvey twins = survey;
             twins.machine.inventory.accelerators[2].name = "Test Card";
