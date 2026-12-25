@@ -498,6 +498,9 @@ Result<void> VulkanBackend::Device::begin() {
 void VulkanBackend::Device::markStart() {
     if (pieces.size() == piecesPerBatch) {
         openPart.reset(); // not said, rather than said without a piece
+        if (!pieces.back().last) {
+            pieces.back().ended = false; // a piece of that same part, set aside before: what it took goes to no other
+        }
         return;
     }
     const auto first = static_cast<std::uint32_t>(2 * pieces.size());
