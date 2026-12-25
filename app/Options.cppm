@@ -73,6 +73,7 @@ struct Options {
     std::size_t trainAhead{1};
     bool trainActions{false};
     bool trainLoop{false}; ///< Judge each candidate as a guide of the simulated arm, and choose the weights on both.
+    bool trainCandidates{false}; ///< Keep each candidate as a weights file of its own, which the window can put in the session.
     std::uint64_t closeAfter{0}; ///< With --view: seconds after which the windows close by themselves. 0: when the user closes them.
     bool events{false};    ///< Print what the engine published of the run: what moved, what was computed, what each part of a step took.
     std::filesystem::path eventsFile; ///< Write every event the engine publishes during the run to this file. Empty: to none.
@@ -150,6 +151,9 @@ constexpr std::string_view usage =
     "  --train-loop                judge each candidate of that training as a guide of the simulated arm,\n"
     "                              and write the weights of the best among those that predict better than\n"
     "                              both persistences. Nothing real is moved\n"
+    "  --train-candidates          keep each candidate of that training as a weights file of its own,\n"
+    "                              beside --train-output: the window can then put any of them in the\n"
+    "                              session, the training still running\n"
     "  --events                    print what the engine published of the run: bytes moved, kernels and\n"
     "                              batches, memory held, and the time of each part of a step\n"
     "  --events-file FILE          write every event the engine publishes during the run to FILE, as\n"
@@ -479,6 +483,9 @@ template <typename Integer>
             trainingTuned = true;
         } else if (argument == "--train-loop") {
             options.trainLoop = true;
+            trainingTuned = true;
+        } else if (argument == "--train-candidates") {
+            options.trainCandidates = true;
             trainingTuned = true;
         } else if (argument == "--pulsation") {
             const auto text = value();

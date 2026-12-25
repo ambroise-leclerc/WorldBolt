@@ -43,6 +43,9 @@ struct TrainOptions {
     /// Judge each candidate of a training as a guide of the simulated arm, and choose on both the
     /// image error and that (roadmap, T4).
     bool loop{false};
+    /// Keep each candidate of a training as a weights file of its own, beside the one the training
+    /// writes at its end: the weights as they were at each step they were measured at.
+    bool keepCandidates{false};
     /// Weights files to judge as guides of the simulated arm, instead of training.
     std::vector<std::filesystem::path> judge;
     std::size_t loopRuns{8};        ///< Runs of the arm a model is judged on, one a seed.
@@ -95,6 +98,10 @@ constexpr std::string_view trainUsage =
     "                      error on the validation recording is below both persistences. The\n"
     "                      candidates are compared on seeds kept apart from those the chosen one is\n"
     "                      then judged on. Needs a build with the simulator of the arm\n"
+    "  --candidates        keep the weights of each step they are measured at as a file of its own,\n"
+    "                      OUTPUT-stepN beside OUTPUT, with what was measured of it: a candidate can\n"
+    "                      then be chosen by hand. None is written over, and those kept before a\n"
+    "                      training is stopped stay\n"
     "  --help              print this text\n"
     "\n"
     "       worldbolt-train --judge WEIGHTS... [--loop-runs N] [--loop-seed N] [--loop-frames N]\n"
@@ -157,6 +164,8 @@ constexpr std::string_view trainUsage =
             options.actions = true;
         } else if (argument == "--loop") {
             options.loop = true;
+        } else if (argument == "--candidates") {
+            options.keepCandidates = true;
         } else if (argument == "--half") {
             options.half = true;
         } else if (argument == "--judge") {
@@ -251,6 +260,9 @@ constexpr std::string_view trainUsage =
     }
     if (!options.anticipate.empty() && !judging) {
         return fail(ErrorCode::InvalidArgument, "--anticipate is only used with --judge");
+    }
+    if (options.keepCandidates && (lookingAhead || scoring || scoringOn || asking || judging)) {
+        return fail(ErrorCode::InvalidArgument, "--candidates is only used with a training: it keeps the weights of the steps a training measures");
     }
     if (lookingAhead) {
         if (options.ahead.empty() || options.aheadOn.empty() || scoring || asking || judging || !options.recordings.empty() || !options.validation.empty() ||
@@ -945,6 +957,7 @@ struct TrainingFollowed {
         /// With `--loop`: what persistence leaves on the same runs of the arm, the reference of a guide.
         std::optional<double> persistenceOffsetMetres;
         bool best{false};                   ///< With `--loop`: the best so far on both measures.
+        std::filesystem::path file;         ///< The file it was kept in, when candidates are kept. Empty: it was not.
     };
     std::function<void(const Begun&)> begun;
     /// Returning false stops the training there: nothing is written.
@@ -955,13 +968,32 @@ struct TrainingFollowed {
     std::function<bool()> mayWrite;
 };
 
+/// The file a candidate of a training is kept in: beside the file the training writes, with its
+/// step in its name. "new.safetensors" and step 2000: "new-step2000.safetensors".
+[[nodiscard]] std::filesystem::path candidateFile(const std::filesystem::path& output, std::uint64_t step) {
+    std::filesystem::path file = output;
+    file.replace_filename(std::format("{}-step{}{}", output.stem().string(), step, output.extension().string()));
+    return file;
+}
+
 /// Trains as the options say and writes the weights file, saying what it does in `out`. When
-/// `followed` stops it, nothing is written and that is said.
+/// `followed` stops it, its weights are not written and that is said; the candidates it had kept
+/// until then, when it keeps them, are files already.
 [[nodiscard]] Result<void> runTraining(const TrainOptions& options, std::ostream& out, const TrainingFollowed* followed = nullptr) {
     std::error_code ignored;
     if (std::filesystem::exists(options.output, ignored)) {
         return fail(ErrorCode::InvalidArgument,
                     std::format("'{}' exists: a weights file is never written over, a new training is a new version", options.output.string()));
+    }
+    // The steps the weights are measured at, each a candidate; kept, each has a file that must not exist either.
+    const auto measuredAt = [&](std::uint64_t step) { return step % options.report == 0 || step == options.steps; };
+    if (options.keepCandidates) {
+        for (std::uint64_t step = 1; step <= options.steps; ++step) {
+            if (const std::filesystem::path file = candidateFile(options.output, step); measuredAt(step) && std::filesystem::exists(file, ignored)) {
+                return fail(ErrorCode::InvalidArgument,
+                            std::format("'{}' exists: it is where the candidate of step {} would be kept, and a weights file is never written over", file.string(), step));
+            }
+        }
     }
     auto validation = loadStream(options.validation);
     if (!validation) {
@@ -988,6 +1020,31 @@ struct TrainingFollowed {
     if (const auto fit = training::fits({.actions = options.actions}, validation->stream); !fit) {
         return fail(fit.error().code, std::format("'{}': {}", options.validation.string(), fit.error().message));
     }
+    // What a file of weights of this training says of where it comes from, with what was measured of those weights.
+    // Nothing here changes from one run to the next: the same recordings, options and seed give the same file.
+    std::string from;
+    for (const std::string& stream : described) {
+        from += std::format("{}{}", from.empty() ? "" : "; ", stream);
+    }
+    const auto provenance = [&](const training::Measured& of) {
+        std::map<std::string, std::string, std::less<>> about{
+            {"trained_with", "worldbolt-train, the workshop's own trainer (worldbolt.training)"},
+            {"steps", std::to_string(options.steps)},
+            {"batch", std::to_string(options.batch)},
+            {"seed", std::to_string(options.seed)},
+            {"training_streams", from},
+            {"validation_stream", validation->described},
+            {"training_recordings_sha256", digests},
+            {"validation_recording_sha256", validation->sha256},
+            {"validation_mse", std::format("{:.8f}", of.learned)},
+            {"validation_mse_persistence", std::format("{:.8f}", of.persistence)},
+            {"validation_mse_shifted_persistence", std::format("{:.8f}", of.shifted)}};
+        if (options.latentSteps > 1) {
+            about["latent_steps"] = std::to_string(options.latentSteps);
+        }
+        return about;
+    };
+    std::size_t candidatesKept = 0;
     const unsigned threads = options.threads != 0 ? options.threads : std::max(1U, std::thread::hardware_concurrency());
     const training::Config config{.shape = {.actions = options.actions},
                                   .steps = options.steps,
@@ -1059,11 +1116,13 @@ struct TrainingFollowed {
                                                    .last = drawn ? &drawn->stream->frames[drawn->last] : nullptr,
                                                    .following = drawn ? &drawn->stream->frames[drawn->last + 1] : nullptr});
             if (!goesOn) {
-                out << std::format("stopped     at step {} of {}: nothing is written\n", step, options.steps);
+                out << std::format("stopped     at step {} of {}: {}\n", step, options.steps,
+                                   candidatesKept == 0 ? std::string{"nothing is written"}
+                                                       : std::format("its weights are not written; the {} candidates kept before it stay", candidatesKept));
                 return {};
             }
         }
-        if (step % options.report == 0 || step == options.steps) {
+        if (measuredAt(step)) {
             measured = training::measure(training->weights(), validation->stream, threads);
             std::optional<double> offset;
             bool bestSoFar = false;
@@ -1091,12 +1150,41 @@ struct TrainingFollowed {
                 bestSoFar = best;
             }
             out << std::endl;
+            std::filesystem::path keptIn;
+            if (options.keepCandidates) {
+                // The weights as they are at this step, with what was just measured of them: a file that says it is a
+                // candidate, of which step of which training.
+                std::map<std::string, std::string, std::less<>> about = provenance(measured);
+                about["candidate_step"] = std::to_string(step);
+                about["candidate"] = std::format("the weights of step {} of a training of {}, kept when they were measured, before the training ended", step, options.steps);
+                if (offset) {
+                    about["candidate_loop_offset_mm"] = std::format("{:.4f}", *offset * 1e3);
+                }
+                const auto candidate = weightsFile(training->weights(), validation->stream, std::move(about));
+                if (!candidate) {
+                    return std::unexpected(candidate.error());
+                }
+                keptIn = candidateFile(options.output, step);
+                std::ofstream written{keptIn, std::ios::binary | std::ios::noreplace};
+                if (!written) {
+                    return fail(ErrorCode::Io, std::format("cannot create '{}': it may have appeared during the training, and a weights file is never written over",
+                                                           keptIn.string()));
+                }
+                written.write(reinterpret_cast<const char*>(candidate->data()), static_cast<std::streamsize>(candidate->size()));
+                written.close();
+                if (!written) {
+                    return fail(ErrorCode::Io, std::format("cannot write '{}'", keptIn.string()));
+                }
+                ++candidatesKept;
+                out << std::format("kept        the candidate of step {} in {}: {} bytes, sha256 {}\n", step, keptIn.string(), candidate->size(), compute::sha256(*candidate));
+            }
             if (followed != nullptr && followed->candidate) {
                 followed->candidate({.step = step,
                                      .measured = measured,
                                      .offsetMetres = offset,
                                      .persistenceOffsetMetres = persistenceCompared ? std::optional<double>{persistenceCompared->offset} : std::nullopt,
-                                     .best = bestSoFar});
+                                     .best = bestSoFar,
+                                     .file = keptIn});
             }
         }
     }
@@ -1108,26 +1196,7 @@ struct TrainingFollowed {
     if (chosen) {
         measured = chosen->measured;
     }
-    std::string from;
-    for (const std::string& stream : described) {
-        from += std::format("{}{}", from.empty() ? "" : "; ", stream);
-    }
-    // Nothing here changes from one run to the next: the same recordings, options and seed give the same file.
-    std::map<std::string, std::string, std::less<>> metadata{
-        {"trained_with", "worldbolt-train, the workshop's own trainer (worldbolt.training)"},
-        {"steps", std::to_string(options.steps)},
-        {"batch", std::to_string(options.batch)},
-        {"seed", std::to_string(options.seed)},
-        {"training_streams", from},
-        {"validation_stream", validation->described},
-        {"training_recordings_sha256", digests},
-        {"validation_recording_sha256", validation->sha256},
-        {"validation_mse", std::format("{:.8f}", measured.learned)},
-        {"validation_mse_persistence", std::format("{:.8f}", measured.persistence)},
-        {"validation_mse_shifted_persistence", std::format("{:.8f}", measured.shifted)}};
-    if (options.latentSteps > 1) {
-        metadata["latent_steps"] = std::to_string(options.latentSteps);
-    }
+    std::map<std::string, std::string, std::less<>> metadata = provenance(measured);
     if (chosen) {
         // The chosen candidate is judged on seeds none was compared on, beside persistence on the same.
         const auto maker = makerOf(chosen->weights);

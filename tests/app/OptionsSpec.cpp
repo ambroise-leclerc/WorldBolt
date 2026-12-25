@@ -150,6 +150,9 @@ const speclab::Register everyOption{"Every option is read", "app,unit", [] {
             Assertions::require(trained.has_value() && trained->trainLoop && trained->trainOn.size() == 2 && trained->trainOn[1] == "b.wbrec" && trained->trainValidation == "v.wbrec" &&
                                     trained->trainOutput == "o.safetensors" && trained->trainSteps == 1200 && trained->trainAhead == 3 && trained->trainActions,
                                 "a training the window starts is asked with its recordings, the one kept apart, its file, its steps and its frames ahead");
+            const auto keeping = parse({"--view", "--train", "a.wbrec", "--train-validation", "v.wbrec", "--train-output", "new.safetensors", "--train-candidates"});
+            Assertions::require(keeping.has_value() && keeping->trainCandidates && !parse({"--view", "--train", "a.wbrec", "--train-validation", "v.wbrec", "--train-output", "new.safetensors"})->trainCandidates,
+                                "a training of the window keeps its candidates when it is asked to, and not otherwise");
             const auto trainedPlainly = parse({"--view", "--train", "a.wbrec", "--train-validation", "v.wbrec", "--train-output", "o.safetensors"});
             Assertions::require(trainedPlainly.has_value() && trainedPlainly->trainSteps == 6000 && trainedPlainly->trainAhead == 1 && !trainedPlainly->trainActions && !trainedPlainly->trainLoop,
                                 "by default 6,000 steps, one frame ahead, told nothing");
@@ -233,6 +236,7 @@ const speclab::Register refusals{"A command line that cannot be honoured is refu
                 {"--view", "--train-steps", "100"},
                 {"--view", "--train-actions"},
                 {"--view", "--train-loop"},
+                {"--view", "--train-candidates"},
                 {"--save-experiment"},
                 {"--ui", "--save-experiment", "e.wbexp"},
                 {"--experiment", "e.wbexp", "--record", "./e.wbexp"},

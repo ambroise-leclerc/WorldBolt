@@ -33,6 +33,7 @@ struct CandidateWatched {
     std::optional<double> offsetMetres; ///< In the loop of the simulated arm, when the training judges there.
     std::optional<double> persistenceOffsetMetres; ///< What the last frame leaves on the same runs of the arm.
     bool best{false};
+    std::filesystem::path file; ///< The weights file it was kept in, when the training keeps its candidates. Empty: it was not.
 };
 
 /// Where a watched training stands.
@@ -249,7 +250,8 @@ private:
                                            .shifted = candidate.measured.shifted,
                                            .offsetMetres = candidate.offsetMetres,
                                            .persistenceOffsetMetres = candidate.persistenceOffsetMetres,
-                                           .best = candidate.best});
+                                           .best = candidate.best,
+                                           .file = candidate.file});
         };
         const auto done = runTraining(options_, out, &followed);
         const std::lock_guard lock{mutex_};

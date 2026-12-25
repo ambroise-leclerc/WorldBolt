@@ -227,6 +227,115 @@ const speclab::Register trainsFromTheCommandLine{"The trainer writes a weights f
         .Execute();
 }};
 
+const speclab::Register keepsItsCandidates{"A training keeps each of its candidates as a weights file, when it is asked to", "app,integration", [] {
+    return speclab::Test("APP-TRAIN-002")
+        .Then("each step the weights are measured at has a file of its own, which says which step of which training it is and what was measured of it, and which the engine computes; the file the training writes at its end is the same bytes as without; a file where a candidate would go stops the training before it starts; stopped, the candidates kept stay", [] {
+            const TempFile told{"told.wbrec"};
+            const TempFile apart{"apart.wbrec"};
+            record(told.path(), 1, true);
+            record(apart.path(), 3, true);
+            const TempFile plain{"plain.safetensors"};
+            const TempFile kept{"kept.safetensors"};
+            const auto parsed = parseTrainOptions(std::vector<std::string_view>{told.path().native(), "--validation", apart.path().native(), "--output", kept.path().native(),
+                                                                               "--actions", "--steps", "25", "--batch", "4", "--report", "10", "--threads", "2", "--candidates"});
+            Assertions::require(parsed.has_value() && parsed->keepCandidates, "the command line must be understood: {}", parsed ? "" : parsed.error().message);
+            // The steps measured: 10, 20, and 25, the last.
+            const std::array<std::uint64_t, 3> steps{10, 20, 25};
+            const auto files = [&] {
+                std::vector<std::filesystem::path> all;
+                for (const std::uint64_t step : steps) {
+                    all.push_back(candidateFile(kept.path(), step));
+                }
+                return all;
+            };
+            const auto clean = [&] {
+                for (const std::filesystem::path& file : files()) {
+                    std::filesystem::remove(file);
+                }
+            };
+            clean();
+            Assertions::assertEqual(std::string{"kept-step10.safetensors"}, candidateFile(kept.path(), 10).filename().string().substr(candidateFile(kept.path(), 10).filename().string().find("kept")));
+
+            std::ostringstream said;
+            Assertions::require(runTraining(*parsed, said).has_value(), "the training must run: {}", said.str());
+            TrainOptions without = *parsed;
+            without.keepCandidates = false;
+            without.output = plain.path();
+            std::ostringstream quiet;
+            Assertions::require(runTraining(without, quiet).has_value(), "the same training without its candidates must run");
+            Assertions::assertTrue(bytesOf(kept.path()) == bytesOf(plain.path()), "what the training writes at its end is the same file, candidates kept or not");
+            Assertions::assertTrue(!quiet.str().contains("kept  ") && !std::filesystem::exists(candidateFile(plain.path(), 10)), "and without the option nothing else is written");
+
+            std::vector<std::vector<std::uint8_t>> bytes;
+            for (const std::uint64_t step : steps) {
+                const std::filesystem::path file = candidateFile(kept.path(), step);
+                Assertions::require(std::filesystem::exists(file) && said.str().contains(std::format("kept        the candidate of step {} in {}", step, file.string())),
+                                    "the candidate of step {} is kept, and it is said", step);
+                bytes.push_back(bytesOf(file));
+                const auto weights = compute::parseSafetensors(bytes.back());
+                Assertions::require(weights.has_value(), "the candidate must be read: {}", weights ? "" : weights.error().message);
+                const auto says = [&](std::string_view key) {
+                    const auto found = weights->metadata.find(key);
+                    return found != weights->metadata.end() ? found->second : std::string{};
+                };
+                Assertions::assertTrue(says("candidate_step") == std::to_string(step) && says("steps") == "25" &&
+                                           says("candidate") == std::format("the weights of step {} of a training of 25, kept when they were measured, before the training ended", step) &&
+                                           says("trained_with").contains("worldbolt-train") && says("validation_recording_sha256").size() == 64,
+                                       std::format("the candidate of step {} says what it is", step));
+                // What it says was measured of it is what the training said at that step.
+                const std::string error = says("validation_mse");
+                double measuredError = -1.0;
+                Assertions::require(std::from_chars(error.data(), error.data() + error.size(), measuredError).ec == std::errc{}, "its error is a figure: {}", error);
+                Assertions::assertTrue(said.str().contains(std::format("step {:6}  ", step)) && said.str().contains(std::format("validation MSE {:.6f}", measuredError)),
+                                       std::format("its error is the one the training printed at step {}: {}", step, error));
+                // The engine takes it, and computes its own example.
+                auto model = PatchPredictor::create(*weights, std::make_shared<const compute::ReferenceBackend>());
+                Assertions::require(model.has_value(), "the engine must take the candidate of step {}", step);
+            }
+            Assertions::assertTrue(bytes[0] != bytes[1] && bytes[1] != bytes[2], "the candidates are the weights of different steps");
+            // The last candidate is the weights the training wrote: the same tensors, in a file that says it is a candidate.
+            const auto last = compute::parseSafetensors(bytes[2]);
+            const auto final = compute::parseSafetensors(bytesOf(kept.path()));
+            Assertions::require(last.has_value() && final.has_value(), "both files must be read");
+            const compute::Tensor* lastWeight = last->find("golden.output");
+            const compute::Tensor* finalWeight = final->find("golden.output");
+            Assertions::require(lastWeight != nullptr && finalWeight != nullptr && std::ranges::equal(*lastWeight->floats(), *finalWeight->floats()),
+                                "the candidate of the last step predicts what the written weights predict");
+            Assertions::assertTrue(!final->metadata.contains("candidate_step"), "and the file the training wrote is not said to be a candidate");
+
+            // A file where a candidate would go: the training does not start, and nothing is written.
+            std::filesystem::remove(kept.path());
+            std::filesystem::remove(candidateFile(kept.path(), 10));
+            std::filesystem::remove(candidateFile(kept.path(), 25));
+            std::ostringstream third;
+            const auto refused = runTraining(*parsed, third);
+            Assertions::require(!refused.has_value() && refused.error().code == ErrorCode::InvalidArgument &&
+                                    refused.error().message.contains(candidateFile(kept.path(), 20).string()) && refused.error().message.contains("candidate of step 20 would be kept"),
+                                "a file where a candidate would be kept stops the training before it starts");
+            Assertions::assertTrue(!std::filesystem::exists(kept.path()) && !std::filesystem::exists(candidateFile(kept.path(), 10)) && bytesOf(candidateFile(kept.path(), 20)) == bytes[1],
+                                   "nothing was written, and the file that was there is as it was");
+
+            // Stopped after its first candidate: its weights are not written, the candidate kept stays, and it is said.
+            clean();
+            TrainingFollowed followed;
+            followed.stepped = [](const TrainingFollowed::Stepped& step) { return step.step < 15; };
+            std::vector<std::filesystem::path> toldOf;
+            followed.candidate = [&](const TrainingFollowed::Candidate& candidate) { toldOf.push_back(candidate.file); };
+            std::ostringstream fourth;
+            Assertions::require(runTraining(*parsed, fourth, &followed).has_value(), "a training that is stopped ends without an error");
+            Assertions::assertTrue(fourth.str().contains("stopped     at step 15 of 25: its weights are not written; the 1 candidates kept before it stay") &&
+                                       !std::filesystem::exists(kept.path()) && bytesOf(candidateFile(kept.path(), 10)) == bytes[0] &&
+                                       !std::filesystem::exists(candidateFile(kept.path(), 20)),
+                                   fourth.str());
+            Assertions::assertTrue(toldOf == std::vector<std::filesystem::path>{candidateFile(kept.path(), 10)}, "whoever follows the training is told the file of each candidate");
+            clean();
+            // The option is of a training only.
+            const auto notATraining = parseTrainOptions(std::vector<std::string_view>{"--judge", kept.path().native(), "--candidates"});
+            Assertions::assertTrue(!notATraining.has_value() && notATraining.error().message.contains("--candidates is only used with a training"), "judging keeps no candidate");
+        })
+        .Execute();
+}};
+
 const speclab::Register measuresAhead{"Weights are measured several frames ahead, beside the last frame", "app,integration", [] {
     return speclab::Test("APP-AHEAD-001")
         .Then("one frame ahead, carried in the latent space and through images are the same figure, that of a step; the last frame's error is that of the frames so many apart; a recording whose probe moves, or too short, is refused", [] {
