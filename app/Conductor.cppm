@@ -262,7 +262,7 @@ public:
     /// session that was running goes on when the new one cannot be made, and the reason is given.
     /// A session that is being recorded is not started again: its recording would be replaced.
     [[nodiscard]] Result<void> restart(std::optional<ModelKind> kind = std::nullopt) {
-        if (!options_.record.empty()) {
+        if (recorded_) {
             return fail(ErrorCode::Unsupported, "a session that is being recorded is not started again: its recording would be replaced");
         }
         ModelKind wanted{};
@@ -289,7 +289,7 @@ public:
     /// takes: what it refuses is refused here with the same reason, and the session that runs
     /// goes on. A session that is being recorded is not changed.
     [[nodiscard]] Result<void> assemble(Options options) {
-        if (!options_.record.empty()) {
+        if (recorded_) {
             return fail(ErrorCode::Unsupported, "a session that is being recorded is not changed: its recording would be replaced");
         }
         if (const auto holds = givenBack(options); !holds) {
@@ -311,7 +311,7 @@ public:
     /// is then among the models a restart can choose. The session that was running goes on when
     /// the new one cannot be made, with the weights it had, and the reason is given.
     [[nodiscard]] Result<void> restartWith(const std::filesystem::path& weights) {
-        if (!options_.record.empty()) {
+        if (recorded_) {
             return fail(ErrorCode::Unsupported, "a session that is being recorded is not started again: its recording would be replaced");
         }
         if (weights.empty()) {
@@ -460,7 +460,8 @@ public:
 
 private:
     Conductor(const Options& options, std::shared_ptr<EventStream> events)
-        : options_{options}, events_{std::move(events)}, eventsPath_{options.eventsFile}, saveExperimentTo_{options.saveExperiment} {
+        : options_{options}, events_{std::move(events)}, eventsPath_{options.eventsFile}, saveExperimentTo_{options.saveExperiment},
+          recorded_{!options.record.empty()} {
         options_.eventsFile.clear(); // no session makes a file of its own
     }
 
@@ -636,6 +637,9 @@ private:
     std::shared_ptr<EventStream> events_;
     std::filesystem::path eventsPath_;
     std::filesystem::path saveExperimentTo_; ///< Where the experiment of the session may be saved. Empty: nowhere.
+    /// Whether the session is recorded: said once, when the conductor is made, and never changed, so that it is read
+    /// without a lock while the options of the session are replaced under one.
+    bool recorded_{false};
     /// What the session reads, hashed when it was last started. Nothing unless an experiment may be saved.
     std::optional<Result<Experiment>> readAtStart_;
     /// The file of the events, when one was asked for. Declared before everything that computes:
