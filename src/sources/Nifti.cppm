@@ -48,6 +48,17 @@ private:
     bool swapped_; ///< True when the file is big-endian.
 };
 
+/// Where a value is between the black and the white of a window, from 0 to 1. Halves are taken
+/// before the difference: the span of two finite values is then finite, whatever they are. A
+/// value that is not a number is shown black, and so is everything when the window has no span.
+[[nodiscard]] float shownIn(double value, double low, double high) noexcept {
+    const double span = high * 0.5 - low * 0.5;
+    if (std::isnan(value) || !(span > 0.0)) {
+        return 0.0F;
+    }
+    return static_cast<float>(std::clamp((value * 0.5 - low * 0.5) / span, 0.0, 1.0));
+}
+
 /// One voxel of `size` bytes as a number, for the data types this reader accepts.
 [[nodiscard]] double voxel(const std::uint8_t* bytes, std::int16_t datatype, std::size_t size, bool bigEndian) {
     std::uint64_t bits = 0;
@@ -204,11 +215,9 @@ public:
             return frame;
         }
         const auto pixels = frame->pixels();
-        const double span = high_ - low_;
         for (std::size_t i = 0; i < pixels.size(); ++i) {
             const double value = voxel(buffer_.data() + i * voxelBytes_, datatype_, voxelBytes_, bigEndian_) * slope_ + intercept_;
-            // A value that is not a number is shown black.
-            pixels[i] = std::isnan(value) ? 0.0F : static_cast<float>(std::clamp((value - low_) / span, 0.0, 1.0));
+            pixels[i] = flat_ ? 0.0F : shownIn(value, low_, high_);
         }
         ++index_;
         return frame;
@@ -248,9 +257,18 @@ private:
             }
         }
         if (!(low < high)) {
+            // The span is that of the smallest value its neighbours are apart by: one, or more for a value so large
+            // that adding one to it changes nothing.
             // A volume of one value, or with no finite value: shown black, over a span that divides.
+            // The window is given a span, so that it can be said: of one, or of what separates a large value from the
+            // next; under the largest value there is, when the value is that one. Everything is then at its black.
             low_ = std::isfinite(low) ? low : 0.0;
-            high_ = low_ + 1.0;
+            high_ = std::max(low_ + 1.0, std::nextafter(low_, std::numeric_limits<double>::infinity()));
+            if (!std::isfinite(high_)) {
+                high_ = low_;
+                low_ = std::nextafter(high_, -std::numeric_limits<double>::infinity());
+                flat_ = true;
+            }
             return {};
         }
         low_ = low;
@@ -270,6 +288,7 @@ private:
     double intercept_;
     double low_{0.0};
     double high_{1.0};
+    bool flat_{false}; ///< The volume holds one value, the largest there is: it is shown black, under its window.
     std::vector<std::uint8_t> buffer_;
     std::uint64_t index_{0};
 };

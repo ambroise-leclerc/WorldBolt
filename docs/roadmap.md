@@ -98,7 +98,7 @@ licences as stated on the day. None was downloaded.
 
 | Epic | Goal | Done when |
 |---|---|---|
-| **D1. Import path** | A tool like the one for weights: fetch a set at a pinned version, check it, record its licence, convert it to recordings. Formats to read: MHA, HDF5, video. A recording says what it was made from, the codec included | A set is fetched and converted by one command, and every recording made from it names its set, its licence and what was lost on the way |
+| **D1. Import path** (a reader of uncompressed MetaImage sequences: done, on files built in scenarios; fetching a set at a pinned version, its licence recorded, and the other formats: not done) | A tool like the one for weights: fetch a set at a pinned version, check it, record its licence, convert it to recordings. Formats to read: MHA, HDF5, video. A recording says what it was made from, the codec included | A set is fetched and converted by one command, and every recording made from it names its set, its licence and what was lost on the way |
 | **D2. A first real set** | The gastric cine loops (1.3 GB, CC BY 4.0, healthy volunteers): small, permissive, low risk. The path is built on it | The three reference predictors and the patch predictor are measured on acquired images for the first time |
 | **D3. Real probe motion** | The tracked freehand forearm set (8.5 GB, CC BY 4.0): real frames with the pose of the probe for each. Feeds T3 | An action-conditioned model is measured on real probe motion |
 | **D4. Ultrasound with a robot** | The ultrasound part of Open-H-Embodiment (CC BY 4.0): video with a robot's state and actions. Its action conventions are mapped to the workshop's arm | A model trained in simulation is measured on a real robot's sequences |

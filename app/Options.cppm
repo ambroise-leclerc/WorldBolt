@@ -11,7 +11,7 @@ import worldbolt.core;
 
 export namespace worldbolt::app {
 
-enum class SourceKind : std::uint8_t { Synthetic, Simulated, Replay, Nifti, Dicom };
+enum class SourceKind : std::uint8_t { Synthetic, Simulated, Replay, Nifti, Dicom, MetaImage };
 enum class ModelKind : std::uint8_t { Persistence, Linear, Learned, Shift };
 /// What the simulated arm is guided by.
 enum class GuideKind : std::uint8_t { Predicted, Observed, None };
@@ -83,13 +83,15 @@ struct Options {
 constexpr std::string_view usage =
     "Usage: worldbolt [options]\n"
     "\n"
-    "  --source synthetic|simulated|replay|nifti|dicom\n"
+    "  --source synthetic|simulated|replay|nifti|dicom|mha\n"
     "                              where frames come from (default: synthetic). synthetic is a test\n"
     "                              pattern; simulated computes ultrasound images from a physical model\n"
     "  --input PATH                recording to replay, NIfTI volume (.nii) to read slice by slice,\n"
-    "                              DICOM image, or folder that holds the DICOM images of one series\n"
+    "                              DICOM image, folder that holds the DICOM images of one series, or\n"
+    "                              MetaImage file (.mha) to read frame by frame\n"
     "  --modality ultrasound|radiograph|ct|mr\n"
-    "                              what produced a NIfTI volume, which the file does not say\n"
+    "                              what produced a NIfTI volume or a MetaImage file, which the file does\n"
+    "                              not say\n"
     "  --origin real|synthetic|simulated\n"
     "                              what the data of a volume or of DICOM images is (default: real)\n"
     "  --window LOW:HIGH           values shown as black and as white (default: the range of a volume;\n"
@@ -253,6 +255,8 @@ template <typename Integer>
                 options.source = SourceKind::Nifti;
             } else if (*text == "dicom") {
                 options.source = SourceKind::Dicom;
+            } else if (*text == "mha") {
+                options.source = SourceKind::MetaImage;
             } else {
                 return fail(ErrorCode::InvalidArgument, std::format("unknown source '{}'", *text));
             }
@@ -493,12 +497,15 @@ template <typename Integer>
     if (options.source == SourceKind::Dicom && options.input.empty()) {
         return fail(ErrorCode::InvalidArgument, "--source dicom needs --input FILE or --input FOLDER");
     }
-    const bool clinicalFormat = options.source == SourceKind::Nifti || options.source == SourceKind::Dicom;
-    if (!clinicalFormat && (originGiven || options.window)) {
-        return fail(ErrorCode::InvalidArgument, "--origin and --window are only used with --source nifti or --source dicom");
+    if (options.source == SourceKind::MetaImage && options.input.empty()) {
+        return fail(ErrorCode::InvalidArgument, "--source mha needs --input FILE");
     }
-    if (options.source != SourceKind::Nifti && modalityGiven) {
-        return fail(ErrorCode::InvalidArgument, "--modality is only used with --source nifti: other sources state their own");
+    const bool clinicalFormat = options.source == SourceKind::Nifti || options.source == SourceKind::Dicom || options.source == SourceKind::MetaImage;
+    if (!clinicalFormat && (originGiven || options.window)) {
+        return fail(ErrorCode::InvalidArgument, "--origin and --window are only used with --source nifti, --source dicom or --source mha");
+    }
+    if (options.source != SourceKind::Nifti && options.source != SourceKind::MetaImage && modalityGiven) {
+        return fail(ErrorCode::InvalidArgument, "--modality is only used with --source nifti or --source mha: other sources state their own");
     }
     if (options.model == ModelKind::Learned && options.weights.empty()) {
         return fail(ErrorCode::InvalidArgument, "--model learned needs --weights FILE");
@@ -631,10 +638,10 @@ template <typename Integer>
         return fail(ErrorCode::InvalidArgument, "--probe-sweep is only used with --source simulated");
     }
     if (options.source == SourceKind::Simulated && !options.input.empty()) {
-        return fail(ErrorCode::InvalidArgument, "--input is only used with --source replay, --source nifti or --source dicom");
+        return fail(ErrorCode::InvalidArgument, "--input is only used with --source replay, --source nifti, --source dicom or --source mha");
     }
     if (options.source == SourceKind::Synthetic && !options.input.empty()) {
-        return fail(ErrorCode::InvalidArgument, "--input is only used with --source replay, --source nifti or --source dicom");
+        return fail(ErrorCode::InvalidArgument, "--input is only used with --source replay, --source nifti, --source dicom or --source mha");
     }
     return options;
 }
