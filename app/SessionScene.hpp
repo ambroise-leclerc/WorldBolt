@@ -146,7 +146,8 @@ public:
             return result;
         }
         const bool sourceOut = view.empty() && isTakenOut("source");
-        for (Caption& caption : conductor_.captions(viewOf(view, sourceOut), width, height)) {
+        const std::optional<Handed> oldest = oldestOut(view);
+        for (Caption& caption : conductor_.captions(viewOf(view, sourceOut), width, height, oldest ? &*oldest : nullptr)) {
             result.push_back(told(std::move(caption)));
         }
         if (sourceOut) {
@@ -809,7 +810,7 @@ public:
 
     [[nodiscard]] std::expected<window::Image, std::string> probe(window::Format format, std::uint32_t& centre) const override {
         centre = 0xFF808080U; // what the kernel draws for one half
-        return out(conductor_.probe({.fourcc = format.fourcc, .modifier = format.modifier}));
+        return out("a probe", conductor_.probe({.fourcc = format.fourcc, .modifier = format.modifier}));
     }
 
     /// The pointer pressed on the scene: on a square of the view of the latents it picks that patch,
@@ -915,7 +916,7 @@ public:
     [[nodiscard]] std::expected<window::Image, std::string> draw(const window::View& view, std::uint32_t width, std::uint32_t height,
                                                                  window::Format format) const override {
         const auto over = shapesOver(view, width, height);
-        return out(conductor_.handOver(viewOf(view, view.empty() && isTakenOut("source")), width, height,
+        return out(view, conductor_.handOver(viewOf(view, view.empty() && isTakenOut("source")), width, height,
                                        {.fourcc = format.fourcc, .modifier = format.modifier}, over));
     }
 
@@ -924,7 +925,7 @@ public:
         {
             const std::lock_guard lock{mutex_};
             if (const auto found = out_.find(ticket); found != out_.end()) {
-                handed = std::move(found->second);
+                handed = std::move(found->second.second);
                 out_.erase(found);
             }
         }
@@ -1334,16 +1335,25 @@ private:
         return shapes;
     }
 
+    /// The oldest image of a view that its window has not given back. The one on its screen is that one or a later one: a window
+    /// gives an image back when it shows a later one, or at once when it never showed it. None: it holds none, as when
+    /// its images are copied.
+    std::optional<Handed> oldestOut(const window::View& view) const {
+        const std::lock_guard lock{mutex_};
+        const auto found = std::ranges::find(out_, view, [](const auto& entry) -> const window::View& { return entry.second.first; });
+        return found != out_.end() ? std::optional{found->second.second} : std::nullopt;
+    }
+
     /// An image that goes out to a window. The backend that drew it is kept with it: a session
     /// started again may draw on another, and each image is given back to its own.
-    std::expected<window::Image, std::string> out(Result<Handed> handed) const {
+    std::expected<window::Image, std::string> out(const window::View& view, Result<Handed> handed) const {
         if (!handed) {
             return std::unexpected(handed.error().message);
         }
         const VulkanBackend::ExportedImage image = handed->image;
         const std::lock_guard lock{mutex_};
         const std::uint64_t ticket = ++tickets_;
-        out_.emplace(ticket, std::move(*handed));
+        out_.emplace(ticket, std::pair{view, std::move(*handed)});
         return window::Image{.width = image.width,
                              .height = image.height,
                              .format = {.fourcc = image.format.fourcc, .modifier = image.format.modifier},
@@ -1385,7 +1395,7 @@ private:
     mutable std::set<std::string> takenOut_;           ///< The devices that are in windows of their own. Under the mutex.
     mutable std::optional<std::uint64_t> room_;        ///< What the storage of the recording last said is left. Under the mutex.
     mutable std::optional<std::chrono::steady_clock::time_point> roomAsked_; ///< When it was last asked. Under the mutex.
-    mutable std::map<std::uint64_t, Handed> out_;
+    mutable std::map<std::uint64_t, std::pair<window::View, Handed>> out_; ///< By their tickets, so oldest first.
     mutable std::uint64_t tickets_{0};
 };
 

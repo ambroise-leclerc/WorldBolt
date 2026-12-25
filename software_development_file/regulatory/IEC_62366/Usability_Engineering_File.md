@@ -61,7 +61,8 @@ over the scene, the page is laid beside it, says why, and the words of a view ar
 from its picture.
 
 The observed image is labelled with the number of its frame once the session is paused or over;
-while it runs it is not, where the browser page labels each. What the window cannot do: choose a file to read frames from but one of the folder it was given
+while it runs, with the oldest frame it can be of ("frame 187 or later"), where the browser page
+labels each with its own. What the window cannot do: choose a file to read frames from but one of the folder it was given
 (`--recordings`: recordings, NIfTI volumes, MetaImage files, DICOM images, folders of one DICOM
 series), the values shown as black and as white, a first weights file or a file to save to, and open an experiment but one of the
 folder it was given (`--experiments`): all are given on the command line.
@@ -212,9 +213,9 @@ one experiment from disk to arm with no other help, was not tried.
 - A session started again shows the figures of the last start only (H-41), and the model can be
   changed while it runs, which starts it again without a question.
 - A figure can be of an earlier frame than the images beside it (H-40): the line of the frames
-  names the frame the figures are of, and no image is numbered while the session runs; that an
-  image can be of a later frame is said only where the line is pressed, and no bound on the
-  difference is enforced. Pausing is the way to read figures and images of one frame; after a control was used, the
+  names the frame the figures are of, and the observed image says "frame N or later" while the
+  session runs; no bound on how much later is enforced, and where the images are copied to the
+  window none is named. Pausing is the way to read figures and images of one frame; after a control was used, the
   words on the screen are the ones last read, until the page has read them again.
 - The page shows an answer only if it asked nothing since: an answer that comes back late does
   not undo a later one. This was read in the code and not tried.

@@ -102,6 +102,9 @@ struct ConductedWith {
 struct Handed {
     compute::VulkanBackend::ExportedImage image;
     std::shared_ptr<const compute::VulkanBackend> by;
+    /// The number of the observed frame it was drawn from, and the session it was drawn of. None: no frame was there yet.
+    std::optional<std::uint64_t> sequence{};
+    std::weak_ptr<const ShownSession> of{};
 };
 
 class Conductor {
@@ -553,7 +556,7 @@ public:
         if (!image) {
             return std::unexpected(image.error());
         }
-        return Handed{.image = *image, .by = card};
+        return Handed{.image = image->image, .by = card, .sequence = image->sequence, .of = shown};
     }
 
     [[nodiscard]] Result<std::vector<std::uint8_t>> pixels(View view, std::uint32_t width, std::uint32_t height,
@@ -570,18 +573,24 @@ public:
     /// made. Its image then stays the one named. A step asked of a paused session takes the number
     /// away until it has run, and so does a step that was being made when the session was paused.
     ///
+    /// While it steps they name a frame no image on the screen is before, "frame N or later", when
+    /// `oldest` is given: the oldest image the window has not given back. What is on the screen is one
+    /// of those it holds, and images only replace earlier ones; so the words stay true until the
+    /// session is started again. An image of another start says nothing of this one.
+    ///
     /// What this cannot do: the page places these words when it reads them, and shows the ones it
     /// last read until then. It reads them again as soon as a control was used (`act` in
     /// app/ui/window.js), so that a number stays under an image that moved on for the time of that
     /// one reading, and no longer. Holding the session until the page has answered would make the
     /// engine wait for a view, which it never does (ADR-017, point 7). The SRS states this limit.
-    [[nodiscard]] std::vector<Caption> captions(View view, std::uint32_t width, std::uint32_t height) const {
+    [[nodiscard]] std::vector<Caption> captions(View view, std::uint32_t width, std::uint32_t height, const Handed* oldest = nullptr) const {
         bool still = false;
         {
             const std::lock_guard lock{mutex_};
             still = !stepping_ && (state_.over || (state_.paused && !single_));
         }
-        return showing().first->captions(view, width, height, still);
+        const auto shown = showing().first;
+        return shown->captions(view, width, height, still, oldest != nullptr && oldest->of.lock() == shown ? oldest->sequence : std::nullopt);
     }
 
     /// A small image of one grey (what the kernel draws for one half), for a window to prove
@@ -600,7 +609,7 @@ public:
         if (!image) {
             return std::unexpected(image.error());
         }
-        return Handed{.image = *image, .by = drawing};
+        return Handed{.image = *image, .by = drawing, .sequence = {}, .of = {}};
     }
 
     /// Bytes brought back from the adapter to draw, by `pixels`, since the conductor was made.

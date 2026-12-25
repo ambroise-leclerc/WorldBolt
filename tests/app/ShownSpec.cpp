@@ -132,7 +132,8 @@ const speclab::Register drawnFromTheCard{"A session computed on a card is shown 
                     for (int image = 0; image < 3; ++image) {
                         const auto handed = shown.handOver(View::Session, expected.width(), expected.height(), formats->front());
                         Assertions::require(handed.has_value(), "the scene must be handed over: {}", handed ? "" : handed.error().message);
-                        card->releaseImage(handed->ticket);
+                        Assertions::assertTrue(handed->sequence == last.observed->sequence(), "an image says which frame it was drawn from");
+                        card->releaseImage(handed->image.ticket);
                     }
                     Assertions::assertEqual(before.bytesFetched, card->activity().bytesFetched);
                     Assertions::assertEqual(before.imagesExported + 3, card->activity().imagesExported);
