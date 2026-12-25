@@ -125,6 +125,14 @@ Three rules hold across them:
 
 Running one model across several machines is not decided here.
 
+*(added on 2026-12-25)* **The image encoder is planned as the patch predictor is.** What it asks
+is traced, a plan is made on each backend the machine offers, and the backend is chosen on the
+measured time of one whole encoding of an image (`worldbolt --encoder-info`). An encoding takes
+seconds where a step of the patch predictor takes milliseconds: it is timed once, not nine times,
+and a backend that has taken twenty times the shortest so far when a block ends is given up
+there. A backend given up is never chosen, and one that ends within the bound is timed again
+without it.
+
 ## Alternatives Considered
 - **One backend per run**, as ADR-006 first said. A model larger than a card's memory then does
   not run, and a unified-memory machine is treated as a small card.

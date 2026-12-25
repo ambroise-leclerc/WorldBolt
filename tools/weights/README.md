@@ -13,6 +13,7 @@ python3 tools/weights/worldbolt_weights.py catalogue fetch vjepa2-vitl-fpc64-256
 python3 tools/weights/worldbolt_weights.py inspect FILE                        # tensors, types, digest
 python3 tools/weights/worldbolt_weights.py list                                # what was fetched so far
 build-gcc/app/worldbolt --weights-info FILE                                    # the same question, asked of the engine
+build-gcc/app/worldbolt --encoder-info FILE                                    # an image encoder: its plan on this machine
 ```
 
 ## What it does, and what it leaves to you

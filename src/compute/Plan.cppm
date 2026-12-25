@@ -175,6 +175,37 @@ public:
         return record("clamp", {&input}, {input.shape().begin(), input.shape().end()});
     }
 
+    [[nodiscard]] Result<Tensor> normaliseRows(const Tensor& input, const Tensor& weight, const Tensor& bias, float epsilon) const override {
+        if (const auto mine = own(input, weight, bias); !mine) {
+            return std::unexpected(mine.error());
+        }
+        if (input.rank() != 2 || weight.rank() != 1 || bias.rank() != 1 || input.shape()[1] == 0 || weight.shape()[0] != input.shape()[1] ||
+            bias.shape()[0] != input.shape()[1]) {
+            return fail(ErrorCode::ShapeMismatch, "the operands of a normalisation of rows do not fit each other");
+        }
+        if (!(epsilon >= 0.0F)) {
+            return fail(ErrorCode::InvalidArgument, "what is added to the variance of a row is not negative");
+        }
+        return record("normalise_rows", {&input, &weight, &bias}, {input.shape().begin(), input.shape().end()});
+    }
+
+    [[nodiscard]] Result<Tensor> attention(const Tensor& queries, const Tensor& keys, const Tensor& values, std::size_t heads) const override {
+        if (const auto mine = own(queries, keys, values); !mine) {
+            return std::unexpected(mine.error());
+        }
+        if (queries.rank() != 2 || keys.rank() != 2 || values.rank() != 2) {
+            return fail(ErrorCode::ShapeMismatch, "an attention takes three matrices: queries, keys and values");
+        }
+        if (heads == 0 || queries.shape()[1] == 0 || queries.shape()[1] % heads != 0) {
+            return fail(ErrorCode::InvalidArgument, std::format("{} columns cannot be shared out to {} heads", queries.shape()[1], heads));
+        }
+        if (keys.shape()[1] != queries.shape()[1] || values.shape()[1] != queries.shape()[1] || values.shape()[0] != keys.shape()[0] || keys.shape()[0] == 0) {
+            return fail(ErrorCode::ShapeMismatch, "the operands of an attention do not fit each other");
+        }
+        // The heads are part of what is asked: two attentions of the same operands and other heads are not the same operation.
+        return record(std::format("attention of {} heads", heads), {&queries, &keys, &values}, {queries.shape()[0], queries.shape()[1]});
+    }
+
 private:
     /// What a traced tensor holds: nothing, in the name of this backend.
     class Nothing final : public HeldElements {

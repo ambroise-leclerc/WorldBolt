@@ -179,6 +179,7 @@ public:
     [[nodiscard]] std::size_t blocks() const noexcept { return blocks_.size(); }
     /// The patches of an image the weights hold positions for.
     [[nodiscard]] std::size_t patches() const noexcept { return positions_ - 1; }
+    [[nodiscard]] std::size_t heads() const noexcept { return config_.heads; }
     [[nodiscard]] const compute::Backend& backend() const noexcept { return *backend_; }
 
     /// Encodes an image given as its three channels one after the other, each `height` rows of
@@ -186,7 +187,13 @@ public:
     /// ShapeMismatch when the sides are not multiples of the patch, or when the image has not as
     /// many patches as the weights hold positions for: positions are not stretched to another
     /// size.
-    [[nodiscard]] Result<Encoded> encode(std::span<const float> pixels, std::size_t width, std::size_t height) const {
+    ///
+    /// With `giveUpAfterSeconds`, an encoding that has taken longer than that when a block ends is
+    /// given up there, with NotReady and how far it went: what measures a backend that is far
+    /// slower than another need not wait for it. A block is not interrupted.
+    [[nodiscard]] Result<Encoded> encode(std::span<const float> pixels, std::size_t width, std::size_t height,
+                                         std::optional<double> giveUpAfterSeconds = std::nullopt) const {
+        const auto began = std::chrono::steady_clock::now();
         if (width == 0 || height == 0 || width % patch_ != 0 || height % patch_ != 0 || pixels.size() != channels * width * height) {
             return fail(ErrorCode::ShapeMismatch, std::format("an image of {}x{} given as {} numbers is not three channels whose sides are multiples of {}", width,
                                                               height, pixels.size(), patch_));
@@ -230,12 +237,23 @@ public:
         if (!tokens) {
             return std::unexpected(tokens.error());
         }
-        for (const Block& block : blocks_) {
-            auto next = block.apply(compute, *tokens, config_);
+        for (std::size_t index = 0; index < blocks_.size(); ++index) {
+            auto next = blocks_[index].apply(compute, *tokens, config_);
             if (!next) {
                 return std::unexpected(next.error());
             }
             tokens = std::move(next);
+            if (giveUpAfterSeconds && index + 1 < blocks_.size()) {
+                // A backend that holds its tensors computes when it is asked for them: the time of a block is known
+                // once its result is brought back.
+                if (const auto reached = compute.fetch(*tokens); !reached) {
+                    return std::unexpected(reached.error());
+                }
+                const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+                if (seconds > *giveUpAfterSeconds) {
+                    return fail(ErrorCode::NotReady, std::format("given up after {} of {} blocks, which took {:.2f} s", index + 1, blocks_.size(), seconds));
+                }
+            }
         }
         auto normalised = last_.apply(compute, *tokens, config_.epsilon);
         if (!normalised) {

@@ -1,0 +1,136 @@
+// SPDX-License-Identifier: EUPL-1.2
+// Author: Ambroise Leclerc
+//
+// WorldBolt - tests/app
+// Role: scenarios for the plan of an image encoder: what it asks of a backend, counted here from
+//       its sizes; the plan it is given; and the choice of a backend on the measure of an encoding.
+
+import std;
+import speclab;
+import worldbolt.core;
+import worldbolt.models.vision;
+import worldbolt.compute.tensor;
+import worldbolt.compute.backend;
+import worldbolt.compute.safetensors;
+import worldbolt.compute.plan;
+import worldbolt.app.options;
+import worldbolt.app.encoder;
+
+#include "../models/SmallEncoder.hpp"
+
+namespace {
+
+using namespace worldbolt;
+using namespace worldbolt::app;
+using speclab::core::Assertions;
+using worldbolt::test::asFile;
+using worldbolt::test::Sizes;
+using worldbolt::test::smallEncoder;
+using worldbolt::test::Tensors;
+
+const speclab::Register asksWhatItsSizesSay{"An image encoder asks of a backend what its sizes say", "app,integration", [] {
+    return speclab::Test("APP-ENCODER-001")
+        .Then("for a small encoder the program has the operations of its blocks, counted from their number, and the bytes of its weights, of an image and of its tokens, counted from its sizes; an encoder whose positions are not a square image has no image to plan for", [] {
+            const Sizes sizes{.width = 12, .heads = 3, .patch = 2, .across = 3, .down = 3, .hidden = 20, .blocks = 3};
+            const Tensors tensors = smallEncoder(sizes);
+            const compute::WeightsFile weights = asFile(tensors);
+            const auto asked = traceEncoder(weights, {.heads = sizes.heads});
+            Assertions::require(asked.has_value(), "the encoder must be traced: {}", asked ? "" : asked.error().message);
+            Assertions::assertTrue(asked->side == 6 && asked->patch == 2 && asked->width == 12 && asked->blocks == 3 && asked->heads == 3 && asked->tokens == 10,
+                                   "an image of 6 x 6 is 9 patches of 2 x 2, and a token for the image");
+            const auto count = [&](std::string_view name) {
+                return std::ranges::count_if(asked->program.operations, [&](const compute::OperationRecord& operation) { return operation.name == name; });
+            };
+            // A block: two normalisations, the three layers of an attention and the one after it, the attention, the two layers of
+            // the perceptron and its activation, and two sums. Before the blocks, a layer and a sum; after them, a normalisation.
+            Assertions::assertEqual(3 * 6 + 1, count("linear"));
+            Assertions::assertEqual(3 * 2 + 1, count("normalise_rows"));
+            Assertions::assertEqual(3, count("attention of 3 heads"));
+            Assertions::assertEqual(3, count("gelu"));
+            Assertions::assertEqual(3 * 2 + 1, count("add"));
+            Assertions::assertEqual(std::size_t{3 * 12 + 3}, asked->program.operations.size());
+            // The attention of a block is given 10 rows of 12 numbers, three times, and gives as many.
+            const auto attention = std::ranges::find_if(asked->program.operations, [](const compute::OperationRecord& operation) { return operation.name.starts_with("attention"); });
+            Assertions::assertTrue(attention->operands == std::vector<std::vector<std::size_t>>{{10, 12}, {10, 12}, {10, 12}} && attention->result == std::vector<std::size_t>{10, 12},
+                                   "an attention is recorded with the shapes of its queries, keys and values");
+            // The weights placed: every tensor of the file but the scales, which are folded into the layers before them, and
+            // the token of the image, which is in the positions; the positions once.
+            std::uint64_t numbers = 0;
+            for (const auto& [name, tensor] : tensors) {
+                numbers += name.contains("layer_scale") || name == "embeddings.cls_token" ? 0 : tensor.elementCount();
+            }
+            Assertions::assertEqual(numbers * 4, asked->program.weightBytes);
+            // An image: 10 rows of 3 channels of 2 x 2 numbers placed; its 10 tokens of 12 numbers brought back.
+            Assertions::assertEqual(std::uint64_t{10 * 12 * 4}, asked->program.placedBytesPerStep);
+            Assertions::assertEqual(std::uint64_t{10 * 12 * 4}, asked->program.fetchedBytesPerStep);
+            // The largest tensor is the first layer of the perceptron of a block, or what it gives: 20 x 12 weights, 10 x 20 hidden.
+            Assertions::assertEqual(std::uint64_t{20 * 12 * 4}, asked->program.largestTensorBytes);
+
+            // Positions for 2 x 3 patches: not a square image.
+            const auto oblong = traceEncoder(asFile(smallEncoder({.width = 8, .heads = 2, .patch = 2, .across = 2, .down = 3, .hidden = 16, .blocks = 1})), {.heads = 2});
+            Assertions::require(!oblong.has_value() && oblong.error().code == ErrorCode::Unsupported && oblong.error().message.contains("not a square image"),
+                                "positions that are not those of a square image are refused with the reason");
+            Assertions::assertTrue(!traceEncoder(weights, {.heads = 5}).has_value(), "heads that do not divide a token are refused");
+        })
+        .Execute();
+}};
+
+const speclab::Register plannedAndChosen{"An image encoder is given a plan, and its backend is chosen on the measure of an encoding", "app,integration", [] {
+    return speclab::Test("APP-ENCODER-002")
+        .Then("on the backend that is asked for, the plan is that backend's and nothing is measured; left to choose, every backend offered is measured or says why not, the one taken has the shortest encoding, and its encoder gives the tokens of the reference", [] {
+            const Sizes sizes{.width = 48, .heads = 3, .patch = 4, .across = 6, .down = 6, .hidden = 96, .blocks = 2};
+            const compute::WeightsFile weights = asFile(smallEncoder(sizes));
+            const VisionEncoderConfig config{.heads = sizes.heads};
+            const auto asked = prepareEncoder(weights, config, BackendKind::Reference);
+            Assertions::require(asked.has_value(), "the encoder must be prepared on the reference: {}", asked ? "" : asked.error().message);
+            Assertions::assertTrue(asked->backend->name() == "reference" && asked->choice == "by the command line" && asked->offers.size() == 1 &&
+                                       !asked->offers[0].candidate.step.has_value() && asked->plan.executor.name == "reference",
+                                   "asked for, a backend is taken without a measure, and the plan is its own");
+            const std::string text = describeEncoder(*asked, "small.safetensors", weights.sha256);
+            Assertions::assertTrue(text.contains("made of     2 blocks of 3 heads, tokens of 48 numbers; an image of 24 x 24 is 36 patches of 4 x 4") &&
+                                       text.contains("it is       an image encoder: it predicts nothing, and is no world model") &&
+                                       text.contains("asks        27 operations for an image: 13 linear, 5 add, 5 normalise_rows, 2 attention of 3 heads, 2 gelu") &&
+                                       text.contains("chosen      by the command line") && text.contains("reference: not measured: it was asked for") &&
+                                       text.contains(std::format("weights sha256 {}", weights.sha256)) && text.contains("\nplan        "),
+                                   std::format("what the encoder is, what it asks and how it was chosen are said: {}", text));
+
+            const auto chosen = prepareEncoder(weights, config);
+            Assertions::require(chosen.has_value(), "left to choose, the encoder must be prepared: {}", chosen ? "" : chosen.error().message);
+            Assertions::assertTrue(chosen->choice == "by measuring one encoding" && chosen->offers.size() >= 1, "the choice is made by measuring");
+            const compute::Candidate& taken = chosen->offers.front().candidate;
+            Assertions::require(taken.plan.has_value() && taken.step.has_value() && !chosen->offers.front().givenUp, "the one taken has a plan and the time of a whole encoding");
+            bool reference = false;
+            for (const EncoderOffer& offer : chosen->offers) {
+                const compute::Candidate& candidate = offer.candidate;
+                reference = reference || candidate.label == "reference";
+                Assertions::assertTrue(candidate.step.has_value() || !candidate.reason.empty(), std::format("{} is measured, or says why not", candidate.label));
+                if (candidate.step && !offer.givenUp) {
+                    Assertions::assertTrue(candidate.step->medianSeconds >= taken.step->medianSeconds, std::format("{} is no faster than the one taken", candidate.label));
+                }
+                if (offer.givenUp) {
+                    Assertions::assertTrue(candidate.reason.contains("given up between two blocks"), "one that was given up says so");
+                }
+            }
+            Assertions::assertTrue(reference, "the reference is always offered");
+            Assertions::assertTrue(chosen->plan.executor.name == chosen->backend->name(), "the plan is that of the backend taken");
+            const std::string measuredText = describeEncoder(*chosen, "small.safetensors", weights.sha256);
+            Assertions::assertTrue(measuredText.contains("chosen      by measuring one encoding") && measuredText.contains("  taken     ") && measuredText.contains(" s for one image"),
+                                   "what was measured on each backend is said");
+            // The encoder that was taken computes what the reference computes.
+            const std::vector<float> image = patternedImage(24);
+            const auto wanted = asked->encoder->encode(image, 24, 24);
+            const auto computed = chosen->encoder->encode(image, 24, 24);
+            Assertions::require(wanted.has_value() && computed.has_value(), "both must encode");
+            double largest = 0.0;
+            for (std::size_t i = 0; i < wanted->tokens.floats()->size(); ++i) {
+                const double apart = std::abs(static_cast<double>((*wanted->tokens.floats())[i]) - static_cast<double>((*computed->tokens.floats())[i]));
+                Assertions::require(std::isfinite(apart), "a token is a number");
+                largest = std::max(largest, apart);
+            }
+            Assertions::assertTrue(largest <= 5e-5, std::format("the encoder taken gives the tokens of the reference: {}", largest));
+            Assertions::assertTrue(std::ranges::all_of(image, [](float pixel) { return pixel >= -1.0F && pixel <= 1.0F; }) && image[1] != image[0], "the image it is timed on is a pattern");
+        })
+        .Execute();
+}};
+
+} // namespace
