@@ -1,0 +1,357 @@
+// SPDX-License-Identifier: EUPL-1.2
+// Author: Ambroise Leclerc
+//
+// WorldBolt - tests/models
+// Role: scenarios for the image encoder made of the blocks of a transformer: what the engine
+//       computes of it, against the same model written out here, straight from its definition
+//       and without the engine; and what it refuses.
+
+import std;
+import speclab;
+import worldbolt.core;
+import worldbolt.compute.inventory;
+import worldbolt.compute.tensor;
+import worldbolt.compute.backend;
+import worldbolt.compute.avx2;
+import worldbolt.compute.host;
+import worldbolt.compute.safetensors;
+import worldbolt.models.vision;
+
+namespace {
+
+using namespace worldbolt;
+using speclab::core::Assertions;
+using Tensors = std::map<std::string, compute::Tensor, std::less<>>;
+
+/// A value in [-1, 1) that depends only on its arguments.
+double patterned(std::size_t i, std::size_t salt) {
+    const std::uint64_t mixed = (i * 0x9E3779B97F4A7C15ULL + salt * 0xBF58476D1CE4E5B9ULL) ^ ((i + salt) << 21);
+    return static_cast<double>((mixed >> 11) % 2'000'001) / 1'000'000.0 - 1.0;
+}
+
+void put(Tensors& tensors, std::string name, std::vector<std::size_t> shape, std::size_t salt, double scale, double middle = 0.0) {
+    auto tensor = compute::Tensor::create(std::move(shape));
+    Assertions::require(tensor.has_value(), "the tensor '{}' must be creatable", name);
+    const auto values = *tensor->floats();
+    for (std::size_t i = 0; i < values.size(); ++i) {
+        values[i] = static_cast<float>(middle + scale * patterned(i, salt));
+    }
+    tensors.emplace(std::move(name), std::move(*tensor));
+}
+
+/// The sizes of a small encoder.
+struct Sizes {
+    std::size_t width{8};
+    std::size_t heads{2};
+    std::size_t patch{2};
+    std::size_t across{2};
+    std::size_t down{3};
+    std::size_t hidden{16};
+    std::size_t blocks{2};
+};
+
+/// The weights of a small encoder, under the names their publisher gives them. The first block has
+/// the scales of its two halves; the second has none.
+Tensors smallEncoder(const Sizes& sizes) {
+    Tensors tensors;
+    std::size_t salt = 1;
+    const std::size_t width = sizes.width;
+    put(tensors, "embeddings.patch_embeddings.projection.weight", {width, 3, sizes.patch, sizes.patch}, salt++, 0.4);
+    put(tensors, "embeddings.patch_embeddings.projection.bias", {width}, salt++, 0.2);
+    put(tensors, "embeddings.cls_token", {1, 1, width}, salt++, 0.5);
+    put(tensors, "embeddings.position_embeddings", {1, 1 + sizes.across * sizes.down, width}, salt++, 0.3);
+    for (std::size_t block = 0; block < sizes.blocks; ++block) {
+        const std::string prefix = std::format("encoder.layer.{}", block);
+        put(tensors, prefix + ".norm1.weight", {width}, salt++, 0.2, 1.0);
+        put(tensors, prefix + ".norm1.bias", {width}, salt++, 0.1);
+        for (const std::string_view part : {"query", "key", "value"}) {
+            put(tensors, std::format("{}.attention.attention.{}.weight", prefix, part), {width, width}, salt++, 0.6);
+            put(tensors, std::format("{}.attention.attention.{}.bias", prefix, part), {width}, salt++, 0.1);
+        }
+        put(tensors, prefix + ".attention.output.dense.weight", {width, width}, salt++, 0.4);
+        put(tensors, prefix + ".attention.output.dense.bias", {width}, salt++, 0.1);
+        put(tensors, prefix + ".norm2.weight", {width}, salt++, 0.2, 1.0);
+        put(tensors, prefix + ".norm2.bias", {width}, salt++, 0.1);
+        put(tensors, prefix + ".mlp.fc1.weight", {sizes.hidden, width}, salt++, 0.4);
+        put(tensors, prefix + ".mlp.fc1.bias", {sizes.hidden}, salt++, 0.1);
+        put(tensors, prefix + ".mlp.fc2.weight", {width, sizes.hidden}, salt++, 0.4);
+        put(tensors, prefix + ".mlp.fc2.bias", {width}, salt++, 0.1);
+        if (block == 0) {
+            put(tensors, prefix + ".layer_scale1.lambda1", {width}, salt++, 0.3, 0.7);
+            put(tensors, prefix + ".layer_scale2.lambda1", {width}, salt++, 0.3, 0.7);
+        }
+    }
+    put(tensors, "layernorm.weight", {width}, salt++, 0.2, 1.0);
+    put(tensors, "layernorm.bias", {width}, salt++, 0.1);
+    return tensors;
+}
+
+compute::WeightsFile asFile(const Tensors& tensors) {
+    const auto bytes = compute::encodeSafetensors(tensors, {});
+    Assertions::require(bytes.has_value(), "the weights must be written");
+    auto file = compute::parseSafetensors(*bytes);
+    Assertions::require(file.has_value(), "what the workshop writes it reads: {}", file ? "" : file.error().message);
+    return std::move(*file);
+}
+
+/// The same encoder written straight from its definition, in 64-bit floats and without the
+/// engine: rows of numbers as vectors, every sum a loop.
+std::vector<double> byDefinition(const Tensors& tensors, const Sizes& sizes, std::span<const float> pixels, float epsilon) {
+    using Rows = std::vector<std::vector<double>>;
+    const auto of = [&](const std::string& name) {
+        const auto values = *tensors.at(name).floats();
+        return std::vector<double>(values.begin(), values.end());
+    };
+    const std::size_t width = sizes.width;
+    const std::size_t imageWidth = sizes.across * sizes.patch;
+    const std::size_t imageHeight = sizes.down * sizes.patch;
+    // A layer: for each row, each output is its bias plus the sum of its weights times the inputs.
+    const auto layer = [&](const Rows& rows, const std::string& name) {
+        const std::vector<double> weight = of(name + ".weight");
+        const std::vector<double> bias = of(name + ".bias");
+        const std::size_t inputs = rows.front().size();
+        Rows result(rows.size(), std::vector<double>(bias.size()));
+        for (std::size_t r = 0; r < rows.size(); ++r) {
+            for (std::size_t out = 0; out < bias.size(); ++out) {
+                double sum = bias[out];
+                for (std::size_t in = 0; in < inputs; ++in) {
+                    sum += weight[out * inputs + in] * rows[r][in];
+                }
+                result[r][out] = sum;
+            }
+        }
+        return result;
+    };
+    const auto normalised = [&](const Rows& rows, const std::string& name) {
+        const std::vector<double> weight = of(name + ".weight");
+        const std::vector<double> bias = of(name + ".bias");
+        Rows result = rows;
+        for (std::vector<double>& row : result) {
+            const double mean = std::accumulate(row.begin(), row.end(), 0.0) / static_cast<double>(row.size());
+            double variance = 0.0;
+            for (const double value : row) {
+                variance += (value - mean) * (value - mean);
+            }
+            variance /= static_cast<double>(row.size());
+            for (std::size_t i = 0; i < row.size(); ++i) {
+                row[i] = (row[i] - mean) / std::sqrt(variance + static_cast<double>(epsilon)) * weight[i] + bias[i];
+            }
+        }
+        return result;
+    };
+    // The tokens: the token of the image, then one for each patch, a convolution whose step is its size; each with its position.
+    const std::vector<double> kernel = of("embeddings.patch_embeddings.projection.weight");
+    const std::vector<double> kernelBias = of("embeddings.patch_embeddings.projection.bias");
+    const std::vector<double> ofTheImage = of("embeddings.cls_token");
+    const std::vector<double> positions = of("embeddings.position_embeddings");
+    Rows tokens;
+    tokens.push_back(ofTheImage);
+    for (std::size_t py = 0; py < sizes.down; ++py) {
+        for (std::size_t px = 0; px < sizes.across; ++px) {
+            std::vector<double> token(width);
+            for (std::size_t out = 0; out < width; ++out) {
+                double sum = kernelBias[out];
+                for (std::size_t channel = 0; channel < 3; ++channel) {
+                    for (std::size_t y = 0; y < sizes.patch; ++y) {
+                        for (std::size_t x = 0; x < sizes.patch; ++x) {
+                            sum += kernel[((out * 3 + channel) * sizes.patch + y) * sizes.patch + x] *
+                                   static_cast<double>(pixels[channel * imageWidth * imageHeight + (py * sizes.patch + y) * imageWidth + px * sizes.patch + x]);
+                        }
+                    }
+                }
+                token[out] = sum;
+            }
+            tokens.push_back(std::move(token));
+        }
+    }
+    for (std::size_t t = 0; t < tokens.size(); ++t) {
+        for (std::size_t i = 0; i < width; ++i) {
+            tokens[t][i] += positions[t * width + i];
+        }
+    }
+    const std::size_t each = width / sizes.heads;
+    for (std::size_t block = 0; block < sizes.blocks; ++block) {
+        const std::string prefix = std::format("encoder.layer.{}", block);
+        const Rows before = normalised(tokens, prefix + ".norm1");
+        const Rows queries = layer(before, prefix + ".attention.attention.query");
+        const Rows keys = layer(before, prefix + ".attention.attention.key");
+        const Rows values = layer(before, prefix + ".attention.attention.value");
+        Rows attended(tokens.size(), std::vector<double>(width));
+        for (std::size_t head = 0; head < sizes.heads; ++head) {
+            for (std::size_t t = 0; t < tokens.size(); ++t) {
+                // The products of this token's query with every key of the head, then their softmax.
+                std::vector<double> weights(tokens.size());
+                double total = 0.0;
+                for (std::size_t s = 0; s < tokens.size(); ++s) {
+                    double product = 0.0;
+                    for (std::size_t c = 0; c < each; ++c) {
+                        product += queries[t][head * each + c] * keys[s][head * each + c];
+                    }
+                    weights[s] = std::exp(product / std::sqrt(static_cast<double>(each)));
+                    total += weights[s];
+                }
+                for (std::size_t s = 0; s < tokens.size(); ++s) {
+                    for (std::size_t c = 0; c < each; ++c) {
+                        attended[t][head * each + c] += weights[s] / total * values[s][head * each + c];
+                    }
+                }
+            }
+        }
+        Rows looked = layer(attended, prefix + ".attention.output.dense");
+        const bool scaled = tensors.contains(prefix + ".layer_scale1.lambda1");
+        const std::vector<double> firstScale = scaled ? of(prefix + ".layer_scale1.lambda1") : std::vector<double>(width, 1.0);
+        const std::vector<double> secondScale = scaled ? of(prefix + ".layer_scale2.lambda1") : std::vector<double>(width, 1.0);
+        for (std::size_t t = 0; t < tokens.size(); ++t) {
+            for (std::size_t i = 0; i < width; ++i) {
+                tokens[t][i] += firstScale[i] * looked[t][i];
+            }
+        }
+        Rows hidden = layer(normalised(tokens, prefix + ".norm2"), prefix + ".mlp.fc1");
+        for (std::vector<double>& row : hidden) {
+            for (double& value : row) {
+                value = 0.5 * value * (1.0 + std::erf(value / std::numbers::sqrt2));
+            }
+        }
+        const Rows thought = layer(hidden, prefix + ".mlp.fc2");
+        for (std::size_t t = 0; t < tokens.size(); ++t) {
+            for (std::size_t i = 0; i < width; ++i) {
+                tokens[t][i] += secondScale[i] * thought[t][i];
+            }
+        }
+    }
+    const Rows last = normalised(tokens, "layernorm");
+    std::vector<double> flat;
+    for (const std::vector<double>& row : last) {
+        flat.insert(flat.end(), row.begin(), row.end());
+    }
+    return flat;
+}
+
+const speclab::Register encodesAsDefined{"The image encoder gives what its definition gives", "models,integration", [] {
+    return speclab::Test("MOD-VISION-001")
+        .Then("on a small encoder of two blocks, the first with its scales and the second without, every number of every token is the one the definition gives, written out without the engine", [] {
+            const Sizes sizes;
+            const Tensors tensors = smallEncoder(sizes);
+            const compute::WeightsFile weights = asFile(tensors);
+            const VisionEncoderConfig config{.heads = sizes.heads, .epsilon = 1e-6F};
+            auto encoder = VisionEncoder::create(weights, config, std::make_shared<const compute::ReferenceBackend>());
+            Assertions::require(encoder.has_value(), "the encoder must be assembled: {}", encoder ? "" : encoder.error().message);
+            Assertions::assertTrue((*encoder)->patch() == 2 && (*encoder)->width() == 8 && (*encoder)->blocks() == 2 && (*encoder)->patches() == 6,
+                                   "the weights say the patch, the width of a token, the blocks and the patches of an image");
+
+            const std::size_t width = sizes.across * sizes.patch;
+            const std::size_t height = sizes.down * sizes.patch;
+            std::vector<float> pixels(3 * width * height);
+            for (std::size_t i = 0; i < pixels.size(); ++i) {
+                pixels[i] = static_cast<float>(1.5 * patterned(i, 99));
+            }
+            const auto encoded = (*encoder)->encode(pixels, width, height);
+            Assertions::require(encoded.has_value(), "the image must be encoded: {}", encoded ? "" : encoded.error().message);
+            Assertions::assertTrue(encoded->across == 2 && encoded->down == 3 && encoded->tokens.shape()[0] == 7 && encoded->tokens.shape()[1] == 8,
+                                   "a row for the image and one for each of its six patches");
+            const std::vector<double> expected = byDefinition(tensors, sizes, pixels, config.epsilon);
+            const auto computed = *encoded->tokens.floats();
+            Assertions::require(expected.size() == computed.size(), "as many numbers as the definition gives");
+            double largest = 0.0;
+            double spread = 0.0;
+            for (std::size_t i = 0; i < expected.size(); ++i) {
+                largest = std::max(largest, std::abs(expected[i] - static_cast<double>(computed[i])));
+                spread = std::max(spread, std::abs(expected[i]));
+            }
+            std::println("a small encoder of two blocks: the largest difference from its definition is {:.2e}, among numbers up to {:.2f}", largest, spread);
+            Assertions::assertTrue(spread > 0.5, "the tokens are not all near zero: the comparison is of something");
+            Assertions::require(largest <= 1e-5, "the largest difference is {}, above 1e-5", largest);
+            // The rows are named: the first is the token of the image, the others those of the patches in the order of the rows.
+            Assertions::assertTrue(std::ranges::equal(encoded->ofTheImage(), computed.first(8)) && std::ranges::equal(encoded->ofPatch(1, 2), computed.subspan(6 * 8, 8)) &&
+                                       encoded->ofPatch(2, 0).empty(),
+                                   "the token of the image and the token of a patch are rows of the result");
+            // Every token depends on every patch: another pixel in the last patch changes the token of the image.
+            std::vector<float> changed = pixels;
+            changed[(height - 1) * width + width - 1] += 1.0F;
+            const auto other = (*encoder)->encode(changed, width, height);
+            Assertions::require(other.has_value(), "the other image must be encoded");
+            Assertions::assertTrue(!std::ranges::equal(other->ofTheImage(), encoded->ofTheImage()), "a pixel of the last patch reaches the token of the image");
+
+            // The scales of a block are folded into its layers: without them the result is another.
+            Tensors unscaled = tensors;
+            unscaled.erase("encoder.layer.0.layer_scale1.lambda1");
+            unscaled.erase("encoder.layer.0.layer_scale2.lambda1");
+            auto plain = VisionEncoder::create(asFile(unscaled), config, std::make_shared<const compute::ReferenceBackend>());
+            Assertions::require(plain.has_value(), "an encoder without scales must be assembled");
+            const auto plainly = (*plain)->encode(pixels, width, height);
+            Assertions::require(plainly.has_value(), "and must encode");
+            const std::vector<double> plainExpected = byDefinition(unscaled, sizes, pixels, config.epsilon);
+            double plainLargest = 0.0;
+            for (std::size_t i = 0; i < plainExpected.size(); ++i) {
+                plainLargest = std::max(plainLargest, std::abs(plainExpected[i] - static_cast<double>((*plainly->tokens.floats())[i])));
+            }
+            Assertions::assertTrue(plainLargest <= 1e-5 && !std::ranges::equal(*plainly->tokens.floats(), computed), "the scales count, and a block without them is its definition too");
+        })
+        .Execute();
+}};
+
+const speclab::Register refusesWhatDoesNotFit{"The image encoder refuses what it cannot encode", "models,unit", [] {
+    return speclab::Test("MOD-VISION-002")
+        .Then("an image with other patches than the weights hold positions for, weights with a tensor missing or misshapen, heads that do not divide a token, and a backend that does not compute attention are each refused with the reason", [] {
+            const Sizes sizes;
+            const Tensors tensors = smallEncoder(sizes);
+            const VisionEncoderConfig config{.heads = sizes.heads};
+            const auto reference = std::make_shared<const compute::ReferenceBackend>();
+            auto encoder = VisionEncoder::create(asFile(tensors), config, reference);
+            Assertions::require(encoder.has_value(), "the encoder must be assembled");
+            // 4 x 6 is what the positions are for. 6 x 4 has as many patches and is taken: positions are rows, not places.
+            const std::vector<float> image(3 * 4 * 6, 0.25F);
+            Assertions::assertTrue((*encoder)->encode(image, 4, 6).has_value() && (*encoder)->encode(image, 6, 4).has_value(), "an image with as many patches is encoded");
+            const auto larger = (*encoder)->encode(std::vector<float>(3 * 4 * 8, 0.25F), 4, 8);
+            Assertions::require(!larger.has_value() && larger.error().code == ErrorCode::ShapeMismatch && larger.error().message.contains("positions are not stretched"),
+                                "an image with more patches is refused: positions are not stretched");
+            Assertions::assertTrue(!(*encoder)->encode(std::vector<float>(3 * 5 * 6, 0.0F), 5, 6).has_value(), "a side that is not a multiple of the patch");
+            Assertions::assertTrue(!(*encoder)->encode(std::vector<float>(4 * 6, 0.0F), 4, 6).has_value(), "one channel where three are asked");
+
+            // A tensor missing anywhere, in the last block too, and the one a block could be counted by: the file is
+            // refused, never read as a shorter encoder.
+            for (const std::string_view missing : {"embeddings.cls_token", "encoder.layer.1.mlp.fc2.bias", "layernorm.weight", "encoder.layer.0.attention.attention.key.weight",
+                                                   "encoder.layer.1.norm1.weight", "encoder.layer.0.norm1.weight"}) {
+                Tensors without = tensors;
+                without.erase(std::string{missing});
+                const auto refused = VisionEncoder::create(asFile(without), config, reference);
+                Assertions::require(!refused.has_value() && refused.error().code == ErrorCode::Format, "weights without '{}' are refused", missing);
+            }
+            Tensors noBlock = tensors;
+            std::erase_if(noBlock, [](const auto& named) { return named.first.starts_with("encoder.layer."); });
+            const auto empty = VisionEncoder::create(asFile(noBlock), config, reference);
+            Assertions::require(!empty.has_value() && empty.error().message.contains("no block"), "weights with no block are refused");
+            // A whole block missing in the middle, and a tensor that is of no block.
+            Tensors gap = tensors;
+            for (const auto& [name, tensor] : tensors) {
+                if (name.starts_with("encoder.layer.1.")) {
+                    gap.emplace("encoder.layer.2." + name.substr(16), tensor);
+                    gap.erase(name);
+                }
+            }
+            const auto withGap = VisionEncoder::create(asFile(gap), config, reference);
+            Assertions::require(!withGap.has_value() && withGap.error().code == ErrorCode::Format, "blocks 0 and 2 without block 1 are refused");
+            Tensors stray = tensors;
+            put(stray, "encoder.layer.last.norm1.weight", {8}, 5, 1.0);
+            Assertions::assertTrue(!VisionEncoder::create(asFile(stray), config, reference).has_value(), "a tensor of no block is refused");
+            Tensors misshapen = tensors;
+            misshapen.erase("encoder.layer.0.layer_scale1.lambda1");
+            put(misshapen, "encoder.layer.0.layer_scale1.lambda1", {3}, 7, 1.0);
+            Assertions::assertTrue(!VisionEncoder::create(asFile(misshapen), config, reference).has_value(), "a scale of another width than its layer");
+            Assertions::assertTrue(!VisionEncoder::create(asFile(tensors), {.heads = 3}, reference).has_value() && !VisionEncoder::create(asFile(tensors), {.heads = 0}, reference).has_value(),
+                                   "tokens of 8 numbers are not shared out to 3 heads, nor to none");
+            Assertions::assertTrue(!VisionEncoder::create(asFile(tensors), config, nullptr).has_value(), "no backend");
+
+            // A backend that does not compute the operations of a transformer yet says so, by its name.
+            if (const auto avx2 = compute::Avx2Backend::create(compute::probeProcessor().vectorUnits); avx2) {
+                auto onAvx2 = VisionEncoder::create(asFile(tensors), config, *avx2);
+                Assertions::require(onAvx2.has_value(), "the weights are placed on any backend");
+                const auto refused = (*onAvx2)->encode(image, 4, 6);
+                Assertions::require(!refused.has_value() && refused.error().code == ErrorCode::Unsupported && refused.error().message.contains("AVX2"),
+                                    "the AVX2 backend does not normalise rows yet, and says so: {}", refused ? "" : refused.error().message);
+            }
+        })
+        .Execute();
+}};
+
+} // namespace
