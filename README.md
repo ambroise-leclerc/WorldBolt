@@ -31,7 +31,13 @@ second, as shown by `worldbolt --ui`.</sub>
 ![The first frame of eight scenes of the simulated source: one cavity each, at another place, of another size, seen by another probe](docs/images/scenes.png)
 
 <sub>The first frame of scenes 0 to 7 of the simulated source, 256 x 256 (`--scene N`). Scene 0, top
-left, is the scene of ADR-016. Every scene is one cavity.</sub>
+left, is the scene of ADR-016. Every scene is one cavity, unless a second is asked for
+(`--second-cavity`): one that does not pulsate, and that the tissue carries.</sub>
+
+![Scene 108 of the simulated source with a second cavity, as the source gives it and as version 6 of the patch predictor, which never saw two, predicts it](docs/images/second-cavity.png)
+
+<sub>Scene 108 with a second cavity, in the window: the frame the source gave, the one version 6
+predicted for it, and their difference, four times brighter. Simulated data.</sub>
 
 The two reference predictors are there on purpose. A learned model's figures mean something only
 next to those of a predictor that learns nothing, on the same frames; and the workshop scores a

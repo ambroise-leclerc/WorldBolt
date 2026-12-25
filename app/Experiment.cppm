@@ -26,8 +26,8 @@ import worldbolt.app.options;
 export namespace worldbolt::app {
 
 /// The options that define an experiment: a command line that reads an experiment gives none of them.
-constexpr std::array<std::string_view, 20> experimentOptions{"--source", "--input",  "--modality", "--origin",     "--window", "--model", "--weights",
-                                                             "--backend", "--adapter", "--lane",     "--size",       "--probe-sweep", "--pulsation", "--scene",
+constexpr std::array<std::string_view, 21> experimentOptions{"--source", "--input",  "--modality", "--origin",     "--window", "--model", "--weights",
+                                                             "--backend", "--adapter", "--lane",     "--size",       "--probe-sweep", "--pulsation", "--scene", "--second-cavity",
                                                              "--robot",  "--guide",   "--anticipate", "--drift",    "--frames", "--seed"};
 
 /// What a session measured when its experiment was saved.
@@ -107,6 +107,9 @@ struct Experiment {
         if (options.scene != 0) {
             add("--scene", std::to_string(options.scene));
         }
+        if (options.secondCavity) {
+            add("--second-cavity", "");
+        }
         if (options.pulsation) {
             add("--pulsation", std::format("{}", *options.pulsation));
         }
@@ -161,7 +164,7 @@ struct Experiment {
         return fail(ErrorCode::InvalidArgument, "this session cannot be saved as an experiment: one of its motions, its pulsation or its window is a number the command line "
                                                 "does not give back to its last digit");
     }
-    if (back->source != options.source || back->model != options.model || back->frames != options.frames || back->scene != options.scene || back->seed != options.seed ||
+    if (back->source != options.source || back->model != options.model || back->frames != options.frames || back->scene != options.scene || back->secondCavity != options.secondCavity || back->seed != options.seed ||
         back->geometry != options.geometry || back->robot != options.robot || back->backend != options.backend || back->anticipate != options.anticipate) {
         return fail(ErrorCode::InvalidArgument, "this session cannot be saved as an experiment: the command line does not give it back");
     }

@@ -39,6 +39,9 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- `--second-cavity`: a scene of the simulated source can have a second cavity, which does not
+  pulsate and is carried by the tissue. Tested against what its physics predicts, and measured on
+  models that never saw one: versions 6 and 7 stay below both persistences.
 - The patch predictor says what each of its bricks took, in the stream of the engine, and the
   view of its bricks shows it: on a backend of the processor, where it can be read.
 - The view of the machine has a gauge of what the engine holds in host memory and on the card,
