@@ -130,14 +130,13 @@ const speclab::Register saysAndDoes{"The scene of a session says what can be don
                                    lineOf("Experiment").value);
             beats(*conductor, 3);
             Assertions::assertTrue(controlOf(scene, "experiment:save").enabled, "with a frame run, the session can be saved");
-            // The words under the observed image name the frame the figures are of, and the line of the frames says how old they can be.
-            const auto captions = scene.captions("", 800, 300);
-            Assertions::require(captions.size() == 3 && captions.front().text == "observed, frame 2", "the observed image names its frame: {}", captions.empty() ? "" : captions.front().text);
-            // The figures name the frame they are of themselves: they are read together, and the words under the images apart.
-            Assertions::assertTrue(lineOf("Frames").value == "3 observed, 1 scored, at frame 2" && lineOf("Frames").from.contains("both can be of a later frame"),
+            // The figures name the frame they are of. An image that still changes names none: its words are read apart, and later.
+            Assertions::assertTrue(lineOf("Frames").value == "3 observed, 1 scored, at frame 2" && lineOf("Frames").from.contains("an image can be of a later frame than these figures"),
                                    lineOf("Frames").value);
+            Assertions::require(scene.captions("", 800, 300).size() == 3 && scene.captions("", 800, 300).front().text == "observed", "while the session runs, the observed image names no frame");
             // Pause, then one step.
             Assertions::require(scene.act("run", "").has_value() && conductor->state().paused, "the control that pauses does");
+            Assertions::assertEqual(std::string{"observed, frame 2"}, scene.captions("", 800, 300).front().text);
             Assertions::assertTrue(controlOf(scene, "run").label == "Run" && controlOf(scene, "step").enabled, "paused, it can be run or stepped");
             beats(*conductor, 2);
             Assertions::assertEqual(3U, conductor->state().steps);

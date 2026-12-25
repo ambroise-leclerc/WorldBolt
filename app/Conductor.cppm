@@ -376,8 +376,15 @@ public:
         return drawn;
     }
 
+    /// The words under the images of a view. The observed image names its frame while the session
+    /// does not step, paused or over, and only then: its image then stays the one named.
     [[nodiscard]] std::vector<Caption> captions(View view, std::uint32_t width, std::uint32_t height) const {
-        return showing().first->captions(view, width, height);
+        bool still = false;
+        {
+            const std::lock_guard lock{mutex_};
+            still = state_.paused || state_.over;
+        }
+        return showing().first->captions(view, width, height, still);
     }
 
     /// A small image of one grey (what the kernel draws for one half), for a window to prove

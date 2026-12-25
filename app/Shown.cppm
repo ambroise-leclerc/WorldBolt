@@ -136,13 +136,15 @@ public:
     }
 
     /// What each image of the scene is, and where: the words a page writes over it or beside it.
-    [[nodiscard]] std::vector<Caption> captions(View view, std::uint32_t width, std::uint32_t height) const {
+    /// `still` is whether the session no longer steps, paused or over: the image then drawn is that
+    /// of the last frame, and stays so, and its words name it by its number. While the session
+    /// runs they do not: an image is drawn as its frame comes, many times between two readings of
+    /// its words, and a number read then would be that of another image.
+    [[nodiscard]] std::vector<Caption> captions(View view, std::uint32_t width, std::uint32_t height, bool still = false) const {
         const std::optional<Shown> shown = current();
         std::vector<Caption> result;
         const auto placed = rectangles(view, width, height);
-        // Each image names the frame it is of, as the frame numbers itself: the figures read with these words are of
-        // that frame, whatever the image has become since.
-        const std::string frame = shown ? std::format(", frame {}", shown->sequence) : std::string{};
+        const std::string frame = shown && still ? std::format(", frame {}", shown->sequence) : std::string{};
         const std::array<std::string, 3> texts{"observed" + frame, std::format("predicted by {}, before it was observed", model_),
                                                std::format("difference, {:g} times brighter", gain_)};
         for (std::size_t i = view == View::SessionWithoutSource ? 1 : 0; i < placed.size(); ++i) {
