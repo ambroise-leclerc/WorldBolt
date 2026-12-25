@@ -747,10 +747,11 @@ struct WayToShare {
             const compute::Program moved{.placedBytesPerStep = up ? transfer.bytes : 0, .fetchedBytesPerStep = up ? 0 : transfer.bytes};
             const compute::Executor executor{.accelerator = segment.accelerator, .domain = machine->inventory.accelerators[*segment.accelerator].domain, .holdsItsTensors = true};
             const compute::MeasuredLinks links = measureLinksFor(moved, executor, *machine);
-            const auto found = (up ? links.toAccelerator : links.fromAccelerator).find(*segment.accelerator);
-            const auto measure = found != (up ? links.toAccelerator : links.fromAccelerator).end() ? compute::nearestMeasure(found->second, transfer.bytes)
-                                 : links.hostToHost                                                 ? compute::nearestMeasure(*links.hostToHost, transfer.bytes)
-                                                                                                    : std::nullopt;
+            // An adapter that draws from host memory is reached by copies within it, as a plan has it; a card only by its own link.
+            const auto& ofTheCard = up ? links.toAccelerator : links.fromAccelerator;
+            const auto found = ofTheCard.find(*segment.accelerator);
+            const compute::Link* const link = executor.domain == compute::hostDomain ? (links.hostToHost ? &*links.hostToHost : nullptr) : found != ofTheCard.end() ? &found->second : nullptr;
+            const auto measure = link != nullptr ? compute::nearestMeasure(*link, transfer.bytes) : std::nullopt;
             text += std::format("            {} from {} to {}: {}\n", compute::planBytes(transfer.bytes), transfer.from, transfer.to,
                                 measure ? std::format("{:.2f} ms on that link now, alone (median of {})", static_cast<double>(transfer.bytes) / measure->medianBytesPerSecond() * 1e3, measure->passes)
                                         : std::string{"that link was not measured"});
