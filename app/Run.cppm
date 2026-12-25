@@ -24,6 +24,7 @@ import worldbolt.session;
 import worldbolt.robot;
 import worldbolt.app.options;
 import worldbolt.app.engine;
+import worldbolt.app.compared;
 
 export namespace worldbolt::app {
 
@@ -175,6 +176,7 @@ struct Run {
     std::optional<Session> session;
     MetricsSink metrics;
     std::unique_ptr<GuidanceSink> guidance;
+    std::unique_ptr<ComparedModel> compared; ///< The second predictor run on the same frames, when one was asked for.
     std::unique_ptr<RecordingSink> recording;
     std::shared_ptr<EventStream> events; ///< Where the engine tells what it does. Null: nowhere.
     Totals beforeRun;                    ///< What the stream counted when the run was ready to start.
@@ -210,6 +212,23 @@ struct Run {
         session.setActions(*actions);
     }
     session.attach(run->metrics);
+    if (options.compare) {
+        // A second predictor on the same frames: a sink, so that the session measures what it would have alone.
+        if (*options.compare == ModelKind::Learned) {
+            return fail(ErrorCode::InvalidArgument, "a session is compared with a predictor that learns nothing");
+        }
+        if (*options.compare == ModelKind::Shift && options.source == SourceKind::Replay && run->scene.actions() == nullptr) {
+            return fail(ErrorCode::Unsupported, "this recording does not tell how the probe moved: --compare shift would be persistence");
+        }
+        Options other = options;
+        other.model = *options.compare;
+        auto second = makeModel(other, stream.geometry, run->scene.metresPerColumn, nullptr);
+        if (!second) {
+            return std::unexpected(second.error());
+        }
+        run->compared = std::make_unique<ComparedModel>(std::move(second->model));
+        session.attach(*run->compared);
+    }
     // The arm is guided by a sink: with no guide, the same sink watches and commands nothing.
     if (run->scene.held != nullptr) {
         run->guidance = std::make_unique<GuidanceSink>(run->scene.held,
@@ -319,6 +338,9 @@ struct Run {
         text += std::format("PSNR        {:.2f} dB\n", statistics.peakSignalToNoiseRatio());
         text += std::format("predict     mean {:.3f} ms, worst {:.3f} ms per step\n", statistics.meanPredictionSeconds * 1e3,
                      statistics.worstPredictionSeconds * 1e3);
+    }
+    if (run.compared) {
+        text += std::format("compared    {}\n", describe(run.compared->compared()));
     }
     if (run.guidance) {
         const GuidanceStatistics& tracked = run.guidance->statistics();

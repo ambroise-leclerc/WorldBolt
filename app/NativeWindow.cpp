@@ -143,12 +143,17 @@ std::string lines(const std::vector<Chart>& charts) {
     std::string text;
     for (const Chart& chart : charts) {
         text += plain(chart.title) + '\t' + plain(chart.top) + '\t' + plain(chart.bottom) + '\t' + plain(chart.span) + '\t';
-        char point[16];
-        for (std::size_t i = 0; i < chart.points.size(); ++i) {
-            std::snprintf(point, sizeof point, "%s%.4f", i == 0 ? "" : " ", static_cast<double>(std::clamp(chart.points[i], 0.0F, 1.0F)));
-            text += point;
-        }
-        text += '\n';
+        const auto add = [&](const std::vector<float>& points) {
+            char point[16];
+            for (std::size_t i = 0; i < points.size(); ++i) {
+                std::snprintf(point, sizeof point, "%s%.4f", i == 0 ? "" : " ", static_cast<double>(std::clamp(points[i], 0.0F, 1.0F)));
+                text += point;
+            }
+        };
+        add(chart.points);
+        text += '\t';
+        add(chart.against);
+        text += '\t' + plain(chart.names) + '\n';
     }
     return text;
 }

@@ -29,6 +29,7 @@ import worldbolt.compute.machine;
 import worldbolt.compute.vulkan.backend;
 import worldbolt.app.options;
 import worldbolt.app.engine;
+import worldbolt.app.compared;
 import worldbolt.app.run;
 import worldbolt.app.experiment;
 import worldbolt.app.shown;
@@ -63,6 +64,8 @@ struct Conducted {
     std::optional<std::uint64_t> lastFrame;
     /// The mean squared error of each of the last steps that were scored, oldest first.
     std::vector<float> errors;
+    /// The second predictor run on the same frames, when there is one, and both errors on them.
+    std::optional<Compared> compared;
     /// Whether the prediction now shown is drawn from where the model computed it.
     bool predictionOnAdapter{false};
     /// The simulated arm as it was at the last step, when the session has one.
@@ -211,6 +214,9 @@ private:
         }
         state_.statistics = statistics;
         state_.lastFrame = shown_->lastSequence();
+        if (run_->compared) {
+            state_.compared = run_->compared->compared();
+        }
         state_.arm = armOf(*run_, statistics.frames, past_);
         state_.predictionOnAdapter = shown_->predictionWasOnTheAdapter();
         state_.over = options_.frames != 0 && state_.steps >= options_.frames;
@@ -276,6 +282,38 @@ public:
         return start(wanted);
     }
 
+    /// Runs a second predictor, which learns nothing, on the same frames beside the model of the
+    /// session, or none. The session starts again from its first frame: two predictors are
+    /// compared on the same frames or not at all.
+    [[nodiscard]] Result<void> compareWith(std::optional<ModelKind> other) {
+        if (recorded_) {
+            return fail(ErrorCode::Unsupported, "a session that is being recorded is not started again: its recording would be replaced");
+        }
+        const std::vector<ModelKind> kinds = comparable();
+        if (other && !std::ranges::contains(kinds, *other)) {
+            return fail(ErrorCode::InvalidArgument, std::format("this session cannot be compared with '{}'", toString(*other)));
+        }
+        const std::lock_guard session{session_};
+        Options options = options_;
+        options.compare = other;
+        return startAs(std::move(options), true);
+    }
+
+    /// The predictors that learn nothing the session can be compared with: those it offers, but
+    /// the one that runs.
+    [[nodiscard]] std::vector<ModelKind> comparable() const {
+        std::vector<ModelKind> kinds = offered();
+        const std::lock_guard lock{mutex_};
+        std::erase_if(kinds, [&](ModelKind kind) { return kind == ModelKind::Learned || kind == state_.kind; });
+        return kinds;
+    }
+
+    /// The predictor the session is compared with, or nothing.
+    [[nodiscard]] std::optional<ModelKind> comparedWith() const {
+        const std::lock_guard session{session_};
+        return options_.compare;
+    }
+
     /// What the session is made of, as the command line would say it: its options as they stand,
     /// with the model it was last given.
     [[nodiscard]] Options assembled() const {
@@ -298,6 +336,7 @@ public:
         const std::lock_guard session{session_};
         // How the session is run is not what it is made of: it stays the conductor's.
         options.view = options_.view;
+        options.compare = options_.compare;
         options.record = options_.record;
         options.eventsFile = options_.eventsFile;
         options.saveExperiment = options_.saveExperiment;
@@ -482,8 +521,11 @@ private:
     /// kept for the session: the same weights on the same backend. Without, it is prepared anew,
     /// and what was kept is forgotten: another source, another backend or other weights may not
     /// fit it. Under the lock of the session.
-    [[nodiscard]] Result<void> startAs(const Options& options, bool sameEngine) {
+    [[nodiscard]] Result<void> startAs(Options options, bool sameEngine) {
         const ModelKind kind = options.model;
+        if (options.compare == kind) {
+            options.compare.reset(); // the model became the predictor it was compared with
+        }
         auto prepared = prepareRun(options, events_, sameEngine && kept_ ? &*kept_ : nullptr);
         if (!prepared) {
             return std::unexpected(prepared.error());
@@ -542,6 +584,9 @@ private:
         state_.starts = starts;
         past_.clear();
         state_.arm = armOf(*run, 0, past_);
+        if (run->compared) {
+            state_.compared = run->compared->compared();
+        }
         state_.hasLatents = latents != nullptr;
         single_ = false;
         options_ = options;

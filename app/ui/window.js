@@ -42,7 +42,7 @@
         :root { --panel: 22, 27, 34; --link-ground: 14, 17, 22; --button: 48, 56, 68; --button-hover: 64, 74, 90; --status: 242, 204, 96;
                 --veil: 0.82; --veil-caption: 0.82; --veil-link: 0.78; --veil-more: 0.92; --veil-status: 0.12;
                 --line: rgba(255, 255, 255, 0.14); --text: #e6edf3; --muted: #b6bfc9;
-                --accent: #58a6ff; --warn: #f2cc60; --alert: #ffa198; }
+                --accent: #58a6ff; --against: #f2cc60; --warn: #f2cc60; --alert: #ffa198; }
         * { box-sizing: border-box; }
         html, body { margin: 0; padding: 0; min-height: 0; display: block; text-align: start; height: 100%;
                      background: ${over ? "transparent" : "rgb(14, 17, 22)"}; color: var(--text);
@@ -88,6 +88,7 @@
         .chart { display: flex; flex-direction: column; height: 100%; min-height: 90px; padding: 6px 12px 8px; gap: 2px; color: var(--muted); }
         .chart svg { flex: 1; min-height: 40px; width: 100%; border-left: 1px solid var(--line); border-bottom: 1px solid var(--line); }
         .chart polyline { fill: none; stroke: var(--accent); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+        .chart polyline.against { stroke: var(--against); }
         .caption { position: fixed; z-index: 0; pointer-events: none; padding: 3px 9px; border-radius: 0 6px 0 0; background: rgba(var(--panel), var(--veil-caption));
                    color: var(--text); pointer-events: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         /* The words of a box of a diagram are inside it, its first line as its title; those of a link are around its middle. */
@@ -367,16 +368,22 @@
 
     // ----- Charts: the points are between 0 and 1 already; the page joins them across the width.
     const showCharts = (text) => {
-        charts.replaceChildren(...fields(text).flatMap(([title, top, bottom, span, points]) => {
-            const values = (points ?? "").split(" ").filter((point) => point !== "").map(Number);
-            const line = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
-            line.setAttribute("points", values.map((value, index) =>
-                `${values.length > 1 ? (index * 100) / (values.length - 1) : 50},${(1 - value) * 100}`).join(" "));
+        charts.replaceChildren(...fields(text).flatMap(([title, top, bottom, span, points, against, names]) => {
+            const lineOf = (given, name) => {
+                const values = (given ?? "").split(" ").filter((point) => point !== "").map(Number);
+                const line = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
+                line.setAttribute("class", name);
+                line.setAttribute("points", values.map((value, index) =>
+                    `${values.length > 1 ? (index * 100) / (values.length - 1) : 50},${(1 - value) * 100}`).join(" "));
+                return line;
+            };
             const drawing = document.createElementNS("http://www.w3.org/2000/svg", "svg");
             drawing.setAttribute("viewBox", "0 -2 100 104");
             drawing.setAttribute("preserveAspectRatio", "none");
-            drawing.append(line);
-            return [element("div", { textContent: `${title}. Top: ${top}` }), drawing, element("div", { textContent: `Bottom: ${bottom}. Width: ${span}` })];
+            // What the model is compared with is drawn first, under the line of the model.
+            if (against) drawing.append(lineOf(against, "against"));
+            drawing.append(lineOf(points, "model"));
+            return [element("div", { textContent: `${title}. Top: ${top}` }), ...(names ? [element("div", { textContent: names })] : []), drawing, element("div", { textContent: `Bottom: ${bottom}. Width: ${span}` })];
         }));
     };
 

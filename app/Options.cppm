@@ -47,6 +47,10 @@ struct Options {
     /// With the simulated source: the scene has a second cavity, drawn from its number, which does
     /// not pulsate and is carried by the tissue.
     bool secondCavity{false};
+    /// A second predictor, which learns nothing, run on the same frames beside the model of the
+    /// session. It changes nothing of what the session measures: it is how it is run, and no part
+    /// of an experiment.
+    std::optional<ModelKind> compare{};
     bool robot{false}; ///< With the simulated source: a simulated arm holds the probe.
     GuideKind guide{GuideKind::Predicted}; ///< With the arm: which frame guides it.
     /// With the arm guided by what the model predicts: how many frames further than the one being
@@ -111,6 +115,9 @@ constexpr std::string_view usage =
     "                              what the data of a volume or of DICOM images is (default: real)\n"
     "  --window LOW:HIGH           values shown as black and as white (default: the range of a volume;\n"
     "                              for DICOM images the window they state, or else their range)\n"
+    "  --compare persistence|linear|shift\n"
+    "                              run that predictor, which learns nothing, on the same frames beside the\n"
+    "                              model, and give both errors over the frames both had predicted\n"
     "  --model persistence|linear|learned|shift\n"
     "                              the predictor (default: persistence). shift is persistence told how\n"
     "                              far the probe moved, with the simulated source or with a recording\n"
@@ -319,6 +326,18 @@ template <typename Integer>
                 options.source = SourceKind::MetaImage;
             } else {
                 return fail(ErrorCode::InvalidArgument, std::format("unknown source '{}'", *text));
+            }
+        } else if (argument == "--compare") {
+            const auto text = value();
+            if (!text) { return std::unexpected(text.error()); }
+            if (*text == "persistence") {
+                options.compare = ModelKind::Persistence;
+            } else if (*text == "linear") {
+                options.compare = ModelKind::Linear;
+            } else if (*text == "shift") {
+                options.compare = ModelKind::Shift;
+            } else {
+                return fail(ErrorCode::InvalidArgument, std::format("'{}' is not a predictor to compare with: persistence, linear or shift", *text));
             }
         } else if (argument == "--model") {
             const auto text = value();
@@ -725,6 +744,15 @@ template <typename Integer>
     }
     if (options.anticipate != 0 && (!options.robot || options.guide != GuideKind::Predicted)) {
         return fail(ErrorCode::InvalidArgument, "--anticipate is only used with --robot guided by what the model predicts");
+    }
+    if (options.compare && *options.compare == options.model) {
+        return fail(ErrorCode::InvalidArgument, "--compare names the model of the session: a predictor compared with itself says nothing");
+    }
+    if (options.compare && (options.ui || options.probe || !options.weightsInfo.empty() || !options.encoderInfo.empty())) {
+        return fail(ErrorCode::InvalidArgument, "--compare is used with a session that runs: not with --ui, --probe, --weights-info or --encoder-info");
+    }
+    if (options.compare == ModelKind::Shift && options.source != SourceKind::Simulated && options.source != SourceKind::Replay) {
+        return fail(ErrorCode::InvalidArgument, "--compare shift is only used with --source simulated or --source replay");
     }
     if (options.model == ModelKind::Shift && ((options.source != SourceKind::Simulated && options.source != SourceKind::Replay) || options.ui)) {
         return fail(ErrorCode::InvalidArgument, "--model shift is only used with --source simulated or --source replay, without --ui");

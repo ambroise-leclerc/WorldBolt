@@ -107,6 +107,9 @@ struct Chart {
     std::string bottom; ///< And its bottom.
     std::string span;   ///< What its width covers.
     std::vector<float> points{};
+    /// The same for something else to compare with, on the same scale and the same span. Empty: one line.
+    std::vector<float> against{};
+    std::string names{}; ///< Which line is which, in words. Empty with one line.
 };
 
 /// A small view that floats over what a window shows, in a panel of the page that the user opens,

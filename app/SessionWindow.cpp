@@ -18,6 +18,7 @@ import worldbolt.compute.vulkan.backend;
 import worldbolt.compute.measures;
 import worldbolt.app.options;
 import worldbolt.app.engine;
+import worldbolt.app.compared;
 import worldbolt.app.shown;
 import worldbolt.app.devices;
 import worldbolt.app.latentview;
