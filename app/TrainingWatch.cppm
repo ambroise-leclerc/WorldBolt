@@ -70,6 +70,9 @@ struct TrainingWatched {
     std::size_t across{0};
     std::array<std::vector<float>, 3> sample;
     std::filesystem::path output;
+    /// The file was written: by this training, or by the one before it when this one failed
+    /// before its first step, as a training started again does when its file exists.
+    bool outputWritten{false};
 };
 
 [[nodiscard]] constexpr std::string_view toString(TrainingWatched::State state) noexcept {
@@ -149,6 +152,11 @@ public:
             fresh.inTheLoop = watched_.inTheLoop;
             fresh.lossesOver = watched_.lossesOver;
             fresh.output = watched_.output;
+            // The candidates the training before kept as files are files still: a training that fails before its first
+            // step, as one does when its file exists, wrote nothing, and gives them back to whoever watches.
+            earlier_.clear();
+            std::ranges::copy_if(watched_.candidates, std::back_inserter(earlier_), [](const CandidateWatched& candidate) { return !candidate.file.empty(); });
+            earlierWritten_ = watched_.outputWritten;
             watched_ = std::move(fresh);
             report_.clear();
         }
@@ -259,8 +267,14 @@ private:
         if (!done) {
             watched_.state = TrainingWatched::State::Failed;
             watched_.said = done.error().message;
+            if (watched_.step == 0 && watched_.candidates.empty()) {
+                // It did nothing: what the training before kept, and what it wrote, are still there.
+                watched_.candidates = earlier_;
+                watched_.outputWritten = earlierWritten_;
+            }
         } else {
             watched_.state = stopped ? TrainingWatched::State::Stopped : TrainingWatched::State::Written;
+            watched_.outputWritten = !stopped;
         }
     }
 
@@ -268,6 +282,8 @@ private:
     mutable std::mutex mutex_;
     std::mutex control_; ///< Held by whoever starts, stops or waits: one at a time.
     TrainingWatched watched_;
+    std::vector<CandidateWatched> earlier_; ///< The candidates the training before kept as files. Under the mutex.
+    bool earlierWritten_{false};            ///< Whether the training before wrote its file. Under the mutex.
     std::string report_;
     std::atomic<bool> asked_{false};
     std::jthread running_;

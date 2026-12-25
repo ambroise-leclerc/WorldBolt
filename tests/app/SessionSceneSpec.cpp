@@ -447,6 +447,18 @@ const speclab::Register putsACandidateInTheSession{"A candidate a training kept 
                                     unknown.error() == "the training kept no candidate of step '15'",
                                 "the answer that is none, and a step that was not kept, are refused with the reason");
             Assertions::assertTrue(conductor->with().engine.contains(*digest), "and the session is left as it was");
+            // Trained again, the training fails at once, since its file exists: the candidates it kept before are files still, and still offered.
+            Assertions::require(scene.act("training", "").has_value(), "the training is asked again");
+            for (int waited = 0; waited < 600 && training.watched().state != TrainingWatched::State::Failed && training.watched().state != TrainingWatched::State::Written; ++waited) {
+                std::this_thread::sleep_for(std::chrono::milliseconds{50});
+            }
+            Assertions::require(training.watched().state == TrainingWatched::State::Failed && training.watched().said.contains("is never written over"),
+                                "a training whose file exists does not run again: {}", training.watched().said);
+            Assertions::assertTrue(controlOf(scene, "training:candidate").choices.size() == 4 && scene.act("training:candidate", "10").has_value() &&
+                                       conductor->with().engine.contains(*digestOfFile(files[0])),
+                                   "what the training before kept is still offered, and still put in the session");
+            Assertions::require(scene.act("training:candidate", "20").has_value(), "the candidate of step 20 again");
+            Assertions::assertTrue(described(scene, "training:use") && controlOf(scene, "training").label == "Train again", "and so are the weights it wrote, which are still its file");
             // The weights the training wrote take the place of the candidate.
             Assertions::require(scene.act("training:use", "").has_value(), "the weights the training wrote are put in the session");
             Assertions::assertTrue(controlOf(scene, "training:candidate").value.empty() && conductor->with().engine.contains(*digestOfFile(output.path())), "no candidate is in force then");

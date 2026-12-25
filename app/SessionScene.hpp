@@ -323,7 +323,7 @@ public:
                                                          : training == TrainingWatched::State::Waiting ? "Start the training" : "Train again",
                               .enabled = !watched.stopAsked});
             // The weights a training wrote can be put in the session: it then starts again with them.
-            if (training == TrainingWatched::State::Written) {
+            if (watched.outputWritten) {
                 result.push_back({.id = "training:use", .label = "Use the trained weights in the session"});
             }
             // The candidates a training kept as files can each be put in the session, while it still runs.
@@ -422,7 +422,7 @@ public:
         }
         if (id == "training:use" && training_ != nullptr) {
             const TrainingWatched watched = training_->watched();
-            if (watched.state != TrainingWatched::State::Written) {
+            if (!watched.outputWritten) {
                 return std::unexpected(std::string{"the training has written no weights"});
             }
             const auto put = told(conductor_.restartWith(watched.output));
