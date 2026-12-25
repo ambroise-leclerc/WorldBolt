@@ -100,18 +100,44 @@
 | H-64 | An option named "anticipate" is taken for a guide that anticipates, and used as one. | The guidance then looks at a frame the model predicts further ahead; the model takes the probe to go on moving as it last did. Measured, every guide is worse with it, and from three frames the arm no longer follows the cavity. In a simulation an arm at the end of its reach moves nothing; the option exists so that the result can be reproduced. | What the option does and what was measured of it are in the record of the arm, with the table (ADR-007), and a scenario keeps the result (APP-LOOP-005). It is off by default, and a run with it says so in what it prints. The arm is simulated: nothing real is moved (ADR-007). | ROB-GUIDE-001, APP-LOOP-005 | Why looking further is worse was reasoned, not measured. A controller that corrects less than the whole of what it sees, or a model told what the arm will do, was not tried. |
 | H-65 | An experiment run again from its file is taken for the same experiment when it is not, or "the same figures" for more than it says. | A file names its weights and its input by a path, whose bytes can change; a number written as text can come back as another; a file can be cut short or edited; and the same figures on one machine say nothing of another machine, another backend or another build. | The file holds the SHA-256 of each file the experiment reads, and a run refuses one that changed (APP-EXPER-003). Numbers are written so that the command line gives them back exactly, and a session whose numbers it would not is not saved (APP-EXPER-001). The file counts its own lines and is read whole or not at all (APP-EXPER-002). What a run says is compared to the last digit, and says when the plan is another. | APP-EXPER-001, APP-EXPER-002, APP-EXPER-003, APP-EXPER-004 | The file does not say the machine, the build or the version of the workshop it was saved with. With the backend left to choose, the plan can be another from one run to the next, and the figures with it. Shown in a window, an experiment is not compared with what it was saved with, and says so. An experiment saved from a window is the session from its last start to the frame it had reached: what was shown before that start, with another model, is not in it. That the button of the window does this was seen once, on one machine, with a pointer and no person (usability engineering file). |
 | H-66 | The guided path is believed where it should not be: an explanation is taken for a measure, the figures of one session for a result about models in general, or the station of the arm for evidence about a robot. | The path is prose written by hand around a few figures. A sentence that reads well is trusted; the figures are those of the session shown, of one seed and of however many frames it has run; and the last station compares two measures on a single run, where the decision record that it cites needed sixteen runs to tell two guides apart. | Every figure in a station is a line of the session or a size the model states, and a scenario checks that the path of a conducted session says what that session measured (APP-PATH-001, APP-PATH-003). The lines are listed under the station, each with where it comes from, with one that says the words are a statement about the code and not a measure. The station of the arm says that nothing real is moved and that none of it is evidence about a robot or a patient, and names the record where the comparison over many runs is (ADR-007). A session that lacks a station says so in place of a figure. | APP-PATH-001, APP-PATH-002, APP-PATH-003 | The sentences themselves are checked by reading only, and go stale when the code changes without them (H-60). The path does not say how many frames or seeds a comparison needs: one session is shown, and a reader can still conclude from it. No one who had never seen the workshop was asked to follow it. |
+| H-67 | A view of the application is believed verified because its scene is, and an error of display goes unseen. | The scenarios ask the scene and read pixels back from the card; what reaches the eye then goes through a page that places the words, and through a window of the desktop, which no scenario looks at. The order of the fields between the scene and the page is kept by reading. A scenario that needs a card does nothing on a machine without one. | The page computes nothing and only places what the scene wrote, so that what it can get wrong is a place, a fold or a missing line, not a figure. The usability engineering file lists, view by view, what was asked in a scenario, what was done with a pointer and no person, and what was only read, with the day when it was recorded. An error of display was found this way once (H-37). | APP-WINDOW-001, APP-WINDOW-002, APP-WINDOW-003 for the scene; the page by hand | No scenario opens a window. A change of the page can misplace or hide a word with every scenario passing. The pointer trials were made on one machine, in a shell without a screen, at one size of window. |
 
 Hazards that planned items will add, to be analysed when they arrive: figures compared across
 different precisions, a low precision that degrades a model unnoticed (ADR-006), a plan across
 several executors whose transfers cost more than they save, and a prediction that arrives late in an action loop (ADR-012);
-a visualisation read as a measure, and a frame drawn wrongly by a renderer that computes nothing of the experiment (ADR-017);
 weights trained on acquired images that keep traces of them, and a licence of a data set carried over to weights (roadmap, tracks D and T).
+
+### 3.1 A display that is taken for a measure
+
+The application draws, and what is drawn is believed more readily than what is printed. Its rule
+is that a figure that is drawn is a measure of the engine, or says that it is not (ADR-017, point
+6). The hazards of each view, gathered from the table above:
+
+| View | What it can be taken for | Hazards | What on the screen answers |
+|---|---|---|---|
+| The images of a session | The frames the engine holds, when they are out of proportion or changing | H-37 | Proportions are kept and the rest left black; compared with the frames of the session in a scenario |
+| The difference, and the figures beside the images | The error itself; the figures of the frame shown | H-40 | The caption says by how much the difference is brightened. That a figure can be half a second older is not said |
+| The figures after a restart | Those of the whole time the window was open | H-41 | A line says how many times the session was started, and that the figures are of the last |
+| What the engine published | Everything the machine did | H-39, H-52 | The lines say that they are counted from the events the engine wrote, since the session was last started |
+| A line's explanation | A measure, or still true after the code changed | H-60 | The words are beside the figure in the code; nothing derives them from it |
+| The machine | The limits of the hardware; a speed | H-42, H-53 | Each measure has its conditions and its day in the rows; the dots are said to be for the eye |
+| The arm | A real arm; the cavity where it was only estimated | H-32, H-43, H-44 | "Simulated: nothing real is moved" on the view, its window and its rows; truth and estimate have their own marks |
+| The latents | The latents themselves, or what the model understands | H-50, H-51 | The view says what its two directions hold, when they were fitted, and that a mean is drawn |
+| The bricks of a model | What the model does to an image, or where its time goes | H-61 | A line says that nothing in it is measured |
+| A training | The quality of the model being trained | H-57 | Each candidate is beside the two persistences; one that is not below both is marked |
+| The guided path | A measure; a result about models; evidence about a robot | H-66 | Its figures are lines of the session; a line says that its words are not a measure |
+| An experiment saved from the window | The whole of what was shown | H-65 | Nothing: the file holds the session since its last start, and the window does not say so |
+| Any view | Verified, because its scene is | H-67 | The usability engineering file says what was looked at, how and when |
+
+Two of these have nothing on the screen that answers them: the age of a figure beside the images
+(H-40), and what an experiment saved from the window covers (H-65). Both are written as gaps.
 
 ## 4. Overall residual risk
 
 For the intended use, what remains is that the workshop can mislead its user about a model
-(H-03, H-04) and that it can be misused (H-01). Both are accepted for a research tool whose status
-is stated. Neither would be acceptable in a device.
+(H-03, H-04), that a view of its application can be taken for a measure it is not (section 3.1),
+and that it can be misused (H-01). All are accepted for a research tool whose status is stated.
+None would be acceptable in a device.
 
 ## 5. Production and post-production
 

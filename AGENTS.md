@@ -57,7 +57,8 @@ Warnings are errors.
   only placed by the page. A control is described by the scene and acted on by the scene; the
   points of a chart are scaled by the scene; only the view the program mounted may change
   anything. What a window shows is compared with the frames of the session in a
-  scenario; the window itself is looked at by hand, and a document says so.
+  scenario, and what its scene says can be done is asked of the scene in one
+  (`app/SessionScene.hpp`); the window itself is looked at by hand, and a document says so.
 - **A module imports only the modules below it** ([ADR-005](docs/adr/ADR-005-sources-models-sinks-session.md)).
 - **A session scores a model on a frame before the model observes it.** Do not reorder a step.
 - **The page computes no figure of the experiment.** Figures come from the workbench.

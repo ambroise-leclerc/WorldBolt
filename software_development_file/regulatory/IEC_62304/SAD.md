@@ -18,6 +18,7 @@ flowchart TB
         places["worldbolt.app.places"]
         devices["worldbolt.app.devices"]
         machineview["worldbolt.app.machineview"]
+        sessionscene["SessionScene.hpp"]
         sessionwindow["SessionWindow.cpp"]
         trial["worldbolt-native-trial (NativeTrial.cpp)"]
         nativewindow["NativeWindow.cpp - includes WebFront"]
@@ -120,7 +121,8 @@ flowchart TB
 | `worldbolt.app.modelview` | The learned model as its bricks, with the size of what passes between them, as a window shows it | core, models.learned, compute, shown, devices |
 | `worldbolt.app.latentview` | The latents of a learned model as a window shows them: the directions they vary most along, the trace a session keeps of them while someone looks, and their drawing | core, models.learned, sinks, compute, shown, devices |
 | `worldbolt.app.machineview` | The machine as a small view that floats over a session: its survey, with the links measured at rest when the window opens, and its drawing, a picture for each part, the way of the data of a step, links as wide as their measure, where the model is computed, what moves, and the time of a step with its longest part | core, events, compute, shown |
-| `SessionWindow.cpp` | `worldbolt --view`: gives a conductor its beats from a thread, at the rate of the source, and tells the window its scene, its rows, its captions, its controls and its chart | conductor, places, `NativeWindow.hpp` |
+| `SessionScene.hpp` | The scene of a session as a window asks for it: its rows, its captions, its controls and what using one does, its chart, the views that float over it and what is drawn of them. A header, because `NativeWindow.hpp` is one; it needs no window, and the scenarios of the scene include it | conductor, explained, guided, experiment, places, machineview, trainingwatch, `NativeWindow.hpp` |
+| `SessionWindow.cpp` | `worldbolt --view`: gives a conductor its beats from a thread, at the rate of the source, and gives the window the scene of that session | `SessionScene.hpp`, `NativeWindow.hpp` |
 | `NativeWindow.cpp` | The native window, of WebFront's GTK adapter, for any scene: validates the import of the adapter's images, qualifies the page over the scene, gives each window images from a thread of its own, opens the window of the source, serves the page its rows; asked to, prints what that cost | WebFront, `NativeWindow.hpp` |
 | `app/ui/window.js` | The page of the window: a panel over the scene or beside it, and the captions of the scene; embedded in the programs | - |
 | `NativeTrial.cpp` | The trial of the native window (ADR-017), a program of its own: its command line and its scene, a loop of frames of the simulated source held on an adapter | core, sources, compute, engine, `NativeWindow.hpp` |
@@ -251,5 +253,9 @@ shader compiler produced from the project's own sources.
   names, section 6 to the application.
 - The interfaces above are exercised by the scenarios of `tests/`, through fakes for `Source`,
   `WorldModel` and `Sink` in `session_spec`.
-- Not verified: the page (by hand only), the bridge field order (by reading), the layering rule
-  (see above).
+- The scene of a session, what it says can be done, what doing it does and what it draws of the
+  views that float, is asked without a window by the scenarios APP-WINDOW-001 to APP-WINDOW-003,
+  on a machine with a card.
+- Not verified: the pages (by hand only), the order of the fields between the bridge or the
+  scene and its page (by reading), the window itself (by hand, as the usability engineering file
+  lists), the layering rule (see above).
