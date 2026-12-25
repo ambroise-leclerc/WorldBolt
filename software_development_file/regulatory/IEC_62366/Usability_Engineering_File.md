@@ -60,8 +60,9 @@ over the scene, the page is laid beside it, says why, and the words of a view ar
 from its picture.
 
 The observed image is labelled with the number of its frame once the session is paused or over;
-while it runs it is not, where the browser page labels each. What the window cannot do: choose a file to read frames from but a recording of the folder it was
-given (`--recordings`), a first weights file or a file to save to, and open an experiment but one of the
+while it runs it is not, where the browser page labels each. What the window cannot do: choose a file to read frames from but one of the folder it was given
+(`--recordings`: recordings, NIfTI volumes, MetaImage files, DICOM images), a DICOM series kept as a
+folder, the values shown as black and as white, a first weights file or a file to save to, and open an experiment but one of the
 folder it was given (`--experiments`): all are given on the command line.
 
 ### 2.2 The command line
@@ -171,6 +172,7 @@ Three ways, and no other:
 | The experiment saved from the window | APP-EXPER-004, APP-WINDOW-001 | Pressed once: a session at its frame 488, computed on the graphics card; its file, run again without a window on the same machine, gave the same error to its last digit and the same plan | 2026-12-25 |
 | The experiment changed from the window | APP-EXPVIEW-001, APP-WINDOW-006 | Its view unfolded; a second cavity added with the pointer to scene 5, which the images and the view then showed | 2026-12-25 |
 | The machine with its links under load | APP-MACHINE-004 | A capture looked at: a thin line in each link, and both measures in words for copies in host memory; for the card, the measure under load is in its line only | 2026-12-25 |
+| The window on a file of another format | APP-EXPVIEW-003, APP-WINDOW-006 | A capture of a session on a MetaImage file made for it, a test pattern: the choices of the file, of what produced it and of what its data is are beside that of the source, and the banner says the origin chosen. No NIfTI volume and no DICOM image was looked at in the window | 2026-12-25 |
 | The machine with several cards | APP-MACHINE-005 | Captures of a trial build, not kept, that drew the software adapter of the development machine as a second card: at 760 by 460 the words, the links and the pictures are apart; at 620 by 420 the links of the second card touch the last line of words of the first. No machine of two cards was tried | 2026-12-25 |
 | A session compared with persistence | APP-COMPARE-001, APP-COMPARE-002, APP-WINDOW-001 | A capture looked at: two lines, their words, and the line of the panel | 2026-12-25 |
 | The source, the arm and the weights chosen from the window | APP-EXPVIEW-001, APP-WINDOW-006 | A capture looked at: the choices, on two rows of the panel. They were not used by hand | 2026-12-25 |

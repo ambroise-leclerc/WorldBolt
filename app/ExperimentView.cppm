@@ -58,18 +58,25 @@ struct FilesOffered {
     std::size_t found{0};
 };
 
-/// The files of `folder` with this extension, in the order of their names, `mostFilesOffered` at
+/// The extension of a file as this module compares it: in lower case.
+[[nodiscard]] std::string extensionOf(const std::filesystem::path& file) {
+    std::string extension = file.extension().string();
+    std::ranges::transform(extension, extension.begin(), [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; });
+    return extension;
+}
+
+/// The files of `folder` with one of these extensions, in the order of their names, `mostFilesOffered` at
 /// most and `current` always among them, when it is given. A name that holds what separates the
 /// answers of a choice is left out: it could not be sent back whole. Whether a file is what its
 /// extension says is found when it is chosen.
-[[nodiscard]] FilesOffered filesOffered(const std::filesystem::path& folder, std::string_view extension, const std::string& current = {}) {
+[[nodiscard]] FilesOffered filesOffered(const std::filesystem::path& folder, std::span<const std::string_view> extensions, const std::string& current = {}) {
     FilesOffered files;
     const auto offerable = [](const std::string& name) { return !name.empty() && name.find_first_of("=|\t\n") == std::string::npos; };
     std::error_code ignored;
     for (std::filesystem::directory_iterator entry{folder.empty() ? std::filesystem::path{"."} : folder, ignored}, end; !ignored && entry != end; entry.increment(ignored)) {
         const std::string name = entry->path().filename().string();
         std::error_code unread;
-        if (entry->path().extension() == extension && entry->is_regular_file(unread) && offerable(name)) {
+        if (std::ranges::contains(extensions, extensionOf(entry->path())) && entry->is_regular_file(unread) && offerable(name)) {
             files.names.push_back(name);
         }
     }
@@ -84,6 +91,26 @@ struct FilesOffered {
     }
     return files;
 }
+
+[[nodiscard]] FilesOffered filesOffered(const std::filesystem::path& folder, std::string_view extension, const std::string& current = {}) {
+    return filesOffered(folder, std::span{&extension, 1}, current);
+}
+
+/// The files a source of the workshop reads, by their extension. A folder that holds the images of
+/// a DICOM series is read too, from the command line: a window offers files only.
+constexpr std::array<std::string_view, 4> sourceExtensions{".wbrec", ".nii", ".mha", ".dcm"};
+
+[[nodiscard]] std::optional<SourceKind> sourceOf(const std::filesystem::path& file) {
+    const std::string extension = extensionOf(file);
+    return extension == ".wbrec" ? std::optional{SourceKind::Replay}
+           : extension == ".nii" ? std::optional{SourceKind::Nifti}
+           : extension == ".mha" ? std::optional{SourceKind::MetaImage}
+           : extension == ".dcm" ? std::optional{SourceKind::Dicom}
+                                 : std::nullopt;
+}
+
+/// Whether a session makes its frames, and reads no file.
+[[nodiscard]] bool makesItsFrames(const Options& options) { return options.source == SourceKind::Synthetic || options.source == SourceKind::Simulated; }
 
 /// The label of a choice among files: it says when some are not offered.
 [[nodiscard]] std::string labelledWithCount(std::string_view label, const FilesOffered& files) {
@@ -109,8 +136,11 @@ constexpr std::string_view asOpenedOn = "as opened";
     return std::filesystem::equivalent(file.has_parent_path() ? file.parent_path() : std::filesystem::path{"."}, options.recordings, ignored);
 }
 
-/// Whether the session replays a file of the folder of recordings it was given.
-[[nodiscard]] bool replaysOneOf(const Options& options) { return options.source == SourceKind::Replay && isOfTheRecordings(options, options.input); }
+/// Whether a file read as `source` is one the folder offers: it is in it, and its name says that source.
+[[nodiscard]] bool isOffered(const Options& options, const std::filesystem::path& file, SourceKind source) { return isOfTheRecordings(options, file) && sourceOf(file) == source; }
+
+/// Whether the session reads a file the folder it was given offers.
+[[nodiscard]] bool readsOneOf(const Options& options) { return !makesItsFrames(options) && isOffered(options, options.input, options.source); }
 
 /// An experiment file a window opened: what it holds, and the options it gave.
 struct ExperimentOpened {
@@ -142,22 +172,22 @@ struct ExperimentOpened {
 
 [[nodiscard]] std::vector<ExperimentChoice> experimentChoices(const Options& options) {
     std::vector<ExperimentChoice> choices;
-    const FilesOffered recordings = options.recordings.empty() ? FilesOffered{} : filesOffered(options.recordings, ".wbrec", replaysOneOf(options) ? options.input.filename().string() : std::string{});
-    const bool generated = options.source == SourceKind::Synthetic || options.source == SourceKind::Simulated;
-    if (generated || (options.source == SourceKind::Replay && !options.recordings.empty())) {
-        // The two sources that make their frames; and, given a folder of recordings, one of them. A session on another file
+    const FilesOffered recordings = options.recordings.empty() ? FilesOffered{} : filesOffered(options.recordings, sourceExtensions, readsOneOf(options) ? options.input.filename().string() : std::string{});
+    const bool generated = makesItsFrames(options);
+    if (generated || !options.recordings.empty()) {
+        // The two sources that make their frames; and, given a folder, one of the files it holds. A session on another file
         // stays on it when no folder was given.
         ExperimentChoice source{.id = "source", .label = "Source", .answers = {{"synthetic", "Synthetic test pattern"}, {"simulated", "Simulated ultrasound"}}, .value = {}};
         if (!generated) {
-            source.answers.emplace_back("replay", "A recording");
+            source.answers.emplace_back("replay", "A file");
         }
         source.value = options.source == SourceKind::Synthetic ? "synthetic" : options.source == SourceKind::Simulated ? "simulated" : "replay";
         choices.push_back(std::move(source));
-        const bool apart = !options.openedOn.empty() && !isOfTheRecordings(options, options.openedOn);
+        const bool apart = !options.openedOn.file.empty() && !isOffered(options, options.openedOn.file, options.openedOn.source);
         if (!options.recordings.empty() && (apart || !recordings.names.empty())) {
-            const bool ofTheFolder = replaysOneOf(options);
-            const bool asOpened = apart && !generated && options.input == options.openedOn;
-            ExperimentChoice recording{.id = "recording", .label = labelledWithCount("Recording", recordings), .answers = {}, .value = ofTheFolder ? options.input.filename().string() : asOpened ? std::string{asOpenedOn} : std::string{}};
+            const bool ofTheFolder = readsOneOf(options);
+            const bool asOpened = apart && !generated && options.input == options.openedOn.file && options.source == options.openedOn.source;
+            ExperimentChoice recording{.id = "recording", .label = labelledWithCount("File", recordings), .answers = {}, .value = ofTheFolder ? options.input.filename().string() : asOpened ? std::string{asOpenedOn} : std::string{}};
             if (!ofTheFolder && !asOpened) {
                 recording.answers.emplace_back("", generated ? "none" : "another file");
             }
@@ -169,6 +199,24 @@ struct ExperimentOpened {
             }
             choices.push_back(std::move(recording));
         }
+    }
+    // What a file does not say of itself, its reader has to be told, and the window says what it was told: a volume says
+    // neither what produced it nor whether it is of the world, an image of DICOM only the first.
+    if (options.source == SourceKind::Nifti || options.source == SourceKind::MetaImage) {
+        choices.push_back({.id = "modality",
+                           .label = "Produced by",
+                           .answers = {{"unknown", "not said"}, {"ultrasound", "ultrasound"}, {"radiograph", "a radiograph"}, {"ct", "computed tomography"}, {"mr", "magnetic resonance"}},
+                           .value = options.modality == Modality::Ultrasound           ? "ultrasound"
+                                    : options.modality == Modality::Radiograph         ? "radiograph"
+                                    : options.modality == Modality::ComputedTomography ? "ct"
+                                    : options.modality == Modality::MagneticResonance  ? "mr"
+                                                                                       : "unknown"});
+    }
+    if (options.source == SourceKind::Nifti || options.source == SourceKind::MetaImage || options.source == SourceKind::Dicom) {
+        choices.push_back({.id = "origin",
+                           .label = "Its data is",
+                           .answers = {{"real", "real"}, {"synthetic", "synthetic"}, {"simulated", "simulated"}},
+                           .value = options.origin == Provenance::Synthetic ? "synthetic" : options.origin == Provenance::Simulated ? "simulated" : "real"});
     }
     if (options.source == SourceKind::Simulated && !options.robot) {
         ExperimentChoice scene{.id = "scene", .label = "Scene", .answers = {}, .value = std::to_string(options.scene)};
@@ -237,10 +285,18 @@ struct ExperimentOpened {
         options.anticipate = plain.anticipate;
         options.drift = plain.drift;
     };
+    // What was said of a file is said of that file only.
+    const auto withoutFile = [&] {
+        const Options plain;
+        options.input.clear();
+        options.modality = plain.modality;
+        options.origin = plain.origin;
+        options.window = plain.window;
+    };
     if (id == "source") {
         if (value != "replay") { // a recording is chosen by its name; the one in force is started again
             options.source = value == "synthetic" ? SourceKind::Synthetic : SourceKind::Simulated;
-            options.input.clear();
+            withoutFile();
         }
         if (options.source == SourceKind::Synthetic) {
             withoutSimulation();
@@ -251,11 +307,32 @@ struct ExperimentOpened {
         }
     } else if (id == "recording") {
         if (value.empty()) {
-            return fail(ErrorCode::InvalidArgument, "no recording was chosen");
+            return fail(ErrorCode::InvalidArgument, "no file was chosen");
         }
         withoutSimulation();
-        options.source = SourceKind::Replay;
-        options.input = value == asOpenedOn ? options.openedOn : options.recordings / value;
+        withoutFile();
+        if (value == asOpenedOn) {
+            options.source = options.openedOn.source;
+            options.input = options.openedOn.file;
+            options.modality = options.openedOn.modality;
+            options.origin = options.openedOn.origin;
+            options.window = options.openedOn.window;
+        } else {
+            options.input = options.recordings / value;
+            options.source = sourceOf(options.input).value_or(SourceKind::Replay);
+        }
+        // A volume and an image say nothing of a probe that moves: shifted persistence is the predictor of a source that does.
+        if (options.model == ModelKind::Shift && options.source != SourceKind::Replay) {
+            options.model = ModelKind::Persistence;
+        }
+    } else if (id == "modality") {
+        options.modality = value == "ultrasound"   ? Modality::Ultrasound
+                           : value == "radiograph" ? Modality::Radiograph
+                           : value == "ct"         ? Modality::ComputedTomography
+                           : value == "mr"         ? Modality::MagneticResonance
+                                                   : Modality::Unknown;
+    } else if (id == "origin") {
+        options.origin = value == "synthetic" ? Provenance::Synthetic : value == "simulated" ? Provenance::Simulated : Provenance::Real;
     } else if (id == "arm") {
         const Options plain;
         options.robot = !options.robot;

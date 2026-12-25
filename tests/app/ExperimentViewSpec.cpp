@@ -206,7 +206,7 @@ const speclab::Register offersRecordings{"The recordings of a folder are offered
             options.recordings = folder;
             using Answers = std::vector<std::pair<std::string, std::string>>;
             const auto offered = choiceOf(options, "recording");
-            Assertions::require(offered && offered->label == "Recording" && offered->value.empty() && offered->answers == Answers{{"", "none"}, {"a.wbrec", "a.wbrec"}, {"b.wbrec", "b.wbrec"}},
+            Assertions::require(offered && offered->label == "File" && offered->value.empty() && offered->answers == Answers{{"", "none"}, {"a.wbrec", "a.wbrec"}, {"b.wbrec", "b.wbrec"}},
                                 "the recordings of the folder, in the order of their names, and none in force");
             const auto taken = chosenIn(options, "recording", "b.wbrec");
             Assertions::require(taken.has_value() && taken->source == SourceKind::Replay && taken->input == folder / "b.wbrec" && taken->scene == 0 && !taken->secondCavity && !taken->probeSweep &&
@@ -230,7 +230,7 @@ const speclab::Register offersRecordings{"The recordings of a folder are offered
             Assertions::assertTrue(choiceOf(elsewhere, "recording")->answers.front() == std::pair<std::string, std::string>{"", "another file"} && choiceOf(elsewhere, "source")->value == "replay",
                                    "a recording of another folder is said to be another");
             // The one the window was opened on can be left, and come back to.
-            elsewhere.openedOn = elsewhere.input;
+            elsewhere.openedOn.file = elsewhere.input;
             Assertions::assertTrue(choiceOf(elsewhere, "recording")->value == asOpenedOn && choiceOf(elsewhere, "recording")->answers.size() == 3, "the one the window was opened on is in force");
             for (const auto& [id, value] : {std::pair{"source", "simulated"}, std::pair{"recording", "a.wbrec"}}) {
                 const auto left = chosenIn(elsewhere, id, value);
@@ -245,11 +245,84 @@ const speclab::Register offersRecordings{"The recordings of a folder are offered
                 touch(std::format("many-{:03}.wbrec", number));
             }
             const Options late = *chosenIn(options, "recording", "a.wbrec");
-            Assertions::assertTrue(choiceOf(late, "recording")->answers.size() == mostFilesOffered && choiceOf(late, "recording")->label == std::format("Recording ({} of the {} of the folder)", mostFilesOffered, mostFilesOffered + 2),
+            Assertions::assertTrue(choiceOf(late, "recording")->answers.size() == mostFilesOffered && choiceOf(late, "recording")->label == std::format("File ({} of the {} of the folder)", mostFilesOffered, mostFilesOffered + 2),
                                    choiceOf(late, "recording")->label);
             Options last = late;
             last.input = folder / "many-063.wbrec";
             Assertions::assertTrue(choiceOf(last, "recording")->answers.back().first == "many-063.wbrec" && choiceOf(last, "recording")->value == "many-063.wbrec", "the one in force is among them all the same");
+        })
+        .Execute();
+}};
+
+const speclab::Register offersOtherFormats{"The volumes and images of a folder are offered beside its recordings, with what has to be said of them", "app,unit", [] {
+    return speclab::Test("APP-EXPVIEW-003")
+        .Then("each file is read by the source its name says; what produced a volume and whether its data is real are choices, and an image of DICOM has the second alone; what was said of one file is not said of the next; and the file the window was opened on comes back with what was said of it", [] {
+            const std::filesystem::path folder = std::filesystem::temp_directory_path() / std::format("worldbolt-formats-{}", std::chrono::steady_clock::now().time_since_epoch().count());
+            std::filesystem::create_directories(folder);
+            struct Removed {
+                std::filesystem::path path;
+                ~Removed() {
+                    std::error_code ignored;
+                    std::filesystem::remove_all(path, ignored);
+                }
+            } const removed{folder};
+            for (const std::string name : {"a.wbrec", "b.nii", "c.mha", "d.DCM", "e.nii.gz", "f.png"}) {
+                std::ofstream{folder / name} << "x";
+            }
+            const auto choiceOf = [](const Options& options, std::string_view id) {
+                const auto choices = experimentChoices(options);
+                const auto found = std::ranges::find(choices, id, &ExperimentChoice::id);
+                return found != choices.end() ? std::optional{*found} : std::nullopt;
+            };
+            Options options;
+            options.view = true;
+            options.source = SourceKind::Simulated;
+            options.probeSweep = std::pair{0.005, 4.0};
+            options.model = ModelKind::Shift;
+            options.recordings = folder;
+            using Answers = std::vector<std::pair<std::string, std::string>>;
+            const auto offered = choiceOf(options, "recording");
+            Assertions::require(offered && offered->answers == Answers{{"", "none"}, {"a.wbrec", "a.wbrec"}, {"b.nii", "b.nii"}, {"c.mha", "c.mha"}, {"d.DCM", "d.DCM"}},
+                                "the four formats are offered, whatever the case of the name, and no other");
+            Assertions::assertTrue(!choiceOf(options, "modality") && !choiceOf(options, "origin"), "a source that makes its frames says what they are");
+            for (const auto& [name, kind, volume] : {std::tuple{"b.nii", SourceKind::Nifti, true}, std::tuple{"c.mha", SourceKind::MetaImage, true}, std::tuple{"d.DCM", SourceKind::Dicom, false}}) {
+                const auto taken = chosenIn(options, "recording", name);
+                Assertions::require(taken.has_value() && taken->source == kind && taken->input == folder / name && taken->model == ModelKind::Persistence && givenBack(*taken).has_value(),
+                                    "{} is read by its own source, with a predictor that needs no motion told", name);
+                Assertions::assertTrue(choiceOf(*taken, "recording")->value == name && choiceOf(*taken, "source")->value == "replay", "it is the one in force");
+                Assertions::assertTrue(choiceOf(*taken, "modality").has_value() == volume && choiceOf(*taken, "origin")->value == "real", "what it does not say of itself is a choice");
+            }
+            // What is said of a volume goes with it, and with no other file.
+            const auto said = [&] {
+                const Options volume = *chosenIn(options, "recording", "b.nii");
+                return *chosenIn(*chosenIn(volume, "modality", "mr"), "origin", "simulated");
+            }();
+            Assertions::require(said.modality == Modality::MagneticResonance && said.origin == Provenance::Simulated && givenBack(said).has_value(), "both are said of the volume");
+            Assertions::assertTrue(choiceOf(said, "modality")->value == "mr" && choiceOf(said, "origin")->value == "simulated", "and shown as said");
+            Assertions::assertTrue(!chosenIn(said, "modality", "photograph").has_value() && !chosenIn(said, "origin", "replayed").has_value(), "an answer that is not offered is refused");
+            for (const std::string_view next : {"a.wbrec", "c.mha", "d.DCM"}) {
+                const auto after = chosenIn(said, "recording", next);
+                Assertions::require(after.has_value() && after->modality == Modality::Unknown && after->origin == Provenance::Real && givenBack(*after).has_value(), "nothing of it is said of {}", next);
+            }
+            const auto made = chosenIn(said, "source", "synthetic");
+            Assertions::require(made.has_value() && made->modality == Modality::Unknown && made->origin == Provenance::Real && made->input.empty() && givenBack(*made).has_value(), "nor of a source that makes its frames");
+            // Opened on a file its name does not say how to read, with what was said of it: it is left and come back to.
+            Options opened = options;
+            opened.source = SourceKind::Nifti;
+            opened.probeSweep.reset();
+            opened.model = ModelKind::Persistence;
+            opened.input = folder / "f.png";
+            opened.modality = Modality::Ultrasound;
+            opened.origin = Provenance::Simulated;
+            opened.window = std::pair{0.0, 255.0};
+            opened.openedOn = {.file = opened.input, .source = opened.source, .modality = opened.modality, .origin = opened.origin, .window = opened.window};
+            Assertions::assertTrue(choiceOf(opened, "recording")->value == asOpenedOn, "the file it was opened on is in force");
+            const auto left = chosenIn(opened, "recording", "a.wbrec");
+            Assertions::require(left.has_value() && !left->window && choiceOf(*left, "recording")->value == "a.wbrec", "it is left");
+            const auto returned = chosenIn(*left, "recording", asOpenedOn);
+            Assertions::assertTrue(returned.has_value() && returned->source == SourceKind::Nifti && returned->input == opened.input && returned->modality == Modality::Ultrasound &&
+                                       returned->origin == Provenance::Simulated && returned->window == opened.window,
+                                   "and comes back as it was");
         })
         .Execute();
 }};

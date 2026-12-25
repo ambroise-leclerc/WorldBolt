@@ -555,6 +555,11 @@ const speclab::Register assemblesItsExperiment{"What a session is made of is cha
                 auto run = prepareRun(swept, nullptr);
                 Assertions::require(run.has_value() && drive(**run, swept.frames).has_value(), "a recording must be made to choose");
                 std::ofstream{folder.path() / "broken.wbrec"} << "no recording";
+                std::ofstream volume{folder.path() / "volume.mha", std::ios::binary};
+                volume << "ObjectType = Image\nNDims = 3\nDimSize = 64 64 5\nElementType = MET_UCHAR\nBinaryData = True\nBinaryDataByteOrderMSB = False\nCompressedData = False\nElementDataFile = LOCAL\n";
+                for (std::size_t i = 0; i < 64 * 64 * 5; ++i) {
+                    volume.put(static_cast<char>(i % 251));
+                }
             }
             options.recordings = folder.path();
             const auto conductor = conducting(options);
@@ -677,6 +682,14 @@ const speclab::Register assemblesItsExperiment{"What a session is made of is cha
             const auto broken = scene.act("experiment:recording", "broken.wbrec");
             Assertions::require(!broken.has_value() && conductor->state().statistics.frames == 3 && controlOf(scene, "experiment:recording").value == "swept.wbrec",
                                 "a file that is no recording is refused, and the session goes on");
+            // A volume of the same folder: real until it is said otherwise, and starting again once it is.
+            const auto volume = scene.act("experiment:recording", "volume.mha");
+            Assertions::require(volume.has_value() && scene.origin() == "real" && lineOf("--source") == "mha" && lineOf("--modality") == "(not said)", "the volume is taken: {} {}", volume ? "" : volume.error(), scene.origin());
+            beats(*conductor, 3);
+            Assertions::require(scene.act("experiment:origin", "simulated").has_value() && scene.act("experiment:modality", "ultrasound").has_value(), "what it does not say is said of it");
+            Assertions::assertTrue(scene.origin() == "simulated" && lineOf("--modality") == "ultrasound" && lineOf("--origin") == "simulated" && conductor->state().steps == 0 &&
+                                       conductor->with().stream.modality == Modality::Ultrasound,
+                                   "and the session started again on it");
             Assertions::require(scene.act("experiment:source", "simulated").has_value() && scene.origin() == "simulated", "it comes back to the simulated source");
             // With persistence, no backend is to choose.
             Assertions::require(scene.act("model", "persistence").has_value() && !described(scene, "experiment:backend") && described(scene, "experiment:scene"),
