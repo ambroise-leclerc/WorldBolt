@@ -179,7 +179,9 @@ constexpr std::string_view usage =
     "                              not say (default: 6)\n"
     "  --save-experiment FILE      once the session has run, write what it is made of and what it measured\n"
     "                              to FILE: its source, its model and what computes it, its arm, its\n"
-    "                              frames. A file that exists is not written over\n"
+    "                              frames. A file that exists is not written over. With --view, the\n"
+    "                              window has a button that saves the session as it stands, up to the\n"
+    "                              frame it has reached: to FILE, then to FILE-2, FILE-3 and so on\n"
     "  --experiment FILE           run the experiment of FILE again, and say whether its figures are those\n"
     "                              it was saved with. Beside it the command line says only how it is run:\n"
     "                              in a window, with a file of events, and so on\n"
@@ -635,9 +637,8 @@ template <typename Integer>
             }
         }
     }
-    if (!options.saveExperiment.empty() && (options.ui || options.view || options.probe || !options.weightsInfo.empty())) {
-        return fail(ErrorCode::InvalidArgument,
-                    "--save-experiment is used with a session that runs to its end without a window: not with --view, --ui, --probe or --weights-info");
+    if (!options.saveExperiment.empty() && (options.ui || options.probe || !options.weightsInfo.empty())) {
+        return fail(ErrorCode::InvalidArgument, "--save-experiment is used with a session that runs: not with --ui, --probe or --weights-info");
     }
     for (const auto& [other, what] : {std::pair{&options.input, "--input"}, std::pair{&options.weights, "--weights"}, std::pair{&options.record, "--record"},
                                       std::pair{&options.eventsFile, "--events-file"}, std::pair{&options.experiment, "--experiment"}}) {

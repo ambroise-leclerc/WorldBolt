@@ -25,6 +25,7 @@ import worldbolt.app.latentview;
 import worldbolt.app.modelview;
 import worldbolt.app.conductor;
 import worldbolt.app.explained;
+import worldbolt.app.experiment;
 import worldbolt.app.places;
 import worldbolt.app.machineview;
 import worldbolt.app.train;
@@ -55,8 +56,10 @@ public:
     /// the window then shows the session only.
     /// `sourceOut` is whether the source starts in a window of its own.
     /// `training` is a training the window can start and follow, or nothing.
-    SessionScene(Conductor& conductor, Places& places, const MachineView* machine, bool sourceOut, TrainingWatch* training = nullptr)
-        : conductor_{conductor}, places_{places}, machine_{machine}, training_{training} {
+    /// `saveTo` is the file the experiment of the session is saved to when it is asked, or nothing.
+    SessionScene(Conductor& conductor, Places& places, const MachineView* machine, bool sourceOut, TrainingWatch* training = nullptr,
+                 std::filesystem::path saveTo = {})
+        : conductor_{conductor}, places_{places}, machine_{machine}, training_{training}, saveTo_{std::move(saveTo)} {
         if (sourceOut) {
             takenOut_.insert("source");
         }
@@ -238,6 +241,17 @@ public:
         if (state.arm) {
             result.push_back({.id = "takeout:arm", .label = isTakenOut("arm") ? "Bring the arm back" : "Take the arm out"});
         }
+        if (!saveTo_.empty()) {
+            // The session as it stands, up to the frame it has reached, saved as an experiment the command line runs again.
+            std::string label{"Save the experiment"};
+            {
+                const std::lock_guard lock{mutex_};
+                if (!saved_.empty()) {
+                    label = std::format("Saved as {}: save again", saved_.back().filename().string());
+                }
+            }
+            result.push_back({.id = "experiment:save", .label = std::move(label), .enabled = state.steps != 0});
+        }
         if (training_ != nullptr) {
             const TrainingWatched watched = training_->watched();
             const TrainingWatched::State training = watched.state;
@@ -290,6 +304,19 @@ public:
             } else {
                 training_->start();
             }
+            return {};
+        }
+        if (id == "experiment:save" && !saveTo_.empty()) {
+            const auto experiment = conductor_.experimentNow();
+            if (!experiment) {
+                return std::unexpected(experiment.error().message);
+            }
+            const auto file = saveExperimentNumbered(saveTo_, *experiment);
+            if (!file) {
+                return std::unexpected(file.error().message);
+            }
+            const std::lock_guard lock{mutex_};
+            saved_.push_back(*file);
             return {};
         }
         if (id == "training:use" && training_ != nullptr) {
@@ -425,6 +452,12 @@ public:
     }
 
     [[nodiscard]] std::uint64_t bytesBroughtBack() const override { return conductor_.bytesBroughtBackToDraw(); }
+
+    /// The experiments saved from the window so far.
+    [[nodiscard]] std::vector<std::filesystem::path> saved() const {
+        const std::lock_guard lock{mutex_};
+        return saved_;
+    }
 
 private:
     /// The images a view of the window is made of: the source alone in its own window, no image in
@@ -626,6 +659,8 @@ private:
     Places& places_;
     const MachineView* machine_;
     TrainingWatch* training_;
+    std::filesystem::path saveTo_;
+    mutable std::vector<std::filesystem::path> saved_; ///< The experiments saved from the window so far. Under the mutex.
     std::chrono::steady_clock::time_point opened_{std::chrono::steady_clock::now()};
     mutable std::mutex mutex_;
     mutable std::map<std::string, Floating> floating_; ///< Under the mutex.
@@ -690,7 +725,7 @@ int runWindow(const Options& options) {
         std::println("training    {} recordings, {} steps, to be started from the window; its weights go to {}", options.trainOn.size(), options.trainSteps,
                      options.trainOutput.string());
     }
-    SessionScene scene{conductor, places, machine ? &*machine : nullptr, options.detachSource, training ? &*training : nullptr};
+    SessionScene scene{conductor, places, machine ? &*machine : nullptr, options.detachSource, training ? &*training : nullptr, options.saveExperiment};
 
     const StreamDescription stream = conductor.with().stream;
     std::println("source      {} ({}x{}, {}), data {}", stream.name, stream.geometry.width, stream.geometry.height, toString(stream.modality),
@@ -742,6 +777,15 @@ int runWindow(const Options& options) {
         std::println("started     {} times from the window: what follows is the last session", starts);
     }
     std::print("{}", *summary);
+    if (!options.saveExperiment.empty()) {
+        const std::vector<std::filesystem::path> saved = scene.saved();
+        if (saved.empty()) {
+            std::println("experiment  not saved: the window was closed before its button was pressed");
+        }
+        for (const std::filesystem::path& file : saved) {
+            std::println("experiment  saved from the window to {}", file.string());
+        }
+    }
     if (!options.experiment.empty()) {
         // A session of a window is paused, started again and given other models: what it measured is not what the
         // experiment was saved with, and is not compared with it.

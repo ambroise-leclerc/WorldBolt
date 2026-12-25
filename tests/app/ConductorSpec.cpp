@@ -15,6 +15,9 @@ import worldbolt.compute.vulkan.backend;
 import worldbolt.app.options;
 import worldbolt.app.shown;
 import worldbolt.app.conductor;
+import worldbolt.app.engine;
+import worldbolt.app.run;
+import worldbolt.app.experiment;
 
 #include "../TempFile.hpp"
 
@@ -158,6 +161,86 @@ const speclab::Register takesOtherWeights{"A conducted session is started again 
             Assertions::require(recorder != nullptr, "a recorded session must be conducted");
             const auto kept = recorder->restartWith(sixth);
             Assertions::assertTrue(!kept.has_value() && kept.error().code == ErrorCode::Unsupported, "its recording would be replaced");
+        })
+        .Execute();
+}};
+
+const speclab::Register savesItsExperiment{"A conducted session is saved as an experiment that runs again the same without a window", "app,integration", [] {
+    return speclab::Test("APP-EXPER-004")
+        .Then("saved at its seventh frame, a session with a learned model is an experiment of seven frames with the backend that computed it; run again without a window it measures the same to the last digit; saved again after its model was changed, it is another file and another experiment; before its first frame nothing is saved", [] {
+            const TempFile file{"window.wbexp"};
+            const std::filesystem::path second = file.path().parent_path() / (file.path().stem().string() + "-2" + file.path().extension().string());
+            std::filesystem::remove(second);
+            Options options;
+            options.source = SourceKind::Simulated;
+            options.scene = 4;
+            options.geometry = {64, 64};
+            options.frames = 0; // a window runs until it is closed
+            options.model = ModelKind::Learned;
+            options.weights = weights;
+            options.saveExperiment = file.path();
+            const auto conductor = conducting(options);
+            if (!conductor) {
+                return;
+            }
+            const auto early = conductor->experimentNow();
+            Assertions::require(!early.has_value() && early.error().code == ErrorCode::NotReady, "before its first frame a session has nothing to save");
+            for (int step = 0; step < 7; ++step) {
+                Assertions::assertTrue(beat(*conductor), "a step of the session");
+            }
+            const auto experiment = conductor->experimentNow();
+            Assertions::require(experiment.has_value(), "the session must give its experiment: {}", experiment ? "" : experiment.error().message);
+            const auto valueOf = [](const Experiment& from, std::string_view option) {
+                const auto found = std::ranges::find(from.options, option, [](const auto& entry) { return std::string_view{entry.first}; });
+                return found != from.options.end() ? found->second : std::string{"(not said)"};
+            };
+            Assertions::assertTrue(valueOf(*experiment, "--frames") == "7" && valueOf(*experiment, "--scene") == "4" && valueOf(*experiment, "--model") == "learned",
+                                   "the experiment is the session up to the frame it has reached");
+            // The backend was left to choose: the experiment says the one that computed it.
+            const std::string backend = valueOf(*experiment, "--backend");
+            Assertions::assertTrue(backend == "reference" || backend == "avx2" || backend == "vulkan", std::format("the backend that computed it is said: {}", backend));
+            Assertions::assertTrue(conductor->with().engine.contains(backend == "avx2" ? "AVX2 backend" : backend == "vulkan" ? "Vulkan backend" : "reference backend"),
+                                   "and is the one the session says it is computed with");
+            Assertions::require(experiment->measured.has_value() && experiment->measured->frames == 7 && experiment->measured->scored == 5 &&
+                                    experiment->measured->meanSquaredError == conductor->state().statistics.meanSquaredError && experiment->digests.contains("weights"),
+                                "with what it measured over those frames, and the digest of its weights");
+            const auto saved = saveExperimentNumbered(file.path(), *experiment);
+            Assertions::require(saved.has_value() && *saved == file.path(), "the first experiment goes to the file that was named");
+
+            // Run again without a window, from its file.
+            const std::string name = file.path().string();
+            const std::vector<std::string_view> alone{"--experiment", name};
+            const auto read = optionsFromExperiment(alone);
+            Assertions::require(read.has_value() && read->has_value(), "the experiment must be read: {}", read ? "" : read.error().message);
+            auto run = prepareRun((*read)->options, nullptr);
+            Assertions::require(run.has_value(), "the experiment must be preparable without a window: {}", run ? "" : run.error().message);
+            Assertions::require(drive(**run, (*read)->options.frames).has_value(), "and run");
+            const ExperimentMeasured again = measuredOf((*run)->metrics.statistics(), (*run)->chosen.engine);
+            Assertions::assertTrue(again.frames == 7 && again.scored == 5, "seven frames, as in the window");
+            std::println("a session saved from a window at its seventh frame, on the {} backend: mean squared error {} in the window, {} run again without one", backend,
+                         experiment->measured->meanSquaredError, again.meanSquaredError);
+            Assertions::assertTrue(again == *experiment->measured, "the same figures, to the last digit, and the same plan");
+
+            // The session goes on, its model is changed, and it is saved again: another file, another experiment.
+            Assertions::require(conductor->restart(ModelKind::Linear).has_value(), "the model must be changed");
+            for (int step = 0; step < 5; ++step) {
+                Assertions::assertTrue(beat(*conductor), "a step of the second session");
+            }
+            const auto changed = conductor->experimentNow();
+            Assertions::require(changed.has_value(), "the changed session must give its experiment: {}", changed ? "" : changed.error().message);
+            Assertions::assertTrue(valueOf(*changed, "--model") == "linear" && valueOf(*changed, "--frames") == "5" && changed->measured->frames == 5, "it is that of the session as it now stands");
+            const auto savedAgain = saveExperimentNumbered(file.path(), *changed);
+            Assertions::require(savedAgain.has_value() && *savedAgain == second, "saved again, it goes to the next name: {}", savedAgain ? savedAgain->string() : savedAgain.error().message);
+            Assertions::assertTrue(readExperiment(file.path())->measured == experiment->measured && readExperiment(second)->measured == changed->measured,
+                                   "and the first is left as it was");
+            std::filesystem::remove(second);
+
+            // A session that was not told its experiment would be saved hashed nothing, and gives none.
+            Options untold = options;
+            untold.saveExperiment.clear();
+            const auto other = conducting(untold);
+            Assertions::require(other != nullptr && beat(*other), "a session that runs");
+            Assertions::assertTrue(!other->experimentNow().has_value(), "a session that was not told gives no experiment");
         })
         .Execute();
 }};

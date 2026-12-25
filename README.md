@@ -183,6 +183,9 @@ build-gcc/app/worldbolt-train --ahead models/patch-predictor-v6.safetensors mode
 build-gcc/app/worldbolt --source simulated --scene 3 --model learned --weights models/patch-predictor-v6.safetensors --backend avx2 --frames 40 --save-experiment session.wbexp
 build-gcc/app/worldbolt --experiment session.wbexp
 
+# The same from the window: a button saves the session as it stands, to window.wbexp, then window-2.wbexp
+build-gcc/app/worldbolt --view --source simulated --scene 3 --model learned --weights models/patch-predictor-v6.safetensors --save-experiment window.wbexp
+
 # Score weights on recordings none of them learned from, beside the two persistences
 build-gcc/app/worldbolt --source simulated --scene 401 --seed 401 --frames 200 --probe-sweep 5:4 --record unseen.wbrec
 build-gcc/app/worldbolt-train --score models/patch-predictor-v4.safetensors models/patch-predictor-v6.safetensors --on unseen.wbrec

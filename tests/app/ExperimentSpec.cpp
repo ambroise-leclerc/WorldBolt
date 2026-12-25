@@ -154,6 +154,15 @@ const speclab::Register goesToTheCommandLineAndBack{"What defines an experiment 
             shown.plan = true;
             shown.closeAfter = 5;
             Assertions::assertTrue(experimentArguments(shown) == experimentArguments(Options{}), "a window, a file of events, a recording and a plan printed are how it is run");
+            // Weights a window was given to offer a learned model are not part of the experiment of another model.
+            Options offered;
+            offered.view = true;
+            offered.model = ModelKind::Linear;
+            offered.weights = third;
+            Options linear;
+            linear.model = ModelKind::Linear;
+            Assertions::assertTrue(experimentArguments(offered) == experimentArguments(linear) && givenBack(offered).has_value(),
+                                   "a session of another model names no weights");
             // A file is named by its whole path, wherever the experiment is run from.
             Options relative;
             relative.source = SourceKind::Replay;
@@ -216,6 +225,20 @@ const speclab::Register fileIsReadWholeOrNot{"An experiment file is read whole, 
             Assertions::require(!again.has_value() && again.error().code == ErrorCode::Io && again.error().message.contains("not written over"), "a file that exists is not written over");
             Assertions::assertTrue(readExperiment(file.path())->options == experiment.options, "and still holds what it held");
             Assertions::assertTrue(!readExperiment("/nonexistent/none.wbexp").has_value(), "a file that does not exist is not an experiment");
+            // Numbered names are tried when a name is taken, and only then: a file that cannot be created is an error, said as it is.
+            const std::filesystem::path numbered = file.path().parent_path() / (file.path().stem().string() + "-2" + file.path().extension().string());
+            std::filesystem::remove(numbered);
+            const auto next = saveExperimentNumbered(file.path(), bare);
+            Assertions::require(next.has_value() && *next == numbered && readExperiment(numbered)->options == bare.options, "a name that is taken gives the next one");
+            std::filesystem::remove(numbered);
+            const auto nowhere = saveExperimentNumbered("/nonexistent/folder/none.wbexp", bare);
+            Assertions::require(!nowhere.has_value() && nowhere.error().code == ErrorCode::Io && nowhere.error().message.contains("cannot create '/nonexistent/folder/none.wbexp'"),
+                                "a file that cannot be created is said so at its first name, not tried under every other: {}", nowhere ? "" : nowhere.error().message);
+            if (std::filesystem::exists("/dev/full")) {
+                // A device that refuses every byte stands for a full disk: it exists, so nothing is written to it.
+                const auto full = writeNewExperiment("/dev/full", bare);
+                Assertions::require(full.has_value() && !*full, "a name that is taken is not written to");
+            }
         })
         .Execute();
 }};
@@ -308,6 +331,14 @@ const speclab::Register runsAgainTheSame{"A session run again from its experimen
                 }
                 const auto after = experimentAfter(watched, *before, measured);
                 Assertions::require(!after.has_value() && after.error().message.contains("changed while it ran"), "weights that changed during the run leave no experiment");
+                // Weights changed between the hashing and the reading: the file holds what was hashed, and the model read something else.
+                const auto changedBefore = experimentOf(watched);
+                Assertions::require(changedBefore.has_value(), "the changed file is hashed");
+                const auto readOther = experimentAfter(watched, *changedBefore, measured, savedWith);
+                Assertions::require(!readOther.has_value() && readOther.error().message.contains("are not those its file holds now"),
+                                    "weights the model did not read leave no experiment");
+                Assertions::assertTrue(experimentAfter(watched, *changedBefore, measured, changedBefore->digests.at("weights")).has_value(),
+                                       "weights the model read, unchanged, are saved");
             }
             // An experiment that names weights, or an input, and holds no digest of them is not run: it could not refuse others.
             {

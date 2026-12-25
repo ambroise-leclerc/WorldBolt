@@ -123,7 +123,9 @@ struct Experiment {
         }
     }
     add("--model", options.model == ModelKind::Persistence ? "persistence" : options.model == ModelKind::Linear ? "linear" : options.model == ModelKind::Learned ? "learned" : "shift");
-    if (!options.weights.empty()) {
+    // Weights are part of the experiment of a learned model only: a window is given some to offer that model, and a
+    // session of another model read none.
+    if (options.model == ModelKind::Learned && !options.weights.empty()) {
         add("--weights", whole(options.weights));
         if (options.backend != BackendKind::Fastest) {
             add("--backend", options.backend == BackendKind::Reference ? "reference" : options.backend == BackendKind::Avx2 ? "avx2" : options.backend == BackendKind::Vulkan ? "vulkan" : "half");
@@ -245,11 +247,15 @@ struct Experiment {
 /// The experiment of a session that ran, to be saved: what `options` describe, with what it
 /// measured, when what it reads is still what `before` found before it ran. Fails when a file
 /// the session reads changed while it ran, or can no longer be read: the figures would then be
-/// those of other bytes than the digests name.
-[[nodiscard]] Result<Experiment> experimentAfter(const Options& options, const Experiment& before, ExperimentMeasured measured) {
+/// those of other bytes than the digests name. `weightsRead` is the SHA-256 of the weights the
+/// learned model of the session read, or nothing when it has none: the file has to hold those.
+[[nodiscard]] Result<Experiment> experimentAfter(const Options& options, const Experiment& before, ExperimentMeasured measured, std::string_view weightsRead = {}) {
     auto after = experimentOf(options, std::move(measured));
     if (!after) {
         return after;
+    }
+    if (const auto weights = after->digests.find("weights"); !weightsRead.empty() && (weights == after->digests.end() || weights->second != weightsRead)) {
+        return fail(ErrorCode::InvalidArgument, "the weights the model of the session read are not those its file holds now: its experiment is not saved");
     }
     if (after->digests != before.digests) {
         return fail(ErrorCode::InvalidArgument, "a file the session reads changed while it ran: its experiment is not saved, since its figures are not those of the bytes "
@@ -391,9 +397,11 @@ struct Experiment {
     return experiment;
 }
 
-/// Writes an experiment to a file that does not exist: an experiment that was saved is a record,
-/// and is not written over.
-[[nodiscard]] Result<void> saveExperiment(const std::filesystem::path& path, const Experiment& experiment) {
+
+/// Writes an experiment to a file that is not there yet. Gives false, and writes nothing, when
+/// something already has that name: nothing is written over. A file that was created and could
+/// not be written whole is taken away again, and is an error.
+[[nodiscard]] Result<bool> writeNewExperiment(const std::filesystem::path& path, const Experiment& experiment) {
     if (path.empty()) {
         return fail(ErrorCode::InvalidArgument, "an experiment is saved to a file that has a name");
     }
@@ -403,14 +411,58 @@ struct Experiment {
     }
     std::ofstream file{path, std::ios::binary | std::ios::noreplace};
     if (!file) {
-        return fail(ErrorCode::Io, std::format("cannot create '{}': a file that exists is not written over", path.string()));
+        // Created only if it is not there: a name that is taken, by a file, a folder or a link, is not an error of writing.
+        std::error_code ignored;
+        if (std::filesystem::symlink_status(path, ignored).type() != std::filesystem::file_type::not_found && !ignored) {
+            return false;
+        }
+        return fail(ErrorCode::Io, std::format("cannot create '{}'", path.string()));
     }
     file.write(text->data(), static_cast<std::streamsize>(text->size()));
     file.close();
     if (!file) {
+        std::error_code ignored;
+        std::filesystem::remove(path, ignored); // what this call created, and could not write whole
         return fail(ErrorCode::Io, std::format("cannot write '{}'", path.string()));
     }
+    return true;
+}
+
+/// Writes an experiment to a file that does not exist: an experiment that was saved is a record,
+/// and is not written over.
+[[nodiscard]] Result<void> saveExperiment(const std::filesystem::path& path, const Experiment& experiment) {
+    const auto written = writeNewExperiment(path, experiment);
+    if (!written) {
+        return std::unexpected(written.error());
+    }
+    if (!*written) {
+        return fail(ErrorCode::Io, std::format("cannot create '{}': a file that exists is not written over", path.string()));
+    }
     return {};
+}
+
+/// Saves an experiment to `path`, or, when a file is already there, to the first of `path` with
+/// -2, -3 and so on before its extension that is not: a session saved several times keeps every
+/// one. Gives the file that was written. Only a name that is taken makes it try the next: a file
+/// that cannot be created or written is an error, said as it is.
+[[nodiscard]] Result<std::filesystem::path> saveExperimentNumbered(const std::filesystem::path& path, const Experiment& experiment) {
+    if (path.empty()) {
+        return fail(ErrorCode::InvalidArgument, "an experiment is saved to a file that has a name");
+    }
+    for (std::size_t number = 1; number <= 9999; ++number) {
+        std::filesystem::path file = path;
+        if (number > 1) {
+            file.replace_filename(std::format("{}-{}{}", path.stem().string(), number, path.extension().string()));
+        }
+        const auto written = writeNewExperiment(file, experiment);
+        if (!written) {
+            return std::unexpected(written.error());
+        }
+        if (*written) {
+            return file;
+        }
+    }
+    return fail(ErrorCode::Io, std::format("'{}' and its 9998 numbered names all exist: the experiment is not saved", path.string()));
 }
 
 [[nodiscard]] Result<Experiment> readExperiment(const std::filesystem::path& path) {
