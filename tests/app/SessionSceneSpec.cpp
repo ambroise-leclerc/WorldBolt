@@ -498,6 +498,20 @@ const speclab::Register assemblesItsExperiment{"What a session is made of is cha
             options.weights = sixth;
             options.backend = BackendKind::Reference;
             options.saveExperiment = file.path();
+            const TempFile folder{"recordings"};
+            std::filesystem::create_directory(folder.path());
+            {
+                Options swept;
+                swept.source = SourceKind::Simulated;
+                swept.geometry = {64, 64};
+                swept.frames = 6;
+                swept.probeSweep = std::pair{0.004, 3.0};
+                swept.record = folder.path() / "swept.wbrec";
+                auto run = prepareRun(swept, nullptr);
+                Assertions::require(run.has_value() && drive(**run, swept.frames).has_value(), "a recording must be made to choose");
+                std::ofstream{folder.path() / "broken.wbrec"} << "no recording";
+            }
+            options.recordings = folder.path();
             const auto conductor = conducting(options);
             if (!conductor) {
                 return;
@@ -607,6 +621,18 @@ const speclab::Register assemblesItsExperiment{"What a session is made of is cha
             Assertions::assertTrue(conductor->with().stream.origin == Provenance::Synthetic && !conductor->comparedWith() && scene.origin() == "synthetic" && !described(scene, "experiment:scene"),
                                    "the session is that of the test pattern, says that its data is synthetic, and is no longer compared with a probe that moves");
             Assertions::require(scene.act("experiment:source", "simulated").has_value() && scene.origin() == "simulated", "and that it is simulated again");
+            // A recording of the folder the window was given: its frames, their origin, and a file that is none.
+            const auto replayed = scene.act("experiment:recording", "swept.wbrec");
+            Assertions::require(replayed.has_value(), "the recording is taken: {}", replayed ? "" : replayed.error());
+            Assertions::require(conductor->with().stream.provenance == Provenance::Replayed && scene.origin() == "simulated, replayed" && controlOf(scene, "experiment:source").value == "replay" &&
+                                    controlOf(scene, "experiment:recording").value == "swept.wbrec" && !described(scene, "experiment:scene"),
+                                "the session replays it, and says where its frames came from: {}", scene.origin());
+            beats(*conductor, 3);
+            Assertions::assertTrue(conductor->state().statistics.frames == 3 && conductor->state().statistics.scoredFrames == 1, "and runs on it");
+            const auto broken = scene.act("experiment:recording", "broken.wbrec");
+            Assertions::require(!broken.has_value() && conductor->state().statistics.frames == 3 && controlOf(scene, "experiment:recording").value == "swept.wbrec",
+                                "a file that is no recording is refused, and the session goes on");
+            Assertions::require(scene.act("experiment:source", "simulated").has_value() && scene.origin() == "simulated", "it comes back to the simulated source");
             // With persistence, no backend is to choose.
             Assertions::require(scene.act("model", "persistence").has_value() && !described(scene, "experiment:backend") && described(scene, "experiment:scene"),
                                 "a model that learned nothing has no backend to choose");

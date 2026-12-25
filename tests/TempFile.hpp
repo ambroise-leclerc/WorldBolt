@@ -18,7 +18,7 @@ public:
     TempFile& operator=(const TempFile&) = delete;
     ~TempFile() {
         std::error_code ignored;
-        std::filesystem::remove(path_, ignored);
+        std::filesystem::remove_all(path_, ignored);
     }
 
     [[nodiscard]] const std::filesystem::path& path() const noexcept { return path_; }

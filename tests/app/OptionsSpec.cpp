@@ -130,6 +130,7 @@ const speclab::Register everyOption{"Every option is read", "app,unit", [] {
             Assertions::assertTrue(parse({"--view", "--under-load"}).has_value() && parse({"--view", "--under-load"})->underLoad, "and so does the view of the machine");
             const auto loaded = parse({"--probe", "--under-load"});
             Assertions::require(loaded.has_value() && loaded->probe && loaded->underLoad && !parse({"--probe"})->underLoad, "the probe measures under load when it is asked to");
+            Assertions::assertTrue(parse({"--view", "--recordings", "somewhere"}).has_value() && parse({"--view", "--recordings", "somewhere"})->recordings == "somewhere", "a folder whose recordings a window offers");
             const auto compared = parse({"--source", "simulated", "--model", "linear", "--compare", "shift"});
             Assertions::require(compared.has_value() && compared->compare == ModelKind::Shift && !parse({"--model", "linear"})->compare, "a session is compared with a predictor when it is asked");
             const auto twoCavities = parse({"--source", "simulated", "--scene", "7", "--second-cavity"});
@@ -286,6 +287,8 @@ const speclab::Register refusals{"A command line that cannot be honoured is refu
                 {"--source", "simulated", "--scene", "third"},
                 {"--source", "simulated", "--robot", "--scene", "3"},
                 {"--second-cavity"},
+                {"--recordings", "somewhere"},
+                {"--view", "--recordings"},
                 {"--compare"},
                 {"--compare", "learned"},
                 {"--compare", "persistence"},

@@ -164,9 +164,13 @@ struct Experiment {
         return fail(ErrorCode::InvalidArgument, "this session cannot be saved as an experiment: one of its motions, its pulsation or its window is a number the command line "
                                                 "does not give back to its last digit");
     }
-    if (back->source != options.source || back->model != options.model || back->frames != options.frames || back->scene != options.scene || back->secondCavity != options.secondCavity || back->seed != options.seed ||
-        back->geometry != options.geometry || back->robot != options.robot || back->backend != options.backend || back->anticipate != options.anticipate) {
+    if (back->source != options.source || back->model != options.model || back->frames != options.frames || back->scene != options.scene || back->secondCavity != options.secondCavity || back->robot != options.robot || back->backend != options.backend || back->anticipate != options.anticipate) {
         return fail(ErrorCode::InvalidArgument, "this session cannot be saved as an experiment: the command line does not give it back");
+    }
+    // The size and the seed are of the sources that make their frames: a file has its own size, and no seed.
+    const bool generated = options.source == SourceKind::Synthetic || options.source == SourceKind::Simulated;
+    if (generated && (back->seed != options.seed || back->geometry != options.geometry)) {
+        return fail(ErrorCode::InvalidArgument, "this session cannot be saved as an experiment: the command line does not give back its size or its seed");
     }
     return {};
 }

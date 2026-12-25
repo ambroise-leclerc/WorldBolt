@@ -39,6 +39,8 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- `--view --recordings FOLDER`: the window offers the recordings of a folder as the source of its
+  session.
 - `--encoder-within`: an image encoder is shared out between two backends so that the first stays
   within a budget of memory, the way that is measured to be the fastest.
 - The window chooses the source that makes the frames, the simulated arm with its guide, and the
