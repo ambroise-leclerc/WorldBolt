@@ -340,13 +340,15 @@ const speclab::Register drawsInSpace{"The arm in three dimensions is drawn at th
                 isAt(lines[1].x0, lines[1].y0, -0.010, 0.0, "the image starts 20 mm to the left of the tip");
                 isAt(lines[1].x1, lines[1].y1, -0.010, -0.040, "its edge goes 40 mm deep");
                 isAt(lines[2].x1, lines[2].y1, 0.030, -0.040, "the other edge is 40 mm to the right");
-                const auto cavity = partOf(facing, DeviceColours::cavity, enlarged);
+                // The cavity and what was seen are 35 and 33 mm to the left of the middle of an image that covers 20: faint.
+                Assertions::assertTrue(partOf(facing, DeviceColours::cavity, enlarged).empty() && partOf(facing, DeviceColours::seen, enlarged).empty(), "what the image does not cover is not drawn as in it");
+                const auto cavity = partOf(facing, DeviceColours::cavityBeyond, enlarged);
                 Assertions::require(cavity.size() == 32, "the cavity is a circle of 32 strokes, not {}", cavity.size());
                 for (const Shape& stroke : cavity) {
                     const float fromCentre = std::hypot(stroke.x0 - (middle - 0.025F * scale), stroke.y0 - (axis.y0 + 0.018F * scale));
                     Assertions::assertTrue(std::abs(fromCentre - 0.008F * scale) < 0.05F, "each at its radius from where it is, 18 mm deep");
                 }
-                const auto found = partOf(facing, DeviceColours::seen, enlarged);
+                const auto found = partOf(facing, DeviceColours::seenBeyond, enlarged);
                 Assertions::require(found.size() == 1, "what the guidance saw is one stroke");
                 isAt(found[0].x0, found[0].y0, -0.023, 0.0, "it starts at the surface, where it was seen along the line");
                 isAt(found[0].x1, found[0].y1, -0.023, -0.040, "and goes through the depth of the image");
@@ -396,18 +398,32 @@ const speclab::Register drawsInSpace{"The arm in three dimensions is drawn at th
             const double enlargement = static_cast<double>(reachThen.x1 - reachThen.x0) / 0.100;
             const double centre = 0.5 * static_cast<double>(reachThen.x0 + reachThen.x1);
             double meanOfCavity = 0.0;
-            for (const Shape& stroke : partOf(turnedProbe, DeviceColours::cavity, true)) {
+            for (const Shape& stroke : partOf(turnedProbe, DeviceColours::cavityBeyond, true)) {
                 meanOfCavity += static_cast<double>(stroke.x0) / 32.0;
             }
             Assertions::assertNear(centre + (0.010 - 0.035 * std::cos(0.3)) * enlargement, meanOfCavity, 0.05, "the cavity is in the plane of the image, turned as it is");
-            Assertions::assertNear(centre + (0.010 - 0.033 * std::cos(0.3)) * enlargement, static_cast<double>(partOf(turnedProbe, DeviceColours::seen, true)[0].x0), 0.05, "and so is what was seen of it");
+            Assertions::assertNear(centre + (0.010 - 0.033 * std::cos(0.3)) * enlargement, static_cast<double>(partOf(turnedProbe, DeviceColours::seenBeyond, true)[0].x0), 0.05, "and so is what was seen of it");
+
+            // Half out of the image: 15 mm to the left of its middle, with a radius of 8, the cavity passes the edge at 20.
+            ArmShown partly = arm;
+            partly.tissueMetres = -0.005;
+            partly.seenMetres = -0.004;
+            const DeviceDrawing half = drawArm(area, partly, ArmEye::Facing);
+            const Shape edgeOfImage = partOf(half, DeviceColours::line, true)[1];
+            const auto within = partOf(half, DeviceColours::cavity, true);
+            const auto beyond = partOf(half, DeviceColours::cavityBeyond, true);
+            Assertions::require(within.size() + beyond.size() == 32 && !within.empty() && !beyond.empty(), "a part of the circle is in the image and a part is not: {} and {}", within.size(), beyond.size());
+            Assertions::assertTrue(std::ranges::all_of(within, [&](const Shape& stroke) { return std::min(stroke.x0, stroke.x1) >= edgeOfImage.x0 - 0.01F; }) &&
+                                       std::ranges::all_of(beyond, [&](const Shape& stroke) { return std::min(stroke.x0, stroke.x1) < edgeOfImage.x0; }),
+                                   "what is drawn as in the image is within its edge, and the rest is faint");
+            Assertions::assertTrue(partOf(half, DeviceColours::seen, true).size() == 1 && partOf(half, DeviceColours::seenBeyond, true).empty(), "and what was seen, 14 mm from the middle, is in it");
 
             // Without what is seen, or without a depth, nothing is drawn of them.
             ArmShown blind = arm;
             blind.seenMetres.reset();
-            Assertions::assertTrue(coloured(drawArm(area, blind, ArmEye::Right), DeviceColours::seen).empty(), "a cavity that was not seen has no stroke");
+            Assertions::assertTrue(coloured(drawArm(area, blind, ArmEye::Right), DeviceColours::seenBeyond).empty(), "a cavity that was not seen has no stroke");
             blind.imageDepthMetres = 0.0;
-            Assertions::assertTrue(coloured(drawArm(area, blind, ArmEye::Right), DeviceColours::cavity).empty(), "without the depth of the image, the cavity has no place in it");
+            Assertions::assertTrue(coloured(drawArm(area, blind, ArmEye::Right), DeviceColours::cavityBeyond).empty(), "without the depth of the image, the cavity has no place in it");
             // Whatever the eye and the shape of the view, all is in it: even when the simulation says what is not a number.
             ArmShown broken = arm;
             broken.tipMetres = std::numeric_limits<double>::quiet_NaN();

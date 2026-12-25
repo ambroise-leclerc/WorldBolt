@@ -72,6 +72,8 @@ struct DeviceColours {
     static constexpr std::uint32_t line = 0xFF6A7A8AU;      ///< The line of the tip, and its ends.
     static constexpr std::uint32_t cavity = 0xFF58A6FFU;    ///< Where the cavity is: blue.
     static constexpr std::uint32_t seen = 0xFF56D364U;      ///< Where the guidance saw the cavity: green.
+    static constexpr std::uint32_t cavityBeyond = 0x6058A6FFU; ///< In three dimensions: the part of the cavity the image does not cover, faint.
+    static constexpr std::uint32_t seenBeyond = 0x6056D364U;   ///< And a place where it was seen that the image no longer covers.
     static constexpr std::uint32_t commanded = 0xFFF2CC60U; ///< Where the tip was asked to be: amber.
     static constexpr std::uint32_t tip = 0xFFFFFFFFU;       ///< Where the tip is: white.
     static constexpr std::uint32_t image = 0x38E6EDF3U;     ///< What the image covers of the line: a pale band.
@@ -236,20 +238,26 @@ struct ArmProjection {
             }
             line(placed, ofTheProbe(-0.5 * arm.imageMetres, 0.0, -depth), ofTheProbe(0.5 * arm.imageMetres, 0.0, -depth), 1.6F, DeviceColours::line);
             // The cavity and what was seen of it, in the plane of the image and as far from its middle as the image has
-            // them: the source renders the tissue along the line only, and knows nothing of it across.
+            // them: the source renders the tissue along the line only, and knows nothing of it across. What is beyond the
+            // edges of the image is faint: it is where the simulation has it, and is not in the image.
+            const auto covered = [&](double fromTheMiddle, double deep) { return std::abs(fromTheMiddle) <= 0.5 * arm.imageMetres && deep >= 0.0 && deep <= depth; };
             if (arm.cavityRadiusMetres > 0.0) {
                 constexpr int sides = 32;
                 const auto around = [&](int corner) {
                     const double angle = 2.0 * std::numbers::pi * corner / sides;
-                    return ofTheProbe(arm.tissueMetres - arm.tipMetres + arm.cavityRadiusMetres * std::cos(angle), 0.0, -arm.cavityDepthMetres + arm.cavityRadiusMetres * std::sin(angle));
+                    return std::pair{arm.tissueMetres - arm.tipMetres + arm.cavityRadiusMetres * std::cos(angle), arm.cavityDepthMetres - arm.cavityRadiusMetres * std::sin(angle)};
                 };
                 for (int corner = 0; corner < sides; ++corner) {
-                    line(placed, around(corner), around(corner + 1), 2.2F, DeviceColours::cavity);
+                    const auto [fromAlong, fromDeep] = around(corner);
+                    const auto [toAlong, toDeep] = around(corner + 1);
+                    line(placed, ofTheProbe(fromAlong, 0.0, -fromDeep), ofTheProbe(toAlong, 0.0, -toDeep), 2.2F,
+                         covered(fromAlong, fromDeep) && covered(toAlong, toDeep) ? DeviceColours::cavity : DeviceColours::cavityBeyond);
                 }
             }
             if (arm.seenMetres) {
                 const double fromTheMiddle = *arm.seenMetres - arm.tipMetres;
-                line(placed, ofTheProbe(fromTheMiddle, 0.0, 0.0), ofTheProbe(fromTheMiddle, 0.0, -depth), 1.8F, DeviceColours::seen);
+                line(placed, ofTheProbe(fromTheMiddle, 0.0, 0.0), ofTheProbe(fromTheMiddle, 0.0, -depth), 1.8F,
+                     covered(fromTheMiddle, 0.0) ? DeviceColours::seen : DeviceColours::seenBeyond);
             }
         }
         // The probe: the edges of its box.
@@ -317,7 +325,7 @@ struct ArmProjection {
           whole.y + whole.height, whole.width, foot - 4.0F, CaptionPlace::Foot);
     drawing.rows = armRows(arm, "white box, the probe as it is simulated, cut short where it is enlarged, and white dot, its tip; pale strokes under it, the plane of the "
                                 "image; blue circle, the cavity in that plane, where it is and as large as it is; green stroke, where the guidance saw it along the line, "
-                                "of which it says no depth; amber stroke, where the tip was asked to be; brown strokes, the surface of the tissue every 10 mm. The faint "
+                                "of which it says no depth; both are faint where the image does not cover them; amber stroke, where the tip was asked to be; brown strokes, the surface of the tissue every 10 mm. The faint "
                                 "lines are the arm brought straight down on the surface: they are drawn to show how high it is, and nothing of the simulation is there");
     return drawing;
 }
