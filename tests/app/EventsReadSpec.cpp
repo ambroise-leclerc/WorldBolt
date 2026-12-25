@@ -145,7 +145,7 @@ const speclab::Register stepsAreFound{"The steps of a file of events are the who
             }
             const auto report = eventsReadReport(file.path());
             Assertions::require(report.has_value(), "the file must be told: {}", report ? "" : report.error().message);
-            Assertions::assertTrue(report->contains("; 6 more are missing, which the file says") && report->contains("steps       3 whole: half take 0.20 ms or less") &&
+            Assertions::assertTrue(report->contains("; 6 more are missing, which the file says") && report->contains("steps       3 whole: half take 0.20 ms or less, 19 in 20 take 0.40 ms or less") &&
                                        report->contains("longest     step 2, 0.40 ms: source 0.01 ms, predict 0.29 ms, sinks 0.01 ms, observe 0.06 ms"),
                                    *report);
             const auto second = eventsReadReport(file.path(), 2);

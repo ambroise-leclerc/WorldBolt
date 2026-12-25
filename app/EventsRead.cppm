@@ -163,8 +163,9 @@ struct StepRead {
         sorted.push_back(each.took);
     }
     std::ranges::sort(sorted);
-    const auto at = [&](double part) { return sorted[static_cast<std::size_t>(part * static_cast<double>(sorted.size() - 1))]; };
-    text += std::format("steps       {} whole: half take {} or less, 19 in 20 take {} or less\n", steps.size(), ms(at(0.5)), ms(at(0.95)));
+    // The nearest rank: the shortest time that this many steps in a hundred do not exceed.
+    const auto at = [&](std::size_t inAHundred) { return sorted[(inAHundred * sorted.size() + 99) / 100 - 1]; };
+    text += std::format("steps       {} whole: half take {} or less, 19 in 20 take {} or less\n", steps.size(), ms(at(50)), ms(at(95)));
     const auto longest = std::ranges::max_element(steps, {}, &StepRead::took);
     text += std::format("longest     step {}, {}: {}\n", longest - steps.begin() + 1, ms(longest->took), partsOf(*longest));
     return text;
