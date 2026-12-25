@@ -98,7 +98,10 @@ const speclab::Register everyOption{"Every option is read", "app,unit", [] {
             Assertions::require(ahead.has_value() && ahead->videoAhead == "v.safetensors" && ahead->videoClip == std::array<std::size_t, 3>{8, 4, 2} && ahead->videoClips == 3,
                                 "a video model is scored on clips of a source, whose shape and number are said");
             Assertions::assertTrue(!parse({"--video-ahead", "v.safetensors"}).has_value() && !parse({"--video-ahead", "v.safetensors", "--backend", "avx2", "--model", "linear"}).has_value() &&
-                                       !parse({"--video-ahead", "v.safetensors", "--backend", "avx2", "--video-clip", "8:4"}).has_value() && !parse({"--video-clips", "3"}).has_value(),
+                                       !parse({"--video-ahead", "v.safetensors", "--backend", "avx2", "--video-clip", "8:4"}).has_value() && !parse({"--video-clips", "3"}).has_value() &&
+                                       parse({"--video-ahead", "v.safetensors", "--backend", "avx2", "--source", "simulated", "--video-phase", "6:3"})->videoPhase == std::pair{std::size_t{6}, std::size_t{3}} &&
+                                       !parse({"--video-ahead", "v.safetensors", "--backend", "avx2", "--video-phase", "6:3"}).has_value() &&
+                                       !parse({"--video-ahead", "v.safetensors", "--backend", "avx2", "--source", "simulated", "--video-phase", "1:3"}).has_value(),
                                    "its backend is named, and no session goes with it");
             const auto half = parse({"--model", "learned", "--weights", "w.safetensors", "--backend", "half"});
             Assertions::require(half.has_value() && half->backend == BackendKind::Half, "half is the reference with every tensor kept in 16-bit floats");

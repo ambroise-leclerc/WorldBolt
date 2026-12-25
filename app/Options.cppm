@@ -105,6 +105,8 @@ struct Options {
     std::filesystem::path videoAhead;
     std::array<std::size_t, 3> videoClip{8, 8, 4}; ///< Frames seen, frames to predict, and one frame kept in so many.
     std::size_t videoClips{4};
+    /// Instead of scoring it, ask its tokens for the phase of the simulated cavity: clips to fit a line on, and to try it on.
+    std::optional<std::pair<std::size_t, std::size_t>> videoPhase;
     /// Print what the image encoder of this weights file is, what it asks of a backend, and the
     /// plan it is given on this machine, then stop.
     std::filesystem::path eventsRead;           ///< Tell the run whose events this file holds, then stop; in a window, show it beside the session.
@@ -289,6 +291,9 @@ constexpr std::string_view usage =
     "                              with --video-ahead, the frames of a clip that are seen and those that\n"
     "                              are predicted, one frame of the source in EVERY (default: 8:8:4)\n"
     "  --video-clips N             with --video-ahead, how many clips, one after the other (default: 4)\n"
+    "  --video-phase FIT:TEST      with --video-ahead and --source simulated, ask instead whether the phase\n"
+    "                              of the cavity's cycle can be told from its tokens: by a straight line\n"
+    "                              fitted on FIT clips and tried on TEST others\n"
     "  --save-experiment FILE      once the session has run, write what it is made of and what it measured\n"
     "                              to FILE: its source, its model and what computes it, its arm, its\n"
     "                              frames. A file that exists is not written over. With --view, the\n"
@@ -425,6 +430,16 @@ template <typename Integer>
                 return fail(ErrorCode::InvalidArgument, std::format("'{}' is not three numbers from 1 to 128: frames seen, frames ahead, and one frame in so many", *text));
             }
             options.videoClip = {*parts[0], *parts[1], *parts[2]};
+        } else if (argument == "--video-phase") {
+            const auto text = value();
+            if (!text) { return std::unexpected(text.error()); }
+            const std::size_t colon = text->find(':');
+            const auto fit = colon == std::string_view::npos ? std::optional<std::size_t>{} : parseInteger<std::size_t>(text->substr(0, colon));
+            const auto test = colon == std::string_view::npos ? std::optional<std::size_t>{} : parseInteger<std::size_t>(text->substr(colon + 1));
+            if (!fit || !test || *fit < 2 || *test == 0 || *fit > 1000 || *test > 1000) {
+                return fail(ErrorCode::InvalidArgument, std::format("'{}' is not a number of clips to fit from 2 to 1000, a colon and a number to try from 1 to 1000", *text));
+            }
+            options.videoPhase = std::pair{*fit, *test};
         } else if (argument == "--video-clips") {
             const auto text = value();
             if (!text) { return std::unexpected(text.error()); }
@@ -902,7 +917,7 @@ template <typename Integer>
     }
     if (options.videoAhead.empty()) {
         for (const std::string_view argument : arguments) {
-            if (argument == "--video-clip" || argument == "--video-clips") {
+            if (argument == "--video-clip" || argument == "--video-clips" || argument == "--video-phase") {
                 return fail(ErrorCode::InvalidArgument, std::format("{} is used with --video-ahead", argument));
             }
         }
@@ -910,12 +925,18 @@ template <typename Integer>
         if (options.backend == BackendKind::Fastest) {
             return fail(ErrorCode::InvalidArgument, "--video-ahead is used with --backend: a clip takes seconds, and nothing is measured to choose for it; --encoder-info with --encoder-video measures it");
         }
-        constexpr std::array<std::string_view, 19> used{"--video-ahead", "--video-clip", "--video-clips", "--backend", "--adapter", "--by-parts", "--lane", "--source", "--input", "--modality",
+        constexpr std::array<std::string_view, 20> used{"--video-ahead", "--video-clip", "--video-clips", "--video-phase", "--backend", "--adapter", "--by-parts", "--lane", "--source", "--input", "--modality",
                                                         "--origin", "--window", "--seed", "--size", "--scene", "--second-cavity", "--pulsation", "--probe-sweep", "--probe-period"};
         for (const std::string_view argument : arguments) {
             if (argument.starts_with("--") && !std::ranges::contains(used, argument)) {
                 return fail(ErrorCode::InvalidArgument, std::format("--video-ahead runs no session: it is used with a source, a backend and how the weights are read, not with {}", argument));
             }
+            if (options.videoPhase && (argument == "--video-clips" || argument == "--seed" || argument == "--probe-sweep")) {
+                return fail(ErrorCode::InvalidArgument, std::format("--video-phase says its clips, each of a seed of its own under a probe that stays: it is not used with {}", argument));
+            }
+        }
+        if (options.videoPhase && options.source != SourceKind::Simulated) {
+            return fail(ErrorCode::InvalidArgument, "--video-phase is used with --source simulated, which knows the phase of its cavity");
         }
     }
     if (options.encoderVideo) {

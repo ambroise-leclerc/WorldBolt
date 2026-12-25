@@ -150,3 +150,19 @@ It is nearer than the last tokens given again, at every time ahead, and further 
 what it saw. The model was trained on videos of other things, and is used here as it was published:
 this says what it does on these images, not what it is worth on others, nor what it would do once
 trained on them. Four clips of one scene are few.
+
+**What its tokens hold of the simulated cavity.** `worldbolt --video-ahead FILE --backend vulkan
+--source simulated --video-phase 60:24` fits a straight line from tokens to the phase of the
+cavity's cycle on 60 clips and tries it on 24 others, of other tissue. On 2026-12-25, a line that
+tells nothing being 90 degrees away on average:
+
+| From | Away from the phase |
+|---|---|
+| The mean token of a time that was seen | 4.6 degrees |
+| The mean patch of the same frames, their pixels | 3.8 degrees |
+| The mean token predicted for a time to come | 47.2 degrees |
+| ... 0.27 s, 0.53 s, 0.80 s and 1.07 s ahead | 42, 61, 50 and 36 degrees |
+
+The tokens of what was seen hold the phase, and no better than the pixels do. Those it predicts hold
+it by half: it does not carry the cycle on, though the cavity has one pace in every clip. A straight
+line is all that was fitted: what it does not read is not said to be absent.
