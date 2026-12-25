@@ -350,6 +350,31 @@ public:
     /// The size of a latent: what the encoder gives of one patch.
     [[nodiscard]] std::size_t latentSize() const noexcept { return encoder_.outputs(); }
 
+    /// The sizes of the three bricks of the model, as its weights give them: what goes into each
+    /// row of a brick, the width of its hidden layer, and what comes out.
+    struct Bricks {
+        std::size_t patch{0};            ///< The side of a patch, in pixels.
+        std::size_t pixels{0};           ///< Of a patch: what the encoder takes and the decoder gives.
+        std::size_t latent{0};           ///< What the encoder gives of a patch, and the predictor for the frame to come.
+        std::size_t encoderHidden{0};
+        std::size_t predictorInputs{0};  ///< Four latents, and the motion when the model is told one.
+        std::size_t predictorHidden{0};
+        std::size_t decoderHidden{0};
+        bool toldTheMotion{false};
+        std::size_t motionFeatures{0};   ///< The numbers the model is told of the motion. 0 when it is told nothing.
+    };
+    [[nodiscard]] Bricks bricks() const noexcept {
+        return {.patch = patch_,
+                .pixels = encoder_.inputs(),
+                .latent = encoder_.outputs(),
+                .encoderHidden = encoder_.first.outputs(),
+                .predictorInputs = predictor_.inputs(),
+                .predictorHidden = predictor_.first.outputs(),
+                .decoderHidden = decoder_.first.outputs(),
+                .toldTheMotion = withActions_,
+                .motionFeatures = withActions_ ? motionFeatures : 0};
+    }
+
 private:
     PatchPredictor(compute::Mlp encoder, compute::Mlp predictor, compute::Mlp decoder, std::size_t patch, std::string digest,
                    std::shared_ptr<const compute::Backend> backend, bool withActions, double metresPerColumn)

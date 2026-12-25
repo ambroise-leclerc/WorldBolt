@@ -143,6 +143,11 @@ why. Once a training has written, a button puts its weights in the session, whic
 from its first frame without a question: the figures of the session that ran are lost, as when
 its model is changed.
 
+With a learned model the window has a panel of its bricks: boxes and links, with the sizes of
+what passes. Known problems: it does not move with the session, and could be taken for a view
+that does; its boxes are as large as their place, not as their weights or their time; under 520
+pixels of width it draws nothing and says so.
+
 A line of the panel of the session says where its value comes from when it is pressed: words
 appear under it, and stay while the figures are read again. It was pressed with a real pointer in
 the GNOME Shell without a screen, on the development machine, on 2026-12-25: no person used it.

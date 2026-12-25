@@ -22,6 +22,7 @@ import worldbolt.app.engine;
 import worldbolt.app.shown;
 import worldbolt.app.devices;
 import worldbolt.app.latentview;
+import worldbolt.app.modelview;
 import worldbolt.app.conductor;
 import worldbolt.app.explained;
 import worldbolt.app.places;
@@ -179,6 +180,20 @@ public:
             }
         }
         result.push_back(std::move(inset));
+        if (const auto bricks = conductor_.with().bricks; bricks) {
+            // The learned model as its bricks: sizes, which change only when the session is started again.
+            window::Inset model{.id = "model", .title = "Model", .note = "the bricks of the learned model, and what passes between them"};
+            if (floatingAt("model").open) {
+                DeviceDrawing drawn = drawModel(drawnIn("model", {0.0F, 0.0F, 760.0F, 300.0F}), *bricks);
+                for (Caption& caption : drawn.captions) {
+                    model.captions.push_back(told(std::move(caption)));
+                }
+                for (auto& [label, value] : drawn.rows) {
+                    model.rows.push_back({std::move(label), std::move(value), true});
+                }
+            }
+            result.push_back(std::move(model));
+        }
         if (training_ != nullptr) {
             // A training is its own thread of work beside the session: its view floats over it.
             window::Inset training{.id = "training", .title = "Training", .note = "a patch predictor trained here, as worldbolt-train does"};
@@ -197,7 +212,7 @@ public:
     }
 
     void placeInset(const std::string& id, bool open, double x, double y, double width, double height) const override {
-        if (id == "machine" || id == "arm" || id == "latents" || id == "training") {
+        if (id == "machine" || id == "arm" || id == "latents" || id == "training" || id == "model") {
             const std::lock_guard lock{mutex_};
             floating_[id] = {.open = open,
                              .x = static_cast<float>(x),
@@ -563,6 +578,16 @@ private:
                     drawn_["latents"] = {0.0F, 0.0F, where.width, where.height};
                 }
                 add(drawLatents(where, *shown).shapes);
+            }
+        }
+        if (const Floating floating = floatingAt("model"); floating.open) {
+            if (const auto bricks = conductor_.with().bricks; bricks) {
+                const Area where = placeOf(floating, {8.0F, 8.0F, 0.6F * w, 0.4F * h});
+                {
+                    const std::lock_guard lock{mutex_};
+                    drawn_["model"] = {0.0F, 0.0F, where.width, where.height};
+                }
+                add(drawModel(where, *bricks).shapes);
             }
         }
         if (const Floating floating = floatingAt("training"); training_ != nullptr && floating.open) {
