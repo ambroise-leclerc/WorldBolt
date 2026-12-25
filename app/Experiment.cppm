@@ -242,6 +242,22 @@ struct Experiment {
     return experiment;
 }
 
+/// The experiment of a session that ran, to be saved: what `options` describe, with what it
+/// measured, when what it reads is still what `before` found before it ran. Fails when a file
+/// the session reads changed while it ran, or can no longer be read: the figures would then be
+/// those of other bytes than the digests name.
+[[nodiscard]] Result<Experiment> experimentAfter(const Options& options, const Experiment& before, ExperimentMeasured measured) {
+    auto after = experimentOf(options, std::move(measured));
+    if (!after) {
+        return after;
+    }
+    if (after->digests != before.digests) {
+        return fail(ErrorCode::InvalidArgument, "a file the session reads changed while it ran: its experiment is not saved, since its figures are not those of the bytes "
+                                                "found now");
+    }
+    return after;
+}
+
 /// What a session measured, as an experiment keeps it. `engine` is what the session says of how
 /// a learned model is computed: the identity of its plan is read from it.
 [[nodiscard]] ExperimentMeasured measuredOf(const PredictionStatistics& statistics, std::string_view engine) {

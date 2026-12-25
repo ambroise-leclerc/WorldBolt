@@ -286,6 +286,24 @@ const speclab::Register runsAgainTheSame{"A session run again from its experimen
             Assertions::assertTrue(optionsFromExperiment(none).has_value() && !optionsFromExperiment(none)->has_value(), "a command line that names no experiment is left as it is");
 
             const std::string savedWith = experimentOf(options)->digests.at("weights");
+            // A file that changes while its session runs: what was found before is not what is found after, and no experiment is saved.
+            {
+                const TempFile moving{"moving.safetensors"};
+                std::filesystem::copy_file(third, moving.path());
+                Options watched = options;
+                watched.weights = moving.path();
+                const auto before = experimentOf(watched);
+                Assertions::require(before.has_value(), "what the session reads is found before it runs");
+                Assertions::assertTrue(experimentAfter(watched, *before, measured).has_value() && experimentAfter(watched, *before, measured)->measured == measured,
+                                       "unchanged, the session is saved with what it measured");
+                {
+                    std::fstream changed{moving.path(), std::ios::binary | std::ios::in | std::ios::out};
+                    changed.seekp(-1, std::ios::end);
+                    changed.put('\x7e');
+                }
+                const auto after = experimentAfter(watched, *before, measured);
+                Assertions::require(!after.has_value() && after.error().message.contains("changed while it ran"), "weights that changed during the run leave no experiment");
+            }
             // An experiment that names weights, or an input, and holds no digest of them is not run: it could not refuse others.
             {
                 Experiment without = *experimentOf(options, measured);

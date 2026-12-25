@@ -40,6 +40,18 @@ int report(const Error& error) {
 }
 
 int runHeadless(const app::Options& options, const app::Experiment* experiment) {
+    // A session that is to be saved as an experiment says what it reads before it runs, and again after.
+    std::optional<app::Experiment> before;
+    if (!options.saveExperiment.empty()) {
+        if (const auto writable = app::givenBack(options); !writable) {
+            return report(writable.error());
+        }
+        auto found = app::experimentOf(options);
+        if (!found) {
+            return report(found.error());
+        }
+        before = std::move(*found);
+    }
     // With --events the engine is given a stream to tell what it does in; without, it tells nobody.
     auto run = app::prepareRun(options, options.events ? std::make_shared<EventStream>() : nullptr);
     if (!run) {
@@ -55,10 +67,7 @@ int runHeadless(const app::Options& options, const app::Experiment* experiment) 
         std::print("{}", app::compareWithSaved(options.experiment, *experiment, measured));
     }
     if (!options.saveExperiment.empty()) {
-        if (const auto writable = app::givenBack(options); !writable) {
-            return report(writable.error());
-        }
-        const auto experimentNow = app::experimentOf(options, measured);
+        const auto experimentNow = app::experimentAfter(options, *before, measured);
         if (!experimentNow) {
             return report(experimentNow.error());
         }
