@@ -127,6 +127,11 @@ struct Options {
     bool encoderByParts{false}; ///< With --encoder-info: its weights are read part by part, through the lane, and never held whole.
     std::filesystem::path savePlan;    ///< With --encoder-within, or a session of the learned model: write the plan that is taken to this new file.
     std::filesystem::path modelPlan;   ///< Compute the learned model as this plan says, and choose nothing.
+    /// The same, for the plan an experiment holds: the text of its file. It is no option of the command line.
+    std::string modelPlanText;
+
+    /// Whether a plan says who computes the learned model.
+    [[nodiscard]] bool planned() const noexcept { return !modelPlan.empty() || !modelPlanText.empty(); }
     std::filesystem::path encoderPlan; ///< With --encoder-info: compute the encoder as this plan says, and choose nothing.
     /// With --view: a folder whose recordings, volumes and images the window offers as the source of the session. It is
     /// how a session is run, and no part of an experiment, which names the file it read.

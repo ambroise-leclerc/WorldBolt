@@ -25,7 +25,7 @@
 | `worldbolt.compute.watched` | `src/compute/Watched.cppm` | `compute_spec` |
 | `worldbolt.compute.bricks` | `src/compute/Bricks.cppm` | `compute_spec` |
 | `worldbolt.compute.plan` | `src/compute/Plan.cppm` | `compute_spec`, `app_spec`, `cli.plan` |
-| `worldbolt.compute.splitplan` | `src/compute/SplitPlan.cppm` | `compute_spec` (CMP-PLAN-007), `app_spec` (APP-ENCODER-005, APP-ENGINE-010) |
+| `worldbolt.compute.splitplan` | `src/compute/SplitPlan.cppm` | `compute_spec` (CMP-PLAN-007), `app_spec` (APP-ENCODER-005, APP-ENGINE-010, APP-EXPER-005) |
 | `worldbolt.compute.avx2` | `src/compute/Avx2.cppm`, `Avx2Kernels.cpp`, `Avx2Kernels.hpp` | `compute_spec`, `models_spec` |
 | `worldbolt.compute.half` | `src/compute/Half.cppm` | `compute_spec` (CMP-HALF-001, CMP-HALF-002), `models_spec` (MOD-LEARNED-017) |
 | `worldbolt.compute.vulkan.backend` | `src/compute/VulkanBackend.cppm`, `VulkanBackendDriver.cpp` or `VulkanBackendAbsent.cpp`, `VulkanSession.hpp`, `shaders/*.comp` | `compute_spec`, `models_spec`, `cli.learned_vulkan` |
@@ -60,7 +60,7 @@
 | `worldbolt.app.eventsread` | `app/EventsRead.cppm` | `app_spec` (APP-EVREAD-001, APP-EVREAD-002) |
 | `worldbolt.app.eventsview` | `app/EventsView.cppm` | `app_spec` (APP-EVVIEW-001, APP-WINDOW-013) |
 | `worldbolt.app.linksview` | `app/LinksView.cppm` | `app_spec` (APP-LINKS-001, APP-WINDOW-014) |
-| `worldbolt.app.experiment` | `app/Experiment.cppm` | `app_spec` (APP-EXPER-001 to APP-EXPER-004) |
+| `worldbolt.app.experiment` | `app/Experiment.cppm` | `app_spec` (APP-EXPER-001 to APP-EXPER-005) |
 | `worldbolt.app.loop` | `app/Loop.cppm` | `app_spec` (APP-LOOP-001 to APP-LOOP-003) |
 | `worldbolt.app.latents` | `app/Latents.cppm` | `app_spec` (APP-LATENT-001 to APP-LATENT-003) |
 | Training tool of versions 1 to 3 | `tools/train/train_patch_predictor.py` | by its golden examples, reproduced by `MOD-LEARNED-001` and `MOD-LEARNED-007`; kept as a record, not extended (ADR-018) |

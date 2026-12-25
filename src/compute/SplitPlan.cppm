@@ -193,16 +193,21 @@ struct SplitPlan {
     return std::nullopt;
 }
 
+/// The text of a file that holds a plan: its lines, then the one that closes them.
+[[nodiscard]] std::string fileTextOf(const SplitPlan& plan) {
+    const std::string text = textOf(plan);
+    return text + "z\t" + digestOfText(text) + '\n';
+}
+
 /// Writes a plan to a file that is not there yet: a plan that was written is a record.
 [[nodiscard]] Result<void> writePlan(const std::filesystem::path& path, const SplitPlan& plan) {
-    const std::string text = textOf(plan);
     std::ofstream file{path, std::ios::binary | std::ios::noreplace};
     if (!file) {
         std::error_code ignored;
         const bool taken = std::filesystem::symlink_status(path, ignored).type() != std::filesystem::file_type::not_found && !ignored;
         return fail(ErrorCode::Io, std::format("cannot create '{}'{}", path.string(), taken ? ": a file that exists is not written over" : ""));
     }
-    file << text << "z\t" << digestOfText(text) << '\n';
+    file << fileTextOf(plan);
     file.close();
     if (!file) {
         std::error_code ignored;
@@ -212,23 +217,15 @@ struct SplitPlan {
     return {};
 }
 
-/// Reads a plan. A file that is not one, that was changed or cut short, or whose blocks are not
-/// each in one segment, is refused with the line that says so.
-[[nodiscard]] Result<SplitPlan> readPlan(const std::filesystem::path& path) {
-    constexpr std::size_t largest = 64 * 1024;
-    std::ifstream file{path, std::ios::binary};
-    if (!file) {
-        return fail(ErrorCode::Io, std::format("cannot open '{}'", path.string()));
-    }
-    std::string text(largest + 1, '\0');
-    file.read(text.data(), static_cast<std::streamsize>(text.size()));
-    text.resize(static_cast<std::size_t>(std::max<std::streamsize>(file.gcount(), 0)));
-    if (file.bad()) {
-        return fail(ErrorCode::Io, std::format("cannot read '{}'", path.string()));
-    }
+/// The most a text that holds a plan is long.
+inline constexpr std::size_t largestPlanText = 64 * 1024;
+
+/// The plan of the text of a file. One that is not a plan, that was changed or cut short, or whose blocks are not each in
+/// one segment, is refused with the line that says so, after `where`, which names what holds the text.
+[[nodiscard]] Result<SplitPlan> parsePlan(std::string_view text, std::string_view where) {
     std::size_t number = 0;
-    const auto refuse = [&](std::string_view what) { return fail(ErrorCode::Format, std::format("'{}', line {}: {}", path.string(), number, what)); };
-    if (text.size() > largest) {
+    const auto refuse = [&](std::string_view what) { return fail(ErrorCode::Format, std::format("{}, line {}: {}", where, number, what)); };
+    if (text.size() > largestPlanText) {
         return refuse("longer than a plan is");
     }
     const auto whole = [](std::string_view word) -> std::optional<std::uint64_t> {
@@ -245,10 +242,10 @@ struct SplitPlan {
     while (at < text.size()) {
         ++number;
         const std::size_t end = text.find('\n', at);
-        if (end == std::string::npos) {
+        if (end == std::string_view::npos) {
             return refuse("it was cut short");
         }
-        const std::string_view line = std::string_view{text}.substr(at, end - at);
+        const std::string_view line = text.substr(at, end - at);
         if (ended) {
             return refuse("a line after its last");
         }
@@ -292,7 +289,7 @@ struct SplitPlan {
         } else if (fields.size() == 4 && fields[0] == "t" && whole(fields[3]) && plan.transfers.size() < 4) {
             plan.transfers.push_back({.from = std::string{fields[1]}, .to = std::string{fields[2]}, .bytes = *whole(fields[3])});
         } else if (fields.size() == 2 && fields[0] == "z") {
-            if (fields[1] != digestOfText(std::string_view{text}.substr(0, at))) {
+            if (fields[1] != digestOfText(text.substr(0, at))) {
                 return refuse("the lines above are not those that were written");
             }
             ended = true;
@@ -308,6 +305,21 @@ struct SplitPlan {
         return refuse("it does not say who computes every block of which model");
     }
     return plan;
+}
+
+/// Reads a plan from a file.
+[[nodiscard]] Result<SplitPlan> readPlan(const std::filesystem::path& path) {
+    std::ifstream file{path, std::ios::binary};
+    if (!file) {
+        return fail(ErrorCode::Io, std::format("cannot open '{}'", path.string()));
+    }
+    std::string text(largestPlanText + 1, '\0');
+    file.read(text.data(), static_cast<std::streamsize>(text.size()));
+    text.resize(static_cast<std::size_t>(std::max<std::streamsize>(file.gcount(), 0)));
+    if (file.bad()) {
+        return fail(ErrorCode::Io, std::format("cannot read '{}'", path.string()));
+    }
+    return parsePlan(text, std::format("'{}'", path.string()));
 }
 
 } // namespace worldbolt::compute

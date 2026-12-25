@@ -92,6 +92,7 @@ struct LearnedKept {
     /// command line or by measuring, and the accelerator when it is a card.
     BackendKind computedOn{BackendKind::Reference};
     std::optional<std::size_t> accelerator{};
+    compute::SplitPlan plan{}; ///< The plan as a file keeps it.
 };
 
 /// The model, and for a learned one the lines that say what it was computed with.
@@ -164,7 +165,8 @@ struct ChosenModel {
                          .geometry = geometry,
                          .engine = engine,
                          .computedOn = executor == "Vulkan" ? (prepared->plan.executor.precision == compute::ElementType::Float16 ? BackendKind::VulkanHalf : BackendKind::Vulkan) : executor == "AVX2" ? BackendKind::Avx2 : executor == "half-precision" ? BackendKind::Half : BackendKind::Reference,
-                         .accelerator = executor == "Vulkan" ? prepared->plan.executor.accelerator : std::nullopt};
+                         .accelerator = executor == "Vulkan" ? prepared->plan.executor.accelerator : std::nullopt,
+                         .plan = prepared->kept};
         return ChosenModel{std::move(prepared->model), std::move(engine), learned, std::move(keep)};
     }
     if (options.model == ModelKind::Linear) {
@@ -371,9 +373,13 @@ struct Run {
 /// The options of a run as it was computed: where the backend of a learned model was left to
 /// choose, the one that was taken, with its accelerator when it is a card. An experiment saved
 /// with these is run again on what computed it, and not on what another day's measure prefers.
+/// Computed by a plan, they hold that plan.
 [[nodiscard]] Options asComputed(const Options& options, const Run& run) {
     Options computed = options;
-    if (run.chosen.kept && options.model == ModelKind::Learned) {
+    if (run.chosen.kept && options.model == ModelKind::Learned && options.planned()) {
+        computed.modelPlan.clear();
+        computed.modelPlanText = compute::fileTextOf(run.chosen.kept->plan); // the plan itself: its file can go
+    } else if (run.chosen.kept && options.model == ModelKind::Learned) {
         computed.backend = run.chosen.kept->computedOn;
         computed.adapter = run.chosen.kept->accelerator;
     }
