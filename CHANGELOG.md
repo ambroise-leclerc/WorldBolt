@@ -39,6 +39,9 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- The time of each brick of a learned model on a card, written by the card on its own clock
+  (`Backend::startPart`, `endPart`): in the view of the bricks, and in what `--events` prints. A
+  drawing asked meanwhile by the window is not in it.
 - `worldbolt-train --latents --probe-sweep MM:SECONDS`: the latents are asked for the phase of the
   cavity's cycle while the probe moves too. They tell it as well as when it stays (`models/README.md`).
 - The view of the bricks of a learned model shows what passes between them: at each prediction, a map
@@ -62,7 +65,7 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   --under-load`).
 - What the backends of the processor hold in host memory is published and drawn in the view of the
   machine: the weights of a model between two steps, and more while it predicts.
-- ADR-021, proposed: the engine does not learn yet, and training stays in the workshop's own
+- ADR-021: the engine does not learn yet, and training stays in the workshop's own
   trainer; with what was measured, and what would reopen the question.
 - The window shows what its session is made of, and changes some of it: the scene of a simulated
   source, a second cavity, the motion of its probe, the backend of a learned model. Saved and run
@@ -74,7 +77,7 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   processors compute. On the development machine a copy of 64 MiB is fifteen times slower.
 - `worldbolt-data`: a published set is imported from files already fetched, each checked against
   the SHA-256 its manifest states, as recordings that name their set, its version and its licence
-  as stated (ADR-020, proposed). The workshop fetches nothing.
+  as stated (ADR-020). The workshop fetches nothing.
 - `worldbolt-train --candidates` keeps each candidate of a training as a weights file of its own;
   with `--train-candidates` the window lists them and puts the one that is chosen in the session.
 - `--second-cavity`: a scene of the simulated source can have a second cavity, which does not

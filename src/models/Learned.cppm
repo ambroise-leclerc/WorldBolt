@@ -229,9 +229,11 @@ public:
 
     /// From now on the model says what each of its bricks took, in `events`: a part for the
     /// encoder, which both frames go through, one for the predictor with what it is given, and one
-    /// for the decoder, at each step. Only on a backend that computes an operation when it is
-    /// asked for: on one that records its kernels and computes them together, the time around a
-    /// brick is not the time it takes, and nothing is said. The model never reads the stream.
+    /// for the decoder, at each step. On a backend that computes an operation when it is asked for,
+    /// the model reads its own clock around each. On one that records its kernels and computes them
+    /// together, that would not be the time a brick takes: the backend is told where each starts
+    /// and ends, and says what the adapter took, in the stream it was made with, when it can
+    /// (`Backend::timesParts`). `events` is then to be that stream. The model never reads it.
     void tellBricks(std::shared_ptr<EventStream> events) {
         bricksTo_ = std::move(events);
         if (bricksTo_) {
@@ -505,8 +507,19 @@ private:
     /// stream and its backend computes at once. A brick that fails is not said.
     template <typename Brick>
     [[nodiscard]] Result<compute::Tensor> timed(std::size_t brick, bool ofAPrediction, Brick&& compute) const {
-        if (!ofAPrediction || !bricksTo_ || !backend_->computesAtOnce()) {
+        if (!ofAPrediction || !bricksTo_) {
             return std::forward<Brick>(compute)();
+        }
+        if (!backend_->computesAtOnce()) {
+            // The adapter times it, if it can, and its backend says it.
+            backend_->startPart(brickNames[brick]);
+            Result<compute::Tensor> recorded = std::forward<Brick>(compute)();
+            if (recorded) {
+                backend_->endPart();
+            } else {
+                backend_->dropPart();
+            }
+            return recorded;
         }
         const auto before = std::chrono::steady_clock::now();
         Result<compute::Tensor> result = std::forward<Brick>(compute)();

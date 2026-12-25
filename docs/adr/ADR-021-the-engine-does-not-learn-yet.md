@@ -1,9 +1,8 @@
 # ADR-021: The engine does not learn yet; training stays in the workshop's own trainer
 
 ## Status
-Proposed (2026-12-25). Whether the engine learns is a decision of the author's (roadmap, "Decisions
-that are the author's"). This record sets down what was measured, the choice it argues for, and
-what would reopen it; accepting it, or deciding otherwise, is the author's.
+Accepted (2026-12-25) by the author of the workshop, whose decision it was. It was proposed the same
+day. This record sets down what was measured, the choice that was made, and what would reopen it.
 
 ## Context
 [ADR-006](ADR-006-compute-engine.md), point 8, made the engine inference only "for now", and said
@@ -33,8 +32,9 @@ And what is known that is not a time:
   (ADR-018, hazard H-47). A second model would need a second derivative.
 - **The engine has nine operations, on four backends**, each entered when a model needed it, with
   its reference and its scenario (ADR-006, point 7). None has a derivative.
-- **On a card, kernels are recorded and computed together**: a time, or an intermediate value,
-  is not read between two operations without changing the step (MOD-LEARNED-019).
+- **On a card, kernels are recorded and computed together**: an intermediate value is not read
+  between two operations without changing the step. A time is, since 2026-12-25: the card writes it
+  on its own clock where a part is marked (CMP-EVT-004, MOD-LEARNED-019).
 
 ## Medical Device Considerations
 - **IEC 62304.** An engine that learns is a second item as large as the first: each operation's

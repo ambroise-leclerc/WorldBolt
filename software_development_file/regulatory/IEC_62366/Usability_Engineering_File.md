@@ -45,7 +45,7 @@ it follows the source when another is chosen.
 | Machine | A picture for each part in the order the data of a step goes; links as wide as what was measured on them; where the model is computed; a gauge of what the engine holds in host memory and on the card, against what each has; the time of a step against the time between two frames | Unfolds it, reads the conditions of each measure in its rows | REQ-UI-05 |
 | Arm | The line of the tip enlarged, the tissue, what the image covers, where the cavity is and where the guidance saw it, now and over the last four seconds; the arm seen from above; or all of it in three dimensions | Unfolds it, chooses from where the arm is seen, or takes the arm out into a window of its own | REQ-UI-10, REQ-UI-21, REQ-UI-04 |
 | Latents | The path of the mean latent over the last steps along the two directions it varies most along, and the patches of the last frame coloured along the first | Unfolds it; presses a square to follow that patch | REQ-UI-11, REQ-UI-12 |
-| Model | The bricks of a learned model as boxes and links, with the sizes of what passes, what passed for the last prediction as a map of the patches on each link, and, computed by the processor, what each brick took at a step | Unfolds it | REQ-UI-15 |
+| Model | The bricks of a learned model as boxes and links, with the sizes of what passes, what passed for the last prediction as a map of the patches on each link, and what each brick took at a step | Unfolds it | REQ-UI-15 |
 | Training | With `--train`: the loss, each candidate beside the two persistences, a sample of what goes in, how far it is | Starts it, stops it, trains again, puts the weights it wrote in the session, or a candidate it kept | REQ-UI-13, REQ-APP-38, REQ-APP-50 |
 | Experiment | What the session is made of: its source, its model with what computes it, what it gives; and the lines an experiment saved now would hold | Chooses the source that makes the frames, or a recording of the folder given, the scene of a simulated one, a second cavity, a swept probe or the simulated arm with its guide, the weights and the backend of a learned model | REQ-UI-19 |
 | Guided path | Five stations from the frames to the arm; the explanation of one, with the figures of the session set in it, and the lines it speaks of | Presses a station, or walks it with two buttons | REQ-UI-16 |
@@ -136,7 +136,7 @@ is not (ADR-017, point 6).
 | Reading the view of the arm as that of a real arm, or one of its scales as another | A simulation taken for evidence | The view, its window and its rows say that the arm is simulated and that nothing real is moved; each enlarged line says that it is enlarged, and to how many millimetres | H-32, H-43 |
 | Taking what the guidance estimated for where the cavity is | A guide believed more accurate than it is | The truth of the simulation and the estimate have their own marks; a row gives how far from the truth the cavity was seen | H-44 |
 | Taking the drawing of the latents for the latents, or for what the model understands | A projection read as a finding | The view says what part of the variation its two directions hold, that they were fitted once on the first 50 steps, and that what is drawn is a mean over the patches | H-50, H-51 |
-| Taking the bricks of a model for where its time goes | A wrong idea of what is slow | A line says that nothing in the view is measured, and that the time of each brick is not shown | H-61 |
+| Taking the bricks of a model for where its time goes | A wrong idea of what is slow | A line says which figures are sizes and which are measured; the time of each brick is in its box where it is known, with whose clock it is in a line, and what the rest of a prediction takes | H-61 |
 | Taking what the view of a training shows for the quality of the model | Weights trusted on a loss that goes down | Each candidate is drawn beside the two persistences, and one that is not below both is marked | H-57 |
 | Taking the explanation of a station of the path for a measure, or the figures of one session for a result about models | A conclusion drawn from one run | Every figure of a station is a line of the session; a line says that the words are a statement about the code; the station of the arm says that none of it is evidence about a robot or a patient | H-66 |
 | Taking an experiment saved from the window for the whole of what was shown | A session rerun that is not the one remembered | A line of the panel says which file, that it holds the frames since the last start, and how many once it is saved; where it comes from says that nothing shown before that start is in it | H-65 |
@@ -165,7 +165,7 @@ Three ways, and no other:
 | The view of a training, started from the window | APP-TRAINWATCH-001, APP-TRAINWATCH-002 | Started with a pointer press | 2026-12-24 |
 | The weights a training wrote put in the session | APP-COND-003 | Pressed | not recorded |
 | A candidate of a training put in the session | APP-TRAIN-002, APP-WINDOW-005 | A training of 600 steps started with the pointer; its choice opened, twelve candidates listed, the one of step 550 pressed: the summary of the session names the digest of that file | 2026-12-25 |
-| The bricks of a model | APP-MODELVIEW-001, APP-MODELVIEW-002, MOD-LEARNED-019, APP-MODELVIEW-003, APP-WINDOW-008 | A capture looked at; with the times of its bricks, on 2026-12-25; with what passes between them, on 2026-12-25 | not recorded |
+| The bricks of a model | APP-MODELVIEW-001, APP-MODELVIEW-002, MOD-LEARNED-019, APP-MODELVIEW-003, APP-WINDOW-008 | A capture looked at; with the times of its bricks, on 2026-12-25; with what passes between them, on 2026-12-25; with the times of the card, the same day | not recorded |
 | A line that says where its value comes from | APP-EXPLAIN-001 | Pressed | 2026-12-25 |
 | The experiment saved from the window | APP-EXPER-004, APP-WINDOW-001 | Pressed once: a session at its frame 488, computed on the graphics card; its file, run again without a window on the same machine, gave the same error to its last digit and the same plan | 2026-12-25 |
 | The experiment changed from the window | APP-EXPVIEW-001, APP-WINDOW-006 | Its view unfolded; a second cavity added with the pointer to scene 5, which the images and the view then showed | 2026-12-25 |
@@ -243,9 +243,8 @@ down that was measured, and costs a second computation of the latents at each st
 open. Nothing on the screen says that the images can be pressed, and beside the scene they cannot.
 
 **Of the bricks of a model.** Its sizes do not move with the session; its times do, where there
-are some: on a backend of the processor each brick says what it took at a step, and on a card,
-where the kernels are computed together, none does, which a folded line explains and the boxes do
-not say. Its boxes are as large as their place, not as their weights or their time. Under 520
+are some: each brick says what it took at a step, on the clock of the machine or on that of the
+card. On the card they are a small part of a prediction, and only a folded line says so. Its boxes are as large as their place, not as their weights or their time. Under 520
 pixels of width it draws nothing and says so.
 
 **Of a training.** The loss is drawn against its largest mean, the first, so that what follows

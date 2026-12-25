@@ -209,6 +209,13 @@ public:
     [[nodiscard]] std::string device() const override;
     /// Its kernels are recorded, handed over together and waited for once.
     [[nodiscard]] bool computesAtOnce() const noexcept override { return false; }
+    /// With a stream to say it in, and a queue that keeps time, which the driver says it does or not.
+    [[nodiscard]] bool timesParts() const noexcept override;
+    /// The adapter writes the time at which everything asked before the part is done, and the time
+    /// at which the part is. A part cut by the end of a batch is said once, its pieces added.
+    void startPart(std::string_view name) const override;
+    void endPart() const override;
+    void dropPart() const override;
 
     /// Copies the values to the adapter. The copy is made with the next batch of commands.
     [[nodiscard]] Result<Tensor> place(Tensor tensor) const override;

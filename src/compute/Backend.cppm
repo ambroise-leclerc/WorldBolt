@@ -48,6 +48,19 @@ public:
     /// operation and having it back is then not the time it takes.
     [[nodiscard]] virtual bool computesAtOnce() const noexcept { return true; }
 
+    /// Whether the time of a part of what is asked can be had from the adapter itself: it is then
+    /// marked with `startPart` and `endPart`, and said in the stream the backend publishes in, as
+    /// a part of that name, once the adapter is done with it. A backend that computes at once says
+    /// no: whoever asks reads its own clock around what it asks.
+    [[nodiscard]] virtual bool timesParts() const noexcept { return false; }
+    /// What is asked from now on is the part `name`, until `endPart`. A part is not inside another:
+    /// starting one ends, unsaid, the one that was open.
+    virtual void startPart(std::string_view name) const { static_cast<void>(name); }
+    /// The part ends with what was asked last. Without one that is open, nothing.
+    virtual void endPart() const {}
+    /// The part that is open ends, unsaid: something of it failed, and its time would be that of less than the part.
+    virtual void dropPart() const {}
+
     /// A tensor this backend can compute on, with the values of `tensor`, which the program can
     /// read. Every operand of an operation must have been placed, or produced by this backend. A
     /// backend that computes in host memory the program reads gives the tensor back as it is.
