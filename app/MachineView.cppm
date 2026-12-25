@@ -344,7 +344,7 @@ public:
     static constexpr std::uint32_t computing = 0xFFF2CC60U;    ///< Around the picture where the model is computed: amber.
     static constexpr std::uint32_t slowest = 0xFFFF7B72U;      ///< Around the picture of the longest part of a step: red.
     static constexpr std::uint32_t measuredLink = 0xD058A6FFU; ///< A link with a measure: blue.
-    static constexpr std::uint32_t loadedLink = 0xFFFFA657U;   ///< Inside a link: the same link while the processor computes, as wide as that measure. Orange.
+    static constexpr std::uint32_t loadedLink = 0xFFFFA657U;   ///< With a link: the same link while the processor computes, as wide as that measure. Orange.
     static constexpr std::uint32_t plainLink = 0xFF7D8894U;    ///< A way that is not a measured link, or a link without a measure: grey, thin.
     static constexpr std::uint32_t moving = 0xFFFFFFFFU;       ///< The dots of what moves.
     /// The parts of the time of a step, in the order of StepPart.
@@ -516,21 +516,29 @@ public:
         };
         const std::optional<Link> toCard = card && survey_.cards[*card] ? std::optional<Link>{survey_.cards[*card]->toCard} : std::nullopt;
         const std::optional<Link> fromCard = card && survey_.cards[*card] ? std::optional<Link>{survey_.cards[*card]->fromCard} : std::nullopt;
-        const double scale = std::max({fastest(survey_.hostCopy), fastest(survey_.storageRead), fastest(toCard), fastest(fromCard)});
         const std::optional<Link> toCardLoaded =
             card && *card < survey_.cardsLoaded.size() && survey_.cardsLoaded[*card] ? std::optional<Link>{survey_.cardsLoaded[*card]->toCard} : std::nullopt;
         const std::optional<Link> fromCardLoaded =
             card && *card < survey_.cardsLoaded.size() && survey_.cardsLoaded[*card] ? std::optional<Link>{survey_.cardsLoaded[*card]->fromCard} : std::nullopt;
+        // Every measure that is drawn is against the one scale, those under load too: a link can measure more under load than
+        // at rest, since two measures of a link differ from one minute to the next.
+        const double scale = std::max({fastest(survey_.hostCopy), fastest(survey_.storageRead), fastest(toCard), fastest(fromCard), fastest(survey_.hostCopyLoaded),
+                                       fastest(toCardLoaded), fastest(fromCardLoaded)});
         const auto wideAs = [&](const std::optional<Link>& link) {
             const double rate = fastest(link);
             return rate > 0.0 && scale > 0.0 ? std::max(thin, widest * static_cast<float>(rate / scale)) : thin;
         };
         /// A way from one picture to the next: dots go along it while something moves. A link that
-        /// was measured under load too has that measure inside it, against the same scale.
+        /// was measured under load too has that measure with it, against the same scale.
         const auto way = [&](float x0, float y0, float x1, float y1, float wide, std::uint32_t colour, bool moves, const std::optional<Link>& loaded = std::nullopt) {
+            // The narrower of the two is drawn over the wider, whichever it is, so that both are seen.
+            const float underLoad = fastest(loaded) > 0.0 ? std::max(1.0F, widest * static_cast<float>(fastest(loaded) / scale)) : 0.0F;
+            if (underLoad >= wide) {
+                line(x0, y0, x1, y1, underLoad, loadedLink);
+            }
             line(x0, y0, x1, y1, wide, colour);
-            if (fastest(loaded) > 0.0) {
-                line(x0, y0, x1, y1, std::max(1.0F, widest * static_cast<float>(fastest(loaded) / scale)), loadedLink);
+            if (underLoad > 0.0F && underLoad < wide) {
+                line(x0, y0, x1, y1, underLoad, loadedLink);
             }
             if (moves) {
                 constexpr int dots = 3;
@@ -870,7 +878,7 @@ public:
         if (survey_.loadThreads != 0 || !survey_.loadNote.empty()) {
             inset.rows.emplace_back("Under load",
                                     survey_.loadThreads != 0
-                                        ? std::format("the orange inside a link is the same link while {} other threads each add up the products of two arrays of a million "
+                                        ? std::format("the orange with a link is the same link while {} other threads each add up the products of two arrays of a million "
                                                       "floats: a load of the workshop's own, and not what the session does{}",
                                                       survey_.loadThreads, survey_.loadNote.empty() ? std::string{} : std::format(". Not measured: {}", survey_.loadNote))
                                         : std::format("not measured: {}", survey_.loadNote));

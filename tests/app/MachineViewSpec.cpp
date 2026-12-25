@@ -448,6 +448,17 @@ const speclab::Register drawsUnderLoad{"The machine is drawn with its links unde
             Assertions::assertTrue(rowOf(inset, "Host memory to the card").contains("1.0 GiB/s while 7 other threads compute") && rowOf(inset, "The card to host memory").contains("512.0 MiB/s while 7") &&
                                        rowOf(inset, "Under load").contains("a load of the workshop's own, and not what the session does"),
                                    rowOf(inset, "The card to host memory"));
+            // A link that measured more under load than at rest: the wider is drawn first, the narrower over it, and none is wider than the scale lets it be.
+            MachineSurvey faster = survey;
+            faster.hostCopyLoaded = under(16.0);
+            const MachineView quicker{faster, nullptr};
+            const MachineInset both = quicker.drawWith(area, 0.0, {}, 0.0, 30.0);
+            const auto drawn = [&](std::uint32_t colour) { return std::ranges::find_if(both.shapes, [&](const Shape& shape) { return shape.colour == colour && shape.kind == Shape::Kind::Line; }); };
+            const auto first = drawn(MachineView::loadedLink);
+            const auto second = drawn(MachineView::measuredLink);
+            Assertions::require(first != both.shapes.end() && second != both.shapes.end() && first < second, "the measure under load, the wider, is drawn before the one at rest");
+            Assertions::assertNear(0.5, static_cast<double>(widthOf(*second) / widthOf(*first)), 1e-4, "8 GiB/s at rest is half of 16 under load, both seen");
+            Assertions::assertTrue(widthOf(*first) <= widthOf(rest[0]) + 1e-3F && rowOf(both, "Copies in host memory").contains("200 % of that"), "the widest of all is as wide as the widest was");
             // A load that could not be: said, and nothing drawn.
             MachineSurvey failed = chosen();
             failed.loadNote = "the machine has not the memory for a load of 7 threads, 8 MiB each";
