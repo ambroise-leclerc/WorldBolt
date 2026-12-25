@@ -33,6 +33,7 @@ import worldbolt.app.run;
 import worldbolt.app.shown;
 import worldbolt.app.devices;
 import worldbolt.app.latentview;
+import worldbolt.app.modelview;
 
 export namespace worldbolt::app {
 
@@ -72,6 +73,8 @@ struct ConductedWith {
     StreamDescription stream;
     std::string engine; ///< The lines that say what a learned model is computed with. Empty for the others.
     std::string robot;  ///< The simulated arm, when the session has one.
+    /// The bricks of a learned model, for the frames of the session. Nothing for the others.
+    std::optional<BricksShown> bricks;
 };
 
 /// An image handed over, and the backend that must be told when it is no longer read.
@@ -417,7 +420,15 @@ private:
         const bool first = run_ == nullptr;
         with_ = {.stream = run->scene.source->description(),
                  .engine = run->chosen.engine,
-                 .robot = run->guidance ? std::string{run->scene.held->holder().description()} : std::string{}};
+                 .robot = run->guidance ? std::string{run->scene.held->holder().description()} : std::string{},
+                 .bricks = std::nullopt};
+        if (const PatchPredictor* const learned = run->chosen.learned; learned != nullptr) {
+            const compute::Backend& backend = *learned->sharedBackend();
+            with_.bricks = BricksShown{.bricks = learned->bricks(),
+                                       .geometry = with_.stream.geometry,
+                                       .computedBy = backend.device().empty() ? std::format("the {} backend, on the processor", backend.name())
+                                                                              : std::format("the {} backend, on {}", backend.name(), backend.device())};
+        }
         shiftOffered_ = run->scene.metresPerColumn > 0.0;
         beforeStart_ = run->beforeRun;
         const bool paused = state_.paused;

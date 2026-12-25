@@ -88,6 +88,12 @@ source and the arm taken out from the first window.</sub>
 the panel of the latents unfolded, and a patch of the cavity picked with the pointer: green, its
 frame and the path of its own latent. Simulated data.</sub>
 
+![The panel of the bricks of a learned model: two frames through one encoder, the predictor, the decoder and the frame predicted, with the size of what passes](docs/images/model-bricks.png)
+
+<sub>Version 6 of the patch predictor as its bricks, for frames of 128 x 128: 256 patches of 64
+numbers go into the encoder, 256 latents of 64 numbers come out. Sizes, taken from the weights
+file: nothing in this view is measured. Simulated data.</sub>
+
 ![The panel of a session with two of its lines pressed: under each, where its value comes from](docs/images/explained-figures.png)
 
 <sub>Each line of the panel says where its value comes from when it is pressed: here the error of

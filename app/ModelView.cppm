@@ -1,0 +1,165 @@
+// SPDX-License-Identifier: EUPL-1.2
+// Author: Ambroise Leclerc
+//
+// WorldBolt - the workshop application
+// Role: the learned model as its bricks, with what passes between them, as a window shows it
+//       (ADR-017; roadmap, A5). A patch predictor is three small perceptrons; what makes it a
+//       model is how they are joined: this draws that, with the size of every tensor that goes
+//       from one brick to the next for the frames of the session, and the weights of each brick.
+//
+// Every figure is a size the weights or the stream state, or a product of such sizes: nothing is
+// measured here, and the view says so. What each brick costs in time is not in it: the engine
+// publishes its kernels by operation, not by brick.
+
+export module worldbolt.app.modelview;
+
+import std;
+import worldbolt.core;
+import worldbolt.models.learned;
+import worldbolt.compute.vulkan.backend;
+import worldbolt.app.shown;
+import worldbolt.app.devices;
+
+export namespace worldbolt::app {
+
+/// What the view of a model shows: the sizes of its bricks, the frames it is given, and what
+/// computes it.
+struct BricksShown {
+    PatchPredictor::Bricks bricks{};
+    FrameGeometry geometry{};
+    std::string computedBy; ///< The backend, as it names itself, and its device when it has one.
+
+    /// Patches in a frame.
+    [[nodiscard]] std::size_t patches() const noexcept {
+        return bricks.patch != 0 ? (geometry.width / bricks.patch) * (geometry.height / bricks.patch) : 0;
+    }
+    /// The weights and biases of a perceptron of two layers.
+    [[nodiscard]] static std::size_t weightsOf(std::size_t inputs, std::size_t hidden, std::size_t outputs) noexcept {
+        return inputs * hidden + hidden + hidden * outputs + outputs;
+    }
+    [[nodiscard]] std::size_t encoderWeights() const noexcept { return weightsOf(bricks.pixels, bricks.encoderHidden, bricks.latent); }
+    [[nodiscard]] std::size_t predictorWeights() const noexcept { return weightsOf(bricks.predictorInputs, bricks.predictorHidden, bricks.latent); }
+    [[nodiscard]] std::size_t decoderWeights() const noexcept { return weightsOf(bricks.latent, bricks.decoderHidden, bricks.pixels); }
+};
+
+/// The colours of the view of a model, as a word reads: opacity, red, green, blue.
+struct ModelColours {
+    static constexpr std::uint32_t frame = 0xFF6A7A8AU;     ///< A frame: what goes in, and what comes out.
+    static constexpr std::uint32_t encoder = 0xFF58A6FFU;   ///< The encoder: blue, as what it gives is drawn among the latents.
+    static constexpr std::uint32_t predictor = 0xFFF2CC60U; ///< The predictor: amber, the same.
+    static constexpr std::uint32_t decoder = 0xFF56D364U;   ///< The decoder: green.
+    static constexpr std::uint32_t told = 0xFFC9D4E0U;      ///< What the predictor is given besides the latents of a patch.
+    static constexpr std::uint32_t link = 0xFF7D8894U;      ///< What passes from one brick to the next.
+};
+
+/// The view of a model in an area of a scene, from left to right: the two frames, each through
+/// the encoder; the predictor, given the latents of both and what a patch knows of the rest; the
+/// decoder; and the frame predicted. A box for each brick, a line for each tensor that passes,
+/// and the words of both for the page.
+[[nodiscard]] DeviceDrawing drawModel(Area where, const BricksShown& shown) {
+    using Shape = compute::VulkanBackend::Shape;
+    DeviceDrawing drawing;
+    if (where.width <= 0.0F || where.height <= 0.0F) {
+        return drawing;
+    }
+    std::vector<Shape>& shapes = drawing.shapes;
+    const auto words = [&](std::string text, float left, float top, float right, float bottom, CaptionPlace place) {
+        drawing.captions.push_back({.text = std::move(text),
+                                    .x = static_cast<double>((left - where.x) / where.width),
+                                    .y = static_cast<double>((top - where.y) / where.height),
+                                    .width = static_cast<double>((right - left) / where.width),
+                                    .height = static_cast<double>((bottom - top) / where.height),
+                                    .place = place});
+    };
+    shapes.push_back({.x0 = where.x, .y0 = where.y, .x1 = where.x + where.width, .y1 = where.y + where.height, .radius = 10.0F, .colour = DeviceColours::backdrop});
+
+    const PatchPredictor::Bricks& b = shown.bricks;
+    const std::size_t patches = shown.patches();
+    const std::size_t across = b.patch != 0 ? shown.geometry.width / b.patch : 0;
+    const std::size_t down = b.patch != 0 ? shown.geometry.height / b.patch : 0;
+    drawing.rows.emplace_back("Frames", std::format("{} x {} pixels, cut into {} x {} patches of {} x {}: {} rows of {} numbers each", shown.geometry.width,
+                                                    shown.geometry.height, across, down, b.patch, b.patch, patches, b.pixels));
+    drawing.rows.emplace_back("Encoder", std::format("{} numbers of a patch, {} hidden, {} out: its latent. {} weights, the same for both frames and for every patch", b.pixels,
+                                                     b.encoderHidden, b.latent, BricksShown::weightsOf(b.pixels, b.encoderHidden, b.latent)));
+    drawing.rows.emplace_back("Predictor",
+                              std::format("{} numbers for each patch: its latent in the frame before and in the last, {} each; the mean latent of each of the two "
+                                          "frames, {} each, which is what a patch knows of the rest of its frame{}; {} hidden, {} out: the latent of the patch in the "
+                                          "frame to come. {} weights",
+                                          b.predictorInputs, b.latent, b.latent,
+                                          b.toldTheMotion ? std::format("; and {} numbers that say how far the frames were displaced as the probe moved", b.motionFeatures)
+                                                          : std::string{},
+                                          b.predictorHidden, b.latent, shown.predictorWeights()));
+    drawing.rows.emplace_back("Decoder", std::format("{} numbers of a predicted latent, {} hidden, {} out: the change of the patch. {} weights", b.latent, b.decoderHidden,
+                                                     b.pixels, shown.decoderWeights()));
+    drawing.rows.emplace_back("Predicted frame", std::format("the last frame{} plus the change, each intensity kept between 0 and 1: {} rows of {} numbers, put back as an image",
+                                                             b.toldTheMotion ? ", displaced as the probe moved," : "", patches, b.pixels));
+    drawing.rows.emplace_back("Weights", std::format("{} in all, read from the file of the model", shown.encoderWeights() + shown.predictorWeights() + shown.decoderWeights()));
+    drawing.rows.emplace_back("Computed by", shown.computedBy);
+    drawing.rows.emplace_back("What this is", "sizes, as the weights and the stream state them, and their products: nothing here is measured. What each brick costs in time is "
+                                              "not shown: the engine publishes its kernels by operation, not by brick");
+
+    if (where.width < 520.0F || where.height < 220.0F) {
+        words("this view is too small for the bricks of a model: enlarge it", where.x + 8.0F, where.y + 8.0F, where.x + where.width - 8.0F, where.y + where.height - 8.0F,
+              CaptionPlace::Inside);
+        return drawing;
+    }
+    if (patches == 0 || b.predictorInputs != 4 * b.latent + b.motionFeatures) {
+        words("this model is not two frames through one encoder, a predictor and a decoder: its bricks are not drawn", where.x + 8.0F, where.y + 8.0F,
+              where.x + where.width - 8.0F, where.y + where.height - 8.0F, CaptionPlace::Inside);
+        return drawing;
+    }
+
+    // Five columns of boxes, with a link between each and the next; two rows, the frame before above the last one.
+    const float pad = 14.0F;
+    const float gap = std::max(46.0F, 0.07F * where.width); // room for the words of a link
+    const float boxWidth = (where.width - 2.0F * pad - 4.0F * gap) / 5.0F;
+    const float top = where.y + pad;
+    const float bottom = where.y + where.height - pad;
+    const float rowGap = 12.0F;
+    const float rowHeight = (bottom - top - rowGap) / 2.0F;
+    const auto left = [&](std::size_t column) { return where.x + pad + static_cast<float>(column) * (boxWidth + gap); };
+    const auto box = [&](std::size_t column, float y0, float y1, std::uint32_t colour, std::string text) {
+        shapes.push_back({.x0 = left(column), .y0 = y0, .x1 = left(column) + boxWidth, .y1 = y1, .radius = 6.0F, .outline = 1.6F, .colour = colour});
+        words(std::move(text), left(column) + 4.0F, y0 + 4.0F, left(column) + boxWidth - 4.0F, y1 - 4.0F, CaptionPlace::Inside);
+    };
+    // A link goes from the right edge of the box of one column to the left edge of the box of the next, at a height.
+    const auto link = [&](std::size_t from, float y, std::string text) {
+        const float x0 = left(from) + boxWidth;
+        const float x1 = left(from + 1);
+        shapes.push_back({.kind = Shape::Kind::Line, .x0 = x0, .y0 = y, .x1 = x1, .y1 = y, .radius = 1.1F, .colour = ModelColours::link});
+        shapes.push_back({.kind = Shape::Kind::Line, .x0 = x1 - 6.0F, .y0 = y - 4.0F, .x1 = x1, .y1 = y, .radius = 1.1F, .colour = ModelColours::link});
+        shapes.push_back({.kind = Shape::Kind::Line, .x0 = x1 - 6.0F, .y0 = y + 4.0F, .x1 = x1, .y1 = y, .radius = 1.1F, .colour = ModelColours::link});
+        words(std::move(text), x0 + 2.0F, y - 30.0F, x1 - 2.0F, y - 3.0F, CaptionPlace::Foot);
+    };
+    const float firstTop = top;
+    const float firstBottom = top + rowHeight;
+    const float secondTop = firstBottom + rowGap;
+    const float secondBottom = bottom;
+    const float firstMiddle = 0.5F * (firstTop + firstBottom);
+    const float secondMiddle = 0.5F * (secondTop + secondBottom);
+    const std::string patchesSaid = std::format("{} x {}", patches, b.pixels);
+    const std::string latentsSaid = std::format("{} x {}", patches, b.latent);
+
+    // A model told the motion sees both frames displaced as the probe moved, as from where the next frame is taken.
+    const std::string_view displaced = b.toldTheMotion ? "\n\ndisplaced as the probe moved" : "";
+    box(0, firstTop, firstBottom, ModelColours::frame, std::format("the frame before\n{} x {}{}", shown.geometry.width, shown.geometry.height, displaced));
+    box(0, secondTop, secondBottom, ModelColours::frame, std::format("the last frame\n{} x {}{}", shown.geometry.width, shown.geometry.height, displaced));
+    box(1, firstTop, firstBottom, ModelColours::encoder, std::format("encoder\n{} > {} > {}", b.pixels, b.encoderHidden, b.latent));
+    box(1, secondTop, secondBottom, ModelColours::encoder, std::format("encoder\nthe same weights"));
+    box(2, firstTop, secondBottom, ModelColours::predictor,
+        std::format("predictor\n{} > {} > {}\n\nfor each patch: its two latents, the mean latent of each frame{}", b.predictorInputs, b.predictorHidden, b.latent,
+                    b.toldTheMotion ? std::format(", and the motion told, {} numbers", b.motionFeatures) : std::string{}));
+    box(3, firstTop, secondBottom, ModelColours::decoder, std::format("decoder\n{} > {} > {}", b.latent, b.decoderHidden, b.pixels));
+    box(4, firstTop, secondBottom, ModelColours::frame,
+        std::format("the frame predicted\n{} x {}\n\nthe last frame{} plus the change, kept between 0 and 1", shown.geometry.width, shown.geometry.height,
+                    b.toldTheMotion ? ", displaced," : ""));
+    link(0, firstMiddle, patchesSaid);
+    link(0, secondMiddle, patchesSaid);
+    link(1, firstMiddle, latentsSaid);
+    link(1, secondMiddle, latentsSaid);
+    link(2, 0.5F * (firstMiddle + secondMiddle), latentsSaid);
+    link(3, 0.5F * (firstMiddle + secondMiddle), patchesSaid);
+    return drawing;
+}
+
+} // namespace worldbolt::app
