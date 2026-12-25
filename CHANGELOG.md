@@ -39,6 +39,8 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- The window has a view of the links of the machine by the size of a transfer: each is measured at four
+  sizes when the window opens, and the size the session moves its bytes by is marked on its curve.
 - What moves is said by link (ADR-012): how many transfers went from one memory to another, their bytes
   and the size most of them went by, in `--events`, `--events-read` and the view of the machine.
 - `worldbolt --view --events-read FILE`: a run told again in the window, beside its session: a bar for

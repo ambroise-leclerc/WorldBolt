@@ -36,6 +36,11 @@ import worldbolt.app.experiment;
 import worldbolt.app.experimentview;
 import worldbolt.app.places;
 import worldbolt.app.machineview;
+import worldbolt.app.linksview;
+import worldbolt.compute.inventory;
+import worldbolt.compute.links;
+import worldbolt.compute.vulkan;
+import worldbolt.compute.machine;
 import worldbolt.app.train;
 import worldbolt.app.trainingwatch;
 
@@ -1100,6 +1105,69 @@ const speclab::Register takesASeries{"The session of a window takes a series of 
             Assertions::assertNear(0.25 * 63.0 / 64.0, conductor->state().statistics.lastSquaredError, 1e-7, "its images come in the order of their numbers, not of their names");
             beats(*conductor, 1);
             Assertions::assertTrue(conductor->state().over && conductor->state().steps == 2, "and end with the last");
+        })
+        .Execute();
+}};
+
+const speclab::Register showsTheLinks{"A window shows what the links of the machine give, and by what size its session uses them", "app,integration", [] {
+    return speclab::Test("APP-WINDOW-014")
+        .Then("the view is there when the machine was surveyed; it says for each link what this session moved over it since it was started, as its events do; and a ring is drawn on the card where that size falls", [] {
+            Options options;
+            options.source = SourceKind::Simulated;
+            options.geometry = {128, 128};
+            options.frames = 0;
+            const auto conductor = conducting(options);
+            if (!conductor) {
+                return;
+            }
+            beats(*conductor, 4);
+            // A machine whose card is the one that draws, with links that are chosen: nothing is measured here.
+            const Totals before = conductor->publishedSinceStart();
+            MachineSurvey survey;
+            compute::Accelerator card;
+            card.name = conductor->card()->device();
+            card.kind = compute::AdapterKind::Discrete;
+            survey.machine.inventory.accelerators.push_back(card);
+            compute::Link link;
+            for (const std::uint64_t bytes : {4ULL << 10, 64ULL << 10, 1ULL << 20}) {
+                link.measures.push_back({.transferBytes = bytes, .passes = 5, .medianSeconds = 1e-4, .percentile95Seconds = 1e-4});
+            }
+            survey.cards.push_back(compute::CardLinks{.toCard = link, .fromCard = link});
+            const MachineView machine{survey, conductor->events()};
+            Places places{{}};
+            const SessionScene without{*conductor, places, nullptr, false};
+            Assertions::assertTrue(!std::ranges::contains(insetIds(without), "links"), "a machine that was not surveyed has no links to show");
+            const SessionScene scene{*conductor, places, &machine, false};
+            const auto view = [&] {
+                const auto all = scene.insets();
+                const auto found = std::ranges::find(all, std::string{"links"}, &window::Inset::id);
+                Assertions::require(found != all.end(), "the links have their view");
+                return *found;
+            };
+            Assertions::assertTrue(view().rows.empty() && view().captions.empty(), "closed, it says nothing");
+            scene.placeInset("links", true, 0.05, 0.4, 0.8, 0.55);
+            constexpr std::uint32_t width = 1000;
+            constexpr std::uint32_t height = 700;
+            const auto pixels = scene.drawToHost("", width, height);
+            Assertions::require(pixels.has_value(), "the scene must be drawn: {}", pixels ? "" : pixels.error());
+
+            // An adapter that computes in host memory moves nothing over a link: then nothing is said to have moved.
+            const auto over = std::ranges::find_if(before.links, [](const auto& one) { return one.first.from == hostMemory; });
+            const auto shown = view();
+            const auto line = std::ranges::find(shown.rows, std::string{"To the card"}, &window::Row::label);
+            Assertions::require(line != shown.rows.end(), "the link to the card has its line");
+            if (over == before.links.end()) {
+                Assertions::assertTrue(!line->value.contains("the session moved"), "nothing went over a link");
+                return;
+            }
+            Assertions::require(line->value.contains("; the session moved ") && line->value.ends_with("most of it 64 KiB at a time"), "frames of 128 by 128 go 64 KiB at a time: {}", line->value);
+            // The ring, white, around the middle of the curve: its left edge, read back from the card.
+            const auto links = linksShown(survey, before, [&](std::uint32_t domain) { return conductor->events()->domainName(domain); });
+            const LinksPlot plot = plotOf({50.0F, 280.0F, 800.0F, 385.0F}, links);
+            const auto x = static_cast<std::size_t>(plot.xOf(65536.0) - 6.0F);
+            const auto y = static_cast<std::size_t>(plot.yOf(65536.0 / 1e-4));
+            const std::size_t at = 4 * (y * width + x);
+            Assertions::require((*pixels)[at] > 150 && (*pixels)[at + 1] > 150 && (*pixels)[at + 2] > 150, "the ring is drawn where 64 KiB falls: {} {} {}", (*pixels)[at], (*pixels)[at + 1], (*pixels)[at + 2]);
         })
         .Execute();
 }};

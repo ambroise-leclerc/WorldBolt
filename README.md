@@ -70,7 +70,8 @@ asked. From its panels the session is paused, stepped, started again and given a
 its error is drawn over time. A small view of the machine floats over the session when its panel is
 unfolded: a picture for the source, the processor, host memory, the card and the window, the links
 between them as wide as what was measured on them, where the model is computed, what moves, and
-what takes the time of a step. With a learned model, another panel shows its latents: the path of the mean latent of a frame
+what takes the time of a step. Another shows what each link gives by the size of a transfer, with the
+size the session moves its bytes by marked on it. With a learned model, another panel shows its latents: the path of the mean latent of a frame
 along the two directions it varies most along, and the patches of the last frame along the first;
 a patch is picked with the pointer, in an image or among them, and followed. With `--train`, a training is started,
 stopped and followed from the window, in a panel of its own: it is the training `worldbolt-train` runs, and the

@@ -28,6 +28,7 @@ target_sources(worldbolt_app_support
             ExperimentView.cppm
             Places.cppm
             MachineView.cppm
+            LinksView.cppm
             Workbench.cppm
             Loop.cppm
             Latents.cppm

@@ -32,6 +32,7 @@ import worldbolt.app.experiment;
 import worldbolt.app.experimentview;
 import worldbolt.app.places;
 import worldbolt.app.machineview;
+import worldbolt.app.linksview;
 import worldbolt.app.train;
 import worldbolt.app.trainingwatch;
 

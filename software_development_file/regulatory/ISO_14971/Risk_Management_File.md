@@ -128,6 +128,7 @@ is that a figure that is drawn is a measure of the engine, or says that it is no
 | What the engine published | Everything the machine did | H-39, H-52 | The lines say that they are counted from the events the engine wrote, since the session was last started |
 | A line's explanation | A measure, or still true after the code changed | H-60 | The words are beside the figure in the code; nothing derives them from it |
 | The machine | The limits of the hardware; a speed | H-42, H-53 | Each measure has its conditions and its day in the rows; the dots are said to be for the eye |
+| The links by size | What the hardware can do at any size | H-42, H-53 | A dot is a measure; the lines say that between two dots nothing was measured |
 | The arm | A real arm; the cavity where it was only estimated | H-32, H-43, H-44 | "Simulated: nothing real is moved" on the view, its window and its rows; truth and estimate have their own marks |
 | The latents | The latents themselves, or what the model understands | H-50, H-51 | The view says what its two directions hold, when they were fitted, and that a mean is drawn |
 | The bricks of a model | What the model does to an image, or where its time goes | H-61 | A line says which of its figures are sizes and which are measured; the maps say of which frame they are, and at what scale |
