@@ -235,19 +235,21 @@ struct ArmProjection {
                 line(placed, ofTheProbe(at, 0.0, 0.0), ofTheProbe(at, 0.0, -depth), edge ? 1.6F : 1.0F, edge ? DeviceColours::line : DeviceColours::image);
             }
             line(placed, ofTheProbe(-0.5 * arm.imageMetres, 0.0, -depth), ofTheProbe(0.5 * arm.imageMetres, 0.0, -depth), 1.6F, DeviceColours::line);
-            // The cavity, a circle in the plane of the line: what the simulation has of it is its section there.
+            // The cavity and what was seen of it, in the plane of the image and as far from its middle as the image has
+            // them: the source renders the tissue along the line only, and knows nothing of it across.
             if (arm.cavityRadiusMetres > 0.0) {
                 constexpr int sides = 32;
                 const auto around = [&](int corner) {
                     const double angle = 2.0 * std::numbers::pi * corner / sides;
-                    return Point{arm.tissueMetres + arm.cavityRadiusMetres * std::cos(angle), 0.0, -arm.cavityDepthMetres + arm.cavityRadiusMetres * std::sin(angle)};
+                    return ofTheProbe(arm.tissueMetres - arm.tipMetres + arm.cavityRadiusMetres * std::cos(angle), 0.0, -arm.cavityDepthMetres + arm.cavityRadiusMetres * std::sin(angle));
                 };
                 for (int corner = 0; corner < sides; ++corner) {
                     line(placed, around(corner), around(corner + 1), 2.2F, DeviceColours::cavity);
                 }
             }
             if (arm.seenMetres) {
-                line(placed, {*arm.seenMetres, 0.0, 0.0}, {*arm.seenMetres, 0.0, -depth}, 1.8F, DeviceColours::seen);
+                const double fromTheMiddle = *arm.seenMetres - arm.tipMetres;
+                line(placed, ofTheProbe(fromTheMiddle, 0.0, 0.0), ofTheProbe(fromTheMiddle, 0.0, -depth), 1.8F, DeviceColours::seen);
             }
         }
         // The probe: the edges of its box.

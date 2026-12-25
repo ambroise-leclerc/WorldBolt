@@ -387,6 +387,21 @@ const speclab::Register drawsInSpace{"The arm in three dimensions is drawn at th
             Assertions::assertTrue(wordsOf(left, "the arm, from behind") == "the arm, from behind, on the left" && rowOf(left, "Tip") == rowOf(facing, "Tip") && rowOf(left, "The marks") != rowOf(drawArm(area, arm), "The marks"),
                                    "the eye is said, the lines are those of the arm, and its marks are explained");
 
+            // A probe that has turned and left its line takes its image with it, and with it the cavity and what was seen: 35 and 33 mm to the left of its middle.
+            ArmShown astray = arm;
+            astray.joints.yawRadians = 0.3;
+            astray.outOfPlaneMetres = 0.002;
+            const DeviceDrawing turnedProbe = drawArm(area, astray, ArmEye::Facing);
+            const Shape reachThen = longest(partOf(turnedProbe, DeviceColours::line, true));
+            const double enlargement = static_cast<double>(reachThen.x1 - reachThen.x0) / 0.100;
+            const double centre = 0.5 * static_cast<double>(reachThen.x0 + reachThen.x1);
+            double meanOfCavity = 0.0;
+            for (const Shape& stroke : partOf(turnedProbe, DeviceColours::cavity, true)) {
+                meanOfCavity += static_cast<double>(stroke.x0) / 32.0;
+            }
+            Assertions::assertNear(centre + (0.010 - 0.035 * std::cos(0.3)) * enlargement, meanOfCavity, 0.05, "the cavity is in the plane of the image, turned as it is");
+            Assertions::assertNear(centre + (0.010 - 0.033 * std::cos(0.3)) * enlargement, static_cast<double>(partOf(turnedProbe, DeviceColours::seen, true)[0].x0), 0.05, "and so is what was seen of it");
+
             // Without what is seen, or without a depth, nothing is drawn of them.
             ArmShown blind = arm;
             blind.seenMetres.reset();
