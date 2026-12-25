@@ -175,13 +175,22 @@ struct Experiment {
     if (path.empty()) {
         return std::nullopt;
     }
+    // A file is hashed piece by piece: a recording or a volume can be larger than what it is good to hold whole.
     const auto ofBytes = [](const std::filesystem::path& file) -> std::optional<std::string> {
         std::ifstream opened{file, std::ios::binary};
         if (!opened) {
             return std::nullopt;
         }
-        const std::vector<char> bytes{std::istreambuf_iterator<char>{opened}, std::istreambuf_iterator<char>{}};
-        return compute::sha256(std::span{reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size()});
+        compute::Sha256 hashed;
+        std::vector<char> piece(std::size_t{1} << 20);
+        while (opened) {
+            opened.read(piece.data(), static_cast<std::streamsize>(piece.size()));
+            hashed.add(std::span{reinterpret_cast<const std::uint8_t*>(piece.data()), static_cast<std::size_t>(opened.gcount())});
+        }
+        if (opened.bad()) {
+            return std::nullopt;
+        }
+        return hashed.digest();
     };
     if (std::filesystem::is_regular_file(path, ignored)) {
         return ofBytes(path);

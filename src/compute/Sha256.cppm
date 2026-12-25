@@ -50,32 +50,68 @@ void compress(std::array<std::uint32_t, 8>& state, std::span<const std::uint8_t,
 
 export namespace worldbolt::compute {
 
+/// A SHA-256 digest computed piece by piece: bytes are given as they come, in any pieces, and
+/// the digest is that of all of them one after the other. What is too large to hold whole, a
+/// file, is hashed this way.
+class Sha256 {
+public:
+    /// Adds bytes to what is hashed.
+    void add(std::span<const std::uint8_t> bytes) noexcept {
+        length_ += bytes.size();
+        // What was left of the pieces before is completed first.
+        if (held_ != 0) {
+            const std::size_t taken = std::min(bytes.size(), block_.size() - held_);
+            std::ranges::copy(bytes.first(taken), block_.begin() + static_cast<std::ptrdiff_t>(held_));
+            held_ += taken;
+            bytes = bytes.subspan(taken);
+            if (held_ < block_.size()) {
+                return;
+            }
+            compress(state_, std::span<const std::uint8_t, 64>{block_});
+            held_ = 0;
+        }
+        for (; bytes.size() >= 64; bytes = bytes.subspan(64)) {
+            compress(state_, std::span<const std::uint8_t, 64>{bytes.data(), 64});
+        }
+        std::ranges::copy(bytes, block_.begin());
+        held_ = bytes.size();
+    }
+
+    /// The digest of everything added so far, as 64 lower-case hexadecimal digits. More can be
+    /// added after it.
+    [[nodiscard]] std::string digest() const {
+        // The last block or two: the bytes left, a 1 bit, zeros, and the length in bits.
+        std::array<std::uint32_t, 8> state = state_;
+        std::array<std::uint8_t, 128> tail{};
+        std::ranges::copy(std::span{block_}.first(held_), tail.begin());
+        tail[held_] = 0x80;
+        const std::size_t padded = held_ + 9 <= 64 ? 64 : 128;
+        const std::uint64_t bits = length_ * 8;
+        for (std::size_t i = 0; i < 8; ++i) {
+            tail[padded - 1 - i] = static_cast<std::uint8_t>(bits >> (8 * i));
+        }
+        for (std::size_t block = 0; block < padded; block += 64) {
+            compress(state, std::span<const std::uint8_t, 64>{tail.data() + block, 64});
+        }
+        std::string text;
+        for (const std::uint32_t word : state) {
+            text += std::format("{:08x}", word);
+        }
+        return text;
+    }
+
+private:
+    std::array<std::uint32_t, 8> state_{0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19};
+    std::array<std::uint8_t, 64> block_{};
+    std::size_t held_{0};     ///< Bytes of a block that is not complete yet.
+    std::uint64_t length_{0}; ///< Bytes added in all.
+};
+
 /// The SHA-256 digest of `bytes`, as 64 lower-case hexadecimal digits.
 [[nodiscard]] std::string sha256(std::span<const std::uint8_t> bytes) {
-    std::array<std::uint32_t, 8> state{0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
-                                       0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19};
-    std::size_t offset = 0;
-    for (; offset + 64 <= bytes.size(); offset += 64) {
-        compress(state, std::span<const std::uint8_t, 64>{bytes.data() + offset, 64});
-    }
-    // The last block or two: the remaining bytes, a 1 bit, zeros, and the length in bits.
-    std::array<std::uint8_t, 128> tail{};
-    const std::size_t rest = bytes.size() - offset;
-    std::ranges::copy(bytes.subspan(offset), tail.begin());
-    tail[rest] = 0x80;
-    const std::size_t padded = rest + 9 <= 64 ? 64 : 128;
-    const std::uint64_t bits = static_cast<std::uint64_t>(bytes.size()) * 8;
-    for (std::size_t i = 0; i < 8; ++i) {
-        tail[padded - 1 - i] = static_cast<std::uint8_t>(bits >> (8 * i));
-    }
-    for (std::size_t block = 0; block < padded; block += 64) {
-        compress(state, std::span<const std::uint8_t, 64>{tail.data() + block, 64});
-    }
-    std::string digest;
-    for (const std::uint32_t word : state) {
-        digest += std::format("{:08x}", word);
-    }
-    return digest;
+    Sha256 hashed;
+    hashed.add(bytes);
+    return hashed.digest();
 }
 
 } // namespace worldbolt::compute

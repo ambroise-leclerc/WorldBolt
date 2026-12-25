@@ -10,6 +10,7 @@ import std;
 import speclab;
 import worldbolt.core;
 import worldbolt.sinks;
+import worldbolt.compute.sha256;
 import worldbolt.app.options;
 import worldbolt.app.engine;
 import worldbolt.app.run;
@@ -298,6 +299,19 @@ const speclab::Register runsAgainTheSame{"A session run again from its experimen
             std::filesystem::remove(weights.path());
             const auto gone = optionsFromExperiment(alone);
             Assertions::require(!gone.has_value() && gone.error().message.contains("cannot be read"), "weights that are gone are refused");
+            // A file larger than the pieces it is hashed in has the digest of its bytes: three megabytes and a few more.
+            {
+                const TempFile large{"large.bin"};
+                std::string bytes(std::size_t{3} * (1U << 20) + 77, '\0');
+                for (std::size_t i = 0; i < bytes.size(); ++i) {
+                    bytes[i] = static_cast<char>((i * 131 + i / 7) % 251);
+                }
+                {
+                    std::ofstream written{large.path(), std::ios::binary};
+                    written.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+                }
+                Assertions::assertEqual(compute::sha256(std::span{reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size()}), *digestOfFile(large.path()));
+            }
             // A folder that is read, as a series of images is: its digest is that of the files it holds, by name and by bytes.
             const TempFile folder{"series"};
             std::filesystem::create_directory(folder.path());
