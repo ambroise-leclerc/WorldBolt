@@ -130,6 +130,23 @@ among numbers up to 5.7:
 | AVX2 | 2.34e-05 | 3.8 s |
 
 - **The engine predicts what its publisher's code predicts. Whether the prediction is right is
-  another question, which was not asked**: it was not compared with the tokens of the frames that
-  follow, nor with a reference predictor.
+  another question**, asked below on the workshop's own sources.
 - What it gives is no image: nothing in the workshop turns such a token into one.
+
+**What its predictions are worth on the workshop's own sources.** `worldbolt --video-ahead FILE
+--backend vulkan --source ...` gives the model 8 frames, asks it for the tokens of the 8 that
+follow, then encodes these and scores the prediction as the publisher does in training: the mean
+magnitude of the differences, the tokens that came brought to a spread of 1. On 2026-12-25, 4 clips
+of one frame in 4, of 128 x 128 stretched to 256 x 256:
+
+| Source | Ahead | Predicted | Last tokens seen, again | Mean of the tokens seen |
+|---|---|---|---|---|
+| Simulated | 0.27 s | 0.514 | 0.647 | **0.480** |
+| Simulated | 1.07 s | 0.526 | 0.617 | **0.496** |
+| Synthetic | 0.27 s | 0.543 | 0.678 | **0.512** |
+| Synthetic | 1.07 s | 0.551 | 0.642 | **0.520** |
+
+It is nearer than the last tokens given again, at every time ahead, and further than the mean of
+what it saw. The model was trained on videos of other things, and is used here as it was published:
+this says what it does on these images, not what it is worth on others, nor what it would do once
+trained on them. Four clips of one scene are few.

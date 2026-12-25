@@ -101,6 +101,10 @@ struct Options {
     bool underLoad{false}; ///< With the probe, or for the view of the machine: each link between memories is measured again while the other logical processors compute.
     std::filesystem::path probeRead; ///< With the probe: a file whose storage is read directly.
     std::filesystem::path weightsInfo; ///< Print what this weights file holds, then stop.
+    /// Score the video model of this weights file on clips of the source, in its latent space, then stop.
+    std::filesystem::path videoAhead;
+    std::array<std::size_t, 3> videoClip{8, 8, 4}; ///< Frames seen, frames to predict, and one frame kept in so many.
+    std::size_t videoClips{4};
     /// Print what the image encoder of this weights file is, what it asks of a backend, and the
     /// plan it is given on this machine, then stop.
     std::filesystem::path eventsRead;           ///< Tell the run whose events this file holds, then stop; in a window, show it beside the session.
@@ -277,6 +281,14 @@ constexpr std::string_view usage =
     "                              another driver is refused with the reason\n"
     "  --by-parts                  with --encoder-info, read the weights part by part, through the lane of\n"
     "                              --lane, instead of whole: each block is given back once it is placed\n"
+    "  --video-ahead FILE          score a video model that predicts in its latent space, whose weights FILE\n"
+    "                              holds, on clips of --source: some frames are encoded alone, the tokens\n"
+    "                              of those that follow are predicted, then compared with theirs, beside\n"
+    "                              predictors that learn nothing. With --backend, which has to be named\n"
+    "  --video-clip SEEN:AHEAD:EVERY\n"
+    "                              with --video-ahead, the frames of a clip that are seen and those that\n"
+    "                              are predicted, one frame of the source in EVERY (default: 8:8:4)\n"
+    "  --video-clips N             with --video-ahead, how many clips, one after the other (default: 4)\n"
     "  --save-experiment FILE      once the session has run, write what it is made of and what it measured\n"
     "                              to FILE: its source, its model and what computes it, its arm, its\n"
     "                              frames. A file that exists is not written over. With --view, the\n"
@@ -392,6 +404,35 @@ template <typename Integer>
             const auto text = value();
             if (!text) { return std::unexpected(text.error()); }
             options.encoderInfo = *text;
+        } else if (argument == "--video-ahead") {
+            const auto text = value();
+            if (!text) { return std::unexpected(text.error()); }
+            if (text->empty()) {
+                return fail(ErrorCode::InvalidArgument, "--video-ahead needs the name of a file");
+            }
+            options.videoAhead = *text;
+        } else if (argument == "--video-clip") {
+            const auto text = value();
+            if (!text) { return std::unexpected(text.error()); }
+            const std::size_t first = text->find(':');
+            const std::size_t second = first == std::string_view::npos ? first : text->find(':', first + 1);
+            std::array<std::optional<std::size_t>, 3> parts{};
+            if (second != std::string_view::npos) {
+                parts = {parseInteger<std::size_t>(text->substr(0, first)), parseInteger<std::size_t>(text->substr(first + 1, second - first - 1)),
+                         parseInteger<std::size_t>(text->substr(second + 1))};
+            }
+            if (std::ranges::any_of(parts, [](const auto& part) { return !part || *part == 0 || *part > 128; })) {
+                return fail(ErrorCode::InvalidArgument, std::format("'{}' is not three numbers from 1 to 128: frames seen, frames ahead, and one frame in so many", *text));
+            }
+            options.videoClip = {*parts[0], *parts[1], *parts[2]};
+        } else if (argument == "--video-clips") {
+            const auto text = value();
+            if (!text) { return std::unexpected(text.error()); }
+            const auto clips = parseInteger<std::size_t>(*text);
+            if (!clips || *clips == 0 || *clips > 1000) {
+                return fail(ErrorCode::InvalidArgument, std::format("'{}' is not a number of clips between 1 and 1000", *text));
+            }
+            options.videoClips = *clips;
         } else if (argument == "--by-parts") {
             options.encoderByParts = true;
         } else if (argument == "--encoder-heads") {
@@ -754,11 +795,11 @@ template <typename Integer>
     if (!options.weights.empty() && options.model != ModelKind::Learned && !options.ui && !options.view) {
         return fail(ErrorCode::InvalidArgument, "--weights is only used with --model learned, with --ui or with --view");
     }
-    if (options.backend != BackendKind::Fastest && options.weights.empty() && options.encoderInfo.empty()) {
+    if (options.backend != BackendKind::Fastest && options.weights.empty() && options.encoderInfo.empty() && options.videoAhead.empty()) {
         return fail(ErrorCode::InvalidArgument, "--backend is only used with a learned model");
     }
-    if (options.encoderByParts && options.encoderInfo.empty()) {
-        return fail(ErrorCode::InvalidArgument, "--by-parts is used with --encoder-info: the weights of a session are read whole");
+    if (options.encoderByParts && options.encoderInfo.empty() && options.videoAhead.empty()) {
+        return fail(ErrorCode::InvalidArgument, "--by-parts is used with --encoder-info or --video-ahead: the weights of a session are read whole");
     }
     if (laneGiven && options.weights.empty() && !options.encoderByParts) {
         return fail(ErrorCode::InvalidArgument, "--lane is only used with a learned model");
@@ -858,6 +899,24 @@ template <typename Integer>
     }
     if (headsGiven && options.encoderInfo.empty()) {
         return fail(ErrorCode::InvalidArgument, "--encoder-heads is only used with --encoder-info");
+    }
+    if (options.videoAhead.empty()) {
+        for (const std::string_view argument : arguments) {
+            if (argument == "--video-clip" || argument == "--video-clips") {
+                return fail(ErrorCode::InvalidArgument, std::format("{} is used with --video-ahead", argument));
+            }
+        }
+    } else {
+        if (options.backend == BackendKind::Fastest) {
+            return fail(ErrorCode::InvalidArgument, "--video-ahead is used with --backend: a clip takes seconds, and nothing is measured to choose for it; --encoder-info with --encoder-video measures it");
+        }
+        constexpr std::array<std::string_view, 19> used{"--video-ahead", "--video-clip", "--video-clips", "--backend", "--adapter", "--by-parts", "--lane", "--source", "--input", "--modality",
+                                                        "--origin", "--window", "--seed", "--size", "--scene", "--second-cavity", "--pulsation", "--probe-sweep", "--probe-period"};
+        for (const std::string_view argument : arguments) {
+            if (argument.starts_with("--") && !std::ranges::contains(used, argument)) {
+                return fail(ErrorCode::InvalidArgument, std::format("--video-ahead runs no session: it is used with a source, a backend and how the weights are read, not with {}", argument));
+            }
+        }
     }
     if (options.encoderVideo) {
         if (options.encoderInfo.empty()) {

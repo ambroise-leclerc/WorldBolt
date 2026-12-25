@@ -33,6 +33,7 @@ using speclab::core::Assertions;
 using worldbolt::test::asFile;
 using worldbolt::test::patterned;
 using worldbolt::test::put;
+using worldbolt::test::smallPredictor;
 using worldbolt::test::smallVideoEncoder;
 using worldbolt::test::Tensors;
 using worldbolt::test::VideoSizes;
@@ -332,38 +333,6 @@ const speclab::Register refusesWhatDoesNotFit{"The video encoder refuses what it
         })
         .Execute();
 }};
-
-/// A small predictor for the tokens of the small encoder: tokens of 28 numbers brought to 42, three
-/// heads of 14 columns.
-Tensors smallPredictor(std::size_t blocks) {
-    constexpr std::size_t given = 28;
-    constexpr std::size_t width = 42;
-    Tensors tensors;
-    std::size_t salt = 401;
-    const auto layer = [&](const std::string& name, std::size_t outputs, std::size_t inputs, double scale) {
-        put(tensors, name + ".weight", {outputs, inputs}, salt++, scale);
-        put(tensors, name + ".bias", {outputs}, salt++, 0.1);
-    };
-    const auto normalisation = [&](const std::string& name) {
-        put(tensors, name + ".weight", {width}, salt++, 0.2, 1.0);
-        put(tensors, name + ".bias", {width}, salt++, 0.1);
-    };
-    layer("predictor.embeddings.predictor_embeddings", width, given, 0.4);
-    put(tensors, "predictor.embeddings.mask_tokens", {3, 1, 1, width}, salt++, 0.8);
-    for (std::size_t block = 0; block < blocks; ++block) {
-        const std::string prefix = std::format("predictor.layer.{}", block);
-        normalisation(prefix + ".norm1");
-        for (const std::string_view part : {"query", "key", "value", "proj"}) {
-            layer(std::format("{}.attention.{}", prefix, part), width, width, 0.3);
-        }
-        normalisation(prefix + ".norm2");
-        layer(prefix + ".mlp.fc1", 60, width, 0.3);
-        layer(prefix + ".mlp.fc2", width, 60, 0.3);
-    }
-    normalisation("predictor.layernorm");
-    layer("predictor.proj", given, width, 0.3);
-    return tensors;
-}
 
 compute::Tensor someTokens(std::size_t rows, std::size_t width) {
     std::vector<float> values(rows * width);
@@ -699,6 +668,49 @@ const speclab::Register reproducesAPublishedPredictor{"The engine gives what the
                          backend, largest, ofTheMean, prediction.seconds);
             Assertions::require(largest <= publishedTolerance && ofTheMean <= publishedTolerance, "{}: the largest differences are {} and {}, above the tolerance of {}", backend, largest,
                                 ofTheMean, publishedTolerance);
+        })
+        .Execute();
+}};
+
+const speclab::Register preparesFrames{"The frames of a stream are brought to what a video encoder is given", "models,unit", [] {
+    return speclab::Test("MOD-VIDEO-008")
+        .Then("a frame is stretched linearly to the side that is asked, its edges where they were, its grey in three channels each brought to the scale of the publisher; frames of two sizes and an empty video are refused", [] {
+            const auto frameOf = [](std::uint32_t width, std::uint32_t height, const auto& value) {
+                auto frame = Frame::create({width, height}, 0, {});
+                Assertions::require(frame.has_value(), "a frame must be creatable");
+                for (std::uint32_t y = 0; y < height; ++y) {
+                    for (std::uint32_t x = 0; x < width; ++x) {
+                        frame->at(x, y) = static_cast<float>(value(x, y));
+                    }
+                }
+                return *frame;
+            };
+            // A frame that is a plane stays the same plane, but where it is asked beyond the centre of its last pixels.
+            const std::vector<Frame> ramps{frameOf(8, 4, [](double x, double y) { return 0.1 * x + 0.05 * y; }), frameOf(8, 4, [](double, double) { return 0.485; })};
+            const auto video = videoOf(ramps, 16);
+            Assertions::require(video.has_value() && video->size() == 2 * 3 * 16 * 16, "two frames of three channels of 16 x 16");
+            constexpr std::array<double, 3> mean{0.485, 0.456, 0.406};
+            constexpr std::array<double, 3> spread{0.229, 0.224, 0.225};
+            for (std::size_t channel = 0; channel < 3; ++channel) {
+                for (std::size_t y = 0; y < 16; ++y) {
+                    for (std::size_t x = 0; x < 16; ++x) {
+                        const double column = std::clamp((static_cast<double>(x) + 0.5) / 2.0 - 0.5, 0.0, 7.0);
+                        const double row = std::clamp((static_cast<double>(y) + 0.5) / 4.0 - 0.5, 0.0, 3.0);
+                        const std::size_t at = (channel * 16 + y) * 16 + x;
+                        Assertions::assertNear((0.1 * column + 0.05 * row - mean[channel]) / spread[channel], static_cast<double>((*video)[at]), 1e-5, "the plane, in the scale of its channel");
+                        Assertions::assertNear((0.485 - mean[channel]) / spread[channel], static_cast<double>((*video)[3 * 256 + at]), 1e-5, "one grey stays one grey");
+                    }
+                }
+            }
+            // At its own size a frame is not changed.
+            const std::vector<Frame> square{frameOf(4, 4, [](double x, double y) { return patterned(static_cast<std::size_t>(4 * y + x), 7); })};
+            const auto same = videoOf(square, 4);
+            for (std::size_t i = 0; i < 16; ++i) {
+                Assertions::assertNear((static_cast<double>(square[0].pixels()[i]) - 0.485) / 0.229, static_cast<double>((*same)[i]), 1e-5, "its own pixels");
+            }
+            Assertions::assertTrue(!videoOf({}, 4) && !videoOf(square, 0), "no frame, or no side");
+            const std::vector<Frame> mixed{square[0], ramps[0]};
+            Assertions::assertTrue(!videoOf(mixed, 4) && videoOf(mixed, 4).error().code == ErrorCode::ShapeMismatch, "frames of two sizes are no video");
         })
         .Execute();
 }};

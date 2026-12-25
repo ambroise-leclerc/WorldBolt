@@ -94,6 +94,12 @@ const speclab::Register everyOption{"Every option is read", "app,unit", [] {
                                        !parse({"--encoder-info", "e.safetensors", "--encoder-video", "16:256", "--backend", "vulkan", "--encoder-within", "40:avx2"}).has_value() &&
                                        !parse({"--encoder-info", "e.safetensors", "--encoder-video", "16:256", "--encoder-plan", "p.wbplan"}).has_value(),
                                    "it is said with an encoder, in full; the encoder may be split where it is told, not searched for nor run from a plan");
+            const auto ahead = parse({"--video-ahead", "v.safetensors", "--backend", "vulkan", "--source", "simulated", "--video-clip", "8:4:2", "--video-clips", "3"});
+            Assertions::require(ahead.has_value() && ahead->videoAhead == "v.safetensors" && ahead->videoClip == std::array<std::size_t, 3>{8, 4, 2} && ahead->videoClips == 3,
+                                "a video model is scored on clips of a source, whose shape and number are said");
+            Assertions::assertTrue(!parse({"--video-ahead", "v.safetensors"}).has_value() && !parse({"--video-ahead", "v.safetensors", "--backend", "avx2", "--model", "linear"}).has_value() &&
+                                       !parse({"--video-ahead", "v.safetensors", "--backend", "avx2", "--video-clip", "8:4"}).has_value() && !parse({"--video-clips", "3"}).has_value(),
+                                   "its backend is named, and no session goes with it");
             const auto half = parse({"--model", "learned", "--weights", "w.safetensors", "--backend", "half"});
             Assertions::require(half.has_value() && half->backend == BackendKind::Half, "half is the reference with every tensor kept in 16-bit floats");
             const auto onCard = parse({"--model", "learned", "--weights", "w.safetensors", "--backend", "vulkan-half", "--adapter", "1"});
