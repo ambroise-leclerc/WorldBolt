@@ -13,6 +13,7 @@ import worldbolt.compute.tensor;
 import worldbolt.compute.backend;
 import worldbolt.compute.safetensors;
 import worldbolt.compute.plan;
+import worldbolt.compute.splitplan;
 import worldbolt.app.options;
 import worldbolt.app.encoder;
 
@@ -245,12 +246,102 @@ const speclab::Register sharedOutWithinABudget{"An encoder is shared out so that
             }
             const auto report = encoderReport(file.path(), sizes.heads, BackendKind::Reference, std::nullopt, std::nullopt, std::pair{std::uint64_t{1}, BackendKind::Half});
             Assertions::require(report.has_value(), "the report must be made: {}", report ? "" : report.error().message);
-            Assertions::assertTrue(report->contains("made of     3 blocks of 3 heads") && report->contains("operations for an image") && !report->contains("chosen      ") && !report->contains("plan        ") &&
+            Assertions::assertTrue(report->contains("made of     3 blocks of 3 heads") && report->contains("operations for an image") && !report->contains("chosen      ") &&
+                                       report->contains(": blocks 1 to 3 on the half-precision backend, on the processor\n") && report->contains("nothing moves: every block is computed in host memory") &&
                                        report->contains("every block on the first: not made: its weights alone take "),
                                    *report);
             const auto wholeReport = encoderReport(file.path(), sizes.heads, BackendKind::Reference, std::nullopt);
             Assertions::assertTrue(wholeReport.has_value() && wholeReport->contains("chosen      ") && wholeReport->contains("plan        "), "without a budget it is computed, and has its plan");
             Assertions::assertTrue(!shareOutWithin(weights, {.heads = 5}, BackendKind::Reference, BackendKind::Half, 1).has_value(), "an encoder that cannot be assembled is refused");
+        })
+        .Execute();
+}};
+
+const speclab::Register planIsKeptAndRun{"The plan of an encoder shared out is written to a file, and run again without choosing", "app,integration", [] {
+    return speclab::Test("APP-ENCODER-005")
+        .Then("the way that is taken has a plan with its blocks, its weights and what moves; written and read back it is the same, computes the encoder as it says, and is refused with its reason for other weights, heads, blocks or devices, a budget it passes and transfers it does not make; the report writes it, runs it, and writes over nothing", [] {
+            const Sizes sizes{.width = 12, .heads = 3, .patch = 2, .across = 3, .down = 3, .hidden = 20, .blocks = 3};
+            const Tensors tensors = smallEncoder(sizes);
+            const auto write = [](const std::filesystem::path& path, const Tensors& what) {
+                const auto bytes = compute::encodeSafetensors(what, {});
+                Assertions::require(bytes.has_value(), "the weights must be written");
+                std::ofstream{path, std::ios::binary}.write(reinterpret_cast<const char*>(bytes->data()), static_cast<std::streamsize>(bytes->size()));
+            };
+            const TempFile file{"small-encoder.safetensors"};
+            write(file.path(), tensors);
+            const auto weights = compute::readSafetensors(file.path());
+            Assertions::require(weights.has_value(), "the weights must be read");
+            const VisionEncoderConfig config{.heads = sizes.heads};
+            const auto fits = shareOutWithin(*weights, config, BackendKind::Reference, BackendKind::Half, 1ULL << 30);
+            Assertions::require(fits.has_value(), "the encoder must be shared out: {}", fits ? "" : fits.error().message);
+            for (const SplitTried& way : fits->tried) {
+                Assertions::require(way.plan.has_value(), "every way that is made has a plan");
+                Assertions::assertTrue(way.plan->segments.size() == (way.firstBlocks == 0 || way.firstBlocks == 3 ? 1U : 2U) && way.plan->segments.back().lastBlock == 3 && way.plan->transfers.empty() &&
+                                           way.plan->budget.has_value() == (way.firstBlocks > 0),
+                                       "its segments hold every block once, and the budget is said of the backend that has one");
+            }
+            // Two blocks on the reference, one at half precision: the plan is data, and says nothing of the time.
+            const compute::SplitPlan plan = *fits->tried[1].plan;
+            Assertions::assertTrue(plan.segments[0].backend == "reference" && plan.segments[0].lastBlock == 2 && plan.segments[1].backend == "half-precision" && plan.segments[1].firstBlock == 3 &&
+                                       plan.segments[0].weightBytes == fits->tried[1].weightsOfFirst && plan.weights == weights->sha256,
+                                   compute::describe(plan));
+            const auto twice = shareOutWithin(*weights, config, BackendKind::Reference, BackendKind::Half, 1ULL << 30);
+            Assertions::assertTrue(twice.has_value() && twice->tried[1].plan == plan && compute::identityOf(*twice->tried[1].plan) == compute::identityOf(plan), "made again, it is the same plan");
+            const TempFile kept{"kept.wbplan"};
+            Assertions::require(compute::writePlan(kept.path(), plan).has_value(), "the plan must be written");
+            const auto read = compute::readPlan(kept.path());
+            Assertions::require(read.has_value() && *read == plan, "it is read back as it was: {}", read ? "" : read.error().message);
+            const auto over = compute::writePlan(kept.path(), plan);
+            Assertions::assertTrue(!over.has_value() && over.error().message.contains("is not written over"), "a plan is a record");
+            const auto ran = runPlan(*weights, *read);
+            Assertions::require(ran.has_value() && ran->seconds && ran->firstBlocks == 2 && ran->held && *ran->held <= 1ULL << 30, "the plan must run: {}", ran ? ran->reason : ran.error().message);
+
+            // What it was not made for is refused, and nothing is adjusted.
+            const auto refusal = [&](const compute::WeightsFile& with, const auto& change) {
+                compute::SplitPlan other = plan;
+                change(other);
+                const auto refused = runPlan(with, other);
+                Assertions::require(!refused.has_value() && refused.error().code == ErrorCode::Unsupported && refused.error().message.starts_with("the plan "), "it must be refused");
+                return refused.error().message;
+            };
+            Assertions::assertTrue(refusal(*weights, [](auto& p) { p.weights = std::string(64, 'a'); }).contains("it was made for the weights aaaaaaaaaaaa, and these are "), "other weights");
+            Assertions::assertTrue(refusal(*weights, [](auto& p) { p.heads = 2; }).contains("another program"), "other heads are another program");
+            Assertions::assertTrue(refusal(*weights, [](auto& p) { p.blocks = 4; }).contains("it says who computes 4 blocks, and the encoder has 3"), "other blocks");
+            Assertions::assertTrue(refusal(*weights, [](auto& p) { p.segments[0].backend = "abacus"; }).contains("no abacus backend"), "a backend this version does not have");
+            Assertions::assertTrue(refusal(*weights, [](auto& p) { p.segments[0].device = "a card"; }).contains("this machine shows the reference backend"), "another device");
+            Assertions::assertTrue(refusal(*weights, [](auto& p) { p.budget = p.segments[0].weightBytes; }).contains("over the budget: it held "), "a budget that is passed once it computes");
+            Assertions::assertTrue(refusal(*weights, [](auto& p) { p.budget = 1; }).contains("its weights alone take "), "a budget its weights pass");
+            Assertions::assertTrue(refusal(*weights, [](auto& p) { p.transfers.push_back({.from = "host", .to = "accelerator 0", .bytes = 480}); }).contains("its transfers"), "transfers that are not made");
+
+            // On an adapter, whichever this machine has, what moves is what the plan says, to the byte.
+            if (const auto card = shareOutWithin(*weights, config, BackendKind::Vulkan, BackendKind::Reference, 1ULL << 30); card) {
+                for (const SplitTried& way : card->tried) {
+                    if (way.firstBlocks > 0 && way.seconds) {
+                        Assertions::assertTrue(way.plan->movedPerStep() == std::pair(way.placedBytes, way.fetchedBytes) && way.plan->transfers.size() == 2 && way.placedBytes == 480 && way.fetchedBytes == 480,
+                                               std::format("480 bytes each way: {} and {}", way.placedBytes, way.fetchedBytes));
+                    }
+                }
+                Assertions::assertTrue(card->tried[1].plan->segments[0].accelerator.has_value() && !card->tried[1].plan->segments[0].device.empty(), "the plan names the adapter and its driver");
+                const auto onCard = runPlan(*weights, *card->tried[1].plan);
+                Assertions::assertTrue(onCard.has_value() && onCard->seconds.has_value(), onCard ? onCard->reason : onCard.error().message);
+            }
+
+            // The reports: one writes the plan it took, the other runs it.
+            const TempFile taken{"taken.wbplan"};
+            const auto share = [&] { return encoderReport(file.path(), sizes.heads, BackendKind::Reference, std::nullopt, std::nullopt, std::pair{std::uint64_t{1} << 30, BackendKind::Half}, taken.path()); };
+            const auto wrote = share();
+            Assertions::require(wrote.has_value() && wrote->contains("written to ") && wrote->contains("plan        "), "the plan taken must be written: {}", wrote ? *wrote : wrote.error().message);
+            const auto again = share();
+            Assertions::assertTrue(!again.has_value() && again.error().message.contains("is not written over"), "a plan that is there is not written over");
+            const auto report = planReport(file.path(), taken.path());
+            Assertions::require(report.has_value(), "the plan must be run from the files: {}", report ? "" : report.error().message);
+            Assertions::assertTrue(report->contains(compute::identityOf(*compute::readPlan(taken.path()))) && report->contains("it holds, and nothing was chosen again") && report->contains("one image   ") &&
+                                       report->contains("licence"),
+                                   *report);
+            const TempFile others{"other-encoder.safetensors"};
+            write(others.path(), smallEncoder({.width = 12, .heads = 3, .patch = 2, .across = 3, .down = 3, .hidden = 24, .blocks = 3}));
+            const auto wrong = planReport(others.path(), taken.path());
+            Assertions::assertTrue(!wrong.has_value() && wrong.error().message.contains("does not hold here: it was made for the weights"), "for other weights the report is the refusal");
         })
         .Execute();
 }};

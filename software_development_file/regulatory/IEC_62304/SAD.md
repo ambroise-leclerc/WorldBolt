@@ -85,6 +85,7 @@ flowchart TB
 | `worldbolt.compute.watched` | A backend in host memory, watched: each operation that succeeds is published as a kernel with its time | core, events, inventory, tensor, backend |
 | `worldbolt.compute.bricks` | Linear layer and two-layer perceptron, assembled into models | core, tensor, backend, safetensors |
 | `worldbolt.compute.plan` | The program a model asks of a backend, the plan that puts it on an executor of a machine, and the choice among plans by measurement (ADR-012) | core, inventory, links, tensor, sha256, backend |
+| `worldbolt.compute.splitplan` | A plan on one or two executors for a model made of blocks: who computes which, what moves at each step, its file, its identity and why it does not hold (ADR-012) | core, tensor, sha256, backend, plan |
 | `worldbolt.compute.half` | A backend that keeps every tensor in 16-bit floats: the reference, with what it is given and what it gives rounded to the nearest half. No faster: there to measure what the precision costs | core, inventory, tensor, backend |
 | `worldbolt.compute.avx2` | A backend whose linear layer uses 256-bit vector instructions | core, inventory, tensor, backend; `Avx2Kernels.cpp` through a plain header |
 | `worldbolt.compute.vulkan.backend` | A backend that computes on an adapter a Vulkan driver shows; draws a matrix it holds and hands the image over; publishes what it does when given a stream | core, events, inventory, tensor, backend; the Vulkan loader, opened at run time |
@@ -141,8 +142,9 @@ and Vulkan drivers show, the links of the host and of each card, the tensor, the
 model needs on the reference backend, on an AVX2 backend and on a Vulkan backend that computes on
 a card, two bricks, the reading of weights, and the execution plan of one executor: a model's
 program, what its plan keeps in each memory and moves over each measured link, the refusal of a
-plan that does not hold, and the choice among plans by the measured time of a step. What does not:
-plans across several executors or several cards, executors that announce which operations they
+plan that does not hold, the choice among plans by the measured time of a step, and a plan on two
+executors for an image encoder, kept and run again. What does not: plans across several cards,
+or across executors for a model that predicts, executors that announce which operations they
 accept. The links are measured for the view of the machine, at rest and under load, and kept from one
 run to the next; no plan relies on one that was kept. Weights reach memory through a read lane, the
 mapping of the file or direct reads; what is not there: a fast path of a particular operating
