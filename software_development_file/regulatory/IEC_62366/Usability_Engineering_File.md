@@ -155,7 +155,22 @@ Known problems: nothing on the screen says that a line can be pressed, but the s
 pointer over it and a word when the pointer rests; the words of one line widen its whole row of
 the panel, which leaves a gap beside it; and the lines of the panels that float, the machine, the
 latents and a training, are not explained this way: their own fold says what they say and from
-what.
+what. The page now shows where a line of a panel that floats comes from when the scene gives it,
+which only the guided path does.
+
+The window has a guided path, a panel that floats: five stations in a row, the frames, the
+weights, a latent, the score and the arm, and under them the explanation of one, with the
+figures of the session set in it. It was walked with a real pointer in the GNOME Shell without a
+screen, on the development machine, on 2026-12-25: the button that goes to the next station, a
+press on a station, the fold of its lines and a press on one of them. No person followed it,
+and what the roadmap asks of it, that someone who never saw the workshop follows an experiment
+with no other help, was not tried. Known problems: the panel is folded when the window opens,
+and nothing says that a path is there but its title; the buttons that walk it are in the panel
+of the session, away from it, and exist only while it is open; nothing on the screen says that
+a station can be pressed; a station names other panels and does not open them; the text is cut
+where its panel ends, with no mark that more follows, so that a small panel hides the end of an
+explanation; the figures in the text change at each step while it is read; and the path is in
+English only, as the rest of the window.
 
 With `--save-experiment` the window has a button that saves the session as it stands as an
 experiment, and then says the name of the file it wrote. It was pressed with a real pointer in

@@ -39,6 +39,9 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- A guided path through the experiment a window shows, in a panel that floats: five stations from
+  the frames to the simulated arm, each explained with the figures of the session, and its lines
+  with where they come from.
 - An experiment as a file: `--save-experiment FILE` writes what a session is made of and what it
   measured; `--experiment FILE` runs it again and says whether the figures are the same. Weights
   or an input that changed since are refused, by their SHA-256. With `--view`, a button of the

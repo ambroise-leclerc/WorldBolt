@@ -21,6 +21,7 @@ target_sources(worldbolt_app_support
             ModelView.cppm
             Conductor.cppm
             Explained.cppm
+            GuidedPath.cppm
             Places.cppm
             MachineView.cppm
             Workbench.cppm

@@ -25,6 +25,7 @@ import worldbolt.app.latentview;
 import worldbolt.app.modelview;
 import worldbolt.app.conductor;
 import worldbolt.app.explained;
+import worldbolt.app.guided;
 import worldbolt.app.experiment;
 import worldbolt.app.places;
 import worldbolt.app.machineview;
@@ -196,6 +197,18 @@ public:
             }
             result.push_back(std::move(model));
         }
+        {
+            // The path through the experiment: its stations, the one explained, and its lines with where they come from.
+            window::Inset path{.id = "path", .title = "Guided path", .note = "this experiment in five stations, from its frames to its arm"};
+            if (floatingAt("path").open) {
+                PathDrawing drawn = drawPath(drawnIn("path", {0.0F, 0.0F, 620.0F, 330.0F}), guidedPath(conductor_), pathAt());
+                for (Caption& caption : drawn.captions) {
+                    path.captions.push_back(told(std::move(caption)));
+                }
+                path.rows = told(std::move(drawn.rows));
+            }
+            result.push_back(std::move(path));
+        }
         if (training_ != nullptr) {
             // A training is its own thread of work beside the session: its view floats over it.
             window::Inset training{.id = "training", .title = "Training", .note = "a patch predictor trained here, as worldbolt-train does"};
@@ -214,7 +227,7 @@ public:
     }
 
     void placeInset(const std::string& id, bool open, double x, double y, double width, double height) const override {
-        if (id == "machine" || id == "arm" || id == "latents" || id == "training" || id == "model") {
+        if (id == "machine" || id == "arm" || id == "latents" || id == "training" || id == "model" || id == "path") {
             const std::lock_guard lock{mutex_};
             floating_[id] = {.open = open,
                              .x = static_cast<float>(x),
@@ -240,6 +253,14 @@ public:
         result.push_back({.id = "takeout:source", .label = isTakenOut("source") ? "Bring the source back" : "Take the source out"});
         if (state.arm) {
             result.push_back({.id = "takeout:arm", .label = isTakenOut("arm") ? "Bring the arm back" : "Take the arm out"});
+        }
+        if (floatingAt("path").open) {
+            // The path is walked from the panel of the session, or by pressing one of its stations.
+            const std::size_t at = pathAt();
+            result.push_back({.id = "path:back", .label = "Path: back", .enabled = at > 0});
+            result.push_back({.id = "path:next",
+                              .label = at + 1 < pathStations ? std::format("Path: next ({} of {})", at + 2, pathStations) : std::string{"Path: at its end"},
+                              .enabled = at + 1 < pathStations});
         }
         if (!saveTo_.empty()) {
             // The session as it stands, up to the frame it has reached, saved as an experiment the command line runs again.
@@ -303,6 +324,15 @@ public:
                 training_->askToStop();
             } else {
                 training_->start();
+            }
+            return {};
+        }
+        if (id == "path:back" || id == "path:next") {
+            const std::lock_guard lock{mutex_};
+            if (id == "path:back" && pathAt_ > 0) {
+                --pathAt_;
+            } else if (id == "path:next" && pathAt_ + 1 < pathStations) {
+                ++pathAt_;
             }
             return {};
         }
@@ -392,6 +422,19 @@ public:
                 return;
             }
             scene = found->second;
+        }
+        // A station of the path that is pressed is the one explained.
+        if (const Floating floating = floatingAt("path"); view.empty() && floating.open) {
+            const Area where = floatingPlace(floating, pathCorner(scene.width, scene.height), scene.width, scene.height);
+            const float atX = static_cast<float>(x) * scene.width;
+            const float atY = static_cast<float>(y) * scene.height;
+            if (atX >= where.x && atX < where.x + where.width && atY >= where.y && atY < where.y + where.height) {
+                if (const auto station = stationAt(where, atX, atY); station) {
+                    const std::lock_guard lock{mutex_};
+                    pathAt_ = *station;
+                }
+                return; // on the path: what is under it is not pointed at
+            }
         }
         if (!shown || !shown->fitted || shown->across == 0 || shown->patch == 0) {
             return;
@@ -520,6 +563,7 @@ private:
                 .height = caption.height,
                 .place = caption.place == CaptionPlace::Inside   ? window::CaptionPlace::Inside
                          : caption.place == CaptionPlace::Middle ? window::CaptionPlace::Middle
+                         : caption.place == CaptionPlace::Told   ? window::CaptionPlace::Told
                                                                  : window::CaptionPlace::Foot};
     }
 
@@ -542,6 +586,15 @@ private:
         const std::lock_guard lock{mutex_};
         return armDrawn_.width > 0.0F ? armDrawn_ : Area{0.0F, 0.0F, 620.0F, 400.0F};
     }
+
+    /// The station of the path that is explained.
+    [[nodiscard]] std::size_t pathAt() const {
+        const std::lock_guard lock{mutex_};
+        return pathAt_;
+    }
+
+    /// Where the path is drawn when its panel is not over the scene.
+    [[nodiscard]] static Area pathCorner(float width, float height) { return {8.0F, 8.0F, 0.6F * width, 0.44F * height}; }
 
     [[nodiscard]] Floating floatingAt(const std::string& id) const {
         const std::lock_guard lock{mutex_};
@@ -622,6 +675,14 @@ private:
                 add(drawModel(where, *bricks).shapes);
             }
         }
+        if (const Floating floating = floatingAt("path"); floating.open) {
+            const Area where = placeOf(floating, pathCorner(w, h));
+            {
+                const std::lock_guard lock{mutex_};
+                drawn_["path"] = {0.0F, 0.0F, where.width, where.height};
+            }
+            add(drawPath(where, guidedPath(conductor_), pathAt()).shapes);
+        }
         if (const Floating floating = floatingAt("training"); training_ != nullptr && floating.open) {
             const Area where = placeOf(floating, {8.0F, 0.5F * h - 8.0F, 0.56F * w, 0.5F * h});
             {
@@ -665,6 +726,7 @@ private:
     mutable std::mutex mutex_;
     mutable std::map<std::string, Floating> floating_; ///< Under the mutex.
     mutable Area armDrawn_{};                          ///< The size the view of the arm was last drawn at. Under the mutex.
+    mutable std::size_t pathAt_{0};                    ///< The station of the path that is explained. Under the mutex.
     mutable std::map<std::string, Area> drawn_;        ///< The size other views that float were last drawn at. Under the mutex.
     mutable std::map<std::string, Area> sceneDrawn_;   ///< The size the scene of each view was last drawn at. Under the mutex.
     mutable std::set<std::string> takenOut_;           ///< The devices that are in windows of their own. Under the mutex.

@@ -68,8 +68,9 @@ struct Row {
 };
 
 /// Where the words of a caption go in its rectangle: at its foot, as under an image; inside it
-/// from its top, as in a box of a diagram; or around its middle, as on a link.
-enum class CaptionPlace : std::uint8_t { Foot, Inside, Middle };
+/// from its top, as in a box of a diagram; around its middle, as on a link; or told from its top
+/// and from its left, as a text that is read. The page knows them by their numbers.
+enum class CaptionPlace : std::uint8_t { Foot, Inside, Middle, Told };
 
 /// What a rectangle of the scene shows, and where it is, in fractions of the width and of the
 /// height of the scene: the scene draws no text, the page writes it. The lines of a text are
