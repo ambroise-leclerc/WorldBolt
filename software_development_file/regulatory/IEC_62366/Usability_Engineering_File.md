@@ -45,7 +45,7 @@ the statement of status and the origin of the data, in its title and in its page
 | Arm | The line of the tip enlarged, the tissue, what the image covers, where the cavity is and where the guidance saw it, now and over the last four seconds; the arm seen from above | Unfolds it, or takes the arm out into a window of its own | REQ-UI-10, REQ-UI-04 |
 | Latents | The path of the mean latent over the last steps along the two directions it varies most along, and the patches of the last frame coloured along the first | Unfolds it; presses a square to follow that patch | REQ-UI-11, REQ-UI-12 |
 | Model | The bricks of a learned model as boxes and links, with the sizes of what passes and, computed by the processor, what each brick took at a step | Unfolds it | REQ-UI-15 |
-| Training | With `--train`: the loss, each candidate beside the two persistences, a sample of what goes in, how far it is | Starts it, stops it, trains again, puts the weights it wrote in the session | REQ-UI-13, REQ-APP-38 |
+| Training | With `--train`: the loss, each candidate beside the two persistences, a sample of what goes in, how far it is | Starts it, stops it, trains again, puts the weights it wrote in the session, or a candidate it kept | REQ-UI-13, REQ-APP-38, REQ-APP-50 |
 | Guided path | Five stations from the frames to the arm; the explanation of one, with the figures of the session set in it, and the lines it speaks of | Presses a station, or walks it with two buttons | REQ-UI-16 |
 | A device in its own window | The source alone, or the arm alone, the session running; the first window keeps a frame, a socket and a link where the device was | Brings it back with the same control, or by closing its window | REQ-UI-04 |
 
@@ -159,6 +159,7 @@ Three ways, and no other:
 | The view of the latents, and a patch picked | APP-LATENTVIEW-001 to APP-LATENTVIEW-003 | A patch pressed on an image and on a square | not recorded |
 | The view of a training, started from the window | APP-TRAINWATCH-001, APP-TRAINWATCH-002 | Started with a pointer press | 2026-12-24 |
 | The weights a training wrote put in the session | APP-COND-003 | Pressed | not recorded |
+| A candidate of a training put in the session | APP-TRAIN-002, APP-WINDOW-005 | A training of 600 steps started with the pointer; its choice opened, twelve candidates listed, the one of step 550 pressed: the summary of the session names the digest of that file | 2026-12-25 |
 | The bricks of a model | APP-MODELVIEW-001, APP-MODELVIEW-002, MOD-LEARNED-019 | A capture looked at; with the times of its bricks, on 2026-12-25 | not recorded |
 | A line that says where its value comes from | APP-EXPLAIN-001 | Pressed | 2026-12-25 |
 | The experiment saved from the window | APP-EXPER-004, APP-WINDOW-001 | Pressed once: a session at its frame 488, computed on the graphics card; its file, run again without a window on the same machine, gave the same error to its last digit and the same plan | 2026-12-25 |
@@ -239,7 +240,11 @@ screen says. The window cannot choose the recordings. Closing the window stops a
 runs, with nothing written and no question asked. With `--train-loop` a candidate takes seconds
 to be judged in the loop of the arm, during which the bar of the steps does not move and nothing
 says why. Putting the weights a training wrote in the session starts it again from its first
-frame without a question: the figures of the session that ran are lost.
+frame without a question: the figures of the session that ran are lost. With
+`--train-candidates` a choice lists each candidate by its step and its error, and puts the one
+that is chosen in the session, the training still running: the list grows while it is open, and
+two candidates whose errors differ in the sixth decimal are told apart by nothing else. Putting
+one starts the session again without a question, as above.
 
 **Of the experiment saved.** The file is named on the command line, and the window cannot choose
 another. The button says the name of the last file and not where it is. What was saved is the

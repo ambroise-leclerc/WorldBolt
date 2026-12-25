@@ -188,6 +188,20 @@ build-gcc/app/worldbolt-train --score models/patch-predictor-v4.safetensors mode
     --on two10[2-8].wbrec twosweep10[2-8].wbrec
 ```
 
+## The candidates of a training
+
+A training measures its weights every so many steps, and writes those of its last step, or with
+`--loop` those of the step that guided best. With `--candidates` it also keeps the weights of
+each of those steps as a file of its own, `OUTPUT-stepN` beside `OUTPUT`, which says that it is a
+candidate and what was measured of it. A candidate is a file to look at and compare, not a
+version: committing weights follows ADR-013, whatever step they are of. From the window
+(`--train-candidates`) each can be put in the session while the training still runs.
+
+```bash
+build-gcc/app/worldbolt-train scene*.wbrec --validation heldsweep101.wbrec --steps 24000 --report 2000 --candidates --output new-version.safetensors
+build-gcc/app/worldbolt-train --score new-version-step*.safetensors --on held10[1-8].wbrec
+```
+
 ## At two precisions
 
 What does a model lose when its numbers are kept in 16-bit floats? The half-precision backend is

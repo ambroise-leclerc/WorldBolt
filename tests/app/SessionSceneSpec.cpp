@@ -13,6 +13,8 @@ import speclab;
 import worldbolt.core;
 import worldbolt.events;
 import worldbolt.sinks;
+import worldbolt.recording;
+import worldbolt.sources;
 import worldbolt.compute.vulkan.backend;
 import worldbolt.compute.measures;
 import worldbolt.app.options;
@@ -361,6 +363,108 @@ const speclab::Register pathOpensWhatItNames{"A station of the path opens the vi
             Assertions::assertTrue(askedFor() == std::vector<std::string>{"model"}, "asked");
             Assertions::require(scene.act("model", "persistence").has_value() && askedFor().empty(), "persistence has no bricks: nothing is asked");
             Assertions::require(scene.act("model", "learned").has_value() && askedFor().empty(), "and nothing opens by itself when the learned model is back");
+        })
+        .Execute();
+}};
+
+/// A recording of 16 frames of the synthetic source at 32 x 32.
+void recordSynthetic(const std::filesystem::path& path, std::uint64_t seed) {
+    auto source = SyntheticUltrasoundSource::create({.geometry = {32, 32}, .frameCount = 16, .seed = seed});
+    Assertions::require(source.has_value(), "the synthetic source must be creatable");
+    auto writer = RecordingWriter::create(path, (*source)->description(), false);
+    Assertions::require(writer.has_value(), "the recording must be creatable");
+    for (auto frame = (*source)->next(); frame; frame = (*source)->next()) {
+        Assertions::require(writer->write(*frame, nullptr).has_value(), "a frame must be written");
+    }
+    Assertions::require(writer->close().has_value(), "the recording must close");
+}
+
+const speclab::Register putsACandidateInTheSession{"A candidate a training kept is put in the session from its window", "app,integration", [] {
+    return speclab::Test("APP-WINDOW-005")
+        .Then("the candidates a training kept as files are offered by their step and their error, with a first answer that is none of them; choosing one starts the session again with its weights, which the session names by their digest; one that was not kept is refused; a training that keeps none offers none", [] {
+            const TempFile first{"scene-first.wbrec"};
+            const TempFile apart{"scene-apart.wbrec"};
+            const TempFile output{"scene-trained.safetensors"};
+            recordSynthetic(first.path(), 1);
+            recordSynthetic(apart.path(), 3);
+            TrainOptions asked;
+            asked.recordings = {first.path()};
+            asked.validation = apart.path();
+            asked.output = output.path();
+            asked.steps = 30;
+            asked.batch = 4;
+            asked.report = 10;
+            asked.threads = 2;
+            asked.keepCandidates = true;
+            const std::array<std::filesystem::path, 3> files{candidateFile(output.path(), 10), candidateFile(output.path(), 20), candidateFile(output.path(), 30)};
+            for (const std::filesystem::path& file : files) {
+                std::filesystem::remove(file);
+            }
+            Options options;
+            options.geometry = {32, 32};
+            options.frames = 0;
+            const auto conductor = conducting(options);
+            if (!conductor) {
+                return;
+            }
+            Places places{{}};
+            TrainingWatch training{asked};
+            const SessionScene scene{*conductor, places, nullptr, false, &training};
+            beats(*conductor, 3);
+            Assertions::assertTrue(described(scene, "training") && !described(scene, "training:candidate"), "before a training kept anything, no candidate is offered");
+            Assertions::require(scene.act("training", "").has_value(), "the training is started from the scene");
+            for (int waited = 0; waited < 600 && training.watched().state != TrainingWatched::State::Written && training.watched().state != TrainingWatched::State::Failed; ++waited) {
+                std::this_thread::sleep_for(std::chrono::milliseconds{50});
+            }
+            const TrainingWatched watched = training.watched();
+            Assertions::require(watched.state == TrainingWatched::State::Written && watched.candidates.size() == 3, "the training must end, with its three candidates: {}", watched.said);
+            for (std::size_t i = 0; i < files.size(); ++i) {
+                Assertions::require(watched.candidates[i].file == files[i] && std::filesystem::exists(files[i]), "the candidate of step {} was kept, and the window knows its file", 10 * (i + 1));
+            }
+            const window::Control offered = controlOf(scene, "training:candidate");
+            Assertions::require(offered.choices.size() == 4 && offered.value.empty() && offered.choices[0].value.empty() && offered.choices[0].label == "none: choose among 3 kept",
+                                "three candidates are offered, after an answer that is none of them, and none is in force");
+            for (std::size_t i = 0; i < 3; ++i) {
+                Assertions::assertEqual(std::format("step {}: {:.6f}", watched.candidates[i].step, watched.candidates[i].error), offered.choices[i + 1].label);
+            }
+            // The candidate of step 20 is put in the session: it starts again with those weights, named by their digest.
+            const std::uint64_t startsBefore = conductor->state().starts;
+            Assertions::require(scene.act("training:candidate", "20").has_value(), "a candidate that was kept is put in the session");
+            const auto digest = digestOfFile(files[1]);
+            Assertions::require(digest.has_value(), "the candidate has a digest");
+            Assertions::assertTrue(conductor->state().kind == ModelKind::Learned && conductor->state().starts == startsBefore + 1 && conductor->with().engine.contains(*digest) &&
+                                       controlOf(scene, "training:candidate").value == "20",
+                                   "the session is that of the candidate, and the choice says which is in force");
+            beats(*conductor, 4);
+            Assertions::assertEqual(2U, conductor->state().statistics.scoredFrames);
+            // Another model, then the learned one again: its weights are still the candidate's.
+            Assertions::require(scene.act("model", "persistence").has_value() && scene.act("model", "learned").has_value(), "the model is changed and changed back");
+            Assertions::assertTrue(conductor->with().engine.contains(*digest) && controlOf(scene, "training:candidate").value == "20", "the learned model of the session is still that candidate");
+            // What was not kept is not put, and what was asked is said.
+            const auto none = scene.act("training:candidate", "");
+            const auto unknown = scene.act("training:candidate", "15");
+            Assertions::require(!none.has_value() && none.error() == "choose one of the candidates the training kept" && !unknown.has_value() &&
+                                    unknown.error() == "the training kept no candidate of step '15'",
+                                "the answer that is none, and a step that was not kept, are refused with the reason");
+            Assertions::assertTrue(conductor->with().engine.contains(*digest), "and the session is left as it was");
+            // Trained again, the training fails at once, since its file exists: the candidates it kept before are files still, and still offered.
+            Assertions::require(scene.act("training", "").has_value(), "the training is asked again");
+            for (int waited = 0; waited < 600 && training.watched().state != TrainingWatched::State::Failed && training.watched().state != TrainingWatched::State::Written; ++waited) {
+                std::this_thread::sleep_for(std::chrono::milliseconds{50});
+            }
+            Assertions::require(training.watched().state == TrainingWatched::State::Failed && training.watched().said.contains("is never written over"),
+                                "a training whose file exists does not run again: {}", training.watched().said);
+            Assertions::assertTrue(controlOf(scene, "training:candidate").choices.size() == 4 && scene.act("training:candidate", "10").has_value() &&
+                                       conductor->with().engine.contains(*digestOfFile(files[0])),
+                                   "what the training before kept is still offered, and still put in the session");
+            Assertions::require(scene.act("training:candidate", "20").has_value(), "the candidate of step 20 again");
+            Assertions::assertTrue(described(scene, "training:use") && controlOf(scene, "training").label == "Train again", "and so are the weights it wrote, which are still its file");
+            // The weights the training wrote take the place of the candidate.
+            Assertions::require(scene.act("training:use", "").has_value(), "the weights the training wrote are put in the session");
+            Assertions::assertTrue(controlOf(scene, "training:candidate").value.empty() && conductor->with().engine.contains(*digestOfFile(output.path())), "no candidate is in force then");
+            for (const std::filesystem::path& file : files) {
+                std::filesystem::remove(file);
+            }
         })
         .Execute();
 }};

@@ -323,8 +323,28 @@ public:
                                                          : training == TrainingWatched::State::Waiting ? "Start the training" : "Train again",
                               .enabled = !watched.stopAsked});
             // The weights a training wrote can be put in the session: it then starts again with them.
-            if (training == TrainingWatched::State::Written) {
+            if (watched.outputWritten) {
                 result.push_back({.id = "training:use", .label = "Use the trained weights in the session"});
+            }
+            // The candidates a training kept as files can each be put in the session, while it still runs.
+            // The one last put stays the learned model of the session, whatever model runs, until other weights are put.
+            window::Control candidate{.id = "training:candidate", .label = "Candidate as the learned model", .value = {}};
+            for (const CandidateWatched& kept : watched.candidates) {
+                if (kept.file.empty()) {
+                    continue;
+                }
+                candidate.choices.push_back({.value = std::to_string(kept.step),
+                                             .label = std::format("step {}: {:.6f}{}", kept.step, kept.error,
+                                                                  kept.offsetMetres ? std::format(", {:.3f} mm in the loop", *kept.offsetMetres * 1e3) : std::string{})});
+            }
+            if (!candidate.choices.empty()) {
+                // The first answer is none of them: a choice shows one of its answers, and none is in force until one is put.
+                candidate.choices.insert(candidate.choices.begin(), {.value = "", .label = std::format("none: choose among {} kept", candidate.choices.size())});
+                {
+                    const std::lock_guard lock{mutex_};
+                    candidate.value = candidateInSession_;
+                }
+                result.push_back(std::move(candidate));
             }
         }
         return result;
@@ -402,10 +422,31 @@ public:
         }
         if (id == "training:use" && training_ != nullptr) {
             const TrainingWatched watched = training_->watched();
-            if (watched.state != TrainingWatched::State::Written) {
+            if (!watched.outputWritten) {
                 return std::unexpected(std::string{"the training has written no weights"});
             }
-            return told(conductor_.restartWith(watched.output));
+            const auto put = told(conductor_.restartWith(watched.output));
+            if (put) {
+                const std::lock_guard lock{mutex_};
+                candidateInSession_.clear(); // what is in the session is what the training wrote, not a candidate
+            }
+            return put;
+        }
+        if (id == "training:candidate" && training_ != nullptr) {
+            const TrainingWatched watched = training_->watched();
+            const auto kept = std::ranges::find_if(watched.candidates, [&](const CandidateWatched& candidate) {
+                return !candidate.file.empty() && std::to_string(candidate.step) == value;
+            });
+            if (kept == watched.candidates.end()) {
+                return std::unexpected(value.empty() ? std::string{"choose one of the candidates the training kept"}
+                                                     : std::format("the training kept no candidate of step '{}'", value));
+            }
+            const auto put = told(conductor_.restartWith(kept->file));
+            if (put) {
+                const std::lock_guard lock{mutex_};
+                candidateInSession_ = value;
+            }
+            return put;
         }
         if (id == "model") {
             for (const ModelKind kind : conductor_.offered()) {
@@ -836,6 +877,7 @@ private:
     mutable Area armDrawn_{};                          ///< The size the view of the arm was last drawn at. Under the mutex.
     mutable std::size_t pathAt_{0};                    ///< The station of the path that is explained. Under the mutex.
     mutable std::set<std::string> asked_;              ///< The views the page is asked to open. Under the mutex.
+    mutable std::string candidateInSession_;           ///< The step of the candidate whose weights are the learned model of the session. Under the mutex.
     mutable std::map<std::string, Area> drawn_;        ///< The size other views that float were last drawn at. Under the mutex.
     mutable std::map<std::string, Area> sceneDrawn_;   ///< The size the scene of each view was last drawn at. Under the mutex.
     mutable std::set<std::string> takenOut_;           ///< The devices that are in windows of their own. Under the mutex.

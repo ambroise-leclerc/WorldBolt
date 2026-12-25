@@ -39,6 +39,8 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- `worldbolt-train --candidates` keeps each candidate of a training as a weights file of its own;
+  with `--train-candidates` the window lists them and puts the one that is chosen in the session.
 - `--second-cavity`: a scene of the simulated source can have a second cavity, which does not
   pulsate and is carried by the tissue. Tested against what its physics predicts, and measured on
   models that never saw one: versions 6 and 7 stay below both persistences.
