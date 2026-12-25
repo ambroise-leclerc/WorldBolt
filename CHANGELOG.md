@@ -39,6 +39,8 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- A video encoder made of the blocks of a transformer (`worldbolt.models.video`), told where its tokens
+  are by turning queries and keys. It shares its blocks with the image encoder. No published weights yet.
 - Two bricks for a video transformer: `Backend::turnPairs`, on every backend, and `PlaceTurns`, the
   cosines and sines that tell an attention the time, the row and the column of its tokens.
 - `--backend vulkan-half`: a card that computes in 16-bit floats holds the tensors in them and sums in them,

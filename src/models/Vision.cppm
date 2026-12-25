@@ -25,6 +25,7 @@ import worldbolt.compute.tensor;
 import worldbolt.compute.backend;
 import worldbolt.compute.bricks;
 import worldbolt.compute.safetensors;
+import worldbolt.models.transformer;
 
 export namespace worldbolt {
 
@@ -152,20 +153,11 @@ public:
         embeddings->reset();
         // The blocks: as many as the highest number a tensor of a block bears, and each of them whole. A file with a
         // tensor missing is refused, not read as a shorter encoder.
-        constexpr std::string_view ofBlocks = "encoder.layer.";
-        std::size_t count = 0;
-        for (const std::string& name : weights.names()) {
-            if (!name.starts_with(ofBlocks)) {
-                continue;
-            }
-            const std::string_view rest = std::string_view{name}.substr(ofBlocks.size());
-            std::size_t number = 0;
-            const auto [end, error] = std::from_chars(rest.data(), rest.data() + rest.size(), number);
-            if (error != std::errc{} || end == rest.data() + rest.size() || *end != '.' || number >= 4096) {
-                return fail(ErrorCode::Format, std::format("the tensor '{}' is of no block of an encoder", name));
-            }
-            count = std::max(count, number + 1);
+        const auto counted = countBlocks(weights.names(), "encoder.layer.");
+        if (!counted) {
+            return std::unexpected(counted.error());
         }
+        const std::size_t count = *counted;
         if (split && (split->from == 0 || split->from >= count)) {
             return fail(ErrorCode::InvalidArgument, std::format("an encoder of {} blocks is split before its block 2 to {}: before block {} one of its two backends "
                                                                 "would compute none",
@@ -173,14 +165,16 @@ public:
         }
         // Each block is placed where it is computed: the weights of the second backend never go to the first.
         const compute::Backend& later = split ? *split->backend : compute;
-        std::vector<Block> blocks;
+        std::vector<TransformerBlock> blocks;
+        const BlockNames names{.query = "attention.attention.query", .key = "attention.attention.key", .value = "attention.attention.value",
+                               .afterAttention = "attention.output.dense"};
         for (std::size_t index = 0; index < count; ++index) {
             const std::string prefix = std::format("encoder.layer.{}", index);
             const auto part = weights.part(prefix + "."); // given back at the end of the turn
             if (!part) {
                 return std::unexpected(part.error());
             }
-            auto block = Block::load(**part, prefix, width);
+            auto block = TransformerBlock::load(**part, prefix, names, width);
             if (!block) {
                 return std::unexpected(block.error());
             }
@@ -226,7 +220,7 @@ public:
         const auto of = [](const auto&... tensors) { return (std::uint64_t{0} + ... + (static_cast<std::uint64_t>(tensors.elementCount()) * sizeof(float))); };
         std::pair<std::uint64_t, std::uint64_t> shared{of(embedding_.weight, embedding_.bias, added_), of(last_.weight, last_.bias)};
         for (std::size_t index = 0; index < blocks_.size(); ++index) {
-            const Block& block = blocks_[index];
+            const TransformerBlock& block = blocks_[index];
             (index < firstBlocks ? shared.first : shared.second) +=
                 of(block.beforeAttention.weight, block.beforeAttention.bias, block.query.weight, block.query.bias, block.key.weight, block.key.bias, block.value.weight, block.value.bias,
                    block.afterAttention.weight, block.afterAttention.bias, block.beforePerceptron.weight, block.beforePerceptron.bias, block.first.weight, block.first.bias,
@@ -316,7 +310,7 @@ public:
                 }
                 computing = second_.get();
             }
-            auto next = blocks_[index].apply(*computing, *tokens, config_);
+            auto next = blocks_[index].apply(*computing, *tokens, config_.heads, config_.epsilon);
             if (!next) {
                 return std::unexpected(next.error());
             }
@@ -337,169 +331,8 @@ public:
     }
 
 private:
-    /// The weight and the bias of a normalisation of rows.
-    struct Normalisation {
-        compute::Tensor weight;
-        compute::Tensor bias;
-
-        [[nodiscard]] static Result<Normalisation> load(const compute::WeightsFile& weights, std::string_view prefix, std::size_t width) {
-            const compute::Tensor* weight = weights.find(std::format("{}.weight", prefix));
-            const compute::Tensor* bias = weights.find(std::format("{}.bias", prefix));
-            if (weight == nullptr || bias == nullptr || weight->rank() != 1 || bias->rank() != 1 || weight->shape()[0] != width || bias->shape()[0] != width) {
-                return fail(ErrorCode::Format, std::format("the weights have no normalisation of {} numbers named '{}'", width, prefix));
-            }
-            return Normalisation{*weight, *bias};
-        }
-        [[nodiscard]] Result<Normalisation> placedOn(const compute::Backend& backend) && {
-            auto placedWeight = backend.place(std::move(weight));
-            auto placedBias = backend.place(std::move(bias));
-            if (!placedWeight || !placedBias) {
-                return std::unexpected(!placedWeight ? placedWeight.error() : placedBias.error());
-            }
-            return Normalisation{std::move(*placedWeight), std::move(*placedBias)};
-        }
-        [[nodiscard]] Result<compute::Tensor> apply(const compute::Backend& backend, const compute::Tensor& input, float epsilon) const {
-            return backend.normaliseRows(input, weight, bias, epsilon);
-        }
-    };
-
-    /// A block: every token looks at all the tokens, then goes through a perceptron; each of the
-    /// two is added to what came in.
-    struct Block {
-        Normalisation beforeAttention;
-        compute::Linear query;
-        compute::Linear key;
-        compute::Linear value;
-        compute::Linear afterAttention; ///< With the scale of the block folded into it, when it has one.
-        Normalisation beforePerceptron;
-        compute::Linear first;
-        compute::Linear second; ///< The same.
-
-        /// A layer whose result is multiplied, column by column, by `<scale>`, when the weights
-        /// hold it: the scale is folded into the layer, which computes the same thing.
-        [[nodiscard]] static Result<compute::Linear> scaled(const compute::WeightsFile& weights, std::string_view layer, std::string_view scale) {
-            auto linear = compute::Linear::load(weights, layer);
-            if (!linear) {
-                return linear;
-            }
-            const compute::Tensor* by = weights.find(scale);
-            if (by == nullptr) {
-                return linear;
-            }
-            const auto factors = by->floats();
-            if (!factors || by->elementCount() != linear->outputs()) {
-                return fail(ErrorCode::Format, std::format("the scale '{}' does not fit the layer '{}'", scale, layer));
-            }
-            const auto weight = *std::as_const(linear->weight).floats();
-            const auto bias = *std::as_const(linear->bias).floats();
-            std::vector<float> scaledWeight(weight.size());
-            std::vector<float> scaledBias(bias.size());
-            const std::size_t inputs = linear->inputs();
-            for (std::size_t out = 0; out < bias.size(); ++out) {
-                for (std::size_t in = 0; in < inputs; ++in) {
-                    scaledWeight[out * inputs + in] = static_cast<float>(static_cast<double>(weight[out * inputs + in]) * static_cast<double>((*factors)[out]));
-                }
-                scaledBias[out] = static_cast<float>(static_cast<double>(bias[out]) * static_cast<double>((*factors)[out]));
-            }
-            auto newWeight = compute::Tensor::fromFloats({bias.size(), inputs}, scaledWeight);
-            auto newBias = compute::Tensor::fromFloats({bias.size()}, scaledBias);
-            if (!newWeight || !newBias) {
-                return std::unexpected(!newWeight ? newWeight.error() : newBias.error());
-            }
-            return compute::Linear{std::move(*newWeight), std::move(*newBias)};
-        }
-
-        [[nodiscard]] static Result<Block> load(const compute::WeightsFile& weights, std::string_view prefix, std::size_t width) {
-            auto beforeAttention = Normalisation::load(weights, std::format("{}.norm1", prefix), width);
-            auto query = compute::Linear::load(weights, std::format("{}.attention.attention.query", prefix));
-            auto key = compute::Linear::load(weights, std::format("{}.attention.attention.key", prefix));
-            auto value = compute::Linear::load(weights, std::format("{}.attention.attention.value", prefix));
-            auto afterAttention = scaled(weights, std::format("{}.attention.output.dense", prefix), std::format("{}.layer_scale1.lambda1", prefix));
-            auto beforePerceptron = Normalisation::load(weights, std::format("{}.norm2", prefix), width);
-            auto first = compute::Linear::load(weights, std::format("{}.mlp.fc1", prefix));
-            auto second = scaled(weights, std::format("{}.mlp.fc2", prefix), std::format("{}.layer_scale2.lambda1", prefix));
-            if (!beforeAttention || !beforePerceptron) {
-                return std::unexpected(!beforeAttention ? beforeAttention.error() : beforePerceptron.error());
-            }
-            for (const auto* layer : {&query, &key, &value, &afterAttention, &first, &second}) {
-                if (!*layer) {
-                    return std::unexpected(layer->error());
-                }
-            }
-            if (query->inputs() != width || query->outputs() != width || key->inputs() != width || key->outputs() != width || value->inputs() != width ||
-                value->outputs() != width || afterAttention->inputs() != width || afterAttention->outputs() != width || first->inputs() != width ||
-                second->inputs() != first->outputs() || second->outputs() != width) {
-                return fail(ErrorCode::Format, std::format("the layers of the block '{}' do not fit tokens of {} numbers", prefix, width));
-            }
-            return Block{std::move(*beforeAttention), std::move(*query),  std::move(*key),   std::move(*value),
-                         std::move(*afterAttention),  std::move(*beforePerceptron), std::move(*first), std::move(*second)};
-        }
-
-        [[nodiscard]] Result<Block> placedOn(const compute::Backend& backend) && {
-            auto a = std::move(beforeAttention).placedOn(backend);
-            auto q = std::move(query).placedOn(backend);
-            auto k = std::move(key).placedOn(backend);
-            auto v = std::move(value).placedOn(backend);
-            auto o = std::move(afterAttention).placedOn(backend);
-            auto p = std::move(beforePerceptron).placedOn(backend);
-            auto f = std::move(first).placedOn(backend);
-            auto s = std::move(second).placedOn(backend);
-            if (!a || !p) {
-                return std::unexpected(!a ? a.error() : p.error());
-            }
-            for (const auto* layer : {&q, &k, &v, &o, &f, &s}) {
-                if (!*layer) {
-                    return std::unexpected(layer->error());
-                }
-            }
-            return Block{std::move(*a), std::move(*q), std::move(*k), std::move(*v), std::move(*o), std::move(*p), std::move(*f), std::move(*s)};
-        }
-
-        [[nodiscard]] Result<compute::Tensor> apply(const compute::Backend& backend, const compute::Tensor& tokens, const VisionEncoderConfig& config) const {
-            const auto normalised = beforeAttention.apply(backend, tokens, config.epsilon);
-            if (!normalised) {
-                return normalised;
-            }
-            const auto queries = query.apply(backend, *normalised);
-            const auto keys = key.apply(backend, *normalised);
-            const auto values = value.apply(backend, *normalised);
-            if (!queries || !keys || !values) {
-                return std::unexpected(!queries ? queries.error() : !keys ? keys.error() : values.error());
-            }
-            const auto attended = backend.attention(*queries, *keys, *values, config.heads);
-            if (!attended) {
-                return attended;
-            }
-            const auto looked = afterAttention.apply(backend, *attended);
-            if (!looked) {
-                return looked;
-            }
-            const auto afterLooking = backend.add(tokens, *looked);
-            if (!afterLooking) {
-                return afterLooking;
-            }
-            const auto again = beforePerceptron.apply(backend, *afterLooking, config.epsilon);
-            if (!again) {
-                return again;
-            }
-            const auto hidden = first.apply(backend, *again);
-            if (!hidden) {
-                return hidden;
-            }
-            const auto activated = backend.gelu(*hidden);
-            if (!activated) {
-                return activated;
-            }
-            const auto thought = second.apply(backend, *activated);
-            if (!thought) {
-                return thought;
-            }
-            return backend.add(*afterLooking, *thought);
-        }
-    };
-
     VisionEncoder(VisionEncoderConfig config, std::size_t width, std::size_t patch, std::size_t positions, compute::Linear embedding, compute::Tensor added,
-                  std::vector<Block> blocks, Normalisation last, std::shared_ptr<const compute::Backend> backend)
+                  std::vector<TransformerBlock> blocks, Normalisation last, std::shared_ptr<const compute::Backend> backend)
         : config_{config}, width_{width}, patch_{patch}, positions_{positions}, embedding_{std::move(embedding)}, added_{std::move(added)},
           blocks_{std::move(blocks)}, last_{std::move(last)}, backend_{std::move(backend)} {}
 
@@ -509,7 +342,7 @@ private:
     std::size_t positions_;
     compute::Linear embedding_;
     compute::Tensor added_;
-    std::vector<Block> blocks_;
+    std::vector<TransformerBlock> blocks_;
     Normalisation last_;
     std::shared_ptr<const compute::Backend> backend_;
     std::size_t splitFrom_{0};                        ///< The first block of the second backend, when there is one.
