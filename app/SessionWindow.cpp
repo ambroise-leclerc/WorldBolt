@@ -164,22 +164,21 @@ public:
             }
             result.push_back(std::move(latents));
         }
-        if (machine_ == nullptr) {
-            return result;
-        }
-        window::Inset inset{.id = "machine", .title = "Machine", .note = "where the data of a step goes, and what takes its time"};
-        const Floating floating = floatingAt("machine");
-        if (floating.open) {
-            // The words do not depend on where the view is: they are placed in fractions of it.
-            MachineInset drawn = machine_->draw({0.0F, 0.0F, 620.0F, 330.0F}, conductor_.with().stream.framesPerSecond);
-            for (Caption& caption : drawn.captions) {
-                inset.captions.push_back(told(std::move(caption)));
+        // The machine has a view when it could be surveyed; the views after it do not depend on that.
+        if (machine_ != nullptr) {
+            window::Inset inset{.id = "machine", .title = "Machine", .note = "where the data of a step goes, and what takes its time"};
+            if (floatingAt("machine").open) {
+                // The words do not depend on where the view is: they are placed in fractions of it.
+                MachineInset drawn = machine_->draw({0.0F, 0.0F, 620.0F, 330.0F}, conductor_.with().stream.framesPerSecond);
+                for (Caption& caption : drawn.captions) {
+                    inset.captions.push_back(told(std::move(caption)));
+                }
+                for (auto& [label, value] : drawn.rows) {
+                    inset.rows.push_back({std::move(label), std::move(value), true});
+                }
             }
-            for (auto& [label, value] : drawn.rows) {
-                inset.rows.push_back({std::move(label), std::move(value), true});
-            }
+            result.push_back(std::move(inset));
         }
-        result.push_back(std::move(inset));
         if (const auto bricks = conductor_.with().bricks; bricks) {
             // The learned model as its bricks: sizes, which change only when the session is started again.
             window::Inset model{.id = "model", .title = "Model", .note = "the bricks of the learned model, and what passes between them"};
