@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: EUPL-1.2
+// Author: Ambroise Leclerc
+//
+// WorldBolt - a kernel of the Vulkan backend (ADR-006)
+// Role: the normalisation of the rows of a matrix of `a` columns: from each element the mean of
+//       its row is taken, the result is divided by the root of the variance of the row plus
+//       `low`, multiplied by the weight of its column and added to its bias. The elements of a
+//       row are added in four partial sums.
+//
+// Every kernel has the same parameters and the same way of numbering its invocations, so that one
+// pipeline layout serves them all. An invocation computes one row of the result: the mean and the
+// variance of a row are computed once for all its elements.
+
+#version 450
+
+layout(local_size_x = 64) in;
+
+layout(push_constant) uniform Parameters {
+    uint count;  // rows to compute
+    uint stride; // invocations in one row of the dispatch
+    uint a;
+    uint b;
+    uint c;
+    float low;
+    float high;
+} p;
+
+layout(std430, set = 0, binding = 0) readonly buffer Input { float x[]; };
+layout(std430, set = 0, binding = 1) readonly buffer Weight { float w[]; };
+layout(std430, set = 0, binding = 2) readonly buffer Bias { float b[]; };
+layout(std430, set = 0, binding = 3) writeonly buffer Output { float y[]; };
+
+// A value divided by the largest magnitude of its row. A driver may divide by multiplying by one over the divisor, and
+// one over a number near the largest a 32-bit float holds is less than a normal one, which an adapter may take for 0:
+// both are brought down by the same power of two first.
+float over(float value, float largest) {
+    const float down = 5.421010862427522e-20; // two to the power of -64
+    return largest > 1.0 ? (value * down) / (largest * down) : value / largest;
+}
+
+void main() {
+    const uint row = gl_GlobalInvocationID.x + gl_GlobalInvocationID.y * p.stride;
+    if (row >= p.count) {
+        return;
+    }
+    const uint columns = p.a;
+    const uint first = row * columns;
+    vec4 partial = vec4(0.0);
+    uint k = 0;
+    for (; k + 4 <= columns; k += 4) {
+        partial += vec4(x[first + k], x[first + k + 1], x[first + k + 2], x[first + k + 3]);
+    }
+    float sum = (partial.x + partial.y) + (partial.z + partial.w);
+    for (; k < columns; ++k) {
+        sum += x[first + k];
+    }
+    const float mean = sum / float(columns);
+    partial = vec4(0.0);
+    k = 0;
+    for (; k + 4 <= columns; k += 4) {
+        const vec4 apart = vec4(x[first + k], x[first + k + 1], x[first + k + 2], x[first + k + 3]) - vec4(mean);
+        partial += apart * apart;
+    }
+    float squares = (partial.x + partial.y) + (partial.z + partial.w);
+    for (; k < columns; ++k) {
+        const float apart = x[first + k] - mean;
+        squares += apart * apart;
+    }
+    const float deviation = sqrt(squares / float(columns) + p.low);
+    if (isinf(sum) || isnan(sum) || isinf(squares) || isnan(squares) || squares == 0.0) {
+        // The sum of a row of large numbers, or of their squares, is more than a 32-bit float holds; or the squares of
+        // a row of small numbers are less than it holds, and came out as nothing. The row is normalised from its
+        // elements divided by the largest magnitude among them, which changes nothing of what a normalisation gives
+        // but what is added to the variance, divided twice by it too.
+        float largest = 0.0;
+        for (k = 0; k < columns; ++k) {
+            largest = max(largest, abs(x[first + k]));
+        }
+        if (largest == 0.0) {
+            // A row of nothing: its bias when something is added to its variance, and what is not a number when
+            // nothing is, as everywhere.
+            const float left = p.low > 0.0 ? 0.0 : p.low / p.low;
+            for (k = 0; k < columns; ++k) {
+                y[first + k] = left * w[k] + b[k];
+            }
+            return;
+        }
+        // The elements are divided by the largest of them, or by the root of what is added to the variance when that
+        // is larger: neither a square nor what is added, once divided, is then more than a 32-bit float holds, and
+        // whichever of the two is lost by being too small is small beside the other.
+        const float scale = max(largest, sqrt(p.low));
+        float scaledSum = 0.0;
+        for (k = 0; k < columns; ++k) {
+            scaledSum += over(x[first + k], scale);
+        }
+        const float scaledMean = scaledSum / float(columns);
+        float scaledSquares = 0.0;
+        for (k = 0; k < columns; ++k) {
+            const float apart = over(x[first + k], scale) - scaledMean;
+            scaledSquares += apart * apart;
+        }
+        const float scaledDeviation = sqrt(scaledSquares / float(columns) + over(over(p.low, scale), scale));
+        // A row of one large value has no variance, and what is added to it, divided twice by that value, is less than
+        // a 32-bit float holds: nothing is left of the row, as when the root is not nothing. With nothing added to the
+        // variance, the row is what is not a number, as everywhere.
+        const bool nothingLeft = scaledDeviation == 0.0 && p.low > 0.0;
+        for (k = 0; k < columns; ++k) {
+            const float left = nothingLeft ? 0.0 : (over(x[first + k], scale) - scaledMean) / scaledDeviation;
+            y[first + k] = left * w[k] + b[k];
+        }
+        return;
+    }
+    for (k = 0; k < columns; ++k) {
+        y[first + k] = (x[first + k] - mean) / deviation * w[k] + b[k];
+    }
+}

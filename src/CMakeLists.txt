@@ -104,7 +104,8 @@ if(worldbolt_has_vulkan_backend)
     set(worldbolt_kernel_dir "${CMAKE_CURRENT_BINARY_DIR}/kernels")
     file(MAKE_DIRECTORY ${worldbolt_kernel_dir})
     set(worldbolt_kernels)
-    foreach(kernel linear gelu add copy_columns mean_of_rows repeat_row clamp tile fill shape)
+    foreach(kernel linear gelu add copy_columns mean_of_rows repeat_row clamp tile fill shape normalise_rows attention_scores softmax_rows
+                   attention_sum)
         set(kernel_source "${CMAKE_CURRENT_SOURCE_DIR}/compute/shaders/${kernel}.comp")
         set(kernel_words "${worldbolt_kernel_dir}/${kernel}.spv.inc")
         add_custom_command(

@@ -34,6 +34,24 @@ public:
     /// the adapter: an output may differ from the reference's by this much times the larger of 1
     /// and the magnitude of its operand.
     static constexpr double geluTolerance = 2e-6;
+    /// The tolerance of the normalisation of rows: an output may differ from the reference's by
+    /// this much times the larger of 1 and the magnitude of the reference's output. It holds for
+    /// rows whose deviation, with what is added to their variance, is a thousandth of their
+    /// largest magnitude at least: a row nearly without variance is divided by nearly nothing.
+    /// A row whose sum or whose squares are more than a 32-bit float holds, and a row whose squares
+    /// are less than it holds, are normalised all the same, from their elements divided by the
+    /// largest magnitude among them.
+    static constexpr double normaliseTolerance = 5e-6;
+    /// The tolerance of attention: an output may differ from the reference's by this fraction of
+    /// the largest magnitude among the values of its column that it weighs. It holds for products
+    /// of magnitude up to 30 before their softmax: the exponential of the adapter is a 32-bit
+    /// float's. Products of numbers too large for a 32-bit float to multiply are computed from
+    /// rows divided by their largest magnitude, so that two of opposite signs cancel as they
+    /// should. A product that is itself too large for a 32-bit float is taken as larger than any
+    /// that is not; several such in a row share the weight, where the reference, which computes
+    /// in 64-bit floats, gives it to the largest: no tolerance holds there, and no result is not
+    /// a number.
+    static constexpr double attentionTolerance = 2e-6;
     // Sums of two tensors, concatenations, repetitions and clamps are expected to be the
     // reference's, except that Vulkan lets a driver give 0 for a value too small to be a normal
     // 32-bit float.
@@ -199,6 +217,11 @@ public:
     [[nodiscard]] Result<Tensor> meanOfRows(const Tensor& input) const override;
     [[nodiscard]] Result<Tensor> repeatRow(const Tensor& row, std::size_t rows) const override;
     [[nodiscard]] Result<Tensor> clamp(const Tensor& input, float low, float high) const override;
+    /// One kernel, an invocation for each row.
+    [[nodiscard]] Result<Tensor> normaliseRows(const Tensor& input, const Tensor& weight, const Tensor& bias, float epsilon) const override;
+    /// Three kernels, each on what the one before left on the adapter: the products of each head,
+    /// their softmax row by row, and the values added with those weights.
+    [[nodiscard]] Result<Tensor> attention(const Tensor& queries, const Tensor& keys, const Tensor& values, std::size_t heads) const override;
 
     [[nodiscard]] Activity activity() const;
     /// The largest tensor, in bytes, the adapter lets this backend hold in one buffer.

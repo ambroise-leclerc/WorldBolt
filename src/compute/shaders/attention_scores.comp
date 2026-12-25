@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: EUPL-1.2
+// Author: Ambroise Leclerc
+//
+// WorldBolt - a kernel of the Vulkan backend (ADR-006)
+// Role: the first part of attention with several heads: for each head, each row of the queries
+//       and each row of the keys, the product of the columns of that head of the two rows, times
+//       `low`, which is one over the root of the columns of a head. `a`: the columns of the
+//       queries and of the keys; `b`: the rows of the keys; `c`: the heads; `d`: the rows of the
+//       queries. The result has one row for each head and each row of the queries, head after
+//       head, and a column for each row of the keys. The products are added in four partial sums.
+//
+// Every kernel has the same parameters and the same way of numbering its invocations, so that one
+// pipeline layout serves them all. An invocation computes one element of the result.
+
+#version 450
+
+layout(local_size_x = 64) in;
+
+layout(push_constant) uniform Parameters {
+    uint count;  // elements to compute
+    uint stride; // invocations in one row of the dispatch
+    uint a;
+    uint b;
+    uint c;
+    float low;
+    float high;
+    uint d;
+} p;
+
+layout(std430, set = 0, binding = 0) readonly buffer Queries { float q[]; };
+layout(std430, set = 0, binding = 1) readonly buffer Keys { float k[]; };
+layout(std430, set = 0, binding = 2) writeonly buffer Output { float y[]; };
+
+// A value divided by the largest magnitude of its row. A driver may divide by multiplying by one over the divisor, and
+// one over a number near the largest a 32-bit float holds is less than a normal one, which an adapter may take for 0:
+// both are brought down by the same power of two first.
+float over(float value, float largest) {
+    const float down = 5.421010862427522e-20; // two to the power of -64
+    return largest > 1.0 ? (value * down) / (largest * down) : value / largest;
+}
+
+void main() {
+    const uint i = gl_GlobalInvocationID.x + gl_GlobalInvocationID.y * p.stride;
+    if (i >= p.count) {
+        return;
+    }
+    const uint columns = p.a;
+    const uint asked = p.b;
+    const uint width = columns / p.c;
+    const uint row = i / asked;
+    const uint head = row / p.d;
+    const uint qo = (row % p.d) * columns + head * width;
+    const uint ko = (i % asked) * columns + head * width;
+    vec4 partial = vec4(0.0);
+    uint n = 0;
+    for (; n + 4 <= width; n += 4) {
+        partial += vec4(q[qo + n], q[qo + n + 1], q[qo + n + 2], q[qo + n + 3]) * vec4(k[ko + n], k[ko + n + 1], k[ko + n + 2], k[ko + n + 3]);
+    }
+    float sum = (partial.x + partial.y) + (partial.z + partial.w);
+    for (; n < width; ++n) {
+        sum += q[qo + n] * k[ko + n];
+    }
+    if (isinf(sum) || isnan(sum)) {
+        // A product of two large numbers is more than a 32-bit float holds, and two such of opposite signs add up to
+        // nothing that is a number: each row is divided by its largest magnitude first. What comes out may still be
+        // infinite, when the product of the rows is: it then has its sign.
+        float ofQuery = 0.0;
+        float ofKey = 0.0;
+        for (n = 0; n < width; ++n) {
+            ofQuery = max(ofQuery, abs(q[qo + n]));
+            ofKey = max(ofKey, abs(k[ko + n]));
+        }
+        sum = 0.0;
+        for (n = 0; n < width; ++n) {
+            sum += over(q[qo + n], ofQuery) * over(k[ko + n], ofKey);
+        }
+        y[i] = ((sum * p.low) * ofQuery) * ofKey;
+        return;
+    }
+    y[i] = sum * p.low;
+}
