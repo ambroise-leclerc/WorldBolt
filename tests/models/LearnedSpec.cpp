@@ -910,6 +910,17 @@ const speclab::Register saysWhatItsBricksTook{"The patch predictor says what eac
             Assertions::assertTrue(ahead.parts.at(events->name("brick encoder")).times == 3 && ahead.parts.at(events->name("brick decoder")).times == 3,
                                    "a prediction further ahead is the model fed its own predictions: each step of the way has its bricks");
 
+            // Frames carried ahead in the latent space run the encoder once and the decoder for each: they are not said as the bricks of a prediction.
+            const Totals beforeRollout = events->totals();
+            Assertions::require(model.ahead(synthetic(100, 3), synthetic(100, 4), 3).has_value(), "three frames must be carried ahead");
+            const Totals rollout = since(events->totals(), beforeRollout);
+            for (const std::string_view name : PatchPredictor::brickNames) {
+                Assertions::assertTrue(rollout.parts.at(events->name(name)).times == 0, std::format("'{}' is not said for frames carried ahead in the latent space", name));
+            }
+            const Totals sofar = events->totals();
+            Assertions::assertTrue(sofar.parts.at(events->name("brick encoder")).times == sofar.parts.at(events->name("brick decoder")).times &&
+                                       sofar.parts.at(events->name("brick encoder")).times == sofar.parts.at(events->name("brick predictor")).times,
+                                   "so that the three bricks have run as many times as each other");
             // The latents computed again for a view are not a prediction: nothing is said of their bricks.
             const Totals beforeLatents = events->totals();
             Assertions::require(model.latentsOfPrediction().has_value(), "the latents of the step must be given");

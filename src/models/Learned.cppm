@@ -291,7 +291,9 @@ public:
         if (steps == 0) {
             return frames;
         }
-        auto first = lookAhead(previous, last, motion, true);
+        // Frames carried ahead in the latent space are not the prediction of a step: the encoder runs once for several
+        // frames and the decoder once for each, so that their bricks are not said as those of a prediction.
+        auto first = lookAhead(previous, last, motion);
         if (!first) {
             return std::unexpected(first.error());
         }
@@ -302,7 +304,7 @@ public:
         compute::Tensor changed = std::move(first->current); // the last frame and every change so far, not clamped
         frames.reserve(steps);
         for (std::size_t step = 0; step < steps; ++step) {
-            const auto change = timed(2, true, [&] { return decoder_.apply(compute, latentCurrent); });
+            const auto change = decoder_.apply(compute, latentCurrent);
             if (!change) {
                 return std::unexpected(change.error());
             }
