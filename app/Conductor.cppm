@@ -726,13 +726,7 @@ private:
                  .terms = run->chosen.learned != nullptr ? run->chosen.learned->terms() : std::nullopt,
                  .bricks = std::nullopt};
         if (const PatchPredictor* const learned = run->chosen.learned; learned != nullptr) {
-            const compute::Backend& backend = *learned->sharedBackend();
-            with_.bricks = BricksShown{.bricks = learned->bricks(),
-                                       .geometry = with_.stream.geometry,
-                                       .computedBy = backend.device().empty() ? std::format("the {} backend, on the processor", backend.name())
-                                                                              : std::format("the {} backend, on {}", backend.name(), backend.device()),
-                                       .computedAtOnce = backend.computesAtOnce(),
-                                       .timedByAdapter = backend.timesParts()};
+            with_.bricks = bricksShownOf(*learned, with_.stream.geometry);
         }
         shiftOffered_ = run->scene.metresPerColumn > 0.0;
         beforeStart_ = run->beforeRun;

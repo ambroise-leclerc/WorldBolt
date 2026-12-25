@@ -68,6 +68,17 @@ const speclab::Register everyOption{"Every option is read", "app,unit", [] {
             const auto runs = parse({"--encoder-info", "e.safetensors", "--encoder-plan", "p.wbplan"});
             Assertions::assertTrue(runs.has_value() && runs->encoderPlan == "p.wbplan", "and run again");
             const auto session = parse({"--model", "learned", "--weights", "w.safetensors", "--save-plan", "p.wbplan"});
+            const auto shared = parse({"--model", "learned", "--weights", "w.safetensors", "--view", "--bricks", "vulkan:avx2:half", "--adapter", "0"});
+            Assertions::assertTrue(shared.has_value() && shared->bricks == std::array{BackendKind::Vulkan, BackendKind::Avx2, BackendKind::Half} && shared->adapter == std::optional<std::size_t>{0},
+                                   "each brick of a learned model is given a backend");
+            for (const std::string_view wrong : {"vulkan", "vulkan:avx2", "vulkan:avx2:", "vulkan:avx2:half:half", ":avx2:half", "vulkan:fastest:half", "vulkan:avx2:abacus", ""}) {
+                Assertions::assertTrue(!parse({"--model", "learned", "--weights", "w.safetensors", "--bricks", wrong}).has_value(), std::format("'{}' is not three backends", wrong));
+            }
+            for (const auto& [option, given] : {std::pair{"--backend", "avx2"}, std::pair{"--model-plan", "p.wbplan"}, std::pair{"--save-plan", "p.wbplan"}, std::pair{"--adapter", "0"}}) {
+                Assertions::assertTrue(!parse({"--model", "learned", "--weights", "w.safetensors", "--bricks", "avx2:half:avx2", option, given}).has_value(),
+                                       std::format("{} is not used beside bricks on the processor", option));
+            }
+            Assertions::assertTrue(!parse({"--bricks", "avx2:half:avx2"}).has_value(), "nor bricks without a learned model");
             const auto bySaved = parse({"--model", "learned", "--weights", "w.safetensors", "--view", "--model-plan", "p.wbplan"});
             Assertions::assertTrue(session.has_value() && session->savePlan == "p.wbplan" && bySaved.has_value() && bySaved->modelPlan == "p.wbplan", "a session keeps the plan it takes, or takes one that was kept");
             Assertions::assertTrue(!parse({"--save-plan", "p.wbplan"}).has_value() && !parse({"--model-plan", "p.wbplan"}).has_value() &&

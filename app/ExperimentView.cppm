@@ -188,6 +188,8 @@ constexpr std::array<std::string_view, 4> sourceExtensions{".wbrec", ".nii", ".m
 constexpr std::string_view asOpenedOn = "as opened";
 /// The answer that stands for the plan an experiment holds, as who computes its model.
 constexpr std::string_view byItsPlan = "plan";
+/// And the one that stands for the backends its bricks are each computed by.
+constexpr std::string_view brickByBrick = "bricks";
 
 /// A path without what a folder can be written with at its end: "series/" is the folder "series".
 [[nodiscard]] std::filesystem::path withoutMark(const std::filesystem::path& path) { return path.has_filename() ? path : path.parent_path(); }
@@ -338,6 +340,10 @@ struct ExperimentOpened {
             backend.answers.emplace(backend.answers.begin(), std::string{byItsPlan}, "the plan it holds");
             backend.value = byItsPlan;
         }
+        if (options.bricks) {
+            backend.answers.emplace(backend.answers.begin(), std::string{brickByBrick}, "a backend for each brick");
+            backend.value = brickByBrick;
+        }
         choices.push_back(std::move(backend));
     }
     return choices;
@@ -455,8 +461,9 @@ struct ExperimentOpened {
         if (!options.probeSweep && options.model == ModelKind::Shift) {
             options.model = ModelKind::Persistence;
         }
-    } else if (value != byItsPlan) {
+    } else if (value != byItsPlan && value != brickByBrick) {
         options.withoutPlan(); // a backend is asked for in its place
+        options.bricks.reset();
         options.backend = backendNamed(value).value_or(BackendKind::Fastest);
         if (!computesOnACard(options.backend)) {
             options.adapter.reset(); // an adapter is named for a card only
@@ -522,12 +529,12 @@ struct ExperimentOpened {
     std::string computed;
     for (const auto part : std::views::split(std::string_view{with.engine}, '\n')) {
         if (const std::string_view line{part}; line.starts_with("engine ")) {
-            computed = std::string{line.substr(line.find_first_not_of(' ', 6))};
+            computed += (computed.empty() ? "" : "; ") + std::string{line.substr(line.find_first_not_of(' ', 6))}; // one line for each brick of a model that is shared out
         }
     }
     box(1, ExperimentColours::model,
         std::format("the model\n{}\n\n{}", model,
-                    computed.empty() ? std::string{"a rule written in the code: nothing is learned, and no backend computes it"} : std::format("computed by the {}", computed)));
+                    computed.empty() ? std::string{"a rule written in the code: nothing is learned, and no backend computes it"} : std::format("computed by {}{}", options.bricks ? "" : "the ", computed)));
     box(2, ExperimentColours::outputs,
         std::format("what the session gives\nthe error of each prediction, scored before the model observes the frame{}",
                     with.robot.empty() ? std::string{} : std::format("\n\nand the place of the simulated arm, guided by the frames: nothing real is moved ({})", with.robot)));

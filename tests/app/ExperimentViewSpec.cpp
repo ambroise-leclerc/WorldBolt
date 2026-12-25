@@ -92,6 +92,11 @@ const speclab::Register choicesAreCommandLines{"What a window offers of an exper
             Assertions::assertTrue(!chosen(planned, "weights", "patch-predictor-v3.safetensors").planned() && chosen(planned, "weights", "patch-predictor-v6.safetensors").planned() &&
                                        chosen(planned, "scene", "6").planned(),
                                    "and other weights let it go, where the same ones and another scene do not");
+            Options shared = options;
+            shared.bricks = std::array{BackendKind::Reference, BackendKind::Half, BackendKind::Reference};
+            Assertions::assertTrue(experimentChoices(shared).back().value == "bricks" && chosen(shared, "backend", "bricks").bricks == shared.bricks && chosen(shared, "scene", "6").bricks == shared.bricks &&
+                                       !chosen(shared, "backend", "avx2").bricks.has_value(),
+                                   "a model whose bricks are shared out says so, and one backend asked for computes them all");
 
             // What is not offered is not taken.
             for (const auto& [id, value, said] : {std::tuple{"scene", "4000", "'4000' is not an answer of the choice 'scene'"}, std::tuple{"backend", "quantum", "'quantum' is not an answer of the choice 'backend'"},

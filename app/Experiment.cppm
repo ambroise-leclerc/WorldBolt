@@ -28,8 +28,8 @@ import worldbolt.app.options;
 export namespace worldbolt::app {
 
 /// The options that define an experiment: a command line that reads an experiment gives none of them.
-constexpr std::array<std::string_view, 21> experimentOptions{"--source", "--input",  "--modality", "--origin",     "--window", "--model", "--weights",
-                                                             "--backend", "--adapter", "--lane",     "--size",       "--probe-sweep", "--pulsation", "--scene", "--second-cavity",
+constexpr std::array<std::string_view, 22> experimentOptions{"--source", "--input",  "--modality", "--origin",     "--window", "--model", "--weights",
+                                                             "--backend", "--bricks", "--adapter", "--lane",     "--size",       "--probe-sweep", "--pulsation", "--scene", "--second-cavity",
                                                              "--robot",  "--guide",   "--anticipate", "--drift",    "--frames", "--seed"};
 
 /// What a session measured when its experiment was saved.
@@ -138,6 +138,9 @@ struct Experiment {
         if (options.backend != BackendKind::Fastest && !options.planned()) {
             add("--backend", std::string{nameOf(options.backend)});
         }
+        if (options.bricks) {
+            add("--bricks", std::format("{}:{}:{}", nameOf((*options.bricks)[0]), nameOf((*options.bricks)[1]), nameOf((*options.bricks)[2])));
+        }
         if (options.adapter && !options.planned()) {
             add("--adapter", std::to_string(*options.adapter));
         }
@@ -169,7 +172,7 @@ struct Experiment {
         return fail(ErrorCode::InvalidArgument, "this session cannot be saved as an experiment: one of its motions, its pulsation or its window is a number the command line "
                                                 "does not give back to its last digit");
     }
-    if (back->source != options.source || back->model != options.model || back->frames != options.frames || back->scene != options.scene || back->secondCavity != options.secondCavity || back->robot != options.robot || back->backend != options.backend || back->anticipate != options.anticipate) {
+    if (back->source != options.source || back->model != options.model || back->frames != options.frames || back->scene != options.scene || back->secondCavity != options.secondCavity || back->robot != options.robot || back->backend != options.backend || back->bricks != options.bricks || back->anticipate != options.anticipate) {
         return fail(ErrorCode::InvalidArgument, "this session cannot be saved as an experiment: the command line does not give it back");
     }
     // The size and the seed are of the sources that make their frames: a file has its own size, and no seed.
@@ -423,7 +426,7 @@ struct Experiment {
         if (weights == experiment.digests.end() || weights->second != held->weights) {
             return fail(ErrorCode::Format, "the plan of the experiment is not one for the weights it was saved with");
         }
-        if (std::ranges::any_of(experiment.options, [](const auto& option) { return option.first == "--backend" || option.first == "--adapter"; })) {
+        if (std::ranges::any_of(experiment.options, [](const auto& option) { return option.first == "--backend" || option.first == "--bricks" || option.first == "--adapter"; })) {
             return fail(ErrorCode::Format, "the experiment names a backend beside its plan, which says who computes");
         }
     }

@@ -84,7 +84,7 @@ private:
 /// A learned model once prepared: what another model of the same weights is made from, without
 /// reading the weights or choosing a backend again.
 struct LearnedKept {
-    std::shared_ptr<const compute::Backend> backend;
+    PatchPredictor::Backends backends; ///< Of each brick.
     std::shared_ptr<const compute::WeightsFile> weights;
     FrameGeometry geometry{}; ///< What the plan was made for.
     std::string engine;       ///< The lines that say what it is computed with.
@@ -92,7 +92,7 @@ struct LearnedKept {
     /// command line or by measuring, and the accelerator when it is a card.
     BackendKind computedOn{BackendKind::Reference};
     std::optional<std::size_t> accelerator{};
-    compute::SplitPlan plan{}; ///< The plan as a file keeps it.
+    compute::SplitPlan plan{}; ///< The plan as a file keeps it. Of a model whose bricks were shared out, none.
 };
 
 /// The model, and for a learned one the lines that say what it was computed with.
@@ -119,7 +119,7 @@ struct ChosenModel {
         return ChosenModel{std::move(*shifted), {}, nullptr, std::nullopt};
     }
     if (options.model == ModelKind::Learned && kept != nullptr && kept->geometry == geometry) {
-        auto again = PatchPredictor::create(*kept->weights, kept->backend);
+        auto again = PatchPredictor::create(*kept->weights, kept->backends);
         if (!again) {
             return std::unexpected(again.error());
         }
@@ -127,6 +127,20 @@ struct ChosenModel {
         learned->seesColumnsOf(metresPerColumn);
         learned->tellBricks(events);
         return ChosenModel{std::move(*again), kept->engine, learned, *kept};
+    }
+    if (options.model == ModelKind::Learned && options.bricks) {
+        auto shared = prepareSharedOut(options, events);
+        if (!shared) {
+            return std::unexpected(shared.error());
+        }
+        PatchPredictor* const learned = shared->model.get();
+        const PatchPredictor::Backends& backends = learned->backends();
+        std::string engine = std::format("weights sha256 {}\n{}\nread        {}\nengine      encoder on the {}\nengine      predictor on the {}\nengine      decoder on the {}\nchosen      brick by brick, as asked: it is no plan, "
+                                         "and nothing measured that it is worth what crosses",
+                                         learned->weightsDigest(), describeTerms(learned->terms()), shared->weightsRead, describeEngine(*backends[0]), describeEngine(*backends[1]), describeEngine(*backends[2]));
+        learned->seesColumnsOf(metresPerColumn);
+        LearnedKept keep{.backends = backends, .weights = shared->weights, .geometry = geometry, .engine = engine, .accelerator = shared->accelerator};
+        return ChosenModel{std::move(shared->model), std::move(engine), learned, std::move(keep)};
     }
     if (options.model == ModelKind::Learned) {
         if (std::error_code ignored; !options.savePlan.empty() && std::filesystem::exists(std::filesystem::symlink_status(options.savePlan, ignored))) {
@@ -160,7 +174,7 @@ struct ChosenModel {
         PatchPredictor* const learned = prepared->model.get();
         learned->seesColumnsOf(metresPerColumn);
         const std::string& executor = prepared->plan.executor.name;
-        LearnedKept keep{.backend = prepared->backend,
+        LearnedKept keep{.backends = {prepared->backend, prepared->backend, prepared->backend},
                          .weights = prepared->weights,
                          .geometry = geometry,
                          .engine = engine,
@@ -376,7 +390,9 @@ struct Run {
 /// Computed by a plan, they hold that plan.
 [[nodiscard]] Options asComputed(const Options& options, const Run& run) {
     Options computed = options;
-    if (run.chosen.kept && options.model == ModelKind::Learned && options.planned()) {
+    if (run.chosen.kept && options.model == ModelKind::Learned && options.bricks) {
+        computed.adapter = run.chosen.kept->accelerator;
+    } else if (run.chosen.kept && options.model == ModelKind::Learned && options.planned()) {
         computed.modelPlan.clear();
         computed.modelPlanText = compute::fileTextOf(run.chosen.kept->plan); // the plan itself: its file can go
     } else if (run.chosen.kept && options.model == ModelKind::Learned) {

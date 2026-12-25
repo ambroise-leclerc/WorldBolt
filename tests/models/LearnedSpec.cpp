@@ -1120,6 +1120,112 @@ const speclab::Register holdsItsWeightsAndNoMore{"A model on a watched backend h
         .Execute();
 }};
 
+const speclab::Register computedBySeveral{"The bricks of the patch predictor are each computed by the backend they are given to", "models,integration", [] {
+    return speclab::Test("MOD-LEARNED-023")
+        .Then("in every way of sharing them between two backends, the predictions, the frames carried ahead and what passes between the bricks are those of the reference within the tolerance of the other; a card says it was given and gave back what crosses, and no more; a model whose bricks have no backend is refused", [] {
+            const std::filesystem::path sixth = std::filesystem::path{WORLDBOLT_MODELS_DIR} / "patch-predictor-v6.safetensors";
+            const auto weights = compute::readSafetensors(sixth);
+            Assertions::require(weights.has_value(), "version 6 must be readable");
+            const std::shared_ptr<const compute::Backend> reference = std::make_shared<const compute::ReferenceBackend>();
+            const Frame first = synthetic(7, 0);
+            const Frame second = synthetic(7, 1);
+            const PatchPredictor::Motion motion{.toLast = 0.75, .toNext = 1.25};
+            struct Given {
+                std::vector<float> numbers;
+            };
+            // Everything a model gives of two frames: the prediction, three frames ahead, and what passed.
+            const auto givenBy = [&](PatchPredictor& model) {
+                Given given;
+                const auto add = [&](std::span<const float> more) { given.numbers.insert(given.numbers.end(), more.begin(), more.end()); };
+                const auto next = model.step(first, second, motion);
+                Assertions::require(next.has_value(), "a step must be computed: {}", next ? "" : next.error().message);
+                add(next->pixels());
+                const auto ahead = model.ahead(first, second, 3, motion);
+                Assertions::require(ahead.has_value() && ahead->size() == 3, "three frames ahead must be computed: {}", ahead ? "" : ahead.error().message);
+                for (const Frame& frame : *ahead) {
+                    add(frame.pixels());
+                }
+                model.reset();
+                Assertions::require(model.observe(first).has_value() && model.observe(second).has_value(), "two frames are observed");
+                const auto passes = model.passesOfPrediction();
+                const auto latents = model.latentsOfPrediction();
+                Assertions::require(passes.has_value() && latents.has_value(), "what passes must be known");
+                for (const compute::Tensor* tensor : {&passes->latents.before, &passes->latents.ofLast, &passes->latents.predicted, &passes->change, &latents->predicted}) {
+                    add(*tensor->floats());
+                }
+                return given;
+            };
+            auto whole = PatchPredictor::create(*weights, reference);
+            Assertions::require(whole.has_value() && (*whole)->computedByOne(), "one backend computes every brick");
+            const Given expected = givenBy(**whole);
+            const auto farthest = [&](PatchPredictor& model) {
+                const Given given = givenBy(model);
+                Assertions::require(given.numbers.size() == expected.numbers.size(), "as many numbers");
+                double largest = 0.0;
+                for (std::size_t i = 0; i < given.numbers.size(); ++i) {
+                    largest = std::max(largest, static_cast<double>(std::abs(given.numbers[i] - expected.numbers[i])));
+                }
+                return largest;
+            };
+            const auto shared = [&](const std::shared_ptr<const compute::Backend>& other, unsigned ways) {
+                return PatchPredictor::Backends{(ways & 1U) != 0 ? other : reference, (ways & 2U) != 0 ? other : reference, (ways & 4U) != 0 ? other : reference};
+            };
+            // Two of the reference: nothing is lost in what crosses, to the last bit.
+            const std::shared_ptr<const compute::Backend> second_ = std::make_shared<const compute::ReferenceBackend>();
+            for (unsigned ways = 1; ways < 7; ++ways) {
+                auto model = PatchPredictor::create(*weights, shared(second_, ways));
+                Assertions::require(model.has_value() && !(*model)->computedByOne(), "the bricks must be shared out");
+                Assertions::assertEqual(0.0, farthest(**model));
+            }
+            constexpr double tolerance = 1e-5;
+            if (auto avx2 = compute::Avx2Backend::create(compute::probeProcessor().vectorUnits)) {
+                const std::shared_ptr<const compute::Backend> other = std::move(*avx2);
+                double largest = 0.0;
+                for (unsigned ways = 1; ways < 7; ++ways) {
+                    auto model = PatchPredictor::create(*weights, shared(other, ways));
+                    Assertions::require(model.has_value(), "the bricks must be shared out");
+                    largest = std::max(largest, farthest(**model));
+                }
+                std::println("bricks shared between the reference and AVX2, six ways: {:.2e} from the reference at most", largest);
+                Assertions::require(largest <= tolerance, "the largest difference is {}, above {}", largest, tolerance);
+            }
+            if (const auto adapters = compute::enumerateVulkanAdapters(); adapters && !adapters->empty()) {
+                const auto events = std::make_shared<EventStream>();
+                if (const auto card = compute::VulkanBackend::create(0, compute::hostDomain, events)) {
+                    double largest = 0.0;
+                    for (unsigned ways = 1; ways < 7; ++ways) {
+                        auto model = PatchPredictor::create(*weights, shared(*card, ways));
+                        Assertions::require(model.has_value(), "the bricks must be shared out with the card");
+                        largest = std::max(largest, farthest(**model));
+                        // What the card is given and gives back at a step: what goes into its bricks from another, and what comes out.
+                        const Totals before = events->totals();
+                        Assertions::require((*model)->step(first, second, motion).has_value(), "a step must be computed");
+                        const Totals during = since(events->totals(), before);
+                        std::uint64_t placed = 0;
+                        std::uint64_t fetched = 0;
+                        for (const auto& [executor, did] : during.executors) {
+                            placed += did.bytesPlaced;
+                            fetched += did.bytesFetched;
+                        }
+                        const bool encodes = (ways & 1U) != 0;
+                        const bool predicts = (ways & 2U) != 0;
+                        const bool decodes = (ways & 4U) != 0;
+                        const std::uint64_t frame = 4ULL * 128 * 128;
+                        const std::uint64_t latent = 4ULL * (*model)->bricks().latent * 256;
+                        const std::uint64_t in = (encodes ? 2 * frame : decodes ? frame : 0) + (predicts ? 4 * PatchPredictor::motionFeatures : 0) + (predicts && !encodes ? 2 * latent : 0) +
+                                                 (decodes && !predicts ? latent : 0);
+                        const std::uint64_t out = (encodes && !predicts ? 2 * latent : 0) + (predicts && !decodes ? latent : 0) + (decodes ? frame : 0);
+                        Assertions::require(placed == in && fetched == out, "sharing {}: the card is given {} bytes and gives back {}, not {} and {}", ways, in, out, placed, fetched);
+                    }
+                    std::println("bricks shared between the reference and a card, six ways: {:.2e} from the reference at most", largest);
+                    Assertions::require(largest <= tolerance, "the largest difference is {}, above {}", largest, tolerance);
+                }
+            }
+            Assertions::assertTrue(!PatchPredictor::create(*weights, PatchPredictor::Backends{reference, nullptr, reference}).has_value(), "a brick needs a backend");
+        })
+        .Execute();
+}};
+
 const speclab::Register trainedOnTheSimulatedSource{"Trained on the simulated source, the patch predictor does better than both references on it", "models,integration", [] {
     return speclab::Test("MOD-LEARNED-008")
         .Then("on a simulated stream kept out of training, versions 2 and 3 are below 0.8 times persistence, itself below linear extrapolation; version 1 is not", [] {

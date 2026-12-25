@@ -18,6 +18,7 @@ import worldbolt.events;
 import worldbolt.models.learned;
 import worldbolt.sinks;
 import worldbolt.compute.tensor;
+import worldbolt.compute.backend;
 import worldbolt.compute.vulkan.backend;
 import worldbolt.app.shown;
 import worldbolt.app.devices;
@@ -36,6 +37,24 @@ struct BricksShown {
     bool computedAtOnce{true};
     /// Or whether the adapter that computes it writes the time of each brick on its own clock.
     bool timedByAdapter{false};
+    /// Of a model whose bricks are not all computed by one backend, who computes each: the encoder, the predictor and the
+    /// decoder. Nothing when one computes them all, and the three members above say it.
+    struct Computed {
+        std::string by;    ///< The name of its backend, short enough for a box: "AVX2".
+        std::string where; ///< The backend and its device, as `computedBy` says them.
+        bool atOnce{true};
+        bool timedByAdapter{false};
+        std::size_t backend{0}; ///< The first brick its backend computes: two bricks of one number are on one backend.
+    };
+    std::optional<std::array<Computed, 3>> sharedOut{};
+    /// Whether what `from` gives is brought back and placed again for `to` to compute with.
+    [[nodiscard]] bool crosses(std::size_t from, std::size_t to) const noexcept {
+        return sharedOut && (*sharedOut)[from].backend != (*sharedOut)[to].backend;
+    }
+    /// Whether the time of a brick can be told.
+    [[nodiscard]] bool timedBrick(std::size_t brick) const noexcept {
+        return sharedOut ? (*sharedOut)[brick].atOnce || (*sharedOut)[brick].timedByAdapter : computedAtOnce || timedByAdapter;
+    }
 
     /// Patches in a frame.
     [[nodiscard]] std::size_t patches() const noexcept {
@@ -51,9 +70,33 @@ struct BricksShown {
 };
 
 /// What the stages of a prediction are called on a view, in the order of `PatchPredictor::stageNames`,
-/// where the operations are computed when they are asked and where they are only written down.
-[[nodiscard]] constexpr std::array<std::string_view, 7> stageWords(bool computedAtOnce) noexcept {
-    return {"frames cut", "patches placed", computedAtOnce ? "computed" : "written down", "handed over", "waited for", "brought back", "put back as an image"};
+/// where the operations are computed when they are asked and where they are only written down. Of a model whose bricks are
+/// shared out it is some of both, with what passes from one backend to another.
+[[nodiscard]] constexpr std::array<std::string_view, 7> stageWords(bool computedAtOnce, bool sharedOut = false) noexcept {
+    return {"frames cut", "patches placed", sharedOut ? "asked, brick after brick" : computedAtOnce ? "computed" : "written down", "handed over", "waited for", "brought back", "put back as an image"};
+}
+
+/// What the view of a model shows of `learned`, given frames of `geometry`.
+[[nodiscard]] BricksShown bricksShownOf(const PatchPredictor& learned, FrameGeometry geometry) {
+    const auto told = [](const compute::Backend& backend) {
+        return backend.device().empty() ? std::format("the {} backend, on the processor", backend.name()) : std::format("the {} backend, on {}", backend.name(), backend.device());
+    };
+    const compute::Backend& last = learned.backend();
+    BricksShown shown{.bricks = learned.bricks(), .geometry = geometry, .computedBy = told(last), .computedAtOnce = last.computesAtOnce(), .timedByAdapter = last.timesParts()};
+    if (!learned.computedByOne()) {
+        const PatchPredictor::Backends& backends = learned.backends();
+        shown.sharedOut.emplace();
+        for (std::size_t brick = 0; brick < backends.size(); ++brick) {
+            const compute::Backend& backend = *backends[brick];
+            (*shown.sharedOut)[brick] = {.by = std::string{backend.name()},
+                                         .where = told(backend),
+                                         .atOnce = backend.computesAtOnce(),
+                                         .timedByAdapter = backend.timesParts(),
+                                         .backend = static_cast<std::size_t>(std::ranges::find(backends, backends[brick]) - backends.begin())};
+        }
+        shown.computedBy = std::format("the encoder by {}; the predictor by {}; the decoder by {}", (*shown.sharedOut)[0].where, (*shown.sharedOut)[1].where, (*shown.sharedOut)[2].where);
+    }
+    return shown;
 }
 
 /// What each brick of a model took, as the model said it in the stream of the engine: the mean
@@ -239,6 +282,7 @@ struct ModelColours {
     static constexpr std::uint32_t decoder = 0xFF56D364U;   ///< The decoder: green.
     static constexpr std::uint32_t told = 0xFFC9D4E0U;      ///< What the predictor is given besides the latents of a patch.
     static constexpr std::uint32_t link = 0xFF7D8894U;      ///< What passes from one brick to the next.
+    static constexpr std::uint32_t crossing = 0xFFFF7B72U;  ///< And what goes from one backend to another on its way: coral.
     static constexpr std::uint32_t nothing = 0xFF1B2430U;   ///< In a map of what passes: a patch of which it is zero.
     static constexpr std::uint32_t darker = 0xFFB392F0U;    ///< In the map of the change: a patch that darkens, violet.
     static constexpr std::uint32_t lighter = 0xFF56D364U;   ///< And one that lightens: green, as the decoder.
@@ -296,6 +340,20 @@ struct ModelColours {
                                                              b.toldTheMotion ? ", displaced as the probe moved," : "", patches, b.pixels));
     drawing.rows.emplace_back("Weights", std::format("{} in all, read from the file of the model", shown.encoderWeights() + shown.predictorWeights() + shown.decoderWeights()));
     drawing.rows.emplace_back("Computed by", shown.computedBy);
+    if (shown.sharedOut) {
+        std::string crossing;
+        const auto add = [&](std::string text) { crossing += (crossing.empty() ? "" : "; ") + std::move(text); };
+        if (shown.crosses(0, 1)) {
+            add(std::format("the latents of the two frames, {} numbers each, from the encoder to the predictor", patches * b.latent));
+        }
+        if (shown.crosses(1, 2)) {
+            add(std::format("the latents predicted, {} numbers, from the predictor to the decoder", patches * b.latent));
+        }
+        if (shown.crosses(0, 2)) {
+            add(std::format("the last frame is placed twice, {} numbers each time, for the encoder and for the decoder, whose change is added to it", patches * b.pixels));
+        }
+        drawing.rows.emplace_back("What crosses", std::format("{}. What goes from a backend to another is brought back to the memory of the program, which waits for it, and placed where the other computes", crossing));
+    }
     const bool timed = times != nullptr && times->runs > 0;
     const auto took = [](double seconds) { return std::format("{:.3f} ms", seconds * 1e3); };
     if (timed) {
@@ -304,20 +362,25 @@ struct ModelColours {
             std::format("encoder {} for both frames, predictor {} with what it is given, decoder {}: the mean over the {} times each ran for a prediction since the "
                         "session was last started, {}{}",
                         took(times->seconds[0]), took(times->seconds[1]), took(times->seconds[2]), times->runs,
-                        shown.computedAtOnce ? "read by the model on the clock of the machine around each brick"
+                        shown.sharedOut ? "each read by the model on the clock of the machine where its backend computes at once, and written by the card on its own clock where a card computes it"
+                        : shown.computedAtOnce ? "read by the model on the clock of the machine around each brick"
                                              : "written by the card on its own clock, when it is done with what was asked before a brick and when it is done with the brick",
                         times->ofThePredictions()
                             ? std::format(". They are the bricks of the {} predictions the session asked for, each of which took {} as the session timed it: the other {} "
                                           "are the frames cut into patches, displaced, placed, summed, bounded and brought back{}",
                                           times->predictions, took(times->wholeSeconds), took(std::max(0.0, times->wholeSeconds - times->bricks())),
-                                          shown.computedAtOnce ? "" : ", and the kernels recorded, handed to the card and waited for")
+                                          shown.sharedOut        ? ", what crosses from one backend to another, and what a card is waited for"
+                                          : shown.computedAtOnce ? "" : ", and the kernels recorded, handed to the card and waited for")
                             : std::format(". The session asked for {} predictions and timed them; the bricks ran {} times: something else asked the model to predict, "
                                           "the guidance of the arm looking further ahead for one, and its runs are in these means. They are not compared with the time "
                                           "of a prediction of the session",
                                           times->predictions, times->runs)));
     } else {
         drawing.rows.emplace_back("Time of each brick",
-                                  !shown.computedAtOnce && !shown.timedByAdapter
+                                  shown.sharedOut && !(shown.timedBrick(0) && shown.timedBrick(1) && shown.timedBrick(2))
+                                      ? std::string{"not measured: one of the backends records its kernels and computes them together, and does not write the time of a part on its own clock; no mean is "
+                                                    "given of the bricks that are left"}
+                                  : !shown.sharedOut && !shown.computedAtOnce && !shown.timedByAdapter
                                       ? std::string{"not measured: what computes this model records its kernels and computes them together, once they are handed over, so that the "
                                                     "time around one brick is not the time it takes; and it does not write the time of a part on its own clock"}
                                       : std::string{"not measured: the model said nothing of its bricks yet, or was given no stream to say it in"});
@@ -326,7 +389,12 @@ struct ModelColours {
         const auto& stage = *times->stages;
         drawing.rows.emplace_back(
             "Where the time goes",
-            shown.computedAtOnce
+            shown.sharedOut
+                ? std::format("a prediction takes {}, read by the model on the clock of the machine: {} to displace the frames and cut them into patches, {} to place them where the encoder and the decoder "
+                              "compute, {} to ask its operations, which is computing those of a backend that computes at once, and waiting for what crosses from one backend to another; then, for the "
+                              "last backend, {} to hand its operations over, {} to wait until they are done, {} to bring the result back, and {} to put it back as an image",
+                              took(times->allStages()), took(stage[0]), took(stage[1]), took(stage[2]), took(stage[3]), took(stage[4]), took(stage[5]), took(stage[6]))
+            : shown.computedAtOnce
                 ? std::format("a prediction takes {}, read by the model on the clock of the machine: {} to displace the frames and cut them into patches, {} to compute its operations one after the "
                               "other, {} to put the predicted patches back as an image; nothing is moved, since they are computed where the program reads",
                               took(times->allStages()), took(stage[0]), took(stage[2]), took(stage[6]))
@@ -385,7 +453,7 @@ struct ModelColours {
         const float x1 = where.x + where.width - pad;
         const float y1 = where.y + where.height - pad;
         const float y0 = y1 - 10.0F;
-        const auto names = stageWords(shown.computedAtOnce);
+        const auto names = stageWords(shown.computedAtOnce, shown.sharedOut.has_value());
         const double whole = times->allStages();
         std::string said = std::format("a prediction, {}: ", took(whole));
         double before = 0.0;
@@ -415,12 +483,17 @@ struct ModelColours {
         words(std::move(text), left(column) + 4.0F, y0 + 4.0F, left(column) + boxWidth - 4.0F, y1 - 4.0F, CaptionPlace::Inside);
     };
     // A link goes from the right edge of the box of one column to the left edge of the box of the next, at a height.
-    const auto link = [&](std::size_t from, float y, std::string text) {
+    // One that goes from a backend to another is drawn in the colour of what crosses, and says it.
+    const auto link = [&](std::size_t from, float y, std::string text, bool crosses = false) {
+        const std::uint32_t colour = crosses ? ModelColours::crossing : ModelColours::link;
+        if (crosses) {
+            text += ", crosses";
+        }
         const float x0 = left(from) + boxWidth;
         const float x1 = left(from + 1);
-        shapes.push_back({.kind = Shape::Kind::Line, .x0 = x0, .y0 = y, .x1 = x1, .y1 = y, .radius = 1.1F, .colour = ModelColours::link});
-        shapes.push_back({.kind = Shape::Kind::Line, .x0 = x1 - 6.0F, .y0 = y - 4.0F, .x1 = x1, .y1 = y, .radius = 1.1F, .colour = ModelColours::link});
-        shapes.push_back({.kind = Shape::Kind::Line, .x0 = x1 - 6.0F, .y0 = y + 4.0F, .x1 = x1, .y1 = y, .radius = 1.1F, .colour = ModelColours::link});
+        shapes.push_back({.kind = Shape::Kind::Line, .x0 = x0, .y0 = y, .x1 = x1, .y1 = y, .radius = 1.1F, .colour = colour});
+        shapes.push_back({.kind = Shape::Kind::Line, .x0 = x1 - 6.0F, .y0 = y - 4.0F, .x1 = x1, .y1 = y, .radius = 1.1F, .colour = colour});
+        shapes.push_back({.kind = Shape::Kind::Line, .x0 = x1 - 6.0F, .y0 = y + 4.0F, .x1 = x1, .y1 = y, .radius = 1.1F, .colour = colour});
         words(std::move(text), x0 + 2.0F, y - 30.0F, x1 - 2.0F, y - 3.0F, CaptionPlace::Foot);
     };
     const float firstTop = top;
@@ -436,23 +509,25 @@ struct ModelColours {
     const std::string_view displaced = b.toldTheMotion ? "\n\ndisplaced as the probe moved" : "";
     box(0, firstTop, firstBottom, ModelColours::frame, std::format("the frame before\n{} x {}{}", shown.geometry.width, shown.geometry.height, displaced));
     box(0, secondTop, secondBottom, ModelColours::frame, std::format("the last frame\n{} x {}{}", shown.geometry.width, shown.geometry.height, displaced));
-    box(1, firstTop, firstBottom, ModelColours::encoder, std::format("encoder\n{} > {} > {}", b.pixels, b.encoderHidden, b.latent));
+    // Who computes a brick is said in its box where they are not all on one backend.
+    const auto by = [&](std::size_t brick) { return shown.sharedOut ? std::format("\non {}", (*shown.sharedOut)[brick].by) : std::string{}; };
+    box(1, firstTop, firstBottom, ModelColours::encoder, std::format("encoder\n{} > {} > {}{}", b.pixels, b.encoderHidden, b.latent, by(0)));
     box(1, secondTop, secondBottom, ModelColours::encoder,
         timed ? std::format("encoder\nthe same weights\n\n{} each time, for both frames", took(times->seconds[0])) : std::string{"encoder\nthe same weights"});
     box(2, firstTop, secondBottom, ModelColours::predictor,
-        std::format("predictor\n{} > {} > {}\n\nfor each patch: its two latents, the mean latent of each frame{}{}", b.predictorInputs, b.predictorHidden, b.latent,
+        std::format("predictor\n{} > {} > {}{}\n\nfor each patch: its two latents, the mean latent of each frame{}{}", b.predictorInputs, b.predictorHidden, b.latent, by(1),
                     b.toldTheMotion ? std::format(", and the motion told, {} numbers", b.motionFeatures) : std::string{},
                     timed ? std::format("\n\n{} each time", took(times->seconds[1])) : std::string{}));
     box(3, firstTop, secondBottom, ModelColours::decoder,
-        std::format("decoder\n{} > {} > {}{}", b.latent, b.decoderHidden, b.pixels, timed ? std::format("\n\n{} each time", took(times->seconds[2])) : std::string{}));
+        std::format("decoder\n{} > {} > {}{}{}", b.latent, b.decoderHidden, b.pixels, by(2), timed ? std::format("\n\n{} each time", took(times->seconds[2])) : std::string{}));
     box(4, firstTop, secondBottom, ModelColours::frame,
         std::format("the frame predicted\n{} x {}\n\nthe last frame{} plus the change, kept between 0 and 1", shown.geometry.width, shown.geometry.height,
                     b.toldTheMotion ? ", displaced," : ""));
     link(0, firstMiddle, patchesSaid);
     link(0, secondMiddle, patchesSaid);
-    link(1, firstMiddle, latentsSaid);
-    link(1, secondMiddle, latentsSaid);
-    link(2, 0.5F * (firstMiddle + secondMiddle), latentsSaid);
+    link(1, firstMiddle, latentsSaid, shown.crosses(0, 1));
+    link(1, secondMiddle, latentsSaid, shown.crosses(0, 1));
+    link(2, 0.5F * (firstMiddle + secondMiddle), latentsSaid, shown.crosses(1, 2));
     link(3, 0.5F * (firstMiddle + secondMiddle), patchesSaid);
     if (passes) {
         // A map under a link: a square for each patch, where the patch is in the frame.
