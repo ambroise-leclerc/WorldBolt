@@ -67,7 +67,9 @@ int runHeadless(const app::Options& options, const app::Experiment* experiment) 
         std::print("{}", app::compareWithSaved(options.experiment, *experiment, measured));
     }
     if (!options.saveExperiment.empty()) {
-        const auto experimentNow = app::experimentAfter(options, *before, measured);
+        // Saved with the backend that computed it, where it was left to choose.
+        const auto experimentNow = app::experimentAfter(app::asComputed(options, **run), *before, measured,
+                                                        (*run)->chosen.learned != nullptr ? std::string_view{(*run)->chosen.learned->weightsDigest()} : std::string_view{});
         if (!experimentNow) {
             return report(experimentNow.error());
         }

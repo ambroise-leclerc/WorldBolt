@@ -154,6 +154,15 @@ const speclab::Register goesToTheCommandLineAndBack{"What defines an experiment 
             shown.plan = true;
             shown.closeAfter = 5;
             Assertions::assertTrue(experimentArguments(shown) == experimentArguments(Options{}), "a window, a file of events, a recording and a plan printed are how it is run");
+            // Weights a window was given to offer a learned model are not part of the experiment of another model.
+            Options offered;
+            offered.view = true;
+            offered.model = ModelKind::Linear;
+            offered.weights = third;
+            Options linear;
+            linear.model = ModelKind::Linear;
+            Assertions::assertTrue(experimentArguments(offered) == experimentArguments(linear) && givenBack(offered).has_value(),
+                                   "a session of another model names no weights");
             // A file is named by its whole path, wherever the experiment is run from.
             Options relative;
             relative.source = SourceKind::Replay;
@@ -308,6 +317,14 @@ const speclab::Register runsAgainTheSame{"A session run again from its experimen
                 }
                 const auto after = experimentAfter(watched, *before, measured);
                 Assertions::require(!after.has_value() && after.error().message.contains("changed while it ran"), "weights that changed during the run leave no experiment");
+                // Weights changed between the hashing and the reading: the file holds what was hashed, and the model read something else.
+                const auto changedBefore = experimentOf(watched);
+                Assertions::require(changedBefore.has_value(), "the changed file is hashed");
+                const auto readOther = experimentAfter(watched, *changedBefore, measured, savedWith);
+                Assertions::require(!readOther.has_value() && readOther.error().message.contains("are not those its file holds now"),
+                                    "weights the model did not read leave no experiment");
+                Assertions::assertTrue(experimentAfter(watched, *changedBefore, measured, changedBefore->digests.at("weights")).has_value(),
+                                       "weights the model read, unchanged, are saved");
             }
             // An experiment that names weights, or an input, and holds no digest of them is not run: it could not refuse others.
             {

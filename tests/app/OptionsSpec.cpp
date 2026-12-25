@@ -91,6 +91,7 @@ const speclab::Register everyOption{"Every option is read", "app,unit", [] {
                                        volume->origin == Provenance::Simulated,
                                    "the source, the modality and the origin given");
             Assertions::assertTrue(volume->window == std::pair{-160.0, 240.0}, "the window given");
+            Assertions::assertTrue(parse({"--view", "--save-experiment", "window.wbexp"}).has_value(), "a window saves the experiment of its session too");
             const auto kept = parse({"--frames", "20", "--save-experiment", "session.wbexp"});
             Assertions::require(kept.has_value() && kept->saveExperiment == "session.wbexp" && kept->experiment.empty(), "a session can be saved as an experiment once it has run");
             const auto anticipating = parse({"--source", "simulated", "--robot", "--anticipate", "2"});
@@ -231,7 +232,6 @@ const speclab::Register refusals{"A command line that cannot be honoured is refu
                 {"--view", "--train-loop"},
                 {"--save-experiment"},
                 {"--ui", "--save-experiment", "e.wbexp"},
-                {"--view", "--save-experiment", "e.wbexp"},
                 {"--experiment", "e.wbexp", "--record", "./e.wbexp"},
                 {"--experiment", "e.wbexp", "--events-file", "e.wbexp"},
                 {"--probe", "--save-experiment", "e.wbexp"},

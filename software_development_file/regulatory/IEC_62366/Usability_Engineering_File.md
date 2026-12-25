@@ -157,6 +157,18 @@ the panel, which leaves a gap beside it; and the lines of the panels that float,
 latents and a training, are not explained this way: their own fold says what they say and from
 what.
 
+With `--save-experiment` the window has a button that saves the session as it stands as an
+experiment, and then says the name of the file it wrote. It was pressed with a real pointer in
+the GNOME Shell without a screen, on the development machine, on 2026-12-25: no person used it.
+The session was at its frame 488, computed on the graphics card; its file, run again without a
+window on the same machine, gave the same error to its last digit and the same plan. Known
+problems: the file is named on the command line, and the window cannot choose another; the
+button says the name of the last file and not where it is; what was saved is the session since
+its last start, which nothing on the screen says, so that a session whose model was just changed
+saves a few frames only; a refusal, of a file that changed for one, is said under the controls as
+any other and is easy to miss; and the window cannot open an experiment: it is given on the
+command line.
+
 Known problems: over the scene, the panels cover part of the images until they are moved or
 folded; choosing the learned model for the first time stops the panel from answering while
 the model is prepared, a time that was not measured; a session started again shows the figures of the last

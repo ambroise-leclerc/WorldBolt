@@ -41,7 +41,8 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   where it was computed.
 - An experiment as a file: `--save-experiment FILE` writes what a session is made of and what it
   measured; `--experiment FILE` runs it again and says whether the figures are the same. Weights
-  or an input that changed since are refused, by their SHA-256.
+  or an input that changed since are refused, by their SHA-256. With `--view`, a button of the
+  window saves the session as it stands, up to the frame it has reached.
 - `--anticipate N`: the guidance of the simulated arm looks at the frame the model predicts N
   frames further. Tried as a way to anticipate, and measured: it makes every guide worse, by
   0.07 to 0.09 mm at one frame, and from three frames the arm no longer follows the cavity.

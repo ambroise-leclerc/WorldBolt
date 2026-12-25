@@ -46,7 +46,7 @@
 | `worldbolt.app.explained` | `app/Explained.cppm` | `app_spec` (APP-EXPLAIN-001) |
 | `worldbolt.app.modelview` | `app/ModelView.cppm` | `app_spec` (APP-MODELVIEW-001, APP-MODELVIEW-002) |
 | `worldbolt.app.encoder` | `app/Encoder.cppm` | `app_spec` (APP-ENCODER-001, APP-ENCODER-002) |
-| `worldbolt.app.experiment` | `app/Experiment.cppm` | `app_spec` (APP-EXPER-001 to APP-EXPER-003) |
+| `worldbolt.app.experiment` | `app/Experiment.cppm` | `app_spec` (APP-EXPER-001 to APP-EXPER-004) |
 | `worldbolt.app.loop` | `app/Loop.cppm` | `app_spec` (APP-LOOP-001 to APP-LOOP-003) |
 | `worldbolt.app.latents` | `app/Latents.cppm` | `app_spec` (APP-LATENT-001, APP-LATENT-002) |
 | Training tool of versions 1 to 3 | `tools/train/train_patch_predictor.py` | by its golden examples, reproduced by `MOD-LEARNED-001` and `MOD-LEARNED-007`; kept as a record, not extended (ADR-018) |

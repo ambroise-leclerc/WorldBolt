@@ -30,6 +30,7 @@ import worldbolt.compute.vulkan.backend;
 import worldbolt.app.options;
 import worldbolt.app.engine;
 import worldbolt.app.run;
+import worldbolt.app.experiment;
 import worldbolt.app.shown;
 import worldbolt.app.devices;
 import worldbolt.app.latentview;
@@ -284,6 +285,32 @@ public:
         return start(ModelKind::Learned, &weights);
     }
 
+    /// The experiment of the session as it stands: what it is made of, with the backend that
+    /// computes it, the frames it has run so far as its frames, and what it measured over them.
+    /// Run again without a window, it is the same session up to this frame. Fails before the first
+    /// step, when a file the session reads changed since it started, and when one of its numbers
+    /// is one the command line would not give back. Asked for only by a conductor that was told
+    /// an experiment would be saved: it then hashed what the session reads when it started.
+    [[nodiscard]] Result<Experiment> experimentNow() {
+        const std::lock_guard session{session_};
+        if (run_ == nullptr || state_.steps == 0) {
+            return fail(ErrorCode::NotReady, "the session has run no frame yet: there is nothing to save of it");
+        }
+        if (!readAtStart_) {
+            return fail(ErrorCode::InvalidArgument, "this session was not told that its experiment would be saved: what it reads was not hashed when it started");
+        }
+        if (!*readAtStart_) {
+            return std::unexpected(readAtStart_->error());
+        }
+        Options options = asComputed(options_, *run_);
+        options.frames = state_.steps;
+        if (const auto writable = givenBack(options); !writable) {
+            return std::unexpected(writable.error());
+        }
+        return experimentAfter(options, **readAtStart_, measuredOf(run_->metrics.statistics(), run_->chosen.engine),
+                               run_->chosen.learned != nullptr ? std::string_view{run_->chosen.learned->weightsDigest()} : std::string_view{});
+    }
+
     /// The models a restart can choose: the reference predictors, the learned one when weights
     /// were given, and shifted persistence when the source says how far a pixel is.
     [[nodiscard]] std::vector<ModelKind> offered() const {
@@ -378,7 +405,8 @@ public:
     }
 
 private:
-    Conductor(const Options& options, std::shared_ptr<EventStream> events) : options_{options}, events_{std::move(events)}, eventsPath_{options.eventsFile} {
+    Conductor(const Options& options, std::shared_ptr<EventStream> events)
+        : options_{options}, events_{std::move(events)}, eventsPath_{options.eventsFile}, saveExperimentTo_{options.saveExperiment} {
         options_.eventsFile.clear(); // no session makes a file of its own
     }
 
@@ -415,6 +443,11 @@ private:
         }
         // What was done to prepare the session is not the session's.
         run->beforeRun = events_ ? events_->totals() : Totals{};
+        // A session whose experiment may be saved says what it reads now, before it runs.
+        std::optional<Result<Experiment>> read;
+        if (!saveExperimentTo_.empty()) {
+            read = experimentOf(options);
+        }
 
         const std::lock_guard lock{mutex_};
         const bool first = run_ == nullptr;
@@ -446,6 +479,7 @@ private:
         if (weights != nullptr) {
             options_.weights = *weights;
         }
+        readAtStart_ = std::move(read);
         // The session that ran goes first: its sinks point to what is replaced next.
         run_ = std::move(run);
         shown_ = std::move(shown);
@@ -536,6 +570,9 @@ private:
     Options options_;
     std::shared_ptr<EventStream> events_;
     std::filesystem::path eventsPath_;
+    std::filesystem::path saveExperimentTo_; ///< Where the experiment of the session may be saved. Empty: nowhere.
+    /// What the session reads, hashed when it was last started. Nothing unless an experiment may be saved.
+    std::optional<Result<Experiment>> readAtStart_;
     /// The file of the events, when one was asked for. Declared before everything that computes:
     /// destroyed after it, so that what it gives back is written.
     std::shared_ptr<EventsFile> eventsFile_;
