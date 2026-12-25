@@ -240,6 +240,21 @@ build-gcc/app/worldbolt-train still[1-8].wbrec sweep[1-8].wbrec fast[1-4].wbrec 
     --validation heldsweep101.wbrec --actions --steps 24000 --report 4000 --output with-second-cavities.safetensors
 ```
 
+### With four
+
+The same question with `--cavities 4`: one that pulsates and three the tissue carries. Of the unseen
+scenes 101 to 116, seven have room for four. One recording each, the probe still, seed 5, 120 frames
+of 128 x 128, on the AVX2 backend, against persistence only. Measured on 2026-12-25.
+
+| Scene | 103 | 106 | 109 | 111 | 113 | 114 | 115 |
+|---|---|---|---|---|---|---|---|
+| Persistence | 0.001657 | 0.002150 | 0.002474 | 0.004360 | 0.003227 | 0.003551 | 0.004877 |
+| v6 | 0.001541 | 0.002027 | 0.001965 | 0.003270 | 0.002595 | 0.002718 | 0.003603 |
+| Version 6 under it by | 7.0 % | 5.7 % | 20.5 % | 25.0 % | 19.6 % | 23.5 % | 26.1 % |
+
+Version 6 holds on the seven. The scenes are not those of the table above, but for 103 and 106: the
+two say nothing of what a third and a fourth cavity add.
+
 ## The candidates of a training
 
 A training measures its weights every so many steps, and writes those of its last step, or with

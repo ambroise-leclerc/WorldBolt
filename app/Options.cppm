@@ -35,6 +35,9 @@ struct OpenedOn {
     std::optional<std::pair<double, double>> window{};
 };
 
+/// The most cavities a simulated scene can be asked: as many as the source gives one.
+constexpr std::size_t mostCavitiesAsked = 4;
+
 struct Options {
     SourceKind source{SourceKind::Synthetic};
     ModelKind model{ModelKind::Persistence};
@@ -59,9 +62,9 @@ struct Options {
     std::optional<double> pulsation{};
     /// With the simulated source: the number of the scene, 0 for the one of ADR-016.
     std::uint64_t scene{0};
-    /// With the simulated source: the scene has a second cavity, drawn from its number, which does
-    /// not pulsate and is carried by the tissue.
-    bool secondCavity{false};
+    /// With the simulated source: how many cavities the scene has, those beside the first drawn from
+    /// its number. They do not pulsate, and are carried by the tissue.
+    std::size_t cavities{1};
     /// A second predictor, which learns nothing, run on the same frames beside the model of the
     /// session. It changes nothing of what the session measures: it is how it is run, and no part
     /// of an experiment.
@@ -265,6 +268,8 @@ constexpr std::string_view usage =
     "  --second-cavity             with --source simulated, the scene has a second cavity, drawn from its\n"
     "                              number: it does not pulsate, and the tissue carries it as the first\n"
     "                              does. A scene with no room for one is refused\n"
+    "  --cavities N                with --source simulated, the scene has N cavities, from 1 to 4: one that\n"
+    "                              pulsates and others as that of --second-cavity, which is --cavities 2\n"
     "  --pulsation FRACTION        with --source simulated, how much the radius of the cavity changes,\n"
     "                              from 0, tissue that stays in place, to 0.5 (default: 0.2, or what the\n"
     "                              scene draws)\n"
@@ -808,7 +813,15 @@ template <typename Integer>
             }
             options.scene = *scene;
         } else if (argument == "--second-cavity") {
-            options.secondCavity = true;
+            options.cavities = 2;
+        } else if (argument == "--cavities") {
+            const auto text = value();
+            if (!text) { return std::unexpected(text.error()); }
+            const auto cavities = parseInteger<std::size_t>(*text);
+            if (!cavities || *cavities < 1 || *cavities > mostCavitiesAsked) {
+                return fail(ErrorCode::InvalidArgument, std::format("'{}' is not a number of cavities, from 1 to {}", *text, mostCavitiesAsked));
+            }
+            options.cavities = *cavities;
         } else if (argument == "--seed") {
             const auto text = value();
             if (!text) { return std::unexpected(text.error()); }
@@ -991,8 +1004,8 @@ template <typename Integer>
         if (options.backend == BackendKind::Fastest) {
             return fail(ErrorCode::InvalidArgument, "--video-ahead is used with --backend: a clip takes seconds, and nothing is measured to choose for it; --encoder-info with --encoder-video measures it");
         }
-        constexpr std::array<std::string_view, 20> used{"--video-ahead", "--video-clip", "--video-clips", "--video-phase", "--backend", "--adapter", "--by-parts", "--lane", "--source", "--input", "--modality",
-                                                        "--origin", "--window", "--seed", "--size", "--scene", "--second-cavity", "--pulsation", "--probe-sweep", "--probe-period"};
+        constexpr std::array<std::string_view, 21> used{"--video-ahead", "--video-clip", "--video-clips", "--video-phase", "--backend", "--adapter", "--by-parts", "--lane", "--source", "--input", "--modality",
+                                                        "--origin", "--window", "--seed", "--size", "--scene", "--second-cavity", "--cavities", "--pulsation", "--probe-sweep", "--probe-period"};
         for (const std::string_view argument : arguments) {
             if (argument.starts_with("--") && !std::ranges::contains(used, argument)) {
                 return fail(ErrorCode::InvalidArgument, std::format("--video-ahead runs no session: it is used with a source, a backend and how the weights are read, not with {}", argument));
@@ -1126,11 +1139,18 @@ template <typename Integer>
     if (options.scene != 0 && options.robot) {
         return fail(ErrorCode::InvalidArgument, "--scene is not used with --robot: the arm is guided over the scene of ADR-007, whose cavity is under its resting place");
     }
-    if (options.secondCavity && options.source != SourceKind::Simulated) {
-        return fail(ErrorCode::InvalidArgument, "--second-cavity is only used with --source simulated");
+    for (const std::string_view argument : arguments) {
+        if (argument == "--second-cavity" || argument == "--cavities") {
+            if (options.source != SourceKind::Simulated) {
+                return fail(ErrorCode::InvalidArgument, std::format("{} is only used with --source simulated", argument));
+            }
+            if (options.robot && options.cavities > 1) {
+                return fail(ErrorCode::InvalidArgument, std::format("{} is not used with --robot: the guidance of the arm looks for one cavity, and was never tried with more", argument));
+            }
+        }
     }
-    if (options.secondCavity && options.robot) {
-        return fail(ErrorCode::InvalidArgument, "--second-cavity is not used with --robot: the guidance of the arm looks for one cavity, and was never tried with two");
+    if (std::ranges::contains(arguments, std::string_view{"--second-cavity"}) && std::ranges::contains(arguments, std::string_view{"--cavities"})) {
+        return fail(ErrorCode::InvalidArgument, "--second-cavity and --cavities both say how many cavities the scene has: give one");
     }
     if (options.probeSweep && options.source != SourceKind::Simulated) {
         return fail(ErrorCode::InvalidArgument, "--probe-sweep is only used with --source simulated");

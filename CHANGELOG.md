@@ -39,6 +39,8 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- `--cavities N` gives a scene of the simulated source up to four cavities, one that pulsates and others the tissue carries;
+  the window has a choice for it, in place of the button that added a second.
 - The view of the model has a choice for each brick: the backend that computes it.
 - `--bricks ENC:PRED:DEC` computes each brick of the learned predictor by a backend of its own, and the view of the model
   says who computes each and what crosses.

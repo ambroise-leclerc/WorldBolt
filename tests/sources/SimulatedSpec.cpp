@@ -427,9 +427,7 @@ const speclab::Register secondCavityIsCarried{"A second cavity does not pulsate,
             config.cavityLateralMetres = -0.006;
             config.cavityDepthMetres = 0.020;
             // 4 mm of radius, 16 mm to the right of the first at rest, at the same depth.
-            config.secondRadiusMetres = 0.004;
-            config.secondLateralMetres = 0.010;
-            config.secondDepthMetres = 0.020;
+            config.others = {{.radiusMetres = 0.004, .lateralMetres = 0.010, .depthMetres = 0.020}};
             // What the physics predicts, by hand: tissue keeps its area, so a point 16 mm from the middle of the first at
             // rest is at sqrt(16^2 - 6^2 + R^2) mm of it when its radius is R. R = 7.5 mm at its largest: 16.62 mm.
             // R = 4.5 mm at its smallest: 15.50 mm. The second is then 10.62 mm and 9.50 mm across, and never moves in depth.
@@ -507,47 +505,115 @@ const speclab::Register secondCavityIsCarried{"A second cavity does not pulsate,
 
             // Without a second cavity, nothing is dark where it was.
             SimulatedUltrasoundConfig alone = config;
-            alone.secondRadiusMetres = 0.0;
+            alone.others.clear();
             const auto envelope = envelopeOf(alone, 0);
             const double tissue = meanOver(envelope, 256, 0, 4, 256, 16);
             Assertions::assertTrue(meanOver(envelope, 256, 180, 116, 204, 140) > 0.6 * tissue, "a scene without a second cavity has tissue there");
 
             // A second cavity in the first, or in its wall, is not a scene.
             SimulatedUltrasoundConfig inside2 = config;
-            inside2.secondLateralMetres = 0.006; // 12 mm from the first: 6 + 4 + 2 x 2.5 = 15 mm are needed
+            inside2.others[0].lateralMetres = 0.006; // 12 mm from the first: 6 + 4 + 2 x 2.5 = 15 mm are needed
             const auto refused = SimulatedUltrasoundSource::create(inside2);
             Assertions::require(!refused.has_value() && refused.error().code == ErrorCode::InvalidArgument && refused.error().message.contains("they would be in each other"),
                                 "two cavities that would be in each other are refused");
             SimulatedUltrasoundConfig negative = config;
-            negative.secondRadiusMetres = -0.004;
+            negative.others[0].radiusMetres = -0.004;
             Assertions::assertTrue(!SimulatedUltrasoundSource::create(negative).has_value(), "and so is a radius that is none");
 
             // A scene is given a second cavity from its number: the same each time, whole in the field of view, clear of the first.
-            std::size_t given = 0;
+            std::array<std::size_t, mostCavities + 1> given{};
             for (std::uint64_t number = 1; number <= 200; ++number) {
-                const SimulatedUltrasoundConfig scene = withSecondCavity(sceneOf(number));
-                const SimulatedUltrasoundConfig again = withSecondCavity(sceneOf(number));
-                Assertions::require(scene.secondRadiusMetres == again.secondRadiusMetres && scene.secondLateralMetres == again.secondLateralMetres &&
-                                        scene.secondDepthMetres == again.secondDepthMetres,
-                                    "the second cavity of scene {} is the same each time", number);
-                if (scene.secondRadiusMetres == 0.0) {
-                    continue; // no room in this scene
+                const SimulatedUltrasoundConfig scene = withCavities(sceneOf(number), mostCavities);
+                Assertions::require(scene.others == withCavities(sceneOf(number), mostCavities).others, "the cavities of scene {} are the same each time", number);
+                ++given[scene.others.size() + 1];
+                const SimulatedUltrasoundConfig two = withCavities(sceneOf(number), 2);
+                Assertions::require(two.others.size() == std::min<std::size_t>(1, scene.others.size()) && (two.others.empty() || two.others[0] == scene.others[0]),
+                                    "the second cavity of scene {} is the same whether there is a third or not", number);
+                for (std::size_t i = 0; i < scene.others.size(); ++i) {
+                    const CarriedCavity& other = scene.others[i];
+                    const double reach = other.radiusMetres;
+                    Assertions::require(other.radiusMetres >= 0.003 && other.radiusMetres <= 0.005 && std::abs(other.lateralMetres) + reach <= 0.019 + 1e-12 &&
+                                            other.depthMetres - reach >= 0.001 - 1e-12 && other.depthMetres + reach <= 0.039 + 1e-12,
+                                        "the {} cavity of scene {} is whole in the field of view, with 1 mm to spare", rankOf(i), number);
+                    const double apart = std::hypot(other.lateralMetres - scene.cavityLateralMetres, other.depthMetres - scene.cavityDepthMetres);
+                    Assertions::require(apart >= scene.cavityRadiusMetres * (1.0 + scene.cavityPulsation) + 2.0 * scene.wallThicknessMetres + other.radiusMetres + 0.001 - 1e-12,
+                                        "the {} cavity of scene {} is clear of the first at its largest", rankOf(i), number);
+                    for (std::size_t before = 0; before < i; ++before) {
+                        const CarriedCavity& one = scene.others[before];
+                        Assertions::require(std::hypot(other.lateralMetres - one.lateralMetres, other.depthMetres - one.depthMetres) >=
+                                                one.radiusMetres + other.radiusMetres + 2.0 * scene.wallThicknessMetres + 0.001 - 1e-12,
+                                            "the {} cavity of scene {} is clear of the {}", rankOf(i), number, rankOf(before));
+                    }
                 }
-                ++given;
-                const double reach = scene.secondRadiusMetres;
-                Assertions::require(scene.secondRadiusMetres >= 0.003 && scene.secondRadiusMetres <= 0.005 && std::abs(scene.secondLateralMetres) + reach <= 0.019 + 1e-12 &&
-                                        scene.secondDepthMetres - reach >= 0.001 - 1e-12 && scene.secondDepthMetres + reach <= 0.039 + 1e-12,
-                                    "the second cavity of scene {} is whole in the field of view, with 1 mm to spare", number);
-                const double apart = std::hypot(scene.secondLateralMetres - scene.cavityLateralMetres, scene.secondDepthMetres - scene.cavityDepthMetres);
-                Assertions::require(apart >= scene.cavityRadiusMetres * (1.0 + scene.cavityPulsation) + 2.0 * scene.wallThicknessMetres + scene.secondRadiusMetres + 0.001 - 1e-12 &&
-                                        SimulatedUltrasoundSource::create(scene).has_value(),
-                                    "the second cavity of scene {} is clear of the first at its largest, and the scene can be rendered", number);
+                Assertions::require(SimulatedUltrasoundSource::create(scene).has_value(), "and scene {} can be rendered", number);
             }
-            std::println("of the scenes 1 to 200, {} have room for a second cavity", given);
-            Assertions::assertTrue(given >= 150, "most scenes have room for a second cavity");
-            const std::string words = describeScene(withSecondCavity(sceneOf(3)));
+            std::println("of the scenes 1 to 200, {} have room for one cavity only, {} for two, {} for three and {} for four", given[1], given[2], given[3], given[4]);
+            Assertions::assertTrue(given[1] <= 50, "most scenes have room for a second cavity");
+            const std::string words = describeScene(withCavities(sceneOf(3), 2));
             Assertions::assertTrue(words.contains("a second cavity of") && words.contains("which does not pulsate and is carried by the tissue") && !describeScene(sceneOf(3)).contains("a second cavity"),
                                    words);
+        })
+        .Execute();
+}};
+
+const speclab::Register severalCavitiesAreCarried{"Several cavities are each carried by the tissue around the one that pulsates", "sources,unit", [] {
+    return speclab::Test("SRC-SIM-011")
+        .Then("of a scene of four, each of the three others is found where tissue that keeps its area puts it at each end of the cycle, with the area of its radius; two that would be in each other, and a fifth, are refused", [] {
+            SimulatedUltrasoundConfig config;
+            config.geometry = {256, 256};
+            config.attenuation = 0.0;
+            config.noiseDecibels = -200.0;
+            config.framesPerSecond = 48.0;
+            config.cyclesPerSecond = 1.0;
+            config.cavityRadiusMetres = 0.005;
+            config.cavityPulsation = 0.25;
+            config.cavityLateralMetres = 0.0;
+            config.cavityDepthMetres = 0.022;
+            // One to the left, one to the right and higher, one to the right and lower.
+            config.others = {{.radiusMetres = 0.0035, .lateralMetres = -0.0145, .depthMetres = 0.022},
+                             {.radiusMetres = 0.003, .lateralMetres = 0.011, .depthMetres = 0.010},
+                             {.radiusMetres = 0.004, .lateralMetres = 0.012, .depthMetres = 0.032}};
+            struct Part {
+                double left, right, top, bottom;
+            };
+            const std::array<Part, 3> parts{{{-0.0195, -0.0095, 0.016, 0.028}, {0.0065, 0.0165, 0.005, 0.0155}, {0.0065, 0.0185, 0.026, 0.0385}}};
+            double farthest = 0.0;
+            double leastMove = 1.0;
+            for (std::size_t each = 0; each < config.others.size(); ++each) {
+                const CarriedCavity& other = config.others[each];
+                std::array<Dark, 2> found{};
+                for (std::size_t end = 0; end < 2; ++end) {
+                    SimulatedUltrasoundConfig of = config;
+                    of.cyclePhase = end == 0 ? 0.25 : 0.75;
+                    for (std::uint64_t seed = 1; seed <= 8; ++seed) {
+                        of.seed = seed;
+                        const Dark one = darkIn(of, 0, parts[each].left, parts[each].right, parts[each].top, parts[each].bottom);
+                        found[end].area += one.area / 8.0;
+                        found[end].across += one.across / 8.0;
+                        found[end].depth += one.depth / 8.0;
+                    }
+                    // By hand, and not by the function of the source: r = sqrt(rho^2 - 5^2 + R^2), R = 6.25 or 3.75 mm.
+                    const double rho = std::hypot(other.lateralMetres, other.depthMetres - 0.022);
+                    const double radius = end == 0 ? 0.00625 : 0.00375;
+                    const double scale = std::sqrt(rho * rho - 0.005 * 0.005 + radius * radius) / rho;
+                    const double off = std::hypot(found[end].across - other.lateralMetres * scale, found[end].depth - 0.022 - (other.depthMetres - 0.022) * scale);
+                    farthest = std::max(farthest, off);
+                    Assertions::require(off < 0.0004, "the {} cavity is found {:.2f} mm from where the tissue carries it", rankOf(each), off * 1e3);
+                    Assertions::assertNear(std::numbers::pi * other.radiusMetres * other.radiusMetres, found[end].area, 2.0 * std::numbers::pi * other.radiusMetres * 0.0006, "its area is that of its radius");
+                }
+                leastMove = std::min(leastMove, std::hypot(found[0].across - found[1].across, found[0].depth - found[1].depth));
+            }
+            std::println("three cavities carried by the first: found {:.2f} mm at most from where the tissue puts them; each moves by {:.2f} mm at least over the cycle", farthest * 1e3, leastMove * 1e3);
+            Assertions::assertTrue(leastMove > 0.0005, "from one end of the cycle to the other each moves");
+
+            SimulatedUltrasoundConfig touching = config;
+            touching.others[2] = {.radiusMetres = 0.003, .lateralMetres = 0.011, .depthMetres = 0.019};
+            const auto refused = SimulatedUltrasoundSource::create(touching);
+            Assertions::require(!refused.has_value() && (refused.error().message.contains("the fourth cavity is") && refused.error().message.contains("they would be in each other")),
+                                "two that would be in each other are refused: {}", refused ? "" : refused.error().message);
+            SimulatedUltrasoundConfig five = config;
+            five.others.push_back({.radiusMetres = 0.001, .lateralMetres = -0.015, .depthMetres = 0.005});
+            Assertions::assertTrue(!SimulatedUltrasoundSource::create(five).has_value(), "and so is a fifth");
         })
         .Execute();
 }};
