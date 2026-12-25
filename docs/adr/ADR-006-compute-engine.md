@@ -81,8 +81,8 @@ tolerates.
    Training in the engine (automatic differentiation, optimisers) is not excluded and is not
    decided here: it needs its own record. Since [ADR-018](ADR-018-training-in-the-workshops-own-code.md)
    weights are trained by code of the workshop that is not the engine: this point stands.
-   [ADR-021](ADR-021-the-engine-does-not-learn-yet.md), proposed, is that record: it argues for
-   leaving the engine as it is, and says what would reopen the question.
+   [ADR-021](ADR-021-the-engine-does-not-learn-yet.md), accepted on 2026-12-25, is that
+   record: the engine is left as it is, and it says what would reopen the question.
 9. A learned model implements `WorldModel` and is scored in image space like any other (ADR-005).
    A model that predicts in a latent space may also expose its latents as tensors, for inspection
    and for measures of its own; they are never the basis of a comparison between two models.

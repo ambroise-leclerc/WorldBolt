@@ -1,9 +1,8 @@
 # ADR-021: The engine does not learn yet; training stays in the workshop's own trainer
 
 ## Status
-Proposed (2026-12-25). Whether the engine learns is a decision of the author's (roadmap, "Decisions
-that are the author's"). This record sets down what was measured, the choice it argues for, and
-what would reopen it; accepting it, or deciding otherwise, is the author's.
+Accepted (2026-12-25) by the author of the workshop, whose decision it was. It was proposed the same
+day. This record sets down what was measured, the choice that was made, and what would reopen it.
 
 ## Context
 [ADR-006](ADR-006-compute-engine.md), point 8, made the engine inference only "for now", and said

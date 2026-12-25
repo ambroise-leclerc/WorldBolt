@@ -1,8 +1,8 @@
 # ADR-020: A published data set is imported from files already fetched, against a manifest
 
 ## Status
-Proposed (2026-12-25). The import is implemented and tried on files built for it; no published set
-was imported yet.
+Accepted (2026-12-25) by the author of the workshop. It was proposed the same day, with the import
+implemented and tried on files built for it; no published set was imported yet.
 
 ## Context
 The workshop has never read an acquired sequence that someone published. The roadmap asks for a
