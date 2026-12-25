@@ -145,4 +145,65 @@ const speclab::Register asksTheLatents{"The latents of a model are asked for the
         .Execute();
 }};
 
+const speclab::Register asksWhileTheProbeMoves{"The phase of the cavity's cycle is told from the latents while the probe moves", "app,integration", [] {
+    return speclab::Test("APP-LATENT-003")
+        .Then("from two frames and from the latent predicted alone, whether the model is told the motion or not; what it is told changes its latents, and a motion that is none is refused", [] {
+            auto read = compute::readSafetensors(std::filesystem::path{WORLDBOLT_MODELS_DIR} / "patch-predictor-v6.safetensors");
+            Assertions::require(read.has_value(), "the committed weights must be readable");
+            const auto weights = std::make_shared<const compute::WeightsFile>(std::move(*read));
+            const auto backend = std::make_shared<const compute::ReferenceBackend>();
+            const LearnedMaker maker = [weights, backend] { return PatchPredictor::create(*weights, backend); };
+            LatentConditions conditions{.fitRuns = 3, .testRuns = 2, .frames = 60, .workers = std::max(1U, std::thread::hardware_concurrency()), .probeSweepMetres = 0.005};
+            const auto told = measureLatents(maker, conditions);
+            conditions.tellMotion = false;
+            const auto untold = measureLatents(maker, conditions);
+            conditions.probeSweepMetres = 0.0;
+            const auto still = measureLatents(maker, conditions);
+            Assertions::require(told.has_value() && untold.has_value() && still.has_value(), "the latents must be measured");
+            for (const auto& [name, measured] : {std::pair{"told", &*told}, std::pair{"untold", &*untold}}) {
+                std::println("version 6 while the probe goes 5 mm to each side, {}: one frame {:.1f} degrees, two frames {:.1f}, the latent predicted {:.1f}; the pixels of one frame {:.1f}, of two {:.1f}",
+                             name, measured->oneFrame.degrees, measured->twoFrames.degrees, measured->predicted.degrees, measured->pixelsOne.degrees, measured->pixelsTwo.degrees);
+                Assertions::assertTrue(measured->twoFrames.degrees < 15.0 && measured->predicted.degrees < 15.0, "two frames, and the latent predicted alone, tell the phase to 15 degrees at least");
+                // Each run starts elsewhere in its cycle: a line that read where the probe is would not find the phase in one frame.
+                Assertions::assertTrue(measured->oneFrame.degrees > 30.0, "one frame does not, wherever the probe is");
+            }
+            Assertions::assertTrue(told->predicted.degrees != untold->predicted.degrees && told->pixelsTwo.degrees == untold->pixelsTwo.degrees,
+                                   "what the model is told changes its latents, and not the pixels");
+            Assertions::assertTrue(still->pixelsTwo.degrees != untold->pixelsTwo.degrees, "a probe that moves gives other images than one that stays");
+            conditions.probeSweepMetres = -0.005;
+            Assertions::assertTrue(!measureLatents(maker, conditions).has_value(), "a negative distance is refused");
+            conditions.probeSweepMetres = 0.005;
+            conditions.probeSweepSeconds = 0.0;
+            Assertions::assertTrue(!measureLatents(maker, conditions).has_value(), "and so is a motion that takes no time");
+        })
+        .Then("the command line asks it, once of a model that cannot be told, and refuses it elsewhere", [] {
+            const auto parse = [](std::initializer_list<std::string_view> arguments) { return parseTrainOptions(std::vector<std::string_view>{arguments}); };
+            const auto options = parse({"--latents", "a.safetensors", "--probe-sweep", "5:4"});
+            Assertions::require(options.has_value() && options->latents.size() == 1 && options->latentsSweep.has_value(), "the motion goes with the weights to ask");
+            Assertions::assertTrue(std::abs(options->latentsSweep->first - 0.005) < 1e-12 && options->latentsSweep->second == 4.0, "in millimetres, then seconds");
+            for (const std::string_view wrong : {"5", "5:", ":4", "0:4", "-5:4", "5:0", "5:4s", "nan:4"}) {
+                Assertions::assertTrue(!parse({"--latents", "a.safetensors", "--probe-sweep", wrong}).has_value(), std::format("'{}' is not a motion", wrong));
+            }
+            Assertions::assertTrue(!parse({"a.wbrec", "--validation", "b.wbrec", "--output", "w.safetensors", "--probe-sweep", "5:4"}).has_value(), "a training is not asked under a motion");
+
+            TrainOptions asking;
+            asking.latents = {std::filesystem::path{WORLDBOLT_MODELS_DIR} / "patch-predictor-v3.safetensors", std::filesystem::path{WORLDBOLT_MODELS_DIR} / "patch-predictor-v6.safetensors"};
+            asking.latentsSweep = std::pair{0.005, 4.0};
+            std::ostringstream said;
+            const auto asked = runAskingLatents(asking, said, {.fitRuns = 2, .testRuns = 1, .frames = 40});
+            Assertions::require(asked.has_value(), "the weights must be asked: {}", asked ? "" : asked.error().message);
+            std::vector<std::string> starts;
+            for (const auto line : std::views::split(said.str(), '\n')) {
+                const std::string_view text{line};
+                if (text.contains("the probe moves")) {
+                    starts.emplace_back(text.substr(0, text.find("  the mean latent")));
+                }
+            }
+            Assertions::require(starts.size() == 3 && starts[0].contains("the probe moves") && !starts[0].contains("told") && starts[1].contains("it is told") && starts[2].contains("untold"),
+                                "version 3 is asked once, version 6 told and untold: {}", said.str());
+            Assertions::assertTrue(said.str().contains("while the probe goes 5 mm to each side and back in 4 s"), "the motion is said");
+        })
+        .Execute();
+}};
+
 } // namespace

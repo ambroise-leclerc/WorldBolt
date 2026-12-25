@@ -355,6 +355,27 @@ What these figures say and do not say:
   every version: version 6, which learned from cavities at other paces, was asked no more.
 - Latents are for inspection: they are never what two models are compared on (ADR-006, point 9).
 
+The probe stayed over the cavity in those runs. Asked again while it moves
+(`--probe-sweep`), on 2026-12-25, with the same seeds, each run starting elsewhere in the cycle so
+that where the probe is does not say the phase; versions 4 to 7 are told the motion, and the second
+figure is of the same model told nothing:
+
+| The probe goes | From | Pixels | v1 | v2 | v3 | v4 | v5 | v6 | v7 |
+|---|---|---|---|---|---|---|---|---|---|
+| 5 mm to each side and back in 4 s | Two frames | 5.8 | 4.6 | 3.9 | 3.9 | 4.0 / 3.9 | 4.6 / 4.4 | 4.2 / 3.9 | 4.2 / 4.2 |
+| | The latent predicted, alone | | 6.1 | 4.3 | 4.9 | 4.9 / 5.7 | 4.4 / 4.2 | 4.9 / 4.8 | 4.5 / 4.4 |
+| 10 mm to each side and back in 2 s | Two frames | 5.7 | 4.7 | 4.3 | 3.8 | 3.9 / 4.2 | 4.7 / 4.3 | 3.9 / 3.9 | 4.2 / 4.3 |
+| | The latent predicted, alone | | 6.3 | 5.1 | 5.8 | 5.4 / 7.8 | 4.7 / 4.7 | 5.0 / 5.8 | 4.7 / 6.1 |
+
+- **The phase is told as well while the probe moves as when it stays**, by every version. From one
+  frame it still is not: 42 to 47 degrees.
+- What is asked is the mean over the patches of a frame, and a mean does not say where in the frame
+  the cavity is: that a displaced cavity gives the same phase is in good part the mean's doing, and
+  is not shown of each patch.
+- Being told the motion helps the latent predicted under the faster sweep for versions 4, 6 and 7,
+  by 0.8 to 2.4 degrees, and does nothing for version 5. Each figure is from 4 runs: such
+  differences are small beside what other seeds could give, which was not measured.
+
 ## Patch predictor, version 7: trained three frames ahead
 
 The model, the format and the recordings of version 6, with the same 24,000 steps of 16 samples,
