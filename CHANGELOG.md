@@ -39,6 +39,8 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- The encoder of V-JEPA 2 ViT-L computed by the engine from its published weights, read part by part, and
+  compared with what its publisher's code gives of one video: within 9e-5 on a card, 1.6e-4 on AVX2.
 - A video encoder made of the blocks of a transformer (`worldbolt.models.video`), told where its tokens
   are by turning queries and keys. It shares its blocks with the image encoder. No published weights yet.
 - Two bricks for a video transformer: `Backend::turnPairs`, on every backend, and `PlaceTurns`, the

@@ -44,9 +44,10 @@ of 16-bit floats (`F16`, `BF16`), which it widens without changing a value.
 
 **Reading a file is not running a model.** The engine has the operations of the patch predictor
 and, since the image encoder, the normalisation of rows and attention with several heads: no
-convolution but one whose step is its size, which is a linear layer. Of the models below, one is
-assembled from its bricks and compared with what its publisher's code gives: DINOv2 small
-([the example and the figures](../../models/published/README.md)). What each other would need is
+convolution but one whose step is its size, which is a linear layer. Of the models below, two are
+assembled from its bricks and compared with what their publishers' code gives: DINOv2 small, and
+the encoder of V-JEPA 2 ViT-L
+([the examples and the figures](../../models/published/README.md)). What each other would need is
 in its `operations` field, and the [roadmap](../../docs/roadmap.md) says in what order it comes
 (track W).
 
