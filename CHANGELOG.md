@@ -39,6 +39,8 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- The catalogue of published weights has a written decision for each of eleven models for ultrasound, listed by `catalogue decisions`. It no
+  longer says that none is both permissively licensed and in safetensors: classifiers and a generator are. It says that EchoFM states two licences.
 - The speckle of the simulated source is compared with the whole law theory gives it. The record of the source says how much contrast its
   images lose because a pixel averages several samples.
 - `worldbolt-data --describe` writes the manifest of a published set from the folder it was fetched to. Two sequences of a published set were

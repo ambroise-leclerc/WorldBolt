@@ -40,7 +40,14 @@
    "dtypes": null,
    "operations": [],
    "verified": "primary",
-   "notes": "Google Drive folder linked from the README of github.com/kangluoyao/DreamReg (authors' repo). Folder title \"CAMUS\", one file. Size not shown by the folder view. The GitHub repo has no LICENSE file and the API reports no licence: no licence is stated for code or weights. Trained on the public CAMUS dataset."
+   "notes": "Google Drive folder linked from the README of github.com/kangluoyao/DreamReg (authors' repo). Folder title \"CAMUS\", one file. Size not shown by the folder view. The GitHub repo has no LICENSE file and the API reports no licence: no licence is stated for code or weights. Trained on the public CAMUS dataset.",
+   "subject": "ultrasound",
+   "decision": {
+    "taken_on": "2026-12-26",
+    "what": "waits for a statement of its authors",
+    "why": "A world model of ultrasound by its paper, but no licence is stated for the code or for the weights, and the file is .pth.tar. Its architecture was not read.",
+    "would_take": "A licence, from the authors; a file in safetensors; then a reading of its architecture."
+   }
   },
   {
    "id": "dreamreg-muregpro",
@@ -68,7 +75,14 @@
    "dtypes": null,
    "operations": [],
    "verified": "primary",
-   "notes": "Google Drive folder linked from the README of github.com/kangluoyao/DreamReg. Folder title \"Prostate\", one file. No licence stated (no LICENSE file in the repo). Trained on the public mu-RegPro dataset."
+   "notes": "Google Drive folder linked from the README of github.com/kangluoyao/DreamReg. Folder title \"Prostate\", one file. No licence stated (no LICENSE file in the repo). Trained on the public mu-RegPro dataset.",
+   "subject": "ultrasound",
+   "decision": {
+    "taken_on": "2026-12-26",
+    "what": "waits for a statement of its authors",
+    "why": "A world model of ultrasound by its paper, but no licence is stated for the code or for the weights, and the file is .pth.tar. Its architecture was not read.",
+    "would_take": "A licence, from the authors; a file in safetensors; then a reading of its architecture."
+   }
   },
   {
    "id": "chexworld",
@@ -2245,7 +2259,14 @@
     "rotary position embedding"
    ],
    "verified": "primary",
-   "notes": "Google Drive folder linked from the README of github.com/bowang-lab/EchoJEPA (arXiv 2602.02603). README sizes: 4.8 GB per ViT-L file, 1.5 GB for ViT-B (exact bytes not read). Trained on MIMIC-IV-ECHO (patient echocardiograms, \"accessed through PhysioNet\" per the README): the terms under which weights trained on it may be reused are not addressed in what was read. The larger EchoJEPA-G (18M proprietary videos) is not released (secondary source). No hub repository found."
+   "notes": "Google Drive folder linked from the README of github.com/bowang-lab/EchoJEPA (arXiv 2602.02603). README sizes: 4.8 GB per ViT-L file, 1.5 GB for ViT-B (exact bytes not read). Trained on MIMIC-IV-ECHO (patient echocardiograms, \"accessed through PhysioNet\" per the README): the terms under which weights trained on it may be reused are not addressed in what was read. The larger EchoJEPA-G (18M proprietary videos) is not released (secondary source). No hub repository found.",
+   "subject": "ultrasound",
+   "decision": {
+    "taken_on": "2026-12-26",
+    "what": "waits for a statement of its authors",
+    "why": "The nearest to the subject: a video world model of the family the engine computes already (V-JEPA 2 ViT-L), trained on echocardiograms. But no licence is stated for the checkpoints themselves, the terms under which weights trained on MIMIC-IV-ECHO may be reused were not found, and the files are .pt.",
+    "would_take": "The authors' licence for the checkpoints; a conversion to safetensors made outside the workshop, best by the authors; then the encoder that exists, compared with an example of theirs. Whether the files hold the predictor was not read."
+   }
   },
   {
    "id": "echo-clip",
@@ -2279,7 +2300,14 @@
     "contrastive projection"
    ],
    "verified": "primary",
-   "notes": "Official: zero_shot_example.py in github.com/echonet/echo_CLIP loads \"hf-hub:mkaichristensen/echo-clip\". open_clip .bin (pickle), no safetensors. Sibling mkaichristensen/echo-clip-r not inspected. README: fine-tuned on more than 1M echocardiogram image / report pairs (Cedars-Sinai patient data, not public)."
+   "notes": "Official: zero_shot_example.py in github.com/echonet/echo_CLIP loads \"hf-hub:mkaichristensen/echo-clip\". open_clip .bin (pickle), no safetensors. Sibling mkaichristensen/echo-clip-r not inspected. README: fine-tuned on more than 1M echocardiogram image / report pairs (Cedars-Sinai patient data, not public).",
+   "subject": "ultrasound",
+   "decision": {
+    "taken_on": "2026-12-26",
+    "what": "not used",
+    "why": "Two licences: mit on the Hub, the Cedars-Sinai \"Academic Software License\" in the authors' repository, which permits \"academic or nonprofit researchers\" only and prohibits \"further transferring the Software\". The file is a serialised object. It pairs images and text, and predicts nothing.",
+    "would_take": "One licence, from the authors."
+   }
   },
   {
    "id": "echoprime",
@@ -2317,7 +2345,14 @@
    "dtypes": null,
    "operations": [],
    "verified": "primary",
-   "notes": "Assets of GitHub release v1.0.0 (published 2024-10-15), sizes from the GitHub API. model_data.zip holds the encoder weights; the two .pt files are retrieval candidate embeddings, not model weights. amn23/echo-prime on the hub is a gated third-party copy labelled mit (UNOFFICIAL, conflicts with the authors' licence)."
+   "notes": "Assets of GitHub release v1.0.0 (published 2024-10-15), sizes from the GitHub API. model_data.zip holds the encoder weights; the two .pt files are retrieval candidate embeddings, not model weights. amn23/echo-prime on the hub is a gated third-party copy labelled mit (UNOFFICIAL, conflicts with the authors' licence).",
+   "subject": "ultrasound",
+   "decision": {
+    "taken_on": "2026-12-26",
+    "what": "not used",
+    "why": "The Cedars-Sinai \"Academic Software License\" permits \"academic or nonprofit researchers\" only and prohibits \"further transferring the Software -- including any derivatives\". No file is in safetensors. It pairs videos and text, and predicts nothing.",
+    "would_take": "Another licence, from the authors."
+   }
   },
   {
    "id": "usfm",
@@ -2351,7 +2386,14 @@
     "relative position bias"
    ],
    "verified": "primary",
-   "notes": "Official: Google Drive file linked from the README of github.com/openmedlab/USFM (\"The latest weight of USFM has been released\"). README: pretrained on about two million ultrasound images, multi-organ, multi-centre (the database itself is not public). UNOFFICIAL safetensors port: Larxel/USFM (cc-by-nc-4.0, model.safetensors 343072880 bytes, F32 85761984 parameters, \"converted from the official ... USFM_latest.pth\")."
+   "notes": "Official: Google Drive file linked from the README of github.com/openmedlab/USFM (\"The latest weight of USFM has been released\"). README: pretrained on about two million ultrasound images, multi-organ, multi-centre (the database itself is not public). UNOFFICIAL safetensors port: Larxel/USFM (cc-by-nc-4.0, model.safetensors 343072880 bytes, F32 85761984 parameters, \"converted from the official ... USFM_latest.pth\").",
+   "subject": "ultrasound",
+   "decision": {
+    "taken_on": "2026-12-26",
+    "what": "not used",
+    "why": "A .pth file, which nothing in the workshop loads. The same model is in safetensors, as a port.",
+    "would_take": "Nothing here: see usfm-safetensors-unofficial."
+   }
   },
   {
    "id": "usfm-safetensors-unofficial",
@@ -2387,7 +2429,14 @@
     "relative position bias"
    ],
    "verified": "primary",
-   "notes": "UNOFFICIAL mirror: card says \"Weights converted from the official openmedlab/USFM checkpoint USFM_latest.pth to BeitModel\". Same licence identifier as the official repo. Conversion fidelity not checked."
+   "notes": "UNOFFICIAL mirror: card says \"Weights converted from the official openmedlab/USFM checkpoint USFM_latest.pth to BeitModel\". Same licence identifier as the official repo. Conversion fidelity not checked.",
+   "subject": "ultrasound",
+   "decision": {
+    "taken_on": "2026-12-26",
+    "what": "first candidate",
+    "why": "The only general encoder of ultrasound images found in a format the engine reads. It is an image encoder, not a world model, and a port made by a third party. Both its card and the authors' repository state cc-by-nc-4.0.",
+    "would_take": "A bias of attention that depends on the relative position of two patches, which the engine does not have; an example computed by the code its publisher names, to compare the engine with, and the port compared with the authors' file by whoever makes that example. The weights are fetched, never committed, and their terms are said wherever they are used."
+   }
   },
   {
    "id": "echofm",
@@ -2406,8 +2455,8 @@
    ],
    "safetensors": false,
    "gated": false,
-   "licence": "cc-by-nc-4.0",
-   "licence_url": "https://huggingface.co/sekeun/EchoFM",
+   "licence": "CONFLICT: hub card metadata \"cc-by-nc-4.0\"; README of github.com/SekeunKim/EchoFM \"CC-BY-NC-ND 4.0\", \"only be used for non-commercial, academic research purposes\"",
+   "licence_url": "https://github.com/SekeunKim/EchoFM#license",
    "non_commercial": true,
    "official": true,
    "architecture": "ViT-L video masked autoencoder, input [B, 3, 32, 224, 224] (card)",
@@ -2420,7 +2469,123 @@
     "MLP (linear + GELU)"
    ],
    "verified": "primary",
-   "notes": "Hub repo whose card points to github.com/SekeunKim/EchoFM (owner name matches; the GitHub README was not read, so \"official\" rests on the card). .pth dict {\"model\", \"model_args\"}. Card: pretrained on about 41k apical echocardiogram clips (source of the clips not read)."
+   "notes": "Hub repo whose card points to github.com/SekeunKim/EchoFM, whose README links the same Hub repo (read on 2026-12-26). .pth dict {\"model\", \"model_args\"}. Card: pretrained on about 41k apical echocardiogram clips (source of the clips not read).",
+   "subject": "ultrasound",
+   "decision": {
+    "taken_on": "2026-12-26",
+    "what": "waits for a statement of its authors",
+    "why": "Two licences: cc-by-nc-4.0 on the Hub, \"CC-BY-NC-ND 4.0\" in the README of the code repository, which also prohibits commercial use of \"models trained on outputs from the EchoFM model\". The file is .pth. A masked autoencoder of video: it completes a clip, it does not predict the next images.",
+    "would_take": "One licence, from the authors; and a file in safetensors published by them, since the second licence is one of those named "NoDerivatives"."
+   }
+  },
+  {
+   "id": "lung-ultrasound-diffusion",
+   "bibliography": null,
+   "model": "UltraSound-lung (diffusion, example of a course)",
+   "source": "huggingface",
+   "repo": "Ketansomewhere/UltraSound-lung",
+   "repo_type": "model",
+   "revision": "55d9e95a8c0db21bea3ef77bfa1b950cd71dcd42",
+   "files": [
+    {
+     "path": "diffusion_pytorch_model.safetensors",
+     "bytes": 454741108,
+     "format": "safetensors"
+    }
+   ],
+   "safetensors": true,
+   "gated": false,
+   "licence": "mit",
+   "licence_url": "https://huggingface.co/Ketansomewhere/UltraSound-lung",
+   "non_commercial": false,
+   "official": true,
+   "architecture": "unconditional image diffusion (diffusers DDPMPipeline)",
+   "parameters": 113673219,
+   "dtypes": {
+    "F32": 113673219
+   },
+   "operations": [],
+   "verified": "primary",
+   "notes": "Card: the template of a course on diffusion models, not filled (\"Describe your model here\"). What it was trained on is not stated. Read on 2026-12-26.",
+   "subject": "ultrasound",
+   "decision": {
+    "taken_on": "2026-12-26",
+    "what": "not used",
+    "why": "It draws an image from noise and is given none: it predicts nothing of a sequence. What it was trained on is not stated.",
+    "would_take": "A stated origin of its training images, and a use for such a model in the workshop."
+   }
+  },
+  {
+   "id": "fetal-planes-swin",
+   "bibliography": null,
+   "model": "Classification of obstetric ultrasound planes (Swin-B)",
+   "source": "huggingface",
+   "repo": "Beijuka/ultrasound_plane_classification-swin-all-planes-class-weight-v1",
+   "repo_type": "model",
+   "revision": "09c1caebfc991f9cca71ffea0ea09bd01981b333",
+   "files": [
+    {
+     "path": "model.safetensors",
+     "bytes": 347527516,
+     "format": "safetensors"
+    }
+   ],
+   "safetensors": true,
+   "gated": false,
+   "licence": "apache-2.0",
+   "licence_url": "https://huggingface.co/Beijuka/ultrasound_plane_classification-swin-all-planes-class-weight-v1",
+   "non_commercial": false,
+   "official": true,
+   "architecture": "Swin-B, a classifier (fine-tuned from microsoft/swin-base-patch4-window7-224)",
+   "parameters": null,
+   "dtypes": null,
+   "operations": [],
+   "verified": "primary",
+   "notes": "Card, generated automatically: fine-tuned on marconilabmak/hash-ultrasound-image-classification, whose terms were not read. Read on 2026-12-26.",
+   "subject": "ultrasound",
+   "decision": {
+    "taken_on": "2026-12-26",
+    "what": "not used",
+    "why": "A classifier of single images: it names an anatomical plane and predicts nothing of a sequence. The terms of its training images were not read.",
+    "would_take": "A use for a classifier in the workshop; the windowed attention of Swin, which the engine does not have."
+   }
+  },
+  {
+   "id": "busi-siglip",
+   "bibliography": null,
+   "model": "Classification of breast ultrasound (SigLIP 2, BUSI)",
+   "source": "huggingface",
+   "repo": "ghostsas001/busi-breast-ultrasound-siglip",
+   "repo_type": "model",
+   "revision": "0cb9a9e1671176a29f663a7c79e7437061746961",
+   "files": [
+    {
+     "path": "model.safetensors",
+     "bytes": 371571068,
+     "format": "safetensors"
+    }
+   ],
+   "safetensors": true,
+   "gated": false,
+   "licence": "apache-2.0",
+   "licence_url": "https://huggingface.co/ghostsas001/busi-breast-ultrasound-siglip",
+   "non_commercial": false,
+   "official": true,
+   "architecture": "SigLIP 2 ViT-B/16, a classifier (fine-tuned from google/siglip2-base-patch16-224)",
+   "parameters": 92886531,
+   "dtypes": {
+    "F32": 92886531
+   },
+   "operations": [],
+   "verified": "primary",
+   "notes": "Card: three classes, 87.18 % accuracy on 78 held-out images; it says itself that duplicated images of BUSI may be on both sides of its split. The terms of BUSI were not read. Read on 2026-12-26.",
+   "subject": "ultrasound",
+   "decision": {
+    "taken_on": "2026-12-26",
+    "what": "not used",
+    "why": "A classifier of lesions: it predicts nothing of a sequence, and a diagnosis is not what the workshop is for (ADR-009).",
+    "would_take": "Nothing: it is outside what the workshop does."
+   }
   }
  ]
 }
