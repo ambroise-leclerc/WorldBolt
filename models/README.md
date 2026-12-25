@@ -176,8 +176,8 @@ What these figures say and do not say:
 - It is one kind of second structure: a hole that does not pulsate, of 3 to 5 mm, of the same
   first-order model. A model that predicts patch by patch has seen dark patches with a bright
   edge; it has not seen two things that move differently, and here the second barely moves.
-- Nothing was trained on these scenes, and the loop of the arm was not tried with two cavities:
-  its guidance looks for one.
+- None of these versions was trained on such scenes, and the loop of the arm was not tried with
+  two cavities: its guidance looks for one.
 
 ```bash
 for n in 102 103 104 105 106 107 108; do
@@ -186,6 +186,52 @@ for n in 102 103 104 105 106 107 108; do
 done
 build-gcc/app/worldbolt-train --score models/patch-predictor-v4.safetensors models/patch-predictor-v6.safetensors models/patch-predictor-v7.safetensors \
     --on two10[2-8].wbrec twosweep10[2-8].wbrec
+```
+
+### Does it help to have seen two? Not that these figures can tell
+
+Two trainings, each on the 88 recordings of version 6 and 44 more, with the same steps, samples and
+seed as version 6. The 44 are of scenes 1 to 48, 28 with the probe still and 16 swept; scenes 2, 16,
+17 and 26 have no room for a second cavity and are left out of both. In the first training they have
+a second cavity. In the other, its control, the same scenes have one, drawn from other seeds: it
+says what 44 more recordings bring by themselves. Mean squared error on the unseen recordings, on
+2026-12-25:
+
+| | Version 6 | Trained with second cavities | Its control |
+|---|---|---|---|
+| 14 recordings with a second cavity | 0.002424 | 0.002411 | 0.002416 |
+| 16 recordings with one cavity | 0.002363 | 0.002360 | 0.002356 |
+| Recordings below both persistences | 14 and 16 | 14 and 16 | 14 and 16 |
+
+Recording by recording, with the standard error of the mean of the differences:
+- with two cavities, the first training is 4.3e-6 ± 3.3e-6 below its control, and is the lower of
+  the two on 8 of 14: they cannot be told apart. Both are below version 6, by 13e-6 ± 5e-6 and
+  8e-6 ± 2e-6, half a percent of its error at most: that is what more recordings bring;
+- with one cavity, it is 4.4e-6 ± 2.4e-6 above its control.
+
+**So no version was made of it**: the weights are not in the repository, and version 6 stays the one
+to use. A model that has seen one cavity in many scenes predicts two about as well as one that has
+seen two. What this does not say: each training was made with one seed, and another seed could move
+these figures by as much as what separates them; and the second cavity is of the same kind as the
+first, a hole that barely moves.
+
+The first training was run twice, on 8 and on 10 threads, and wrote the same file, of SHA-256
+`62c573bd31c2f9fc884da4eef78658de04d41d150a6fba40b1a51bf8992d85b3`; the control was run once, and
+wrote `ac81641d96e540b139f53298e5e77811005c6ea3dd74401a3a8e5bc78338e8fa`. After the recordings of
+version 6:
+
+```bash
+# With second cavities; for the control, --seed $((n + 400)) and no --second-cavity
+for n in 1 $(seq 3 15) $(seq 18 25) $(seq 27 32); do
+    build-gcc/app/worldbolt --source simulated --scene $n --seed $n --frames 200 --second-cavity --record twoscene$n.wbrec > /dev/null
+done
+for n in $(seq 33 48); do
+    build-gcc/app/worldbolt --source simulated --scene $n --seed $n --frames 200 --probe-sweep 5:4 --second-cavity --record twoscenesweep$n.wbrec > /dev/null
+done
+build-gcc/app/worldbolt-train still[1-8].wbrec sweep[1-8].wbrec fast[1-4].wbrec slow[5-8].wbrec \
+    inplace[1-4].wbrec arm[1-4].wbrec synthetic[1-8].wbrec scene[0-9]*.wbrec scenesweep*.wbrec \
+    twoscene[0-9]*.wbrec twoscenesweep*.wbrec \
+    --validation heldsweep101.wbrec --actions --steps 24000 --report 4000 --output with-second-cavities.safetensors
 ```
 
 ## The candidates of a training
