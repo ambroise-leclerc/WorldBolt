@@ -329,6 +329,18 @@ const speclab::Register keepsItsCandidates{"A training keeps each of its candida
                                    fourth.str());
             Assertions::assertTrue(toldOf == std::vector<std::filesystem::path>{candidateFile(kept.path(), 10)}, "whoever follows the training is told the file of each candidate");
             clean();
+            // A weights file that cannot be written whole is not left behind, and one that exists is not touched.
+            const std::array<std::uint8_t, 4> some{1, 2, 3, 4};
+            if (std::filesystem::exists("/dev/full")) {
+                const auto full = writeNewWeights("/dev/full", some);
+                Assertions::assertTrue(!full.has_value() && full.error().message.contains("never written over"), "a name that is taken is not written to");
+            }
+            const TempFile whole{"whole.safetensors"};
+            Assertions::require(writeNewWeights(whole.path(), some).has_value() && bytesOf(whole.path()) == std::vector<std::uint8_t>{1, 2, 3, 4}, "a new file holds what it was given");
+            const auto again = writeNewWeights(whole.path(), std::array<std::uint8_t, 1>{9});
+            Assertions::assertTrue(!again.has_value() && again.error().code == ErrorCode::Io && bytesOf(whole.path()).size() == 4, "and is not written over");
+            Assertions::assertTrue(!writeNewWeights("/nonexistent/folder/none.safetensors", some).has_value() && !std::filesystem::exists("/nonexistent/folder/none.safetensors"),
+                                   "a file that cannot be created leaves nothing");
             // The option is of a training only.
             const auto notATraining = parseTrainOptions(std::vector<std::string_view>{"--judge", kept.path().native(), "--candidates"});
             Assertions::assertTrue(!notATraining.has_value() && notATraining.error().message.contains("--candidates is only used with a training"), "judging keeps no candidate");

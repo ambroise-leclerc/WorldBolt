@@ -968,6 +968,25 @@ struct TrainingFollowed {
     std::function<bool()> mayWrite;
 };
 
+/// Writes a weights file that does not exist yet. One that exists is not written over: it may
+/// have appeared while the training ran. A file that was created and could not be written whole
+/// is taken away again: left there, it would be a weights file that is none, and would stop the
+/// next training from starting.
+[[nodiscard]] Result<void> writeNewWeights(const std::filesystem::path& path, std::span<const std::uint8_t> bytes) {
+    std::ofstream written{path, std::ios::binary | std::ios::noreplace};
+    if (!written) {
+        return fail(ErrorCode::Io, std::format("cannot create '{}': it may have appeared during the training, and a weights file is never written over", path.string()));
+    }
+    written.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    written.close();
+    if (!written) {
+        std::error_code ignored;
+        std::filesystem::remove(path, ignored);
+        return fail(ErrorCode::Io, std::format("cannot write '{}'", path.string()));
+    }
+    return {};
+}
+
 /// The file a candidate of a training is kept in: beside the file the training writes, with its
 /// step in its name. "new.safetensors" and step 2000: "new-step2000.safetensors".
 [[nodiscard]] std::filesystem::path candidateFile(const std::filesystem::path& output, std::uint64_t step) {
@@ -1165,15 +1184,8 @@ struct TrainingFollowed {
                     return std::unexpected(candidate.error());
                 }
                 keptIn = candidateFile(options.output, step);
-                std::ofstream written{keptIn, std::ios::binary | std::ios::noreplace};
-                if (!written) {
-                    return fail(ErrorCode::Io, std::format("cannot create '{}': it may have appeared during the training, and a weights file is never written over",
-                                                           keptIn.string()));
-                }
-                written.write(reinterpret_cast<const char*>(candidate->data()), static_cast<std::streamsize>(candidate->size()));
-                written.close();
-                if (!written) {
-                    return fail(ErrorCode::Io, std::format("cannot write '{}'", keptIn.string()));
+                if (const auto written = writeNewWeights(keptIn, *candidate); !written) {
+                    return std::unexpected(written.error());
                 }
                 ++candidatesKept;
                 out << std::format("kept        the candidate of step {} in {}: {} bytes, sha256 {}\n", step, keptIn.string(), candidate->size(), compute::sha256(*candidate));
@@ -1232,19 +1244,10 @@ struct TrainingFollowed {
         out << std::format("stopped     after its last step, before its file was created: nothing is written\n");
         return {};
     }
-    {
-        // The file is created only if it does not exist, at the moment it is written: one that appeared while the
-        // training ran is not written over either.
-        std::ofstream written{options.output, std::ios::binary | std::ios::noreplace};
-        if (!written) {
-            return fail(ErrorCode::Io, std::format("cannot create '{}': it may have appeared during the training, and a weights file is never written over",
-                                                   options.output.string()));
-        }
-        written.write(reinterpret_cast<const char*>(file->data()), static_cast<std::streamsize>(file->size()));
-        written.close();
-        if (!written) {
-            return fail(ErrorCode::Io, std::format("cannot write '{}'", options.output.string()));
-        }
+    // The file is created only if it does not exist, at the moment it is written: one that appeared while the
+    // training ran is not written over either.
+    if (const auto written = writeNewWeights(options.output, *file); !written) {
+        return std::unexpected(written.error());
     }
     out << std::format("trained     in {:.0f} s, {:.1f} ms a step\n", seconds, seconds * 1e3 / static_cast<double>(options.steps));
     out << std::format("weights     {}: {} bytes, sha256 {}\n", options.output.string(), file->size(), compute::sha256(*file));
