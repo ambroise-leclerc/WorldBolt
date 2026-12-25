@@ -103,6 +103,10 @@ const speclab::Register everyOption{"Every option is read", "app,unit", [] {
                                        !parse({"--video-ahead", "v.safetensors", "--backend", "avx2", "--video-phase", "6:3"}).has_value() &&
                                        !parse({"--video-ahead", "v.safetensors", "--backend", "avx2", "--source", "simulated", "--video-phase", "1:3"}).has_value(),
                                    "its backend is named, and no session goes with it");
+            const auto inWindow = parse({"--view", "--video-latents", "v.safetensors", "--video-clip", "8:4:2"});
+            Assertions::assertTrue(inWindow.has_value() && inWindow->videoLatents == "v.safetensors" && inWindow->videoClip[1] == 4 && inWindow->videoAhead.empty(), "a video model follows the session of a window");
+            Assertions::assertTrue(!parse({"--video-latents", "v.safetensors"}).has_value() && !parse({"--view", "--video-latents", "v.safetensors", "--video-clips", "2"}).has_value(),
+                                   "only of a window, which takes its clips as they come");
             const auto half = parse({"--model", "learned", "--weights", "w.safetensors", "--backend", "half"});
             Assertions::require(half.has_value() && half->backend == BackendKind::Half, "half is the reference with every tensor kept in 16-bit floats");
             const auto onCard = parse({"--model", "learned", "--weights", "w.safetensors", "--backend", "vulkan-half", "--adapter", "1"});

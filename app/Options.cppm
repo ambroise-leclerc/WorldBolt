@@ -107,6 +107,8 @@ struct Options {
     std::size_t videoClips{4};
     /// Instead of scoring it, ask its tokens for the phase of the simulated cavity: clips to fit a line on, and to try it on.
     std::optional<std::pair<std::size_t, std::size_t>> videoPhase;
+    /// With --view: a video model that follows the frames of the session, whose tokens the window shows.
+    std::filesystem::path videoLatents;
     /// Print what the image encoder of this weights file is, what it asks of a backend, and the
     /// plan it is given on this machine, then stop.
     std::filesystem::path eventsRead;           ///< Tell the run whose events this file holds, then stop; in a window, show it beside the session.
@@ -287,8 +289,10 @@ constexpr std::string_view usage =
     "                              holds, on clips of --source: some frames are encoded alone, the tokens\n"
     "                              of those that follow are predicted, then compared with theirs, beside\n"
     "                              predictors that learn nothing. With --backend, which has to be named\n"
+    "  --video-latents FILE        with --view, show the tokens a video model gives of the last frames of the\n"
+    "                              session and those it predicts, on a card unless --backend names another\n"
     "  --video-clip SEEN:AHEAD:EVERY\n"
-    "                              with --video-ahead, the frames of a clip that are seen and those that\n"
+    "                              with --video-ahead or --video-latents, the frames of a clip that are seen and those that\n"
     "                              are predicted, one frame of the source in EVERY (default: 8:8:4)\n"
     "  --video-clips N             with --video-ahead, how many clips, one after the other (default: 4)\n"
     "  --video-phase FIT:TEST      with --video-ahead and --source simulated, ask instead whether the phase\n"
@@ -416,6 +420,13 @@ template <typename Integer>
                 return fail(ErrorCode::InvalidArgument, "--video-ahead needs the name of a file");
             }
             options.videoAhead = *text;
+        } else if (argument == "--video-latents") {
+            const auto text = value();
+            if (!text) { return std::unexpected(text.error()); }
+            if (text->empty()) {
+                return fail(ErrorCode::InvalidArgument, "--video-latents needs the name of a file");
+            }
+            options.videoLatents = *text;
         } else if (argument == "--video-clip") {
             const auto text = value();
             if (!text) { return std::unexpected(text.error()); }
@@ -810,7 +821,7 @@ template <typename Integer>
     if (!options.weights.empty() && options.model != ModelKind::Learned && !options.ui && !options.view) {
         return fail(ErrorCode::InvalidArgument, "--weights is only used with --model learned, with --ui or with --view");
     }
-    if (options.backend != BackendKind::Fastest && options.weights.empty() && options.encoderInfo.empty() && options.videoAhead.empty()) {
+    if (options.backend != BackendKind::Fastest && options.weights.empty() && options.encoderInfo.empty() && options.videoAhead.empty() && options.videoLatents.empty()) {
         return fail(ErrorCode::InvalidArgument, "--backend is only used with a learned model");
     }
     if (options.encoderByParts && options.encoderInfo.empty() && options.videoAhead.empty()) {
@@ -915,10 +926,16 @@ template <typename Integer>
     if (headsGiven && options.encoderInfo.empty()) {
         return fail(ErrorCode::InvalidArgument, "--encoder-heads is only used with --encoder-info");
     }
+    if (!options.videoLatents.empty() && !options.view) {
+        return fail(ErrorCode::InvalidArgument, "--video-latents is used with --view: without a window, --video-ahead scores what a video model predicts");
+    }
     if (options.videoAhead.empty()) {
         for (const std::string_view argument : arguments) {
+            if (argument == "--video-clip" && !options.videoLatents.empty()) {
+                continue;
+            }
             if (argument == "--video-clip" || argument == "--video-clips" || argument == "--video-phase") {
-                return fail(ErrorCode::InvalidArgument, std::format("{} is used with --video-ahead", argument));
+                return fail(ErrorCode::InvalidArgument, std::format("{} is used with --video-ahead{}", argument, argument == "--video-clip" ? " or --video-latents" : ""));
             }
         }
     } else {

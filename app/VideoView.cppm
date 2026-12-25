@@ -1,0 +1,528 @@
+// SPDX-License-Identifier: EUPL-1.2
+// Author: Ambroise Leclerc
+//
+// WorldBolt - the workshop application
+// Role: the tokens of a video model of the latent space, as a window shows them beside a session
+//       (ADR-017; roadmap, W4 and A5). The model is given the last frames of the session, one in
+//       so many, and predicts the tokens of those that follow. This takes seconds where a frame
+//       lasts a thirtieth of one: it is done on a thread of its own, one clip after the other, and
+//       the session waits for none. What the view shows is of the last clip whose tokens are known,
+//       and it says of which frames it is.
+//
+// A token is a thousand numbers. What is drawn is the mean token of each time, along the two
+// directions the first clips vary most along, as worldbolt.app.latentview does for the latents of
+// the workshop's own predictors. The tokens of what was seen are brought to a mean of 0 and a
+// spread of 1 first, as the publisher of the model does with those a prediction is compared with:
+// without it the two could not be drawn in one place.
+
+export module worldbolt.app.videoview;
+
+import std;
+import worldbolt.core;
+import worldbolt.sinks;
+import worldbolt.terms;
+import worldbolt.models.video;
+import worldbolt.compute.tensor;
+import worldbolt.compute.backend;
+import worldbolt.compute.safetensors;
+import worldbolt.compute.vulkan.backend;
+import worldbolt.app.options;
+import worldbolt.app.engine;
+import worldbolt.app.shown;
+import worldbolt.app.devices;
+import worldbolt.app.encoder;
+import worldbolt.app.latentview;
+import worldbolt.app.videoahead;
+
+export namespace worldbolt::app {
+
+/// A video model put together for clips of one shape, and what is said of it.
+struct VideoModel {
+    std::unique_ptr<VideoEncoder> seeing;
+    std::unique_ptr<VideoPredictor> predictor;
+    std::string file;       ///< The name of the file its weights are in.
+    std::string computedBy; ///< In words.
+    std::string terms;      ///< What the weights state for their use, in words.
+};
+
+/// Puts a video model together. Called on the thread of the trace, the first time someone looks: it takes seconds.
+using VideoAssembler = std::move_only_function<Result<VideoModel>()>;
+
+/// Where the mean token of each time of a clip is, along the two directions.
+struct VideoPath {
+    std::vector<std::array<float, 2>> seen;      ///< Of the times that were seen, the oldest first.
+    std::vector<std::array<float, 2>> predicted; ///< Of the times predicted, the nearest first.
+};
+
+/// The tokens of a video model as a window shows them.
+struct VideoShown {
+    ClipShape shape;
+    std::string file;
+    std::string computedBy;
+    std::string terms;
+    bool assembled{false};
+    bool computing{false};      ///< A clip is being encoded now.
+    std::size_t held{0};        ///< Frames kept for the next clip, up to `shape.seen`.
+    std::size_t clips{0};       ///< Followed since the stream was started.
+    std::size_t fitAfter{0};    ///< Clips after which the two directions are fitted, once.
+    bool fitted{false};
+    std::array<double, 2> shares{}; ///< What each direction holds of what the mean tokens seen varied by then.
+    std::vector<VideoPath> paths;   ///< Of the last clips, the oldest first.
+    /// Where each block of the last time seen is along the direction the blocks of one time vary most along, by rows, and
+    /// what that direction held of what they varied by. It is theirs: the mean tokens do not vary along it.
+    std::vector<float> blocks;
+    double blockShare{0.0};
+    std::size_t across{0};          ///< Blocks in a row.
+    std::size_t width{0};           ///< Numbers in a token.
+    std::uint64_t firstFrame{0};    ///< The frames of the stream the last clip was made of.
+    std::uint64_t lastFrame{0};
+    double seconds{0.0};            ///< What the last clip took to compute.
+    std::string refused;            ///< Why there is nothing more to show. Empty: nothing went wrong.
+};
+
+/// Follows the frames of a session with a video model: a sink that, while someone looks, keeps the last frames and gives
+/// them to a thread of its own whenever that thread has nothing to do. It outlives the sessions it is attached to.
+class VideoTrace final : public Sink {
+public:
+    /// How many clips are kept and drawn, and after how many the directions are fitted.
+    static constexpr std::size_t clipsKept = 6;
+    static constexpr std::size_t fitAfterClips = 4;
+
+    VideoTrace(VideoAssembler assemble, const ClipShape& shape) : assemble_{std::move(assemble)}, shape_{shape} {
+        shown_.shape = shape;
+        shown_.fitAfter = fitAfterClips;
+        thread_ = std::jthread{[this](const std::stop_token& stop) { work(stop); }};
+    }
+    ~VideoTrace() override {
+        leaving_.store(true); // an encoder that computes stops between two blocks
+        thread_.request_stop();
+    }
+
+    /// Whether the frames are followed. They are not until someone looks; the frames kept are forgotten when nobody
+    /// does, for a clip has no gap.
+    void want(bool wanted) {
+        const std::lock_guard lock{mutex_};
+        if (wanted_ == wanted) {
+            return;
+        }
+        wanted_ = wanted;
+        forgetFrames();
+        ++looks_; // a clip that is being computed is of frames that are forgotten, and so is what went wrong with one
+        if (shown_.assembled) {
+            shown_.refused.clear();
+        }
+        woken_.notify_all();
+    }
+
+    /// The stream starts again, or is another: nothing of what was followed holds, but the model.
+    void startAgain() {
+        const std::lock_guard lock{mutex_};
+        ++stream_;
+        forgetFrames(); // what the thread keeps of the clips it forgets itself, at the first one of this stream
+        if (shown_.assembled) {
+            shown_.refused.clear(); // what went wrong was a clip of the stream that is left; a model that could not be had stays so
+        }
+        shown_.clips = 0;
+        shown_.fitted = false;
+        shown_.paths.clear();
+        shown_.blocks.clear();
+    }
+
+    [[nodiscard]] Result<void> consume(const Step& step) override {
+        const std::lock_guard lock{mutex_};
+        if (!wanted_ || !shown_.refused.empty()) {
+            return {};
+        }
+        if (counted_++ % shape_.every != 0) {
+            return {};
+        }
+        frames_.push_back(step.observed);
+        if (frames_.size() > shape_.seen) {
+            frames_.pop_front();
+        }
+        shown_.held = frames_.size();
+        fresh_ = true;
+        woken_.notify_all();
+        return {};
+    }
+
+    [[nodiscard]] Result<void> finish() override { return {}; }
+
+    [[nodiscard]] VideoShown shown() const {
+        const std::lock_guard lock{mutex_};
+        return shown_;
+    }
+
+    /// Waits until the thread has nothing to do with what it was given. For whoever needs the figures of a clip and not
+    /// the last ones there are: a window never does.
+    void settle() const {
+        std::unique_lock lock{mutex_};
+        settled_.wait(lock, [&] { return !busy_ && !hasWork(); });
+    }
+
+private:
+    /// What is kept of a clip: the mean token of each time.
+    struct Clip {
+        std::vector<std::vector<double>> seen;
+        std::vector<std::vector<double>> predicted;
+        std::vector<std::vector<double>> blocks; ///< The tokens of the last time seen.
+    };
+
+    /// The clips that are kept, and the directions found in them. What a new clip changes of it is made apart, and takes
+    /// its place only if the clip still counts once it is made.
+    struct Kept {
+        std::uint64_t of{0}; ///< The stream they are of.
+        std::deque<std::shared_ptr<const Clip>> clips{};
+        std::optional<PrincipalAxes> axes{};      ///< Of the mean tokens.
+        std::optional<PrincipalAxes> blockAxes{}; ///< Of the blocks of one time.
+    };
+
+    /// What the clips that are kept give to draw.
+    struct Drawn {
+        bool fitted{false};
+        std::array<double, 2> shares{};
+        double blockShare{0.0};
+        std::vector<VideoPath> paths;
+        std::vector<float> blocks;
+    };
+
+    void forgetFrames() {
+        frames_.clear();
+        counted_ = 0;
+        fresh_ = false;
+        shown_.held = 0;
+    }
+
+    [[nodiscard]] bool hasWork() const {
+        return wanted_ && shown_.refused.empty() && (!shown_.assembled || (fresh_ && frames_.size() == shape_.seen));
+    }
+
+    void work(const std::stop_token& stop) {
+        std::unique_lock lock{mutex_};
+        while (woken_.wait(lock, stop, [&] { return hasWork(); })) {
+            busy_ = true;
+            if (!shown_.assembled) {
+                lock.unlock();
+                auto made = assemble_();
+                lock.lock();
+                if (made) {
+                    model_ = std::move(*made);
+                    shown_.assembled = true;
+                    shown_.file = model_.file;
+                    shown_.computedBy = model_.computedBy;
+                    shown_.terms = model_.terms;
+                    shown_.width = model_.seeing->width();
+                    shown_.across = shape_.side / model_.seeing->patch();
+                } else {
+                    shown_.refused = made.error().message;
+                }
+            } else {
+                const std::vector<Frame> frames{frames_.begin(), frames_.end()};
+                const std::uint64_t stream = stream_;
+                const std::uint64_t looks = looks_;
+                fresh_ = false;
+                shown_.computing = true;
+                lock.unlock();
+                const auto began = std::chrono::steady_clock::now();
+                auto clip = follow(frames);
+                Kept next;
+                Drawn drawn;
+                if (clip && !stop.stop_requested()) {
+                    next = kept_.of == stream ? kept_ : Kept{.of = stream};
+                    drawn = keep(next, std::move(*clip));
+                }
+                const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+                lock.lock();
+                shown_.computing = false;
+                if (stop.stop_requested()) {
+                    break;
+                }
+                if (stream != stream_ || looks != looks_) {
+                    // A clip of a stream that was left, or of before nobody looked: neither what it holds nor what went
+                    // wrong with it is shown, and no direction is drawn from it.
+                } else if (!clip) {
+                    shown_.refused = clip.error().message;
+                } else {
+                    shown_.seconds = seconds;
+                    shown_.firstFrame = frames.front().sequence();
+                    shown_.lastFrame = frames.back().sequence();
+                    kept_ = std::move(next);
+                    ++shown_.clips;
+                    if (drawn.fitted) {
+                        shown_.fitted = true;
+                        shown_.shares = drawn.shares;
+                        shown_.blockShare = drawn.blockShare;
+                        shown_.paths = std::move(drawn.paths);
+                        shown_.blocks = std::move(drawn.blocks);
+                    }
+                }
+            }
+            busy_ = false;
+            settled_.notify_all();
+        }
+        busy_ = false;
+        settled_.notify_all();
+    }
+
+    /// The tokens of a clip, and those predicted for what follows it. Without the lock.
+    [[nodiscard]] Result<Clip> follow(std::span<const Frame> frames) const {
+        const auto video = videoOf(frames, shape_.side);
+        if (!video) {
+            return std::unexpected(video.error());
+        }
+        const auto seen = model_.seeing->encode(*video, &leaving_);
+        if (!seen) {
+            return std::unexpected(seen.error());
+        }
+        const auto predicted = model_.predictor->predict(seen->tokens);
+        if (!predicted) {
+            return std::unexpected(predicted.error());
+        }
+        const std::size_t width = model_.seeing->width();
+        const std::size_t across = shape_.side / model_.seeing->patch();
+        const std::size_t each = across * across;
+        const std::size_t timesSeen = shape_.seen / model_.seeing->framesTogether();
+        const std::size_t timesAhead = model_.predictor->wanted() / each;
+        Clip clip;
+        const auto gather = [&](std::span<const float> tokens, std::size_t times, bool normalised, std::vector<std::vector<double>>& means) {
+            std::vector<double> row;
+            for (std::size_t time = 0; time < times; ++time) {
+                std::vector<double> mean(width, 0.0);
+                for (std::size_t block = 0; block < each; ++block) {
+                    const auto token = tokens.subspan((time * each + block) * width, width);
+                    if (normalised) {
+                        normaliseRow(token, row);
+                    } else {
+                        row.assign(token.begin(), token.end());
+                    }
+                    for (std::size_t i = 0; i < width; ++i) {
+                        mean[i] += row[i] / static_cast<double>(each);
+                    }
+                    if (normalised && time + 1 == times) {
+                        clip.blocks.push_back(row);
+                    }
+                }
+                means.push_back(std::move(mean));
+            }
+        };
+        gather(*seen->tokens.floats(), timesSeen, true, clip.seen);
+        gather(*predicted->floats(), timesAhead, false, clip.predicted);
+        return clip;
+    }
+
+    /// Adds a clip to those kept, and puts along the directions what there is to draw. Without the lock: finding the
+    /// directions takes long, and the session gives its frames under it.
+    [[nodiscard]] static Drawn keep(Kept& next, Clip clip) {
+        next.clips.push_back(std::make_shared<const Clip>(std::move(clip)));
+        if (next.clips.size() > clipsKept) {
+            next.clips.pop_front();
+        }
+        if (!next.axes && next.clips.size() >= fitAfterClips) {
+            // Fitted on what was seen alone: with the predictions, the first direction would be what sets the two apart.
+            std::vector<std::vector<double>> rows;
+            for (const auto& kept : next.clips) {
+                rows.insert(rows.end(), kept->seen.begin(), kept->seen.end());
+            }
+            auto axes = principalAxes(rows, 2);
+            auto blockAxes = principalAxes(next.clips.back()->blocks, 1);
+            if (axes && blockAxes) {
+                next.axes = std::move(*axes);
+                next.blockAxes = std::move(*blockAxes);
+            }
+        }
+        Drawn drawn;
+        if (!next.axes || !next.blockAxes) {
+            return drawn;
+        }
+        drawn.fitted = true;
+        drawn.shares = {next.axes->shares[0], next.axes->shares[1]};
+        drawn.blockShare = next.blockAxes->shares[0];
+        const auto along = [&](const std::vector<double>& row) {
+            const std::vector<double> placed = next.axes->project(row);
+            return std::array<float, 2>{static_cast<float>(placed[0]), static_cast<float>(placed[1])};
+        };
+        for (const auto& kept : next.clips) {
+            VideoPath path;
+            std::ranges::transform(kept->seen, std::back_inserter(path.seen), along);
+            std::ranges::transform(kept->predicted, std::back_inserter(path.predicted), along);
+            drawn.paths.push_back(std::move(path));
+        }
+        for (const std::vector<double>& block : next.clips.back()->blocks) {
+            drawn.blocks.push_back(static_cast<float>(next.blockAxes->project(block)[0]));
+        }
+        return drawn;
+    }
+
+    VideoAssembler assemble_;
+    ClipShape shape_;
+    VideoModel model_; ///< Of the thread, once assembled.
+    std::atomic<bool> leaving_{false};
+    mutable std::mutex mutex_;
+    std::condition_variable_any woken_;
+    mutable std::condition_variable_any settled_;
+    std::deque<Frame> frames_;
+    std::uint64_t counted_{0}; ///< Frames of the session since the first that was kept.
+    std::uint64_t stream_{0};  ///< How many times the stream was started again.
+    std::uint64_t looks_{0};   ///< How many times someone began to look, or no longer did.
+    bool fresh_{false};        ///< A frame came since the last clip was taken.
+    bool wanted_{false};
+    bool busy_{false};
+    VideoShown shown_;
+    Kept kept_; ///< Of the thread alone, and not under the lock.
+    std::jthread thread_; ///< The last: it uses all of the above, and is joined before any of it goes.
+};
+
+/// Puts together the video model the options name with `--video-latents`: on the backend they name, or on the card when
+/// they name none, for the window has one. It publishes nothing: what it does is not of the session.
+[[nodiscard]] VideoAssembler videoAssembler(const Options& options, const ClipShape& shape) {
+    return [file = options.videoLatents, backend = options.backend == BackendKind::Fastest ? BackendKind::Vulkan : options.backend, adapter = options.adapter,
+            shape]() -> Result<VideoModel> {
+        const auto weights = EncoderWeights::read(file, std::nullopt);
+        if (!weights) {
+            return std::unexpected(weights.error());
+        }
+        const auto terms = termsOf(weights->metadata());
+        if (!terms) {
+            return std::unexpected(terms.error());
+        }
+        if (!encodesVideos(weights->source())) {
+            return fail(ErrorCode::Unsupported, std::format("'{}' holds no video encoder", file.string()));
+        }
+        // In short parts: a clip is long, and the window waits for what the card is computing.
+        const auto compute = makeBackend(backend, adapter, nullptr, compute::VulkanBackend::Pace::Yielding);
+        if (!compute) {
+            return std::unexpected(compute.error());
+        }
+        auto seeing = VideoEncoder::create(weights->source(), {}, {.frames = shape.seen, .width = shape.side, .height = shape.side}, *compute);
+        if (!seeing) {
+            return std::unexpected(seeing.error());
+        }
+        auto predictor = predictorOf(weights->source(), {}, **seeing, shape, *compute);
+        if (!predictor) {
+            return std::unexpected(predictor.error());
+        }
+        return VideoModel{.seeing = std::move(*seeing), .predictor = std::move(*predictor), .file = file.filename().string(), .computedBy = namedInAReport(**compute), .terms = describeTerms(*terms)};
+    };
+}
+
+/// The tokens in `where`. To the left, the mean token of each time along the two directions: of each of the last clips,
+/// the times that were seen joined in one colour, then those predicted from them in another. To the right, the blocks of
+/// the last time that was seen, coloured by where their token is along the direction the blocks vary most along.
+[[nodiscard]] DeviceDrawing drawVideo(Area where, const VideoShown& video) {
+    using Shape = compute::VulkanBackend::Shape;
+    DeviceDrawing drawing;
+    if (where.width <= 0.0F || where.height <= 0.0F) {
+        return drawing;
+    }
+    std::vector<Shape>& shapes = drawing.shapes;
+    const auto words = [&](std::string text, float left, float top, float right, float bottom, CaptionPlace place) {
+        drawing.captions.push_back({.text = std::move(text),
+                                    .x = static_cast<double>((left - where.x) / where.width),
+                                    .y = static_cast<double>((top - where.y) / where.height),
+                                    .width = static_cast<double>((right - left) / where.width),
+                                    .height = static_cast<double>((bottom - top) / where.height),
+                                    .place = place});
+    };
+    const auto only = [&](std::string text) {
+        words(std::move(text), where.x + 8.0F, where.y + 8.0F, where.x + where.width - 8.0F, where.y + where.height - 8.0F, CaptionPlace::Inside);
+    };
+    shapes.push_back({.x0 = where.x, .y0 = where.y, .x1 = where.x + where.width, .y1 = where.y + where.height, .radius = 10.0F, .colour = DeviceColours::backdrop});
+    if (!video.file.empty()) {
+        drawing.rows.emplace_back("Model", std::format("{}, a video model of the latent space: what it predicts is no image. Computed by {}", video.file, video.computedBy));
+        drawing.rows.emplace_back("Weights", video.terms);
+    }
+    // The places are those of the latents of the workshop's own predictors.
+    LatentsShown asLatents;
+    asLatents.fitted = true;
+    asLatents.patches = video.blocks;
+    asLatents.across = video.across;
+    const LatentLayout layout = layoutOf(where, asLatents);
+    if (!layout.drawn) {
+        only("this view is too small for the tokens: enlarge it");
+        return drawing;
+    }
+    if (!video.refused.empty()) {
+        only(std::format("the tokens of the video model could not be had: {}. The session goes on without them", video.refused));
+        return drawing;
+    }
+    if (!video.fitted) {
+        only(!video.assembled ? std::string{"the video model is being read and put together"}
+             : video.clips == 0 ? std::format("{} of the {} frames of the first clip", video.held, video.shape.seen)
+                                : std::format("{} of the {} clips after which the two directions are fitted", video.clips, video.fitAfter));
+        return drawing;
+    }
+    const float side = layout.side;
+    const float left = layout.plotLeft;
+    const float top = layout.plotTop;
+    const float centreX = left + 0.5F * side;
+    const float centreY = top + 0.5F * side;
+    shapes.push_back({.x0 = left, .y0 = top, .x1 = left + side, .y1 = top + side, .radius = 4.0F, .outline = 1.2F, .colour = LatentColours::frame});
+    shapes.push_back({.kind = Shape::Kind::Line, .x0 = left, .y0 = centreY, .x1 = left + side, .y1 = centreY, .radius = 0.5F, .colour = LatentColours::frame});
+    shapes.push_back({.kind = Shape::Kind::Line, .x0 = centreX, .y0 = top, .x1 = centreX, .y1 = top + side, .radius = 0.5F, .colour = LatentColours::frame});
+    float farthest = 0.0F;
+    for (const VideoPath& path : video.paths) {
+        for (const auto* points : {&path.seen, &path.predicted}) {
+            for (const auto& point : *points) {
+                farthest = std::max({farthest, std::abs(point[0]), std::abs(point[1])});
+            }
+        }
+    }
+    const float scale = farthest > 0.0F ? 0.46F * side / farthest : 0.0F;
+    const auto place = [&](const std::array<float, 2>& point) { return std::array<float, 2>{centreX + point[0] * scale, centreY - point[1] * scale}; };
+    for (std::size_t index = 0; index < video.paths.size(); ++index) {
+        // An older clip is fainter: the opacity goes from a quarter to the whole.
+        const VideoPath& path = video.paths[index];
+        const bool newest = index + 1 == video.paths.size();
+        const float age = static_cast<float>(index + 1) / static_cast<float>(video.paths.size());
+        const auto opacity = static_cast<std::uint32_t>(newest ? 255.0F : 40.0F + 90.0F * age) << 24;
+        const auto joined = [&](const std::vector<std::array<float, 2>>& points, std::uint32_t colour) {
+            const std::uint32_t faded = (colour & 0x00FFFFFFU) | opacity;
+            for (std::size_t i = 0; i < points.size(); ++i) {
+                const auto at = place(points[i]);
+                if (i > 0) {
+                    const auto from = place(points[i - 1]);
+                    shapes.push_back({.kind = Shape::Kind::Line, .x0 = from[0], .y0 = from[1], .x1 = at[0], .y1 = at[1], .radius = newest ? 1.1F : 0.7F, .colour = faded});
+                }
+                const float radius = newest ? 3.5F : 2.0F;
+                shapes.push_back({.x0 = at[0] - radius, .y0 = at[1] - radius, .x1 = at[0] + radius, .y1 = at[1] + radius, .radius = radius, .colour = faded});
+            }
+        };
+        joined(path.seen, LatentColours::ofLast);
+        joined(path.predicted, LatentColours::predicted);
+        if (newest && !path.seen.empty()) {
+            const auto last = place(path.seen.back()); // the last time that was seen
+            shapes.push_back({.x0 = last[0] - 1.6F, .y0 = last[1] - 1.6F, .x1 = last[0] + 1.6F, .y1 = last[1] + 1.6F, .radius = 1.6F, .colour = LatentColours::newest});
+        }
+    }
+    words(std::format("the mean token of each time, along the two directions that hold {:.0f} % and {:.0f} % of what those seen varied by", video.shares[0] * 100.0, video.shares[1] * 100.0), left,
+          where.y + 4.0F, left + side, top - 2.0F, CaptionPlace::Foot);
+    words("blue: the times seen · amber: those predicted", left, top + side + 2.0F, left + side, where.y + where.height - 4.0F, CaptionPlace::Foot);
+    if (layout.down > 0) {
+        float largest = 0.0F;
+        for (const float value : video.blocks) {
+            largest = std::max(largest, std::abs(value));
+        }
+        for (std::size_t block = 0; block < video.blocks.size(); ++block) {
+            const float value = largest > 0.0F ? video.blocks[block] / largest : 0.0F;
+            const float x = layout.mapLeft + static_cast<float>(block % video.across) * layout.cell;
+            const float y = layout.mapTop + static_cast<float>(block / video.across) * layout.cell;
+            shapes.push_back({.x0 = x + 0.5F, .y0 = y + 0.5F, .x1 = x + layout.cell - 0.5F, .y1 = y + layout.cell - 0.5F, .radius = 1.0F,
+                              .colour = between(LatentColours::nothing, value >= 0.0F ? LatentColours::predicted : LatentColours::ofLast, std::abs(value))});
+        }
+        const float mapRight = layout.mapLeft + layout.cell * static_cast<float>(video.across);
+        words(std::format("each block of the last time seen, along the direction that held {:.0f} % of what blocks varied by", video.blockShare * 100.0), layout.mapLeft, where.y + 4.0F, mapRight, layout.mapTop - 2.0F, CaptionPlace::Foot);
+    }
+    drawing.rows.emplace_back("Clip", std::format("{} frames of the session, one in {}, from number {} to {}, brought to {} x {}; the tokens of the {} that follow at that pace are predicted. {:.1f} s to compute: "
+                                                  "the frames observed meanwhile are in no clip but the next, or in none{}",
+                                                  video.shape.seen, video.shape.every, video.firstFrame, video.lastFrame, video.shape.side, video.shape.side, video.shape.ahead, video.seconds,
+                                                  video.computing ? ". Another is being computed" : ""));
+    drawing.rows.emplace_back("Directions", std::format("those along which the mean tokens of the times seen, of {} numbers each brought to a spread of 1, varied most over the first {} clips, fitted once and "
+                                                        "kept; for the blocks, that along which those of the last of these clips varied most. What sets a prediction apart along any other direction is not drawn",
+                                                        video.width, video.fitAfter));
+    drawing.rows.emplace_back("Paths", std::format("the last {} clips, the newest brightest: blue, the times that were seen, the last marked; amber, those the model predicts from them", video.paths.size()));
+    drawing.rows.emplace_back("Cost", "while this view is open a clip is computed as soon as the one before is done, beside the session, which waits for none: the engine's figures of the session do not count it, "
+                                      "and it shares the executor it runs on. Closed, it costs nothing but the memory of the model");
+    return drawing;
+}
+
+} // namespace worldbolt::app

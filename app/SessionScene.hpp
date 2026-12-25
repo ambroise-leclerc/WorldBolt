@@ -13,7 +13,7 @@
 // and by the scenarios of the scene.
 //
 //   std, worldbolt.core, worldbolt.events, worldbolt.sinks, worldbolt.compute.vulkan.backend,
-//   worldbolt.app.options, .engine, .compared, .shown, .devices, .latentview, .modelview, .conductor,
+//   worldbolt.app.options, .engine, .compared, .shown, .devices, .latentview, .videoview, .modelview, .conductor,
 //   .explained, .guided, .eventsread, .eventsview, .experiment, .experimentview, .places, .machineview, .linksview, .train, .trainingwatch
 
 #pragma once
@@ -47,6 +47,9 @@ public:
         : conductor_{conductor}, places_{places}, machine_{machine}, training_{training}, saveTo_{std::move(saveTo)}, run_{run}, runStep_{runStep} {
         if (run_ != nullptr) {
             asked_.insert("events"); // it was asked for when the window was: its view opens with it
+        }
+        if (conductor_.hasVideo()) {
+            asked_.insert("video"); // so was the video model
         }
         if (sourceOut) {
             takenOut_.insert("source");
@@ -238,6 +241,22 @@ public:
             }
             result.push_back(std::move(latents));
         }
+        if (conductor_.hasVideo()) {
+            // The tokens of a video model: computed only while their panel is open.
+            window::Inset video{.id = "video", .title = "Video latents", .note = "what a video model holds of the last frames, and predicts"};
+            const bool open = floatingAt("video").open;
+            conductor_.wantVideo(open);
+            if (open) {
+                DeviceDrawing drawn = drawVideo(drawnIn("video", {0.0F, 0.0F, 620.0F, 330.0F}), *conductor_.video());
+                for (Caption& caption : drawn.captions) {
+                    video.captions.push_back(told(std::move(caption)));
+                }
+                for (auto& [label, value] : drawn.rows) {
+                    video.rows.push_back({std::move(label), std::move(value), true});
+                }
+            }
+            result.push_back(std::move(video));
+        }
         // The machine has a view when it could be surveyed; the views after it do not depend on that.
         if (machine_ != nullptr) {
             window::Inset inset{.id = "machine", .title = "Machine", .note = "where the data of a step goes, and what takes its time"};
@@ -351,7 +370,7 @@ public:
     }
 
     void placeInset(const std::string& id, bool open, double x, double y, double width, double height) const override {
-        if (id == "machine" || id == "arm" || id == "latents" || id == "training" || id == "model" || id == "path" || id == "experiment" || id == "recorder" || id == "events" || id == "links") {
+        if (id == "machine" || id == "arm" || id == "latents" || id == "video" || id == "training" || id == "model" || id == "path" || id == "experiment" || id == "recorder" || id == "events" || id == "links") {
             const std::lock_guard lock{mutex_};
             if (open) {
                 asked_.erase(id); // it is open: the page did what was asked, or the user did
@@ -988,7 +1007,7 @@ private:
 
     /// The title a view that floats has in the window.
     [[nodiscard]] static std::string titleOf(std::string_view id) {
-        return id == "machine" ? "Machine" : id == "arm" ? "Arm" : id == "recorder" ? "Recorder" : id == "latents" ? "Latents" : id == "model" ? "Model" : id == "training" ? "Training"
+        return id == "machine" ? "Machine" : id == "arm" ? "Arm" : id == "recorder" ? "Recorder" : id == "latents" ? "Latents" : id == "video" ? "Video latents" : id == "model" ? "Model" : id == "training" ? "Training"
                : id == "experiment" ? "Experiment" : id == "events" ? "Run told again" : id == "links" ? "Links" : "Guided path";
     }
 
@@ -1003,6 +1022,9 @@ private:
         }
         if (id == "latents") {
             return conductor_.state().hasLatents;
+        }
+        if (id == "video") {
+            return conductor_.hasVideo();
         }
         if (id == "model") {
             return conductor_.with().bricks.has_value();
@@ -1144,6 +1166,14 @@ private:
                 }
                 add(drawLatents(where, *shown).shapes);
             }
+        }
+        if (const Floating floating = floatingAt("video"); conductor_.hasVideo() && floating.open) {
+            const Area where = placeOf(floating, {0.5F * w - 8.0F, 8.0F, 0.5F * w, 0.42F * h});
+            {
+                const std::lock_guard lock{mutex_};
+                drawn_["video"] = {0.0F, 0.0F, where.width, where.height};
+            }
+            add(drawVideo(where, *conductor_.video()).shapes);
         }
         if (const Floating floating = floatingAt("model"); floating.open) {
             if (const auto bricks = conductor_.with().bricks; bricks) {

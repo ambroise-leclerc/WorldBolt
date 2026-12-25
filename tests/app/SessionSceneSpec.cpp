@@ -26,6 +26,7 @@ import worldbolt.app.compared;
 import worldbolt.app.shown;
 import worldbolt.app.devices;
 import worldbolt.app.latentview;
+import worldbolt.app.videoview;
 import worldbolt.app.modelview;
 import worldbolt.app.conductor;
 import worldbolt.app.explained;
@@ -1252,6 +1253,53 @@ const speclab::Register showsARunToldAgain{"A window shows a run told again from
             Assertions::assertTrue(controlOf(scene, "events:play").label == "Run: play it slowly" && stepShown() == "1 of 9", "and stopped there");
             Assertions::assertTrue(!scene.act("events:jump", "").has_value(), "a control that is not described does nothing");
             Assertions::assertTrue(conductor->state().steps == 3 && !conductor->state().over, "the session is where its beats took it");
+        })
+        .Execute();
+}};
+
+const speclab::Register offersTheVideoModel{"A window offers the view of a video model that was asked for, and says why it shows nothing", "app,integration", [] {
+    return speclab::Test("APP-WINDOW-015")
+        .Then("without the option there is no such view; with it the page is asked to open one; weights that cannot be read are said in it, drawn in its place, and the session runs on; closed, it has no words", [] {
+            Options options;
+            options.source = SourceKind::Simulated;
+            options.geometry = {64, 64};
+            options.frames = 0;
+            Places places{{}};
+            {
+                const auto plain = conducting(options);
+                if (!plain) {
+                    return;
+                }
+                const SessionScene scene{*plain, places, nullptr, false};
+                Assertions::assertTrue(!std::ranges::contains(insetIds(scene), "video") && !plain->video().has_value(), "no video model was asked for");
+            }
+            options.videoLatents = "/no such folder/model.safetensors";
+            const auto conductor = conducting(options);
+            Assertions::require(conductor != nullptr, "the session must be conducted: its video model is put together when someone looks");
+            const SessionScene scene{*conductor, places, nullptr, false};
+            const auto view = [&] {
+                const auto insets = scene.insets();
+                const auto found = std::ranges::find(insets, "video", &window::Inset::id);
+                Assertions::require(found != insets.end(), "the view of the video model is offered");
+                return *found;
+            };
+            Assertions::assertTrue(view().asked && view().captions.empty() && view().rows.empty(), "the page is asked to open it, and until then it has no words");
+            beats(*conductor, 3);
+            Assertions::assertTrue(!conductor->video()->assembled && conductor->video()->refused.empty(), "closed, nothing is read");
+            scene.placeInset("video", true, 0.1, 0.1, 0.6, 0.5);
+            Assertions::assertTrue(!view().asked, "it is open: it is asked for no longer");
+            for (int waited = 0; waited < 500 && conductor->video()->refused.empty(); ++waited) {
+                std::this_thread::sleep_for(std::chrono::milliseconds{10});
+            }
+            const window::Inset refused = view();
+            Assertions::require(!refused.captions.empty() && refused.captions.front().text.contains("could not be had"), "weights that cannot be read are said");
+            const std::uint64_t before = conductor->state().steps;
+            beats(*conductor, 3);
+            Assertions::assertTrue(conductor->state().steps == before + 3, "and the session runs on");
+            const auto pixels = scene.drawToHost("", 800, 600);
+            Assertions::require(pixels.has_value(), "the scene must be drawn: {}", pixels ? "" : pixels.error());
+            scene.placeInset("video", false, 0.0, 0.0, 0.0, 0.0);
+            Assertions::assertTrue(view().captions.empty(), "closed, it has no words");
         })
         .Execute();
 }};
