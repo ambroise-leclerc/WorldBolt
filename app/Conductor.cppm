@@ -538,8 +538,8 @@ private:
         : options_{options}, events_{std::move(events)}, eventsPath_{options.eventsFile}, saveExperimentTo_{options.saveExperiment},
           recorded_{!options.record.empty()}, framesAsked_{options.frames} {
         options_.eventsFile.clear(); // no session makes a file of its own
-        if (options.source == SourceKind::Replay) {
-            options_.openedOn = options.input;
+        if (options.source != SourceKind::Synthetic && options.source != SourceKind::Simulated) {
+            options_.openedOn = {.file = options.input, .source = options.source, .modality = options.modality, .origin = options.origin, .window = options.window};
         }
     }
 

@@ -23,6 +23,15 @@ enum class BackendKind : std::uint8_t { Fastest, Reference, Avx2, Vulkan, Half }
 /// How the bytes of a weights file reach memory. Mapping: the reference lane.
 enum class LaneKind : std::uint8_t { Mapping, Direct };
 
+/// A file a session reads, with what the command line says of it.
+struct OpenedOn {
+    std::filesystem::path file{};
+    SourceKind source{SourceKind::Replay};
+    Modality modality{Modality::Unknown};
+    Provenance origin{Provenance::Real};
+    std::optional<std::pair<double, double>> window{};
+};
+
 struct Options {
     SourceKind source{SourceKind::Synthetic};
     ModelKind model{ModelKind::Persistence};
@@ -99,12 +108,13 @@ struct Options {
     std::optional<std::pair<std::uint64_t, BackendKind>> encoderWithin;
     std::filesystem::path savePlan;    ///< With --encoder-within: write the plan that is taken to this new file.
     std::filesystem::path encoderPlan; ///< With --encoder-info: compute the encoder as this plan says, and choose nothing.
-    /// With --view: a folder whose recordings the window offers as the source of the session. It is
+    /// With --view: a folder whose recordings, volumes and images the window offers as the source of the session. It is
     /// how a session is run, and no part of an experiment, which names the file it read.
     std::filesystem::path recordings;
-    /// The file the window was opened on, when it replays one: set by the conductor, so that the
-    /// window can come back to it when it is not of that folder. No option gives it.
-    std::filesystem::path openedOn;
+    /// The file the window was opened on, when it reads one, and what it was said to be: set by the
+    /// conductor, so that the window can come back to it when it is not one of that folder it can
+    /// offer. No option gives it.
+    OpenedOn openedOn;
     /// With --view: a folder whose experiment files the window offers to open.
     std::filesystem::path experiments;
     /// The experiment file the session is that of: its options came from it (`worldbolt.app.experiment`).
@@ -133,8 +143,9 @@ constexpr std::string_view usage =
     "  --experiments FOLDER        with --view, the window offers to open the experiments of FOLDER, files\n"
     "                              whose names end in .wbexp, and says whether each gives the figures it\n"
     "                              was saved with\n"
-    "  --recordings FOLDER         with --view, the window offers the recordings of FOLDER as the source of\n"
-    "                              the session, by the names of their files\n"
+    "  --recordings FOLDER         with --view, the window offers the files of FOLDER as the source of the\n"
+    "                              session, by their names: recordings (.wbrec), NIfTI volumes (.nii),\n"
+    "                              MetaImage files (.mha) and DICOM images (.dcm)\n"
     "  --compare persistence|linear|shift\n"
     "                              run that predictor, which learns nothing, on the same frames beside the\n"
     "                              model, and give both errors over the frames both had predicted\n"
