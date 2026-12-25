@@ -86,9 +86,15 @@ constexpr std::string_view fromTheEvents =
     const PredictionStatistics& measured = state.statistics;
     std::vector<Explained> rows{
         {"Model", state.model, false, "the name the model gives itself; choosing another starts the session again from its first frame"},
-        {"Frames", std::format("{} observed, {} scored", measured.frames, measured.scoredFrames), false,
+        {"Frames",
+         state.lastFrame ? std::format("{} observed, {} scored, at frame {}", measured.frames, measured.scoredFrames, *state.lastFrame)
+                         : std::format("{} observed, {} scored", measured.frames, measured.scoredFrames),
+         false,
          "counted by the session since it was last started: a frame is observed when the source gave it, and scored when the model had predicted it "
-         "before; the first frames have no prediction to be compared with"}};
+         "before; the first frames have no prediction to be compared with. The frame named here, by the number it carries, is the one the frames, "
+         "the errors and the time to predict listed with it are of: they are read together. The images are drawn as their frames come, many times between two readings "
+         "of these lines, so that an image can be of a later frame than these figures. Paused or over, the session shows the frame named here, and "
+         "the observed image then names it too"}};
     if (measured.scoredFrames > 0) {
         rows.push_back({"Error of the last step", std::format("{:.6f} (mean squared)", measured.lastSquaredError), false,
                         "the mean, over the pixels of the last frame, of the square of the difference between the frame the model had predicted and the frame "

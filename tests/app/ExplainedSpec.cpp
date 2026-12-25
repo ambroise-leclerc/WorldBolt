@@ -86,6 +86,14 @@ const speclab::Register figuresAreTheSessions{"Every line of a session says wher
             Assertions::require(errors.size() == 11, "twelve frames, the first with no prediction");
             const double mean = std::accumulate(errors.begin(), errors.end(), 0.0) / static_cast<double>(errors.size());
             Assertions::assertEqual(std::string{"12 observed, 11 scored"}, lineOf(figures, "Frames").value);
+            {
+                // With the number of its last frame, the line names the frame every figure of the panel is of.
+                Conducted numbered = state;
+                numbered.lastFrame = 11;
+                const auto withFrame = explainedFigures(numbered, with, nullptr, Totals{}, "");
+                Assertions::assertEqual(std::string{"12 observed, 11 scored, at frame 11"}, lineOf(withFrame, "Frames").value);
+                Assertions::assertTrue(lineOf(withFrame, "Frames").from.contains("the errors and the time to predict listed with it are of: they are read together"), "and says that they are read together");
+            }
             Assertions::assertEqual(std::format("{:.6f} (mean squared)", mean), lineOf(figures, "Mean error").value);
             Assertions::assertEqual(std::format("{:.6f} (mean squared)", errors.back()), lineOf(figures, "Error of the last step").value);
             Assertions::assertTrue(mean > 0.0, "the session predicted something that was not the frame");

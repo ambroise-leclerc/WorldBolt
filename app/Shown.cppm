@@ -82,7 +82,12 @@ public:
         if (!observed) {
             return std::unexpected(observed.error());
         }
-        Shown next{.observed = std::move(*observed), .observedLayout = rowByRow, .predicted = std::nullopt, .predictedLayout = {}};
+        Shown next{.observed = std::move(*observed),
+                   .observedLayout = rowByRow,
+                   .predicted = std::nullopt,
+                   .predictedLayout = {},
+                   .predictionWasThere = false,
+                   .sequence = step.observed.sequence()};
         if (step.predicted != nullptr) {
             // Computed on this adapter: it is there already, as the model holds it.
             if (learned_ != nullptr && learned_->sharedBackend().get() == static_cast<const compute::Backend*>(backend_.get())) {
@@ -131,11 +136,16 @@ public:
     }
 
     /// What each image of the scene is, and where: the words a page writes over it or beside it.
-    [[nodiscard]] std::vector<Caption> captions(View view, std::uint32_t width, std::uint32_t height) const {
+    /// `still` is whether the session no longer steps, paused or over: the image then drawn is that
+    /// of the last frame, and stays so, and its words name it by its number. While the session
+    /// runs they do not: an image is drawn as its frame comes, many times between two readings of
+    /// its words, and a number read then would be that of another image.
+    [[nodiscard]] std::vector<Caption> captions(View view, std::uint32_t width, std::uint32_t height, bool still = false) const {
         const std::optional<Shown> shown = current();
         std::vector<Caption> result;
         const auto placed = rectangles(view, width, height);
-        const std::array<std::string, 3> texts{"observed", std::format("predicted by {}, before it was observed", model_),
+        const std::string frame = shown && still ? std::format(", frame {}", shown->sequence) : std::string{};
+        const std::array<std::string, 3> texts{"observed" + frame, std::format("predicted by {}, before it was observed", model_),
                                                std::format("difference, {:g} times brighter", gain_)};
         for (std::size_t i = view == View::SessionWithoutSource ? 1 : 0; i < placed.size(); ++i) {
             result.push_back({.text = texts[i],
@@ -214,6 +224,11 @@ public:
         const std::lock_guard lock{mutex_};
         return steps_;
     }
+    /// The number the frame now shown carries, or nothing before the first.
+    [[nodiscard]] std::optional<std::uint64_t> lastSequence() const {
+        const std::lock_guard lock{mutex_};
+        return shown_ ? std::optional{shown_->sequence} : std::nullopt;
+    }
     /// Whether the prediction now shown is drawn from where the model computed it.
     [[nodiscard]] bool predictionWasOnTheAdapter() const {
         const std::lock_guard lock{mutex_};
@@ -228,6 +243,7 @@ private:
         std::optional<compute::Tensor> predicted;
         compute::VulkanBackend::ImageLayout predictedLayout{};
         bool predictionWasThere{false};
+        std::uint64_t sequence{0}; ///< The number the observed frame carries.
     };
     struct Rectangle {
         std::uint32_t x{0};

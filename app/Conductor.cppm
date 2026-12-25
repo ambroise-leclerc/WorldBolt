@@ -59,6 +59,8 @@ struct Conducted {
     std::uint64_t steps{0};       ///< Since it was last started.
     std::uint64_t starts{1};      ///< How many times it was started, the first included.
     PredictionStatistics statistics{};
+    /// The number the last frame observed carries: the frame these figures are of. Nothing before the first.
+    std::optional<std::uint64_t> lastFrame;
     /// The mean squared error of each of the last steps that were scored, oldest first.
     std::vector<float> errors;
     /// Whether the prediction now shown is drawn from where the model computed it.
@@ -185,9 +187,11 @@ private:
                 return false;
             }
             single_ = false;
+            stepping_ = true; // from here until its figures are kept, what is shown is changing
         }
         const auto more = run_->session->step();
         const std::lock_guard lock{mutex_};
+        stepping_ = false;
         if (!more) {
             state_.stopped = std::format("{}: {}", toString(more.error().code), more.error().message);
             state_.over = true;
@@ -206,6 +210,7 @@ private:
             state_.errors.push_back(static_cast<float>(statistics.lastSquaredError));
         }
         state_.statistics = statistics;
+        state_.lastFrame = shown_->lastSequence();
         state_.arm = armOf(*run_, statistics.frames, past_);
         state_.predictionOnAdapter = shown_->predictionWasOnTheAdapter();
         state_.over = options_.frames != 0 && state_.steps >= options_.frames;
@@ -291,8 +296,12 @@ public:
     /// step, when a file the session reads changed since it started, and when one of its numbers
     /// is one the command line would not give back. Asked for only by a conductor that was told
     /// an experiment would be saved: it then hashed what the session reads when it started.
-    [[nodiscard]] Result<Experiment> experimentNow() {
+    /// `start`, when given, is told which start of the session the experiment is of.
+    [[nodiscard]] Result<Experiment> experimentNow(std::uint64_t* start = nullptr) {
         const std::lock_guard session{session_};
+        if (start != nullptr) {
+            *start = state_.starts;
+        }
         if (run_ == nullptr || state_.steps == 0) {
             return fail(ErrorCode::NotReady, "the session has run no frame yet: there is nothing to save of it");
         }
@@ -369,8 +378,23 @@ public:
         return drawn;
     }
 
+    /// The words under the images of a view. The observed image names its frame while the session
+    /// does not step, and only then: over, or paused with no step asked for, and no step being
+    /// made. Its image then stays the one named. A step asked of a paused session takes the number
+    /// away until it has run, and so does a step that was being made when the session was paused.
+    ///
+    /// What this cannot do: the page places these words when it reads them, and shows the ones it
+    /// last read until then. It reads them again as soon as a control was used (`act` in
+    /// app/ui/window.js), so that a number stays under an image that moved on for the time of that
+    /// one reading, and no longer. Holding the session until the page has answered would make the
+    /// engine wait for a view, which it never does (ADR-017, point 7). The SRS states this limit.
     [[nodiscard]] std::vector<Caption> captions(View view, std::uint32_t width, std::uint32_t height) const {
-        return showing().first->captions(view, width, height);
+        bool still = false;
+        {
+            const std::lock_guard lock{mutex_};
+            still = !stepping_ && (state_.over || (state_.paused && !single_));
+        }
+        return showing().first->captions(view, width, height, still);
     }
 
     /// A small image of one grey (what the kernel draws for one half), for a window to prove
@@ -592,6 +616,7 @@ private:
     Totals beforeStart_;
     bool shiftOffered_{false};
     bool single_{false}; ///< One step was asked of a paused session.
+    bool stepping_{false}; ///< A step is being made: what is shown is changing. Under the mutex.
     std::deque<ArmMoment> past_; ///< The last moments of the arm of the run, the oldest first.
     mutable std::atomic<std::uint64_t> broughtBack_{0};
 };

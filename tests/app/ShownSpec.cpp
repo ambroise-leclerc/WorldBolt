@@ -162,6 +162,9 @@ const speclab::Register drawnFromTheCard{"A session computed on a card is shown 
             Assertions::assertTrue(std::abs(static_cast<int>((*alone)[middle]) - grey(last.observed->at(50, 40))) <= 1, "a pixel of the source is where it is");
             const auto captions = shown.captions(View::Session, expected.width(), expected.height());
             Assertions::require(captions.size() == 3, "three images, three captions");
+            // Once the session no longer steps, the observed image names its frame; while it runs, it does not.
+            Assertions::assertEqual(std::format("observed, frame {}", last.observed->sequence()),
+                                    shown.captions(View::Session, expected.width(), expected.height(), true).front().text);
             Assertions::assertTrue(captions[0].text == "observed" && captions[1].text.contains("the model under test") &&
                                        captions[2].text == "difference, 4 times brighter",
                                    "each image says what it is");
