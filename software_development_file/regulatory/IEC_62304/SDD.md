@@ -47,7 +47,7 @@
 | `worldbolt.app.explained` | `app/Explained.cppm` | `app_spec` (APP-EXPLAIN-001) |
 | `worldbolt.app.modelview` | `app/ModelView.cppm` | `app_spec` (APP-MODELVIEW-001, APP-MODELVIEW-002) |
 | `worldbolt.app.guided` | `app/GuidedPath.cppm` | `app_spec` (APP-PATH-001 to APP-PATH-003) |
-| `worldbolt.app.experimentview` | `app/ExperimentView.cppm` | `app_spec` (APP-EXPVIEW-001, APP-WINDOW-006) |
+| `worldbolt.app.experimentview` | `app/ExperimentView.cppm` | `app_spec` (APP-EXPVIEW-001, APP-EXPVIEW-002, APP-WINDOW-006, APP-WINDOW-007) |
 | `worldbolt.app.compared` | `app/Compared.cppm` | `app_spec` (APP-COMPARE-001, APP-COMPARE-002) |
 | `worldbolt.app.encoder` | `app/Encoder.cppm` | `app_spec` (APP-ENCODER-001, APP-ENCODER-002) |
 | `worldbolt.app.experiment` | `app/Experiment.cppm` | `app_spec` (APP-EXPER-001 to APP-EXPER-004) |

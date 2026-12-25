@@ -62,6 +62,20 @@ public:
     /// Every line of the session comes with where its value comes from (`worldbolt.app.explained`).
     [[nodiscard]] std::vector<window::Row> figures(const window::View& view) const override {
         std::vector<window::Row> rows = told(explainedFigures(conductor_, view));
+        if (view.empty()) {
+            std::optional<ExperimentOpened> opened;
+            {
+                const std::lock_guard lock{mutex_};
+                opened = experimentOpened_;
+            }
+            if (opened) {
+                rows.push_back({"Opened", describeOpened(*opened, conductor_.assembled(), measuredOf(conductor_.state().statistics, conductor_.with().engine)), false,
+                                std::format("an experiment opened in this window from {}: the session was made of the options the file holds, once the files it reads were found to "
+                                            "have the SHA-256 it was saved with. It runs for as many frames as the file has the figures of, and is then compared with them to the "
+                                            "last digit",
+                                            opened->file.string())});
+            }
+        }
         if (view.empty() && !saveTo_.empty()) {
             // What the control of the experiment saves, or saved: the session since its last start, and nothing before.
             std::optional<Saved> last;
@@ -309,6 +323,20 @@ public:
             result.push_back({.id = "takeout:arm", .label = isTakenOut("arm") ? "Bring the arm back" : "Take the arm out"});
         }
         if (floatingAt("experiment").open) {
+            // An experiment file of the folder the window was given.
+            if (const Options assembled = conductor_.assembled(); !assembled.experiments.empty()) {
+                if (const FilesOffered files = filesOffered(assembled.experiments, ".wbexp"); !files.names.empty()) {
+                    window::Control open{.id = "experiment:open", .label = labelledWithCount("Open the experiment", files), .choices = {{.value = "", .label = "none opened"}}};
+                    {
+                        const std::lock_guard lock{mutex_};
+                        open.value = experimentOpened_ && std::ranges::contains(files.names, experimentOpened_->file.filename().string()) ? experimentOpened_->file.filename().string() : std::string{};
+                    }
+                    for (const std::string& name : files.names) {
+                        open.choices.push_back({.value = name, .label = name});
+                    }
+                    result.push_back(std::move(open));
+                }
+            }
             // What can be changed of the experiment from here: each choice is one the command line takes.
             for (ExperimentChoice& choice : experimentChoices(conductor_.assembled())) {
                 window::Control control{.id = "experiment:" + choice.id, .label = std::move(choice.label), .value = std::move(choice.value)};
@@ -418,6 +446,26 @@ public:
                 training_->start();
             }
             return {};
+        }
+        if (id == "experiment:open" && floatingAt("experiment").open) {
+            const std::filesystem::path folder = conductor_.assembled().experiments;
+            if (value.empty() || folder.empty() || !std::ranges::contains(filesOffered(folder, ".wbexp").names, value)) {
+                return std::unexpected(std::format("'{}' is not an experiment that is offered", value));
+            }
+            const auto read = openExperiment(folder / value);
+            if (!read) {
+                return std::unexpected(read.error().message);
+            }
+            const auto opened = told(conductor_.open(read->options));
+            if (opened) {
+                const std::lock_guard lock{mutex_};
+                experimentOpened_ = ExperimentOpened{.file = folder / value, .arguments = experimentArguments(read->options), .saved = read->experiment.measured};
+                candidateInSession_.clear(); // the weights of the session are those the file names
+                if (!read->options.robot) {
+                    takenOut_.erase("arm");
+                }
+            }
+            return opened;
         }
         if (id.starts_with("experiment:") && id != "experiment:save" && floatingAt("experiment").open) {
             // The options as they would be once the choice is made; the conductor then takes them, or says why not.
@@ -952,6 +1000,7 @@ private:
         std::uint64_t start{0};
     };
     mutable Saved lastSaved_; ///< The last one saved. Under the mutex.
+    mutable std::optional<ExperimentOpened> experimentOpened_; ///< The experiment file last opened in the window. Under the mutex.
     std::chrono::steady_clock::time_point opened_{std::chrono::steady_clock::now()};
     mutable std::mutex mutex_;
     mutable std::map<std::string, Floating> floating_; ///< Under the mutex.

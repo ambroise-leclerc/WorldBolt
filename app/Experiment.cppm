@@ -493,6 +493,50 @@ struct ExperimentRead {
     Experiment experiment;
 };
 
+/// The experiment of a file, ready to be run: its options, as the command line takes them, joined
+/// to `beside`, which says how it is run. Fails when the file is not an experiment, when its
+/// options are not ones the command line takes, or when a file it reads is no longer the one it
+/// was saved with.
+[[nodiscard]] Result<ExperimentRead> openExperiment(const std::filesystem::path& path, std::span<const std::string_view> beside = {}) {
+    auto experiment = readExperiment(path);
+    if (!experiment) {
+        return std::unexpected(experiment.error());
+    }
+    std::vector<std::string_view> joined;
+    for (const auto& [option, value] : experiment->options) {
+        joined.push_back(option);
+        if (!value.empty()) {
+            joined.push_back(value);
+        }
+    }
+    joined.insert(joined.end(), beside.begin(), beside.end());
+    auto options = parseOptions(joined);
+    if (!options) {
+        return fail(options.error().code, std::format("'{}': {}", path.string(), options.error().message));
+    }
+    // What it reads has to be said by its digest: an experiment with weights or an input and no digest of them would
+    // run on whatever is found at that path.
+    if (options->model == ModelKind::Learned && !experiment->digests.contains("weights")) {
+        return fail(ErrorCode::Format, std::format("'{}': the experiment has a learned model and no SHA-256 of its weights", path.string()));
+    }
+    if (!options->input.empty() && !experiment->digests.contains("input")) {
+        return fail(ErrorCode::Format, std::format("'{}': the experiment reads an input and holds no SHA-256 of it", path.string()));
+    }
+    // The files it reads have to be those it was saved with: the same path can hold other bytes.
+    for (const auto& [what, saved] : experiment->digests) {
+        const std::filesystem::path& file = what == "weights" ? options->weights : options->input;
+        const auto now = digestOfFile(file);
+        if (!now) {
+            return fail(ErrorCode::Io, std::format("'{}': the {} of the experiment, '{}', cannot be read", path.string(), what, file.string()));
+        }
+        if (*now != saved) {
+            return fail(ErrorCode::InvalidArgument, std::format("'{}': '{}' is not the {} the experiment was saved with: its SHA-256 is {}, and was {}", path.string(),
+                                                                file.string(), what, *now, saved));
+        }
+    }
+    return ExperimentRead{.options = *std::move(options), .experiment = *std::move(experiment)};
+}
+
 /// The options of a command line that names an experiment: those of the file, then those of the
 /// command line, which may only say how the experiment is run. Nothing when the command line
 /// names none. Fails when the command line gives an option the experiment defines, when the file
@@ -528,43 +572,17 @@ struct ExperimentRead {
             return fail(ErrorCode::InvalidArgument, std::format("{} is not used with --experiment: an experiment is run to its end, or shown in the native window", argument));
         }
     }
-    auto experiment = readExperiment(path);
-    if (!experiment) {
-        return std::unexpected(experiment.error());
+    auto read = openExperiment(path, arguments);
+    if (!read) {
+        return std::unexpected(read.error());
     }
-    std::vector<std::string_view> joined;
-    for (const auto& [option, value] : experiment->options) {
-        joined.push_back(option);
-        if (!value.empty()) {
-            joined.push_back(value);
-        }
-    }
-    joined.insert(joined.end(), arguments.begin(), arguments.end());
-    auto options = parseOptions(joined);
-    if (!options) {
-        return fail(options.error().code, std::format("'{}': {}", path.string(), options.error().message));
-    }
-    // What it reads has to be said by its digest: an experiment with weights or an input and no digest of them would
-    // run on whatever is found at that path.
-    if (options->model == ModelKind::Learned && !experiment->digests.contains("weights")) {
-        return fail(ErrorCode::Format, std::format("'{}': the experiment has a learned model and no SHA-256 of its weights", path.string()));
-    }
-    if (!options->input.empty() && !experiment->digests.contains("input")) {
-        return fail(ErrorCode::Format, std::format("'{}': the experiment reads an input and holds no SHA-256 of it", path.string()));
-    }
-    // The files it reads have to be those it was saved with: the same path can hold other bytes.
-    for (const auto& [what, saved] : experiment->digests) {
-        const std::filesystem::path& file = what == "weights" ? options->weights : options->input;
-        const auto now = digestOfFile(file);
-        if (!now) {
-            return fail(ErrorCode::Io, std::format("'{}': the {} of the experiment, '{}', cannot be read", path.string(), what, file.string()));
-        }
-        if (*now != saved) {
-            return fail(ErrorCode::InvalidArgument, std::format("'{}': '{}' is not the {} the experiment was saved with: its SHA-256 is {}, and was {}", path.string(),
-                                                                file.string(), what, *now, saved));
-        }
-    }
-    return ExperimentRead{.options = std::move(*options), .experiment = std::move(*experiment)};
+    return std::optional<ExperimentRead>{*std::move(read)};
+}
+
+/// Whether two sessions of an experiment measured the same: as many frames, as many scored, and
+/// the same mean squared error to its last digit. The plan is not among them.
+[[nodiscard]] bool sameFigures(const ExperimentMeasured& first, const ExperimentMeasured& second) noexcept {
+    return first.frames == second.frames && first.scored == second.scored && first.meanSquaredError == second.meanSquaredError;
 }
 
 /// What running an experiment again gave, beside what it held: the lines a run prints.
@@ -574,7 +592,7 @@ struct ExperimentRead {
     }
     const ExperimentMeasured& saved = *experiment.measured;
     std::string text;
-    if (now.frames == saved.frames && now.scored == saved.scored && now.meanSquaredError == saved.meanSquaredError) {
+    if (sameFigures(now, saved)) {
         text = std::format("experiment  {}: the same figures as when it was saved: {} frames, {} scored, mean squared error {}\n", path.string(), now.frames, now.scored,
                            now.meanSquaredError);
     } else {

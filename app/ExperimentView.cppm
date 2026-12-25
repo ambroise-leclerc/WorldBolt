@@ -112,6 +112,34 @@ constexpr std::string_view asOpenedOn = "as opened";
 /// Whether the session replays a file of the folder of recordings it was given.
 [[nodiscard]] bool replaysOneOf(const Options& options) { return options.source == SourceKind::Replay && isOfTheRecordings(options, options.input); }
 
+/// An experiment file a window opened: what it holds, and the options it gave.
+struct ExperimentOpened {
+    std::filesystem::path file{};
+    std::vector<std::pair<std::string, std::string>> arguments{}; ///< The experiment, as the command line takes it.
+    std::optional<ExperimentMeasured> saved{};                    ///< What it measured when it was saved.
+};
+
+/// What the session says of the experiment it opened: how far it is from the frames the file
+/// holds the figures of; there, whether it gives the same; and, once something of the session was
+/// changed, that nothing is compared any more. `now` is what the session has measured so far.
+[[nodiscard]] std::string describeOpened(const ExperimentOpened& opened, const Options& options, const ExperimentMeasured& now) {
+    const std::string name = opened.file.filename().string();
+    if (experimentArguments(options) != opened.arguments) {
+        return std::format("{}: changed since it was opened, and no longer compared", name);
+    }
+    if (!opened.saved) {
+        return std::format("{}: it holds no figure to compare with", name);
+    }
+    if (now.frames < opened.saved->frames) {
+        return std::format("{}: {} of its {} frames run", name, now.frames, opened.saved->frames);
+    }
+    if (!sameFigures(now, *opened.saved)) {
+        return std::format("{}: not the figures it was saved with: {:.6f} over {} frames, where it had {:.6f} over {}", name, now.meanSquaredError, now.frames, opened.saved->meanSquaredError,
+                           opened.saved->frames);
+    }
+    return std::format("{}: the same figures as when it was saved, over {} frames{}", name, now.frames, now.plan == opened.saved->plan ? "" : ", with another plan");
+}
+
 [[nodiscard]] std::vector<ExperimentChoice> experimentChoices(const Options& options) {
     std::vector<ExperimentChoice> choices;
     const FilesOffered recordings = options.recordings.empty() ? FilesOffered{} : filesOffered(options.recordings, ".wbrec", replaysOneOf(options) ? options.input.filename().string() : std::string{});

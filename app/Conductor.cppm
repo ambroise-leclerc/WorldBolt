@@ -326,23 +326,14 @@ public:
     /// window, its files, is kept as it was. The options have to be a command line the workshop
     /// takes: what it refuses is refused here with the same reason, and the session that runs
     /// goes on. A session that is being recorded is not changed.
-    [[nodiscard]] Result<void> assemble(Options options) {
-        if (recorded_) {
-            return fail(ErrorCode::Unsupported, "a session that is being recorded is not changed: its recording would be replaced");
-        }
-        if (const auto holds = givenBack(options); !holds) {
-            return fail(holds.error().code, std::format("this experiment cannot be assembled: {}", holds.error().message));
-        }
-        const std::lock_guard session{session_};
-        // How the session is run is not what it is made of: it stays the conductor's.
-        options.view = options_.view;
-        options.compare = options_.compare;
-        options.record = options_.record;
-        options.eventsFile = options_.eventsFile;
-        options.saveExperiment = options_.saveExperiment;
-        options.experiment = options_.experiment;
-        options.frames = options_.frames;
-        return startAs(options, false);
+    [[nodiscard]] Result<void> assemble(Options options) { return assembleFor(std::move(options), framesAsked_); }
+
+    /// Makes of the session the experiment of a file that was opened, `options`, and runs it for
+    /// as many frames as it was saved with: it then stops, and its figures are those of the
+    /// experiment. Another choice made after gives the session back the frames it was asked for.
+    [[nodiscard]] Result<void> open(Options options) {
+        const std::uint64_t frames = options.frames;
+        return assembleFor(std::move(options), frames);
     }
 
     /// Starts the stream again from its first frame with the learned model of other weights: those
@@ -498,9 +489,35 @@ public:
     }
 
 private:
+    /// `assemble` and `open`, for `frames` frames; 0: no limit.
+    [[nodiscard]] Result<void> assembleFor(Options options, std::uint64_t frames) {
+        if (recorded_) {
+            return fail(ErrorCode::Unsupported, "a session that is being recorded is not changed: its recording would be replaced");
+        }
+        if (const auto holds = givenBack(options); !holds) {
+            return fail(holds.error().code, std::format("this experiment cannot be assembled: {}", holds.error().message));
+        }
+        const std::lock_guard session{session_};
+        // How the session is run is not what it is made of: it stays the conductor's.
+        options.view = options_.view;
+        options.compare = options_.compare;
+        options.record = options_.record;
+        options.eventsFile = options_.eventsFile;
+        options.saveExperiment = options_.saveExperiment;
+        options.experiment = options_.experiment;
+        options.frames = frames;
+        options.recordings = options_.recordings;
+        options.experiments = options_.experiments;
+        options.openedOn = options_.openedOn;
+        if (options.weights.empty()) {
+            options.weights = options_.weights; // an experiment without a learned model names none: those the window had are still offered
+        }
+        return startAs(options, false);
+    }
+
     Conductor(const Options& options, std::shared_ptr<EventStream> events)
         : options_{options}, events_{std::move(events)}, eventsPath_{options.eventsFile}, saveExperimentTo_{options.saveExperiment},
-          recorded_{!options.record.empty()} {
+          recorded_{!options.record.empty()}, framesAsked_{options.frames} {
         options_.eventsFile.clear(); // no session makes a file of its own
         if (options.source == SourceKind::Replay) {
             options_.openedOn = options.input;
@@ -691,6 +708,7 @@ private:
     /// Whether the session is recorded: said once, when the conductor is made, and never changed, so that it is read
     /// without a lock while the options of the session are replaced under one.
     bool recorded_{false};
+    std::uint64_t framesAsked_{0}; ///< The frames the window was asked for: an experiment that is opened runs for its own.
     /// What the session reads, hashed when it was last started. Nothing unless an experiment may be saved.
     std::optional<Result<Experiment>> readAtStart_;
     /// The file of the events, when one was asked for. Declared before everything that computes:
