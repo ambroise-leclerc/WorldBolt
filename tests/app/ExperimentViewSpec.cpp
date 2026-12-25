@@ -39,8 +39,9 @@ const speclab::Register choicesAreCommandLines{"What a window offers of an exper
                 }
                 return all;
             };
-            Assertions::assertTrue(ids(options) == std::vector<std::string>{"scene", "second", "probe", "backend"}, "a simulated source with a learned model has four choices");
-            const std::vector<ExperimentChoice> offered = experimentChoices(options);
+            Assertions::assertTrue(ids(options) == std::vector<std::string>{"source", "scene", "second", "probe", "arm", "weights", "backend"}, "what a simulated source with a learned model offers");
+            const std::vector<ExperimentChoice> everything = experimentChoices(options);
+            const std::vector<ExperimentChoice> offered{everything[1], everything[2], everything[3], everything[6]};
             Assertions::assertTrue(offered[0].value == "5" && offered[0].answers.size() == scenesOffered && offered[0].answers[0].second == "0, the scene of ADR-016" &&
                                        offered[1].label == "Add a second cavity" && offered[1].answers.empty() && offered[2].label == "Sweep the probe" &&
                                        offered[3].value == "fastest" && offered[3].answers.size() == 5,
@@ -48,7 +49,7 @@ const speclab::Register choicesAreCommandLines{"What a window offers of an exper
             // A scene the command line asked beyond those offered is still the answer in force.
             Options far = options;
             far.scene = 108;
-            Assertions::assertTrue(experimentChoices(far)[0].answers.back().first == "108" && experimentChoices(far)[0].value == "108", "the scene in force is among the answers");
+            Assertions::assertTrue(experimentChoices(far)[1].answers.back().first == "108" && experimentChoices(far)[1].value == "108", "the scene in force is among the answers");
 
             // Each choice, and what it makes of the options: a command line the workshop takes.
             const auto chosen = [&](const Options& from, std::string_view id, std::string_view value) {
@@ -61,11 +62,11 @@ const speclab::Register choicesAreCommandLines{"What a window offers of an exper
             pulsed.pulsation = 0.1;
             Assertions::assertTrue(chosen(pulsed, "scene", "3").scene == 3 && !chosen(pulsed, "scene", "3").pulsation.has_value(), "another scene, with its own pulsation");
             const Options second = chosen(options, "second", "");
-            Assertions::assertTrue(second.secondCavity && !chosen(second, "second", "").secondCavity && experimentChoices(second)[1].label == "Take the second cavity away",
+            Assertions::assertTrue(second.secondCavity && !chosen(second, "second", "").secondCavity && experimentChoices(second)[2].label == "Take the second cavity away",
                                    "a second cavity is added, and taken away");
             const Options swept = chosen(options, "probe", "");
             Assertions::assertTrue(swept.probeSweep == std::optional{sweepOffered} && !chosen(swept, "probe", "").probeSweep.has_value() &&
-                                       experimentChoices(swept)[2].label == "Keep the probe still",
+                                       experimentChoices(swept)[3].label == "Keep the probe still",
                                    "the probe is swept 5 mm to each side in 4 s, and kept still again");
             Options shifted = swept;
             shifted.model = ModelKind::Shift;
@@ -75,7 +76,7 @@ const speclab::Register choicesAreCommandLines{"What a window offers of an exper
             onCard.adapter = 0;
             Assertions::assertTrue(chosen(options, "backend", "avx2").backend == BackendKind::Avx2 && chosen(options, "backend", "half").backend == BackendKind::Half &&
                                        chosen(onCard, "backend", "reference").backend == BackendKind::Reference && !chosen(onCard, "backend", "reference").adapter.has_value() &&
-                                       chosen(onCard, "backend", "vulkan").adapter == std::optional<std::size_t>{0} && experimentChoices(onCard)[3].value == "vulkan",
+                                       chosen(onCard, "backend", "vulkan").adapter == std::optional<std::size_t>{0} && experimentChoices(onCard)[6].value == "vulkan",
                                    "another backend is taken, and an adapter is kept for a card only");
 
             // What is not offered is not taken.
@@ -88,14 +89,45 @@ const speclab::Register choicesAreCommandLines{"What a window offers of an exper
             Options plain = options;
             plain.model = ModelKind::Persistence;
             plain.weights.clear();
-            Assertions::assertTrue(ids(plain) == std::vector<std::string>{"scene", "second", "probe"} && !chosenIn(plain, "backend", "avx2").has_value(), "no backend for persistence");
+            Assertions::assertTrue(ids(plain) == std::vector<std::string>{"source", "scene", "second", "probe", "arm"} && !chosenIn(plain, "backend", "avx2").has_value(), "no backend for persistence");
             Options held = plain;
             held.scene = 0;
             held.robot = true;
             Options replayed;
             replayed.source = SourceKind::Replay;
             replayed.input = "run.wbrec";
-            Assertions::assertTrue(ids(held).empty() && ids(replayed).empty() && !chosenIn(held, "scene", "3").has_value(), "the arm is guided over one scene, and a recording is what it is");
+            Assertions::assertTrue(ids(held) == std::vector<std::string>{"source", "arm", "guide"} && ids(replayed).empty() && !chosenIn(held, "scene", "3").has_value(), "the arm is guided over one scene, and a recording is what it is");
+
+            // The source: what only the simulated one has goes when it does.
+            Options full = swept;
+            full.secondCavity = true;
+            full.model = ModelKind::Shift;
+            const Options pattern = chosen(full, "source", "synthetic");
+            Assertions::assertTrue(pattern.source == SourceKind::Synthetic && pattern.scene == 0 && !pattern.secondCavity && !pattern.probeSweep && pattern.model == ModelKind::Persistence &&
+                                       ids(pattern) == std::vector<std::string>{"source", "weights"} && chosen(pattern, "source", "simulated").source == SourceKind::Simulated,
+                                   "a test pattern has no scene, no second cavity, no probe that moves");
+            // The arm: over the scene of ADR-007, holding the probe itself; and what guides it.
+            const Options arm = chosen(second, "arm", "");
+            Assertions::assertTrue(arm.robot && arm.scene == 0 && !arm.secondCavity && !arm.probeSweep && arm.guide == GuideKind::Predicted && experimentChoices(arm)[1].label == "Take the simulated arm away" &&
+                                       !chosen(arm, "arm", "").robot,
+                                   "the arm holds the probe over its own scene, and is taken away");
+            Options ahead = arm;
+            ahead.anticipate = 2;
+            Assertions::assertTrue(chosen(ahead, "guide", "observed").guide == GuideKind::Observed && chosen(ahead, "guide", "observed").anticipate == 0 &&
+                                       chosen(ahead, "guide", "none").guide == GuideKind::None && chosen(ahead, "guide", "predicted").anticipate == 2,
+                                   "only a guide that looks at a prediction looks further ahead");
+            // The weights: those of the folder of the session's, the one in force among them.
+            const std::vector<std::string> files = weightsBeside(options.weights);
+            Assertions::assertTrue(files.size() >= 7 && std::ranges::is_sorted(files) && std::ranges::contains(files, std::string{"patch-predictor-v7.safetensors"}) &&
+                                       everything[5].value == "patch-predictor-v6.safetensors" && weightsBeside({}).empty() &&
+                                       weightsBeside("/nonexistent/one.safetensors") == std::vector<std::string>{"one.safetensors"},
+                                   "the versions of the workshop are offered beside the one in force");
+            Options unlearned = options;
+            unlearned.model = ModelKind::Linear;
+            const Options seventh = chosen(unlearned, "weights", "patch-predictor-v7.safetensors");
+            Assertions::assertTrue(seventh.weights == options.weights.parent_path() / "patch-predictor-v7.safetensors" && seventh.model == ModelKind::Learned, "weights that are chosen are computed with");
+            const auto elsewhere = chosenIn(options, "weights", "../README.md");
+            Assertions::assertTrue(!elsewhere.has_value() && elsewhere.error().message == "'../README.md' is not an answer of the choice 'weights'", "a file that is not offered is not opened");
 
             // The view: three boxes in the order the frames go, and the lines of the experiment.
             ConductedWith with;

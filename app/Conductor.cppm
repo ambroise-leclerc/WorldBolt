@@ -526,6 +526,9 @@ private:
         if (options.compare == kind) {
             options.compare.reset(); // the model became the predictor it was compared with
         }
+        if (options.compare == ModelKind::Shift && options.source != SourceKind::Simulated && options.source != SourceKind::Replay) {
+            options.compare.reset(); // no source but these tells how its probe moved
+        }
         auto prepared = prepareRun(options, events_, sameEngine && kept_ ? &*kept_ : nullptr);
         if (!prepared) {
             return std::unexpected(prepared.error());
