@@ -2475,7 +2475,7 @@
     "taken_on": "2026-12-26",
     "what": "waits for a statement of its authors",
     "why": "Two licences: cc-by-nc-4.0 on the Hub, \"CC-BY-NC-ND 4.0\" in the README of the code repository, which also prohibits commercial use of \"models trained on outputs from the EchoFM model\". The file is .pth. A masked autoencoder of video: it completes a clip, it does not predict the next images.",
-    "would_take": "One licence, from the authors; and a file in safetensors published by them, since the second licence is one of those named "NoDerivatives"."
+    "would_take": "One licence, from the authors; and a file in safetensors published by them, since the second licence is one of those named NoDerivatives."
    }
   },
   {
