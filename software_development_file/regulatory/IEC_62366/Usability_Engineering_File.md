@@ -211,7 +211,9 @@ machine, the latents and a training are not explained this way.
 **Of the machine.** While its panel is dragged the pictures follow it with a delay, which was not
 measured. Its rows are folded, so that the conditions of a measure are one click away from its
 picture (H-42). Beside the scene, the pictures are drawn in a corner of the scene and their words
-listed in the column, apart from them. One card only is drawn. The gauge of a memory is small,
+listed in the column, apart from them. One card only is drawn; with two cards of one model, what
+each holds is told apart, what each computes is not: their kernels bear one name in the stream.
+The gauge of a memory is small,
 and what a model of a few megabytes holds of a card of gigabytes is two pixels of it; under host
 memory the words "0 B counted" say little without the line that explains them, which is folded.
 

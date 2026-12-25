@@ -365,6 +365,24 @@ const speclab::Register gaugesWhatIsHeld{"The machine shows what the engine hold
                                    rowOf(counted, "Held in host memory"));
             Assertions::assertEqual(std::size_t{2}, coloured(counted, MachineView::heldMost).size());
 
+            // Two cards of one model bear one name: what the second holds is not the first's, which is known by the number of its memory.
+            {
+                MachineSurvey twins = chosen();
+                Accelerator second = twins.machine.inventory.accelerators[0];
+                second.domain = DomainId{2};
+                twins.machine.inventory.accelerators.push_back(second);
+                const auto shared = std::make_shared<EventStream>();
+                const MachineView pair{twins, shared};
+                shared->describeDomain(1, "memory of Test Card (a driver 1.0)");
+                shared->describeDomain(2, "memory of Test Card (a driver 1.0)");
+                shared->publish({.kind = EventKind::Reserved, .domain = 1, .bytes = 1 * gibibyte});
+                shared->publish({.kind = EventKind::Reserved, .domain = 2, .bytes = 8 * gibibyte});
+                const Totals held = shared->totals();
+                const MachineInset first = pair.drawWith(area, 0.0, {}, 0.0, 30.0, &held);
+                Assertions::assertTrue(wordsOf(first, "card") == "card\n16.0 GiB\nthe engine holds 1.0 GiB" && rowOf(first, "Held on the card").starts_with("1.0 GiB now, 1.0 GiB at most"),
+                                       rowOf(first, "Held on the card"));
+            }
+
             // So little that it could not be seen: two pixels, and the line says under a tenth of a percent.
             const auto little = std::make_shared<EventStream>();
             const MachineView small{chosen(), little};

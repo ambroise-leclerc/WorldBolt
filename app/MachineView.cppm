@@ -494,20 +494,26 @@ public:
             std::int64_t now{0};
             std::int64_t most{0};
         };
-        const auto heldIn = [&](const std::function<bool(std::string_view)>& named) -> std::optional<Held> {
+        const auto heldIn = [&](const std::function<bool(std::uint32_t, std::string_view)>& isIt) -> std::optional<Held> {
             if (everything == nullptr || !events_) {
                 return std::nullopt;
             }
             std::optional<Held> sum;
+            std::size_t domains = 0;
             for (const auto& [domain, bytes] : everything->held) {
-                if (named(events_->domainName(domain))) {
+                if (isIt(domain, events_->domainName(domain))) {
                     const auto most = everything->mostHeld.find(domain);
                     sum = Held{.now = (sum ? sum->now : 0) + bytes, .most = (sum ? sum->most : 0) + (most != everything->mostHeld.end() ? most->second : bytes)};
+                    ++domains;
                 }
+            }
+            if (sum && domains > 1) {
+                // The most each of several domains held need not have been at one time: their sum was never measured.
+                sum->most = sum->now;
             }
             return sum;
         };
-        const std::optional<Held> heldByHost = heldIn([](std::string_view name) { return name == "host memory"; });
+        const std::optional<Held> heldByHost = heldIn([](std::uint32_t, std::string_view name) { return name == "host memory"; });
         // The words under a picture are as wide as the way to the next one, and stay in the view.
         const float halfWords = std::min(0.5F * step, pad + u - 1.0F);
         const float labelTop = where.y + 6.0F;
@@ -678,7 +684,15 @@ public:
             disc(x + 0.38F * u, row - 0.07F * u, 0.10F * u, modelOnCard ? computing : stroke);
             box(x - 0.58F * u, row + 0.36F * u, x + 0.34F * u, row + 0.54F * u, 1.0F, body);
             const std::optional<Held> heldByCard =
-                heldIn([&](std::string_view name) { return name.starts_with("memory of ") && namesCard(name.substr(10), accelerator.name); });
+                heldIn([&](std::uint32_t domain, std::string_view name) {
+                    if (!name.starts_with("memory of ") || !namesCard(name.substr(10), accelerator.name)) {
+                        return false;
+                    }
+                    // Two cards of one model bear one name: each is then known by the number of its memory, which the engine
+                    // takes from the inventory as this view does. A card alone of its name is known by its name, whatever its number.
+                    const auto alike = std::ranges::count(inventory.accelerators, accelerator.name, &Accelerator::name);
+                    return alike == 1 || domain == accelerator.domain.value;
+                });
             gauge(x, heldByCard, accelerator.memoryBytes);
             words(std::format("card\n{}{}{}", accelerator.memoryBytes ? amount(static_cast<double>(*accelerator.memoryBytes)) : std::string{"memory unknown"},
                               heldByCard ? std::format("\nthe engine holds {}", amount(static_cast<double>(heldByCard->now)))
