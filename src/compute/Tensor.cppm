@@ -49,6 +49,51 @@ public:
     [[nodiscard]] virtual const void* holder() const noexcept = 0;
 };
 
+/// Who is told of the host memory the elements of tensors take, and when it is given back. Whoever
+/// counts must outlive nothing: a tensor keeps its counter for as long as it holds elements.
+class MemoryCounter {
+public:
+    MemoryCounter() = default;
+    MemoryCounter(const MemoryCounter&) = delete;
+    MemoryCounter& operator=(const MemoryCounter&) = delete;
+    virtual ~MemoryCounter() = default;
+
+    virtual void taken(std::uint64_t bytes) const noexcept = 0;
+    virtual void givenBack(std::uint64_t bytes) const noexcept = 0;
+};
+
+/// A share of host memory that is counted: taken when it is made, taken again when it is copied,
+/// since the elements are then copied too, handed on when it is moved, and given back once.
+class CountedShare {
+public:
+    CountedShare() = default;
+    CountedShare(std::shared_ptr<const MemoryCounter> counter, std::uint64_t bytes) noexcept : counter_{std::move(counter)}, bytes_{bytes} { take(); }
+    CountedShare(const CountedShare& other) noexcept : counter_{other.counter_}, bytes_{other.bytes_} { take(); }
+    CountedShare(CountedShare&& other) noexcept : counter_{std::move(other.counter_)}, bytes_{std::exchange(other.bytes_, 0)} { other.counter_.reset(); }
+    CountedShare& operator=(CountedShare other) noexcept {
+        std::swap(counter_, other.counter_);
+        std::swap(bytes_, other.bytes_);
+        return *this;
+    }
+    ~CountedShare() {
+        if (counter_) {
+            counter_->givenBack(bytes_);
+        }
+    }
+
+    [[nodiscard]] const MemoryCounter* counter() const noexcept { return counter_.get(); }
+
+private:
+    void take() const noexcept {
+        if (counter_) {
+            counter_->taken(bytes_);
+        }
+    }
+
+    std::shared_ptr<const MemoryCounter> counter_;
+    std::uint64_t bytes_{0};
+};
+
 class Tensor {
 public:
     /// The largest number of dimensions a tensor may have.
@@ -116,6 +161,16 @@ public:
     /// in its own domain; moving them takes a link.
     [[nodiscard]] DomainId domain() const noexcept { return domain_; }
 
+    /// From now on the host memory of the elements is counted by `counter`, and so is that of every
+    /// copy of the tensor, until each is gone. A tensor an executor holds has no elements here, and
+    /// is not counted; one that is already counted by the same counter is not counted twice.
+    void countWith(std::shared_ptr<const MemoryCounter> counter) {
+        if (held_ != nullptr || counter == nullptr || share_.counter() == counter.get()) {
+            return;
+        }
+        share_ = CountedShare{std::move(counter), byteSize()};
+    }
+
     /// The elements an executor holds, or nothing when they are in host memory for the program to
     /// read. An executor that draws from host memory, an integrated adapter for instance, holds its
     /// tensors too: being in the host domain does not make them readable.
@@ -178,6 +233,7 @@ private:
     std::size_t count_;
     std::vector<float> floats_; ///< The elements in host memory. Empty when an executor holds them.
     std::shared_ptr<const HeldElements> held_;
+    CountedShare share_; ///< What the elements take of host memory, for whoever counts it. Nothing: nobody does.
 };
 
 } // namespace worldbolt::compute

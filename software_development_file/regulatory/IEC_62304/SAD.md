@@ -145,8 +145,10 @@ the workshop starts.
 The engine tells what it does (ADR-017, point 7): a backend on an adapter, a watched backend in
 host memory and a session publish events into a stream they are given, and know nothing of who
 reads it. The stream keeps the latest 65,536 events and the totals of all. Today its one reader is
-the summary of `worldbolt --events`. What is not published: the memory of the tensors the program
-reads, which are the program's own allocations; the time of one kernel on an adapter, which is
+the summary of `worldbolt --events`. A watched backend also
+publishes the host memory of the tensors it was given and of those it computed, as it is taken
+and given back. What is not published: the memory of anything else of the program, the file of
+the weights as it was read and the frames of a session among them; the time of one kernel on an adapter, which is
 only known for its batch; the links of ADR-012, which an event does not name: an event says the
 memory domain bytes went to or came from. A run is replayed from its events in memory; they are
 not written to a file.

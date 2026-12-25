@@ -560,7 +560,11 @@ const speclab::Register runIsToldOf{"The summary of a run says what the engine p
                 if (kind == BackendKind::Reference) {
                     Assertions::require(text.contains("  processor (reference backend)\n    computed  57 kernels in "),
                                         "19 operations for each of three predictions: {}", text);
-                    Assertions::assertTrue(!text.contains(" held by the engine"), "a backend in host memory publishes no memory");
+                    // The weights were placed before the run and are held at its end, in host memory: nothing moved.
+                    Assertions::require(text.contains("  host memory: ") && text.contains(" held by the engine at the end, ") && !text.contains("    moved     "),
+                                        "what the tensors of the backend take of host memory: {}", text);
+                    Assertions::assertTrue(before.held.at(compute::hostDomain.value) > 0 && events->totals().held.at(compute::hostDomain.value) == before.held.at(compute::hostDomain.value),
+                                           "the run gives back what it took, and the weights stay");
                 } else {
                     // 128x128 frames: two placed and one fetched for each prediction; concatenating four parts is four kernels.
                     Assertions::require(text.contains("    moved     384 KiB placed, 192 KiB fetched\n"), "what a step moves, three times: {}", text);

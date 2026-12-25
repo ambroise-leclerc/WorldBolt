@@ -5,7 +5,8 @@
 // Role: a backend that computes in host memory, told of in a stream of events (ADR-017, point 7).
 //       It computes nothing itself: each operation is the watched backend's, and when that
 //       succeeds it is published as a kernel, with the elements of its result and the time it
-//       took. The backend that is watched does not know it. A backend on an adapter publishes by
+//       took. The host memory of what it was given and of what it computed is published too, as
+//       it is taken and given back. The backend that is watched does not know it. A backend on an adapter publishes by
 //       itself, since only it knows what moves and when a batch is handed over: it is not wrapped.
 
 export module worldbolt.compute.watched;
@@ -19,12 +20,29 @@ import worldbolt.compute.backend;
 
 export namespace worldbolt::compute {
 
+/// Says in a stream what tensors take of a memory domain and give back.
+class PublishedMemory final : public MemoryCounter {
+public:
+    PublishedMemory(std::shared_ptr<EventStream> events, DomainId domain) : events_{std::move(events)}, domain_{domain} {}
+
+    void taken(std::uint64_t bytes) const noexcept override { events_->publish({.kind = EventKind::Reserved, .domain = domain_.value, .bytes = bytes}); }
+    void givenBack(std::uint64_t bytes) const noexcept override { events_->publish({.kind = EventKind::Released, .domain = domain_.value, .bytes = bytes}); }
+
+private:
+    std::shared_ptr<EventStream> events_;
+    DomainId domain_;
+};
+
 class WatchedBackend final : public Backend {
 public:
     /// `watched` computes in host memory the program reads: what it places and fetches does not
-    /// move, and nothing is published for it.
+    /// move, and no transfer is published for it. What it holds is: the elements of every tensor
+    /// it was given to compute with, the weights of a model among them, and of every result it
+    /// computed, from then until the program lets them go, a copy counted as another. An operand
+    /// that was never placed is computed on all the same, since it is in host memory, and is not
+    /// counted: operands are placed before they are computed on (`Backend::place`).
     WatchedBackend(std::shared_ptr<const Backend> watched, std::shared_ptr<EventStream> events)
-        : watched_{std::move(watched)}, events_{std::move(events)},
+        : watched_{std::move(watched)}, events_{std::move(events)}, memory_{std::make_shared<const PublishedMemory>(events_, watched_->domain())},
           executor_{events_->name(std::format("processor ({} backend)", watched_->name()))},
           names_{events_->name("linear"),       events_->name("gelu"),       events_->name("add"),  events_->name("concatenate_columns"),
                  events_->name("mean_of_rows"), events_->name("repeat_row"), events_->name("clamp"), events_->name("normalise_rows"),
@@ -36,7 +54,13 @@ public:
     [[nodiscard]] std::string device() const override { return watched_->device(); }
     [[nodiscard]] bool computesAtOnce() const noexcept override { return watched_->computesAtOnce(); }
 
-    [[nodiscard]] Result<Tensor> place(Tensor tensor) const override { return watched_->place(std::move(tensor)); }
+    [[nodiscard]] Result<Tensor> place(Tensor tensor) const override {
+        auto placed = watched_->place(std::move(tensor));
+        if (placed) {
+            placed->countWith(memory_);
+        }
+        return placed;
+    }
     [[nodiscard]] Result<Tensor> fetch(Tensor tensor) const override { return watched_->fetch(std::move(tensor)); }
 
     [[nodiscard]] Result<Tensor> linear(const Tensor& input, const Tensor& weight, const Tensor& bias) const override {
@@ -76,19 +100,22 @@ private:
     [[nodiscard]] Result<Tensor> told(std::size_t operation, Operation&& compute) const {
         const auto before = std::chrono::steady_clock::now();
         Result<Tensor> result = std::forward<Operation>(compute)();
+        const auto after = std::chrono::steady_clock::now(); // the operation alone: what is said of it takes time too
         if (result) {
+            result->countWith(memory_);
             events_->publish({.kind = EventKind::Kernel,
                               .executor = executor_,
                               .what = names_[operation],
                               .domain = watched_->domain().value,
                               .count = result->elementCount(),
-                              .took = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - before)});
+                              .took = std::chrono::duration_cast<std::chrono::nanoseconds>(after - before)});
         }
         return result;
     }
 
     std::shared_ptr<const Backend> watched_;
     std::shared_ptr<EventStream> events_;
+    std::shared_ptr<const MemoryCounter> memory_; ///< Counts what this backend was given and what it computed.
     std::uint32_t executor_;
     std::array<std::uint32_t, 9> names_;
 };

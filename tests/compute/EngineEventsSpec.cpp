@@ -129,7 +129,7 @@ const speclab::Register adapterTellsWhatItDoes{"What an adapter publishes agrees
 
 const speclab::Register processorIsWatched{"A backend in host memory is told of without knowing it", "compute,unit", [] {
     return speclab::Test("CMP-EVT-002")
-        .Then("a watched backend gives what the backend gives, publishes each operation that succeeded with the size of its result, and nothing for a refusal or for placing", [] {
+        .Then("a watched backend gives what the backend gives, publishes each operation that succeeded with the size of its result, and nothing for a refusal; the memory of its results is said as it is taken and given back", [] {
             const auto events = std::make_shared<EventStream>();
             const auto reference = std::make_shared<const ReferenceBackend>();
             const WatchedBackend watched{reference, events};
@@ -144,8 +144,11 @@ const speclab::Register processorIsWatched{"A backend in host memory is told of 
                 return first && second && std::ranges::equal(*first->floats(), *second->floats()) &&
                        std::ranges::equal(first->shape(), second->shape());
             };
+            // What is placed stays where it is: no transfer is said, only the memory of the copy that was given, 6 x 8 floats, and its return.
             Assertions::assertTrue(watched.place(input).has_value() && watched.fetch(input).has_value(), "what is in host memory stays there");
-            Assertions::assertEqual(0U, events->published());
+            Assertions::assertTrue(events->published() == 2 && events->from(0)[0].kind == EventKind::Reserved && events->from(0)[0].bytes == 6 * 8 * 4 &&
+                                       events->from(0)[1].kind == EventKind::Released && events->from(0)[1].bytes == 6 * 8 * 4,
+                                   "a tensor given and let go is memory taken and given back");
 
             const auto hidden = watched.linear(input, weight, bias);
             Assertions::assertTrue(same(hidden, reference->linear(input, weight, bias)), "the layer is the reference's");
@@ -166,7 +169,8 @@ const speclab::Register processorIsWatched{"A backend in host memory is told of 
             Assertions::assertTrue(!watched.add(input, weight).has_value() && !watched.clamp(input, 1.0F, 0.0F).has_value(),
                                    "what the backend refuses is refused");
 
-            const auto published = events->from(0);
+            std::vector<Event> published = events->from(0);
+            std::erase_if(published, [](const Event& event) { return event.kind != EventKind::Kernel; });
             const std::vector<std::pair<std::string, std::uint64_t>> expected{
                 {"linear", 24},      {"gelu", 24},       {"add", 24},  {"concatenate_columns", 48}, {"mean_of_rows", 4},
                 {"repeat_row", 12},  {"clamp", 24},      {"normalise_rows", 24}, {"attention", 24}};
@@ -179,7 +183,53 @@ const speclab::Register processorIsWatched{"A backend in host memory is told of 
             }
             const Totals totals = events->totals();
             Assertions::assertEqual(9U, totals.executors.at(watched.executor()).kernels);
-            Assertions::assertTrue(totals.held.empty(), "a backend in host memory publishes no memory: its tensors are the program's");
+            // What is still held is what the scenario still holds: the layer, 6 x 4 floats, and the mean, 1 x 4.
+            Assertions::assertEqual(std::int64_t{(24 + 4) * 4}, totals.held.at(hostDomain.value));
+        })
+        .Execute();
+}};
+
+const speclab::Register processorMemoryIsCounted{"The host memory of a watched backend's tensors is counted from when it is taken until it is given back", "compute,unit", [] {
+    return speclab::Test("CMP-EVT-003")
+        .Then("a tensor given or computed is counted once, a copy of it as another, one that is moved is still one, and each is given back once; a tensor nobody counts is not said, and a counted tensor placed again is not counted twice", [] {
+            const auto events = std::make_shared<EventStream>();
+            const WatchedBackend watched{std::make_shared<const ReferenceBackend>(), events};
+            const auto held = [&] {
+                const Totals totals = events->totals();
+                const auto found = totals.held.find(hostDomain.value);
+                return found != totals.held.end() ? found->second : std::int64_t{0};
+            };
+            Tensor plain = ramp({16, 16}, 0.01F);
+            const Tensor copyOfPlain = plain;
+            Assertions::assertTrue(events->published() == 0 && copyOfPlain.elementCount() == 256, "a tensor no watched backend was given is nobody's to count");
+            {
+                auto placed = watched.place(std::move(plain));
+                Assertions::require(placed.has_value(), "the tensor must be placed");
+                Assertions::assertEqual(std::int64_t{1024}, held());
+                {
+                    const Tensor copied = *placed; // its elements are copied: they take as much again
+                    Assertions::assertTrue(held() == 2048 && copied.elementCount() == 256, "a copy is counted as another");
+                }
+                Assertions::assertEqual(std::int64_t{1024}, held());
+                Tensor moved = std::move(*placed); // its elements are handed on
+                Assertions::assertEqual(std::int64_t{1024}, held());
+                auto again = watched.place(std::move(moved));
+                Assertions::require(again.has_value() && held() == 1024, "a tensor that is counted, placed again, is still one");
+                Tensor other = ramp({2, 2}, 0.1F);
+                other = std::move(*again); // assigned over a tensor nobody counted
+                Assertions::assertEqual(std::int64_t{1024}, held());
+                auto small = watched.place(ramp({2, 2}, 0.1F));
+                Assertions::require(small.has_value() && held() == 1024 + 16, "a second tensor is counted beside the first");
+                other = std::move(*small); // assigned over a counted one: that one is given back
+                Assertions::assertEqual(std::int64_t{16}, held());
+                const auto sum = watched.add(other, other);
+                Assertions::require(sum.has_value() && held() == 32, "a result is counted as what was given is");
+            }
+            Assertions::assertEqual(std::int64_t{0}, held());
+            const Totals totals = events->totals();
+            Assertions::assertEqual(std::int64_t{2048}, totals.mostHeld.at(hostDomain.value));
+            Assertions::assertTrue(totals.executors.at(watched.executor()).bytesPlaced == 0 && totals.executors.at(watched.executor()).bytesFetched == 0,
+                                   "nothing is said to have moved: it is memory, not a transfer");
         })
         .Execute();
 }};

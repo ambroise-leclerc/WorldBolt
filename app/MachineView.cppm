@@ -653,8 +653,8 @@ public:
             line(x - 0.88F * u, row + 0.44F * u, x - 0.12F * u, row + 0.44F * u, 2.6F, stroke);
             line(x + 0.06F * u, row + 0.44F * u, x + 0.88F * u, row + 0.44F * u, 2.6F, stroke);
             gauge(x, heldByHost, inventory.memory.totalBytes);
-            // In host memory the engine counts what a backend on a Vulkan adapter takes there, and not what the backends of
-            // the processor hold: the words say "counted", and the line says what is.
+            // In host memory the backends count what they were given and what they computed, and nothing counts the rest of
+            // the program: the words say "counted", and the line says what is.
             words(std::format("host memory\n{}{}", amount(static_cast<double>(inventory.memory.totalBytes)),
                               heldByHost ? std::format("\n{} counted", amount(static_cast<double>(heldByHost->now)))
                               : everything != nullptr ? std::string{"\nheld: not said"} : std::string{}),
@@ -667,9 +667,10 @@ public:
             inset.rows.emplace_back("Held in host memory",
                                     heldLine(heldByHost, inventory.memory.totalBytes, "host memory",
                                              "not published: no backend said what it takes in host memory, so that nothing is known of it and nothing is drawn",
-                                             "What a backend that computes through a Vulkan driver takes in host memory is counted: what it needs there to move "
-                                             "data to a card, and all it holds when its adapter shares host memory, as an integrated or a software one does. "
-                                             "What the backends of the processor hold is not published, so that the engine holds more here than this"));
+                                             "What the backends take in host memory is counted: for one of the processor, the tensors it was given, weights included, "
+                                             "and those it computed, until they are let go; for one that computes through a Vulkan driver, what it needs there to move "
+                                             "data to a card, and all it holds when its adapter shares host memory. The weights file as it was read, the frames of the "
+                                             "session and the program itself are not counted, so that the workshop takes more here than this"));
         }
         if (card) {
             // The card: its board, its fan, its cooling fins, its bracket and its connector.
