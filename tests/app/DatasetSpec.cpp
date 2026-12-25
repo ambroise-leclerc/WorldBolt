@@ -215,7 +215,9 @@ const speclab::Register setBecomesRecordings{"A set is imported as recordings th
             }
             Dataset compressed = set;
             compressed.files[1].sha256 = *digestOf(fetched.path() / "second.mha");
-            const auto unread = importDataset(compressed, fetched.path(), into.path(), quiet);
+            std::ostringstream ofTheFailure;
+            const auto unread = importDataset(compressed, fetched.path(), into.path(), ofTheFailure);
+            Assertions::assertTrue(ofTheFailure.str().empty(), std::format("an import that keeps nothing says of no recording that it was imported: {}", ofTheFailure.str()));
             Assertions::require(!unread.has_value() && unread.error().message.contains("Nothing of the set is kept") && !std::filesystem::exists(into.path() / "first.wbrec") &&
                                     !std::filesystem::exists(into.path() / "second.wbrec") && !std::filesystem::exists(into.path() / indexNameOf(set)),
                                 "a file that cannot be read leaves no recording, not even of the files before it: {}", unread ? "" : unread.error().message);

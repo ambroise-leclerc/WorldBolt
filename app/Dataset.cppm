@@ -326,9 +326,10 @@ struct Imported {
     std::filesystem::create_directories(into, ignored);
     // 3. Each sequence becomes a recording, whose stream names its set.
     std::vector<Imported> imported;
+    std::string done;
     const auto undo = [&] {
-        for (const Imported& done : imported) {
-            std::filesystem::remove(done.recording, ignored);
+        for (const Imported& each : imported) {
+            std::filesystem::remove(each.recording, ignored);
         }
     };
     for (const DatasetFile& file : set.files) {
@@ -395,8 +396,9 @@ struct Imported {
                             .frames = frames,
                             .geometry = described.geometry,
                             .window = (*source)->window()});
-        out << std::format("imported    {}: {} frames of {} x {}, from {}\n", recording.filename().string(), frames, described.geometry.width, described.geometry.height,
-                           file.path);
+        // Said once the whole set is kept, and not before: a later file can still undo this one.
+        done += std::format("imported    {}: {} frames of {} x {}, from {}\n", recording.filename().string(), frames, described.geometry.width, described.geometry.height,
+                            file.path);
     }
     // 4. The index: for each recording, what it was made from and what was lost on the way.
     std::string text = std::format("The set \"{}\", version {}, imported as recordings of the workshop.\n"
@@ -408,9 +410,9 @@ struct Imported {
                                    "file says of them is not kept; the values of a file are brought between 0 and 1, over its smallest and its largest value,\n"
                                    "given below, and kept as 32-bit floats; no other element of the file is kept.\n\n",
                                    set.name, set.version, set.address, set.read, set.licence, toString(set.origin));
-    for (const Imported& done : imported) {
-        text += std::format("{}\n  sha256 {}\n  {} frames of {} x {}\n  made from {}\n  sha256 {}\n  values {} to {} shown as black to white\n", done.recording.filename().string(),
-                            done.sha256, done.frames, done.geometry.width, done.geometry.height, done.source, done.sourceSha256, done.window.first, done.window.second);
+    for (const Imported& each : imported) {
+        text += std::format("{}\n  sha256 {}\n  {} frames of {} x {}\n  made from {}\n  sha256 {}\n  values {} to {} shown as black to white\n", each.recording.filename().string(),
+                            each.sha256, each.frames, each.geometry.width, each.geometry.height, each.source, each.sourceSha256, each.window.first, each.window.second);
     }
     std::ofstream written{index, std::ios::binary | std::ios::noreplace};
     if (!written) {
@@ -425,6 +427,7 @@ struct Imported {
         undo();
         return fail(ErrorCode::Io, std::format("cannot write '{}': nothing of the set is kept", index.string()));
     }
+    out << done;
     out << std::format("index       {}: {} recordings of \"{}\" {}, licence as stated: {}\n", index.string(), imported.size(), set.name, set.version, set.licence);
     return imported;
 }
