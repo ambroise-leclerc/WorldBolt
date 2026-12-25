@@ -469,6 +469,18 @@ public:
                 result.push_back(std::move(control));
             }
         }
+        if (floatingAt("model").open) {
+            // Each brick of the learned model can be put on another backend: the session then starts again.
+            if (const auto placed = conductor_.bricksPlaced()) {
+                for (ExperimentChoice& choice : brickChoices(*placed)) {
+                    window::Control control{.id = "model:" + choice.id, .label = std::move(choice.label), .value = std::move(choice.value)};
+                    for (auto& [value, words] : choice.answers) {
+                        control.choices.push_back({.value = std::move(value), .label = std::move(words)});
+                    }
+                    result.push_back(std::move(control));
+                }
+            }
+        }
         if (floatingAt("path").open) {
             // The path is walked from the panel of the session, or by pressing one of its stations.
             const std::size_t at = pathAt();
@@ -635,6 +647,15 @@ public:
                 }
             }
             return assembled;
+        }
+        if (id.starts_with("model:") && floatingAt("model").open) {
+            if (const auto placed = conductor_.bricksPlaced()) {
+                const auto options = placedIn(conductor_.assembled(), *placed, std::string_view{id}.substr(std::string_view{"model:"}.size()), value);
+                if (!options) {
+                    return std::unexpected(options.error().message);
+                }
+                return told(conductor_.assemble(*options));
+            }
         }
         if (id == "path:show" && floatingAt("path").open) {
             const std::vector<std::string> closed = namedAndClosed(pathAt());

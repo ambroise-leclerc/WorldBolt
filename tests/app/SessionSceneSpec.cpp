@@ -438,6 +438,62 @@ const speclab::Register showsWhatPasses{"The window shows what passes between th
         .Execute();
 }};
 
+const speclab::Register placesABrickFromItsView{"A brick of the learned model is put on another backend from the view that shows it", "app,integration", [] {
+    return speclab::Test("APP-WINDOW-016")
+        .Then("while the view of the model is open, each brick has a choice with who computes it; another answer starts the session again with that brick there and the others where they were, which the view, its choices and the engine then say; the session measures what it measured; put back, the model is on one backend again; a session of another model offers none", [] {
+            const TempFile file{"placed.wbexp"};
+            Options options;
+            options.source = SourceKind::Simulated;
+            options.geometry = {64, 64};
+            options.frames = 0;
+            options.model = ModelKind::Learned;
+            options.weights = sixth;
+            options.backend = BackendKind::Reference;
+            options.saveExperiment = file.path();
+            const auto conductor = conducting(options);
+            if (!conductor) {
+                return;
+            }
+            Places places{{}};
+            const SessionScene scene{*conductor, places, nullptr, false, nullptr, file.path()};
+            beats(*conductor, 6);
+            const double before = conductor->state().statistics.meanSquaredError;
+            Assertions::assertTrue(!described(scene, "model:predictor") && !scene.act("model:predictor", "half").has_value(), "closed, the view of the model changes nothing");
+            scene.placeInset("model", true, 0.05, 0.1, 0.9, 0.5);
+            Assertions::require(scene.drawToHost("", 1000, 700).has_value(), "the scene must be drawn with the view of its model");
+            for (const std::string_view brick : {"model:encoder", "model:predictor", "model:decoder"}) {
+                Assertions::assertTrue(controlOf(scene, brick).value == "reference" && controlOf(scene, brick).choices.size() == 5, "each brick has its choice, with who computes it");
+            }
+            Assertions::assertTrue(!conductor->with().bricks->sharedOut, "one backend computes them");
+
+            Assertions::require(scene.act("model:predictor", "half").has_value(), "the predictor is put elsewhere");
+            Assertions::assertTrue(conductor->state().steps == 0 && conductor->state().starts == 2 && conductor->state().kind == ModelKind::Learned, "the session starts again, with its model");
+            Assertions::assertTrue(controlOf(scene, "model:encoder").value == "reference" && controlOf(scene, "model:predictor").value == "half" && controlOf(scene, "model:decoder").value == "reference",
+                                   "the predictor alone moved");
+            Assertions::assertTrue(conductor->with().bricks->crosses(0, 1) && conductor->with().bricks->crosses(1, 2) &&
+                                       conductor->with().engine.contains("\nengine      predictor on the half-precision backend"),
+                                   "the view and the engine say it");
+            beats(*conductor, 6);
+            const double shared = conductor->state().statistics.meanSquaredError;
+            Assertions::require(std::abs(shared - before) < 1e-4, "the error is that of one backend, near what 16-bit floats keep: {} and {}", shared, before);
+            // Another model keeps the place of the bricks for when the learned one is back, and offers none.
+            Assertions::require(conductor->restart(ModelKind::Persistence).has_value(), "another model is taken");
+            Assertions::assertTrue(!described(scene, "model:predictor") && !scene.act("model:predictor", "reference").has_value(), "a model that learned nothing has no brick to place");
+            Assertions::require(conductor->restart(ModelKind::Learned).has_value(), "the learned model is taken back");
+            Assertions::assertTrue(controlOf(scene, "model:predictor").value == "half", "with its bricks where they were");
+            beats(*conductor, 3);
+            Assertions::require(scene.act("experiment:save", "").has_value(), "the session can be saved");
+            const auto read = readExperiment(file.path());
+            Assertions::assertTrue(read.has_value() && std::ranges::contains(read->options, std::pair<std::string, std::string>{"--bricks", "reference:half:reference"}), "with who computes each brick");
+
+            const auto refused = scene.act("model:predictor", "abacus");
+            Assertions::assertTrue(!refused.has_value() && refused.error().contains("'abacus' is not a backend") && conductor->state().steps == 3, "an answer that is not offered is refused, and the session goes on");
+            Assertions::require(scene.act("model:predictor", "reference").has_value(), "the predictor is put back");
+            Assertions::assertTrue(!conductor->with().bricks->sharedOut && conductor->assembled().backend == BackendKind::Reference && !conductor->assembled().bricks, "one backend computes the model again");
+        })
+        .Execute();
+}};
+
 /// A recording of 16 frames of the synthetic source at 32 x 32.
 void recordSynthetic(const std::filesystem::path& path, std::uint64_t seed) {
     auto source = SyntheticUltrasoundSource::create({.geometry = {32, 32}, .frameCount = 16, .seed = seed});

@@ -349,6 +349,53 @@ struct ExperimentOpened {
     return choices;
 }
 
+/// The words of who computes a brick, in the order they are offered.
+constexpr std::array<std::pair<std::string_view, std::string_view>, 5> brickAnswers{{{"vulkan", "a card (Vulkan)"},
+                                                                                     {"avx2", "the processor (AVX2)"},
+                                                                                     {"reference", "the processor (reference)"},
+                                                                                     {"half", "the processor, in 16-bit floats"},
+                                                                                     {"vulkan-half", "a card, in 16-bit floats (Vulkan)"}}};
+
+/// What the view of a model offers: a backend for each of its bricks, with the one in force.
+[[nodiscard]] std::vector<ExperimentChoice> brickChoices(const BricksPlaced& placed) {
+    constexpr std::array<std::pair<std::string_view, std::string_view>, 3> bricks{{{"encoder", "Encoder on"}, {"predictor", "Predictor on"}, {"decoder", "Decoder on"}}};
+    std::vector<ExperimentChoice> choices;
+    for (std::size_t brick = 0; brick < bricks.size(); ++brick) {
+        ExperimentChoice choice{.id = std::string{bricks[brick].first}, .label = std::string{bricks[brick].second}, .answers = {}, .value = std::string{nameOf(placed.on[brick])}};
+        for (const auto& [value, words] : brickAnswers) {
+            choice.answers.emplace_back(value, words);
+        }
+        choices.push_back(std::move(choice));
+    }
+    return choices;
+}
+
+/// The options once a brick is put on another backend, the others staying where they are: `id` and
+/// `value` as `brickChoices` gives them. A plan does not hold any more and is let go. Bricks that
+/// are all on one backend again are a model computed by that backend.
+[[nodiscard]] Result<Options> placedIn(Options options, BricksPlaced placed, std::string_view id, std::string_view value) {
+    const std::vector<ExperimentChoice> offered = brickChoices(placed);
+    const auto brick = std::ranges::find(offered, id, &ExperimentChoice::id);
+    const auto on = std::ranges::contains(brickAnswers, value, [](const auto& answer) { return answer.first; }) ? backendNamed(value) : std::nullopt;
+    if (options.model != ModelKind::Learned || brick == offered.end()) {
+        return fail(ErrorCode::InvalidArgument, std::format("this model has no brick '{}' to place", id));
+    }
+    if (!on) {
+        return fail(ErrorCode::InvalidArgument, std::format("'{}' is not a backend to compute a brick with", value));
+    }
+    placed.on[static_cast<std::size_t>(brick - offered.begin())] = *on;
+    options.withoutPlan();
+    const bool byOne = std::ranges::all_of(placed.on, [&](BackendKind kind) { return kind == placed.on[0]; });
+    options.backend = byOne ? placed.on[0] : BackendKind::Fastest;
+    options.bricks = byOne ? std::nullopt : std::optional{placed.on};
+    if (std::ranges::none_of(placed.on, computesOnACard)) {
+        options.adapter.reset(); // an adapter is named for a card only
+    } else if (placed.accelerator) {
+        options.adapter = placed.accelerator; // the bricks that stay on the card stay on that one
+    }
+    return options;
+}
+
 /// The options once a choice is made: `id` and `value` as `experimentChoices` gives them. Fails
 /// with the reason for a choice that is not offered or an answer that is none of its own.
 [[nodiscard]] Result<Options> chosenIn(Options options, std::string_view id, std::string_view value) {
