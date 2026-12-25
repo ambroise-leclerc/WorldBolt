@@ -311,7 +311,8 @@ struct ExperimentOpened {
         }
         withoutSimulation();
         withoutFile();
-        if (value == asOpenedOn) {
+        // The file the window was opened on comes back with what was said of it, whether the folder offers it or not.
+        if (value == asOpenedOn || (value == options.openedOn.file.filename().string() && isOffered(options, options.openedOn.file, options.openedOn.source))) {
             options.source = options.openedOn.source;
             options.input = options.openedOn.file;
             options.modality = options.openedOn.modality;

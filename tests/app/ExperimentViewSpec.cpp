@@ -323,6 +323,15 @@ const speclab::Register offersOtherFormats{"The volumes and images of a folder a
             Assertions::assertTrue(returned.has_value() && returned->source == SourceKind::Nifti && returned->input == opened.input && returned->modality == Modality::Ultrasound &&
                                        returned->origin == Provenance::Simulated && returned->window == opened.window,
                                    "and comes back as it was");
+            // The same for one the folder offers, by its name.
+            Options inside = opened;
+            inside.input = folder / "b.nii";
+            inside.openedOn.file = inside.input;
+            Assertions::assertTrue(choiceOf(inside, "recording")->value == "b.nii", "a file of the folder is in force by its name");
+            const auto back = chosenIn(*chosenIn(inside, "recording", "c.mha"), "recording", "b.nii");
+            Assertions::assertTrue(back.has_value() && back->input == inside.input && back->modality == Modality::Ultrasound && back->origin == Provenance::Simulated && back->window == inside.window,
+                                   "it comes back with what the command line said of it, its origin first");
+            Assertions::assertTrue(chosenIn(inside, "recording", "c.mha")->origin == Provenance::Real, "and nothing of it is said of its neighbour");
         })
         .Execute();
 }};
