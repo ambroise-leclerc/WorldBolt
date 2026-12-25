@@ -953,4 +953,43 @@ const speclab::Register sumsInHalves{"The Vulkan backend holds its tensors in 16
         .Execute();
 }};
 
+const speclab::Register turnsPairsOnACard{"The Vulkan backend turns pairs within its stated tolerance, at both precisions", "compute,integration", [] {
+    return speclab::Test("CMP-VKB-009")
+        .Then("on every adapter each element is within its tolerance of the reference, or of the half-precision backend, for one group of columns and for several; what does not fit is refused", [] {
+            const ReferenceBackend reference;
+            const HalfBackend halfReference;
+            for (const ElementType precision : {ElementType::Float32, ElementType::Float16}) {
+                const bool half = precision == ElementType::Float16;
+                const Backend& against = half ? static_cast<const Backend&>(halfReference) : reference;
+                const double tolerance = half ? VulkanBackend::halfRoundingTolerance : VulkanBackend::turnTolerance;
+                for (const auto& created : everyAdapter(precision)) {
+                    const VulkanBackend& vulkan = *created;
+                    double largest = 0.0;
+                    for (const auto& [rows, columns, group] : {std::tuple{1U, 2U, 2U}, std::tuple{3U, 64U, 64U}, std::tuple{70U, 192U, 32U}}) {
+                        const Tensor input = *against.place(patternedTensor({rows, columns}, 71, 3.0F));
+                        const Tensor cosines = *against.place(patternedTensor({rows, group}, 72));
+                        const Tensor sines = *against.place(patternedTensor({rows, group}, 73));
+                        const auto expected = elements(against.turnPairs(input, cosines, sines));
+                        const auto computed = fetched(vulkan, vulkan.turnPairs(placed(vulkan, input), placed(vulkan, cosines), placed(vulkan, sines)));
+                        Assertions::require(computed.size() == expected.size(), "as many elements as were given");
+                        for (std::size_t i = 0; i < expected.size(); ++i) {
+                            const std::size_t at = (i / columns) * group + (i % columns) % group;
+                            const double magnitude = std::abs(static_cast<double>((*input.floats())[i]) * static_cast<double>((*cosines.floats())[at])) +
+                                                     std::abs(static_cast<double>((*input.floats())[i ^ 1U]) * static_cast<double>((*sines.floats())[at]));
+                            const double difference = std::abs(static_cast<double>(computed[i]) - static_cast<double>(expected[i]));
+                            Assertions::require(difference <= tolerance * magnitude + (half ? VulkanBackend::halfFloor : 1e-37), "{}: an element differs by {} for a magnitude of {}", vulkan.device(),
+                                                difference, magnitude);
+                            largest = std::max(largest, magnitude > 0.0 ? difference / magnitude : 0.0);
+                        }
+                    }
+                    std::println("{}, {}: pairs turned within {:.2e} (tolerance {:.0e})", vulkan.device(), toString(precision), largest, tolerance);
+                    const Tensor some = placed(vulkan, patternedTensor({2, 6}, 74));
+                    requireError(vulkan.turnPairs(some, placed(vulkan, patternedTensor({2, 4}, 75)), placed(vulkan, patternedTensor({2, 4}, 76))), ErrorCode::ShapeMismatch, "six columns by groups of four");
+                    requireError(vulkan.turnPairs(patternedTensor({2, 6}, 74), some, some), ErrorCode::InvalidArgument, "rows that were not placed");
+                }
+            }
+        })
+        .Execute();
+}};
+
 } // namespace

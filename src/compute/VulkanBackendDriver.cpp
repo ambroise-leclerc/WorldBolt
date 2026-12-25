@@ -71,6 +71,7 @@ enum Kernel : std::size_t {
     AttentionScoresKernel,
     SoftmaxRowsKernel,
     AttentionSumKernel,
+    TurnPairsKernel,
     kernelCount
 };
 
@@ -154,10 +155,18 @@ const std::uint32_t attentionSumHalfWords[] = {
 #include "attention_sum_half.spv.inc"
 };
 
+const std::uint32_t turnPairsWords[] = {
+#include "turn_pairs.spv.inc"
+};
+const std::uint32_t turnPairsHalfWords[] = {
+#include "turn_pairs_half.spv.inc"
+};
+
 /// The names the kernels have in what the backend publishes, in the order of `Kernel`.
 constexpr std::array<std::string_view, kernelCount> kernelNames{"linear",         "gelu",             "add",          "copy_columns", "mean_of_rows",
                                                                 "repeat_row",     "clamp",            "tile",         "fill",         "shape",
-                                                                "normalise_rows", "attention_scores", "softmax_rows", "attention_sum"};
+                                                                "normalise_rows", "attention_scores", "softmax_rows", "attention_sum",
+                                                                "turn_pairs"};
 
 /// A kernel for tensors of 32-bit floats, or of 16-bit ones. Those that write a scene and read no tensor are the same.
 [[nodiscard]] std::span<const std::uint32_t> wordsOf(std::size_t kernel, bool half) {
@@ -175,6 +184,7 @@ constexpr std::array<std::string_view, kernelCount> kernelNames{"linear",       
     case NormaliseRowsKernel: return half ? Words{normaliseRowsHalfWords} : Words{normaliseRowsWords};
     case AttentionScoresKernel: return half ? Words{attentionScoresHalfWords} : Words{attentionScoresWords};
     case SoftmaxRowsKernel: return half ? Words{softmaxRowsHalfWords} : Words{softmaxRowsWords};
+    case TurnPairsKernel: return half ? Words{turnPairsHalfWords} : Words{turnPairsWords};
     case AttentionSumKernel: return half ? Words{attentionSumHalfWords} : Words{attentionSumWords};
     default: return half ? Words{clampHalfWords} : Words{clampWords};
     }
@@ -1309,6 +1319,24 @@ Result<Tensor> VulkanBackend::normaliseRows(const Tensor& input, const Tensor& w
     // One invocation for each row: the mean and the variance of a row are computed once.
     return d.produce(NormaliseRowsKernel, {*x, *w, *b}, {rows, columns},
                      {.count = static_cast<std::uint32_t>(rows), .a = static_cast<std::uint32_t>(columns), .low = epsilon});
+}
+
+Result<Tensor> VulkanBackend::turnPairs(const Tensor& input, const Tensor& cosines, const Tensor& sines) const {
+    Device& d = *device_;
+    const std::lock_guard lock{d.mutex};
+    const auto x = d.own(input, "the rows whose pairs are turned");
+    const auto c = d.own(cosines, "the cosines pairs are turned by");
+    const auto s = d.own(sines, "the sines pairs are turned by");
+    if (!x || !c || !s) {
+        return std::unexpected(!x ? x.error() : !c ? c.error() : s.error());
+    }
+    if (auto fits = pairsFit(input, cosines, sines); !fits) {
+        return std::unexpected(fits.error());
+    }
+    return d.produce(TurnPairsKernel, {*x, *c, *s}, {input.shape().begin(), input.shape().end()},
+                     {.count = static_cast<std::uint32_t>(input.elementCount()),
+                      .a = static_cast<std::uint32_t>(input.shape()[1]),
+                      .b = static_cast<std::uint32_t>(cosines.shape()[1])});
 }
 
 Result<Tensor> VulkanBackend::attention(const Tensor& queries, const Tensor& keys, const Tensor& values, std::size_t heads) const {

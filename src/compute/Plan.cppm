@@ -189,6 +189,15 @@ public:
         return record("normalise_rows", {&input, &weight, &bias}, {input.shape().begin(), input.shape().end()});
     }
 
+    [[nodiscard]] Result<Tensor> turnPairs(const Tensor& input, const Tensor& cosines, const Tensor& sines) const override {
+        if (const auto mine = own(input, cosines, sines); !mine) {
+            return std::unexpected(mine.error());
+        }
+        if (auto fits = pairsFit(input, cosines, sines); !fits) {
+            return std::unexpected(fits.error());
+        }
+        return record("turn_pairs", {&input, &cosines, &sines}, {input.shape().begin(), input.shape().end()});
+    }
     [[nodiscard]] Result<Tensor> attention(const Tensor& queries, const Tensor& keys, const Tensor& values, std::size_t heads) const override {
         if (const auto mine = own(queries, keys, values); !mine) {
             return std::unexpected(mine.error());

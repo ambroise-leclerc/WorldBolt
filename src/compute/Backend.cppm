@@ -133,7 +133,30 @@ public:
     [[nodiscard]] virtual Result<Tensor> attention(const Tensor& /*queries*/, const Tensor& /*keys*/, const Tensor& /*values*/, std::size_t /*heads*/) const {
         return fail(ErrorCode::Unsupported, std::format("the {} backend does not compute attention", name()));
     }
+
+    /// The elements of each row of `input` [rows, n] turned two by two, by the `cosines` and the
+    /// `sines` of the row, [rows, d] both, d even and n a multiple of it: every d columns of a row
+    /// take the same ones. Of a pair a, b at columns j and j + 1, the first becomes
+    /// a cos[j] - b sin[j] and the second b cos[j + 1] + a sin[j + 1]. With one angle for the two
+    /// it is a rotation; a published model gives them two (roadmap, W4), and nothing here says that
+    /// they are equal. It is how a position is told to an attention without adding it to a token.
+    [[nodiscard]] virtual Result<Tensor> turnPairs(const Tensor& /*input*/, const Tensor& /*cosines*/, const Tensor& /*sines*/) const {
+        return fail(ErrorCode::Unsupported, std::format("the {} backend does not turn pairs", name()));
+    }
 };
+
+/// Whether pairs of these rows can be turned by these cosines and sines, which every backend asks before it computes.
+[[nodiscard]] Result<void> pairsFit(const Tensor& input, const Tensor& cosines, const Tensor& sines) {
+    if (input.rank() != 2 || cosines.rank() != 2 || sines.rank() != 2) {
+        return fail(ErrorCode::ShapeMismatch, "pairs are turned in a matrix, by a matrix of cosines and a matrix of sines");
+    }
+    const std::size_t d = cosines.shape()[1];
+    if (d % 2 != 0 || input.shape()[1] % d != 0 || cosines.shape()[0] != input.shape()[0] || !std::ranges::equal(cosines.shape(), sines.shape())) {
+        return fail(ErrorCode::ShapeMismatch, std::format("rows {}x{} cannot be turned by cosines {}x{} and sines {}x{}", input.shape()[0], input.shape()[1], cosines.shape()[0], d,
+                                                          sines.shape()[0], sines.shape()[1]));
+    }
+    return {};
+}
 
 /// The definition of each operation. Sums are accumulated in 64-bit floats, in the order of the
 /// indices, and rounded once: the result is as close to the exact value as a 32-bit float allows,
@@ -321,6 +344,36 @@ public:
             for (std::size_t i = 0; i < n; ++i) {
                 y[r * n + i] = static_cast<float>((static_cast<double>((*x)[r * n + i]) - mean) / deviation * static_cast<double>((*w)[i]) +
                                                   static_cast<double>((*b)[i]));
+            }
+        }
+        return result;
+    }
+
+    [[nodiscard]] Result<Tensor> turnPairs(const Tensor& input, const Tensor& cosines, const Tensor& sines) const override {
+        const auto x = operand(input, 2, "the rows whose pairs are turned");
+        const auto c = operand(cosines, 2, "the cosines pairs are turned by");
+        const auto s = operand(sines, 2, "the sines pairs are turned by");
+        if (!x || !c || !s) {
+            return std::unexpected(!x ? x.error() : !c ? c.error() : s.error());
+        }
+        if (auto fits = pairsFit(input, cosines, sines); !fits) {
+            return std::unexpected(fits.error());
+        }
+        const std::size_t rows = input.shape()[0];
+        const std::size_t n = input.shape()[1];
+        const std::size_t d = cosines.shape()[1];
+        auto result = Tensor::create({rows, n});
+        if (!result) {
+            return result;
+        }
+        const auto y = *result->floats();
+        for (std::size_t r = 0; r < rows; ++r) {
+            for (std::size_t j = 0; j < n; j += 2) {
+                const auto first = static_cast<double>((*x)[r * n + j]);
+                const auto second = static_cast<double>((*x)[r * n + j + 1]);
+                const std::size_t at = r * d + j % d;
+                y[r * n + j] = static_cast<float>(first * static_cast<double>((*c)[at]) - second * static_cast<double>((*s)[at]));
+                y[r * n + j + 1] = static_cast<float>(second * static_cast<double>((*c)[at + 1]) + first * static_cast<double>((*s)[at + 1]));
             }
         }
         return result;

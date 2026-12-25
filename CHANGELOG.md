@@ -39,6 +39,8 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- Two bricks for a video transformer: `Backend::turnPairs`, on every backend, and `PlaceTurns`, the
+  cosines and sines that tell an attention the time, the row and the column of its tokens.
 - `--backend vulkan-half`: a card that computes in 16-bit floats holds the tensors in them and sums in them,
   in two bytes an element there and over the link. It is not measured to be faster.
 - A plan counts what reading the weights takes of host memory: the file read whole, or the most its parts

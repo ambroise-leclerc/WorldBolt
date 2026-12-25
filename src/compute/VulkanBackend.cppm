@@ -52,6 +52,8 @@ public:
     /// in 64-bit floats, gives it to the largest: no tolerance holds there, and no result is not
     /// a number.
     static constexpr double attentionTolerance = 2e-6;
+    /// The tolerance of turned pairs: a fraction of the magnitudes of the two products of an element.
+    static constexpr double turnTolerance = 4e-7;
     /// The multiplications of the first kernel of an attention (heads times queries times keys
     /// times the columns of a head) from which it is handed to the adapter at once.
     static constexpr std::uint64_t largeAttention = 1ULL << 26;
@@ -253,6 +255,8 @@ public:
     [[nodiscard]] Result<Tensor> clamp(const Tensor& input, float low, float high) const override;
     /// One kernel, an invocation for each row.
     [[nodiscard]] Result<Tensor> normaliseRows(const Tensor& input, const Tensor& weight, const Tensor& bias, float epsilon) const override;
+    /// One kernel, an invocation for each element.
+    [[nodiscard]] Result<Tensor> turnPairs(const Tensor& input, const Tensor& cosines, const Tensor& sines) const override;
     /// Three kernels, each on what the one before left on the adapter: the products of each head,
     /// their softmax row by row, and the values added with those weights. An attention of
     /// `largeAttention` multiplications or more is handed to the adapter at once, with what was

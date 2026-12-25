@@ -99,4 +99,64 @@ struct Mlp {
     }
 };
 
+/// Where a token is: its frame in time, or its pair of frames; its row; its column.
+struct TokenPlace {
+    std::size_t time{0};
+    std::size_t row{0};
+    std::size_t column{0};
+    bool operator==(const TokenPlace&) const = default;
+};
+
+/// The cosines and the sines that tell an attention where its tokens are, by turning the pairs of
+/// its queries and of its keys (`Backend::turnPairs`), as V-JEPA 2 does (roadmap, W4).
+///
+/// Of the `columns` of a head, a first part turns with the time of the token, a second with its
+/// row, a third with its column, D columns each: twice the half, rounded down, of a third of them,
+/// rounded down. What is left is not turned. Column j of a part turns by the place times
+/// 1 / 10000^(k / (D / 2)), k being j modulo D / 2: the two columns of a pair have two angles, as
+/// in the code of its publisher, and not the one a rotation would have.
+struct PlaceTurns {
+    Tensor cosines; ///< [tokens, columns of a head]
+    Tensor sines;
+
+    [[nodiscard]] static Result<PlaceTurns> of(std::span<const TokenPlace> places, std::size_t columns) {
+        const std::size_t part = columns / 3 / 2 * 2;
+        if (columns % 2 != 0 || part == 0 || places.empty()) {
+            return fail(ErrorCode::InvalidArgument, std::format("{} tokens and {} columns of a head leave no pair to turn for the time, the row and the column", places.size(), columns));
+        }
+        auto cosines = Tensor::create({places.size(), columns});
+        auto sines = Tensor::create({places.size(), columns});
+        if (!cosines || !sines) {
+            return std::unexpected(!cosines ? cosines.error() : sines.error());
+        }
+        const auto c = *cosines->floats();
+        const auto s = *sines->floats();
+        std::ranges::fill(c, 1.0F); // sines are zeros: a column of no part is left as it is
+        const std::size_t half = part / 2;
+        for (std::size_t token = 0; token < places.size(); ++token) {
+            const std::array<std::size_t, 3> at{places[token].time, places[token].row, places[token].column};
+            for (std::size_t j = 0; j < 3 * part; ++j) {
+                const double slowed = std::pow(10000.0, static_cast<double>(j % part % half) / static_cast<double>(half));
+                const double angle = static_cast<double>(at[j / part]) / slowed;
+                c[token * columns + j] = static_cast<float>(std::cos(angle));
+                s[token * columns + j] = static_cast<float>(std::sin(angle));
+            }
+        }
+        return PlaceTurns{std::move(*cosines), std::move(*sines)};
+    }
+
+    /// The same where `backend` computes: they are moved there once.
+    [[nodiscard]] Result<PlaceTurns> placedOn(const Backend& backend) && {
+        auto placedCosines = backend.place(std::move(cosines));
+        auto placedSines = backend.place(std::move(sines));
+        if (!placedCosines || !placedSines) {
+            return std::unexpected(!placedCosines ? placedCosines.error() : placedSines.error());
+        }
+        return PlaceTurns{std::move(*placedCosines), std::move(*placedSines)};
+    }
+
+    /// The queries or the keys of an attention, [tokens, heads x columns], turned.
+    [[nodiscard]] Result<Tensor> apply(const Backend& backend, const Tensor& rows) const { return backend.turnPairs(rows, cosines, sines); }
+};
+
 } // namespace worldbolt::compute

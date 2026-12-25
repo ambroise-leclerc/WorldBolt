@@ -48,7 +48,7 @@ public:
           executor_{events_->name(std::format("processor ({} backend)", watched_->name()))},
           names_{events_->name("linear"),       events_->name("gelu"),       events_->name("add"),  events_->name("concatenate_columns"),
                  events_->name("mean_of_rows"), events_->name("repeat_row"), events_->name("clamp"), events_->name("normalise_rows"),
-                 events_->name("attention")} {
+                 events_->name("attention"),   events_->name("turn_pairs")} {
         events_->describeExecutor(executor_, watched_->vectorUse());
     }
 
@@ -97,6 +97,9 @@ public:
     [[nodiscard]] Result<Tensor> normaliseRows(const Tensor& input, const Tensor& weight, const Tensor& bias, float epsilon) const override {
         return told(7, [&] { return watched_->normaliseRows(input, weight, bias, epsilon); });
     }
+    [[nodiscard]] Result<Tensor> turnPairs(const Tensor& input, const Tensor& cosines, const Tensor& sines) const override {
+        return told(9, [&] { return watched_->turnPairs(input, cosines, sines); });
+    }
     [[nodiscard]] Result<Tensor> attention(const Tensor& queries, const Tensor& keys, const Tensor& values, std::size_t heads) const override {
         return told(8, [&] { return watched_->attention(queries, keys, values, heads); });
     }
@@ -127,7 +130,7 @@ private:
     std::shared_ptr<EventStream> events_;
     std::shared_ptr<const MemoryCounter> memory_; ///< Counts what this backend was given and what it computed.
     std::uint32_t executor_;
-    std::array<std::uint32_t, 9> names_;
+    std::array<std::uint32_t, 10> names_;
 };
 
 /// A read lane that is told of: each read that brought bytes is published when its completion is
