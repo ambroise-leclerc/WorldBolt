@@ -19,6 +19,7 @@ import worldbolt.compute.tensor;
 import worldbolt.compute.backend;
 import worldbolt.compute.safetensors;
 import worldbolt.compute.avx2;
+import worldbolt.compute.half;
 import worldbolt.compute.host;
 import worldbolt.compute.inventory;
 import worldbolt.compute.vulkan;
@@ -788,6 +789,44 @@ const speclab::Register trainedAheadSeesFurther{"Trained three frames ahead, the
             Assertions::assertTrue(seventhInLatents[2] < 0.75 * lastFrame[2], "and a quarter below the last frame at least");
             // One frame ahead neither is the lower everywhere: version 7 is on these three scenes, version 6 on the
             // sixteen recordings of the record of the weights. Nothing is asserted of it here.
+        })
+        .Execute();
+}};
+
+const speclab::Register predictsTheSameInHalf{"Kept in 16-bit floats, the patch predictor predicts nearly what it predicts in 32-bit floats", "models,integration", [] {
+    return speclab::Test("MOD-LEARNED-017")
+        .Then("on two scenes no training used, with the probe still and swept, version 6 with every tensor kept in 16-bit floats has a mean squared error within a thousandth of that of the same weights in 32-bit floats; its frames are not the same frames, and differ by a few thousandths of an intensity at most", [] {
+            const auto path = std::filesystem::path{WORLDBOLT_MODELS_DIR} / "patch-predictor-v6.safetensors";
+            const auto single = loadVersion("v6");
+            auto loaded = PatchPredictor::load(path, std::make_shared<compute::HalfBackend>());
+            Assertions::require(loaded.has_value(), "version 6 must load on the half-precision backend: {}", loaded ? "" : loaded.error().message);
+            const std::unique_ptr<PatchPredictor> half = std::move(*loaded);
+            constexpr double column = 0.040 / 128.0;
+            single->seesColumnsOf(column);
+            half->seesColumnsOf(column);
+            for (const std::uint64_t scene : {301U, 302U}) {
+                for (const bool swept : {false, true}) {
+                    const double inSingle = errorOnScene(*single, scene, swept);
+                    const double inHalf = errorOnScene(*half, scene, swept);
+                    std::println("scene {}, probe {}: error {:.8f} in 32-bit floats, {:.8f} kept in 16-bit floats: {:+.2e}, {:+.4f} % of it", scene, swept ? "swept" : "still",
+                                 inSingle, inHalf, inHalf - inSingle, 100.0 * (inHalf - inSingle) / inSingle);
+                    Assertions::assertTrue(std::abs(inHalf - inSingle) < 1e-3 * inSingle, "the error at 16 bits is within a thousandth of the error at 32");
+                }
+            }
+            // One step, pixel by pixel: the two precisions do not give the same frame, and are near.
+            const Frame previous = synthetic(100, 3);
+            const Frame last = synthetic(100, 4);
+            const auto wide = single->step(previous, last, {.toLast = 0.4, .toNext = -1.3});
+            const auto narrow = half->step(previous, last, {.toLast = 0.4, .toNext = -1.3});
+            Assertions::require(wide.has_value() && narrow.has_value(), "both must compute a step");
+            float largest = 0.0F;
+            for (std::size_t i = 0; i < wide->pixels().size(); ++i) {
+                largest = widened(largest, std::abs(wide->pixels()[i] - narrow->pixels()[i]));
+            }
+            std::println("one step of version 6: the largest difference of a pixel between the two precisions is {:.2e}", largest);
+            Assertions::assertTrue(largest > 0.0F && largest < 5e-3F, std::format("the frames differ, by a few thousandths of an intensity at most: {}", largest));
+            // The frame it gives is itself held in 16-bit floats.
+            Assertions::assertTrue(std::ranges::all_of(narrow->pixels(), [](float pixel) { return compute::keptInHalf(pixel) == pixel; }), "what the backend gives is in 16-bit floats");
         })
         .Execute();
 }};

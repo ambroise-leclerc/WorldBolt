@@ -19,6 +19,7 @@ import worldbolt.compute.tensor;
 import worldbolt.compute.sha256;
 import worldbolt.compute.safetensors;
 import worldbolt.compute.backend;
+import worldbolt.compute.half;
 import worldbolt.robot;
 import worldbolt.training;
 import worldbolt.app.loop;
@@ -51,6 +52,9 @@ struct TrainOptions {
     /// those recordings.
     std::vector<std::filesystem::path> score;
     std::vector<std::filesystem::path> scoreOn;
+    /// With `--score` or `--judge`: each weights file is also computed with every tensor kept in
+    /// 16-bit floats, and the two are compared (roadmap, E4).
+    bool half{false};
     /// The frames ahead a prediction is trained on: 1, the next frame; more, the frames after it
     /// too, each predicted in the latent space from the latent predicted before it (roadmap, T5).
     std::size_t latentSteps{1};
@@ -106,6 +110,7 @@ constexpr std::string_view trainUsage =
     "Scores weights on recordings: the mean squared error of each on each recording, replayed with\n"
     "the actions it carries, beside those of persistence and of shifted persistence, and on how\n"
     "many recordings each is below both. The recordings are to be ones no training used.\n"
+    "With --half, each weights file is also computed with every tensor kept in 16-bit floats.\n"
     "\n"
     "       worldbolt-train --ahead WEIGHTS... --on RECORDING... [--horizon N]\n"
     "\n"
@@ -149,6 +154,8 @@ constexpr std::string_view trainUsage =
             options.actions = true;
         } else if (argument == "--loop") {
             options.loop = true;
+        } else if (argument == "--half") {
+            options.half = true;
         } else if (argument == "--judge") {
             judging = true;
         } else if (argument == "--latents") {
@@ -222,6 +229,9 @@ constexpr std::string_view trainUsage =
     }
     if (options.help) {
         return options;
+    }
+    if (options.half && !scoring && !judging) {
+        return fail(ErrorCode::InvalidArgument, "--half is only used with --score or --judge");
     }
     if (lookingAhead) {
         if (options.ahead.empty() || options.aheadOn.empty() || scoring || asking || judging || !options.recordings.empty() || !options.validation.empty() ||
@@ -353,13 +363,15 @@ struct LoadedStream {
 }
 
 /// A maker of patch predictors from one weights file, each computed by the reference backend.
-[[nodiscard]] Result<ModelMaker> makerOf(const std::filesystem::path& path) {
+[[nodiscard]] Result<ModelMaker> makerOf(const std::filesystem::path& path, bool half = false) {
     auto read = compute::readSafetensors(path);
     if (!read) {
         return std::unexpected(read.error());
     }
     const auto weights = std::make_shared<const compute::WeightsFile>(std::move(*read));
-    const auto backend = std::make_shared<const compute::ReferenceBackend>();
+    // On the reference backend, or with every tensor kept in 16-bit floats.
+    const std::shared_ptr<const compute::Backend> backend =
+        half ? std::shared_ptr<const compute::Backend>{std::make_shared<const compute::HalfBackend>()} : std::make_shared<const compute::ReferenceBackend>();
     // The weights are checked once here, so that a file that is not a model is refused before any run.
     if (const auto checked = PatchPredictor::create(*weights, backend); !checked) {
         return std::unexpected(checked.error());
@@ -463,12 +475,29 @@ struct LoadedStream {
         }
         out << describeGuide(name, *measured, &*reference);
     }
-    for (const auto& [name, maker] : guides) {
+    for (std::size_t guide = 0; guide < guides.size(); ++guide) {
+        const auto& [name, maker] = guides[guide];
         const auto measured = measureLoop(maker, conditions);
         if (!measured) {
             return std::unexpected(measured.error());
         }
         out << describeGuide(name, *measured, &*reference) << std::flush;
+        if (options.half) {
+            // The same weights with every tensor kept in 16-bit floats, on the same seeds: compared with themselves.
+            const auto halfMaker = makerOf(options.judge[guide], true);
+            if (!halfMaker) {
+                return std::unexpected(halfMaker.error());
+            }
+            const auto inHalf = measureLoop(*halfMaker, conditions);
+            if (!inHalf) {
+                return std::unexpected(inHalf.error());
+            }
+            const LoopDifference apart = difference(*inHalf, *measured);
+            out << std::format("  {:<40} {:.3f} mm ({:.3f} from run to run); image error {:.6f}; {:+.5f} mm against the same weights in 32-bit floats, give or take {:.5f}\n",
+                               "  the same, kept in 16-bit floats", inHalf->offset * 1e3, inHalf->spread * 1e3, inHalf->imageError, apart.mean * 1e3,
+                               apart.standardError * 1e3)
+                << std::flush;
+        }
     }
     return {};
 }
@@ -482,6 +511,7 @@ struct Scored {
         double persistence{0.0};
         std::optional<double> shifted;
         std::vector<double> learned;
+        std::vector<double> learnedInHalf; ///< The same weights with every tensor kept in 16-bit floats. Empty unless asked.
     };
     std::vector<OnOne> recordings;
     /// For each weights file: on how many recordings it is below persistence and below shifted
@@ -493,7 +523,8 @@ struct Scored {
 /// to persistence, to shifted persistence when it tells the motion of the probe, and to each
 /// weights file computed by the reference backend. The recordings are scored on several threads;
 /// the result does not depend on how many.
-[[nodiscard]] Result<Scored> score(std::span<const std::filesystem::path> weights, std::span<const std::filesystem::path> recordings, unsigned workers) {
+[[nodiscard]] Result<Scored> score(std::span<const std::filesystem::path> weights, std::span<const std::filesystem::path> recordings, unsigned workers,
+                                   bool half = false) {
     if (weights.empty() || recordings.empty()) {
         return fail(ErrorCode::InvalidArgument, "weights are scored on one recording at least");
     }
@@ -561,6 +592,16 @@ struct Scored {
                 return;
             }
             on.learned.push_back(learned->error);
+            if (half) {
+                options.backend = BackendKind::Half;
+                const auto inHalf = replay(options);
+                options.backend = BackendKind::Reference;
+                if (!inHalf) {
+                    errors[index] = inHalf.error();
+                    return;
+                }
+                on.learnedInHalf.push_back(inHalf->error);
+            }
         }
     };
     {
@@ -592,7 +633,7 @@ struct Scored {
 /// Scores weights files on recordings and says it in `out`.
 [[nodiscard]] Result<void> runScoring(const TrainOptions& options, std::ostream& out) {
     const unsigned threads = options.threads != 0 ? options.threads : std::max(1U, std::thread::hardware_concurrency());
-    const auto scored = score(options.score, options.scoreOn, threads);
+    const auto scored = score(options.score, options.scoreOn, threads, options.half);
     if (!scored) {
         return std::unexpected(scored.error());
     }
@@ -621,6 +662,24 @@ struct Scored {
         below += std::format(" {:>30}", scored->belowBoth[file]);
     }
     out << mean << '\n' << below << '\n';
+    if (options.half) {
+        // What keeping every tensor in 16-bit floats changes, weights file by weights file: the error at 16 bits less
+        // the error at 32, recording by recording.
+        out << "kept in 16-bit floats, every tensor: the mean squared error less that of the same weights in 32-bit floats\n";
+        for (std::size_t file = 0; file < options.score.size(); ++file) {
+            double sum = 0.0;
+            double largest = 0.0;
+            double inHalf = 0.0;
+            for (const Scored::OnOne& on : scored->recordings) {
+                const double apart = on.learnedInHalf[file] - on.learned[file];
+                sum += apart;
+                inHalf += on.learnedInHalf[file];
+                largest = std::abs(apart) > std::abs(largest) ? apart : largest;
+            }
+            out << std::format("  {:<34} mean error {:.6f}: {:+.2e} on average, {:+.2e} where it changes most; {:+.3f} % of the error\n",
+                               options.score[file].filename().string(), inHalf / count, sum / count, largest, 100.0 * sum / sums[file]);
+        }
+    }
     return {};
 }
 

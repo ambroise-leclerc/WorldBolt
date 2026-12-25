@@ -16,6 +16,7 @@ import worldbolt.compute.safetensors;
 import worldbolt.compute.backend;
 import worldbolt.compute.bricks;
 import worldbolt.compute.avx2;
+import worldbolt.compute.half;
 import worldbolt.compute.host;
 import worldbolt.compute.lanes;
 
@@ -605,6 +606,114 @@ const speclab::Register avx2Attends{"The AVX2 backend computes attention within 
             requireError(fast.attention(rows, rows, rows, 2), ErrorCode::InvalidArgument, "33 columns for 2 heads");
             requireError(fast.attention(rows, patternedTensor({7, 32}, 1), rows, 1), ErrorCode::ShapeMismatch, "keys of another width");
             requireError(fast.normaliseRows(rows, bias, patternedTensor({3}, 1), 0.0F), ErrorCode::ShapeMismatch, "a bias of another size");
+        })
+        .Execute();
+}};
+
+const speclab::Register roundsToHalf{"A 32-bit float is brought to the nearest 16-bit float, ties to the even one", "compute,unit", [] {
+    return speclab::Test("CMP-HALF-001")
+        .Then("values done by hand give the bits of their half, at both ends of its range and half way between two; every half comes back as itself; and what is kept is never farther than a neighbour", [] {
+            Assertions::assertEqual(0x3C00U, narrowToHalf(1.0F));
+            Assertions::assertEqual(0xC000U, narrowToHalf(-2.0F));
+            Assertions::assertEqual(0x0000U, narrowToHalf(0.0F));
+            Assertions::assertEqual(0x8000U, narrowToHalf(-0.0F));
+            Assertions::assertEqual(0x3555U, narrowToHalf(1.0F / 3.0F)); // 0.333251953125, the half nearest to a third
+            // The largest half is 65504. Half way to what would follow it, 65520, is a tie whose even side is infinity.
+            Assertions::assertEqual(0x7BFFU, narrowToHalf(65504.0F));
+            Assertions::assertEqual(0x7BFFU, narrowToHalf(65519.0F));
+            Assertions::assertEqual(0x7C00U, narrowToHalf(65520.0F));
+            Assertions::assertEqual(0xFC00U, narrowToHalf(-1e9F));
+            Assertions::assertEqual(0x7C00U, narrowToHalf(std::numeric_limits<float>::infinity()));
+            Assertions::assertTrue(std::isnan(widenFromHalf(narrowToHalf(std::numeric_limits<float>::quiet_NaN()))), "what is not a number stays so");
+            // Half way between two halves: 1 and its neighbour 1 + 2^-10. The tie goes to the even one, 1; the next tie, to the even one above.
+            Assertions::assertEqual(0x3C00U, narrowToHalf(1.0F + 0x1.0p-11F));
+            Assertions::assertEqual(0x3C01U, narrowToHalf(1.0F + 0x1.0p-11F + 0x1.0p-20F));
+            Assertions::assertEqual(0x3C02U, narrowToHalf(1.0F + 3.0F * 0x1.0p-11F));
+            // The smallest half is 2^-24, a subnormal; 2^-14 is the smallest normal one. Half of the smallest is a tie that goes to zero.
+            Assertions::assertEqual(0x0400U, narrowToHalf(0x1.0p-14F));
+            Assertions::assertEqual(0x03FFU, narrowToHalf(0x1.0p-14F - 0x1.0p-24F));
+            Assertions::assertEqual(0x0001U, narrowToHalf(0x1.0p-24F));
+            Assertions::assertEqual(0x0000U, narrowToHalf(0x1.0p-25F));
+            Assertions::assertEqual(0x0001U, narrowToHalf(0x1.0p-25F + 0x1.0p-40F));
+            Assertions::assertEqual(0x0002U, narrowToHalf(3.0F * 0x1.0p-25F)); // a tie between 1 and 2 of the smallest: the even one
+            Assertions::assertEqual(0x8000U, narrowToHalf(-0x1.0p-30F));
+            Assertions::assertEqual(0x0000U, narrowToHalf(std::numeric_limits<float>::denorm_min()));
+            // A subnormal that rounds up to the smallest normal half.
+            Assertions::assertEqual(0x0400U, narrowToHalf(0x1.0p-14F - 0x1.0p-26F));
+
+            // Every half is a 32-bit float exactly, and comes back as itself; widening is that of the reader of weights.
+            for (std::uint32_t bits = 0; bits < 0x10000U; ++bits) {
+                const auto half = static_cast<std::uint16_t>(bits);
+                const float wide = widenFromHalf(half);
+                Assertions::require(std::bit_cast<std::uint32_t>(wide) == std::bit_cast<std::uint32_t>(widenHalf(half)), "half {:#06x} is widened as the reader of weights widens it", bits);
+                if (!std::isnan(wide)) {
+                    Assertions::require(narrowToHalf(wide) == half, "half {:#06x} comes back as itself", bits);
+                }
+            }
+            // What is kept is the nearest: no neighbour of it is nearer to the value.
+            for (std::size_t i = 0; i < 20000; ++i) {
+                const float value = patterned(i, 71) * (i % 3 == 0 ? 60000.0F : i % 3 == 1 ? 1.0F : 1e-4F);
+                const std::uint16_t half = narrowToHalf(value);
+                const double kept = static_cast<double>(widenFromHalf(half));
+                const double apart = std::abs(kept - static_cast<double>(value));
+                Assertions::require(static_cast<double>(keptInHalf(value)) == kept, "what is kept is the half, widened");
+                for (const std::uint16_t neighbour : {static_cast<std::uint16_t>(half + 1), static_cast<std::uint16_t>(half - 1)}) {
+                    if ((half & 0x7FFFU) == 0 || (neighbour & 0x7C00U) == 0x7C00U) {
+                        continue; // around zero the neighbours are of the other sign; beyond the largest there is none
+                    }
+                    Assertions::require(apart <= std::abs(static_cast<double>(widenFromHalf(neighbour)) - static_cast<double>(value)),
+                                        "{} is kept as {}, and a neighbour is nearer", value, kept);
+                }
+            }
+        })
+        .Execute();
+}};
+
+const speclab::Register keepsTensorsInHalf{"The half-precision backend gives the reference's results, each rounded to a 16-bit float", "compute,unit", [] {
+    return speclab::Test("CMP-HALF-002")
+        .Then("what it is given and what each operation gives is the reference's, rounded; it says its precision; what the reference refuses it refuses; and no tensor is stored in 16-bit floats", [] {
+            const HalfBackend half;
+            const ReferenceBackend reference;
+            Assertions::assertTrue(half.name() == "half-precision" && half.precision() == ElementType::Float16 && half.domain() == hostDomain, "it names itself and its precision");
+            Assertions::assertTrue(toString(ElementType::Float16) == "float16" && elementSize(ElementType::Float16) == 2, "16-bit floats have a name and a size");
+            const auto unstored = Tensor::create({2, 2}, ElementType::Float16);
+            Assertions::require(!unstored.has_value() && unstored.error().code == ErrorCode::Unsupported, "no tensor is stored in 16-bit floats");
+
+            const auto rounded = [](const Result<Tensor>& tensor) {
+                std::vector<float> values = elements(tensor);
+                std::ranges::transform(values, values.begin(), keptInHalf);
+                return values;
+            };
+            const Tensor input = patternedTensor({5, 12}, 81);
+            const Tensor weight = patternedTensor({7, 12}, 82);
+            const Tensor bias = patternedTensor({7}, 83);
+            // Placed, a tensor is rounded: weights and frames are held at the precision of the backend.
+            const auto placed = half.place(input);
+            Assertions::assertTrue(elements(placed) == rounded(Result<Tensor>{input}) && elements(placed) != elements(Result<Tensor>{input}),
+                                   "what is placed is rounded, and that changes it");
+            Assertions::assertTrue(elements(Result<Tensor>{input}) == std::vector<float>(input.floats()->begin(), input.floats()->end()), "the tensor that was given is left as it was");
+            const auto hidden = half.linear(input, weight, bias);
+            Assertions::assertTrue(elements(hidden) == rounded(reference.linear(input, weight, bias)) && elements(hidden) != elements(reference.linear(input, weight, bias)),
+                                   "a linear layer is the reference's, rounded");
+            Assertions::assertTrue(elements(half.gelu(*hidden)) == rounded(reference.gelu(*hidden)), "the activation too");
+            Assertions::assertTrue(elements(half.add(*hidden, *hidden)) == rounded(reference.add(*hidden, *hidden)), "a sum");
+            const std::array<const Tensor*, 2> parts{&*hidden, &input};
+            Assertions::assertTrue(elements(half.concatenateColumns(parts)) == rounded(reference.concatenateColumns(parts)), "a concatenation");
+            const auto mean = half.meanOfRows(input);
+            Assertions::assertTrue(elements(mean) == rounded(reference.meanOfRows(input)), "a mean of rows");
+            Assertions::assertTrue(elements(half.repeatRow(*mean, 3)) == rounded(reference.repeatRow(*mean, 3)), "a repetition");
+            Assertions::assertTrue(elements(half.clamp(input, -0.3F, 0.4F)) == rounded(reference.clamp(input, -0.3F, 0.4F)), "a clamp, whose bounds are rounded with the rest");
+            Assertions::assertTrue(elements(half.normaliseRows(input, patternedTensor({12}, 84), patternedTensor({12}, 85), 1e-6F)) ==
+                                       rounded(reference.normaliseRows(input, patternedTensor({12}, 84), patternedTensor({12}, 85), 1e-6F)),
+                                   "a normalisation of rows");
+            Assertions::assertTrue(elements(half.attention(input, input, input, 3)) == rounded(reference.attention(input, input, input, 3)), "an attention");
+            // Every value it gives is a half: rounding it again changes nothing.
+            for (const float value : elements(hidden)) {
+                Assertions::require(keptInHalf(value) == value, "{} is a 16-bit float", value);
+            }
+            requireError(half.linear(input, patternedTensor({7, 11}, 1), bias), ErrorCode::ShapeMismatch, "a weight that does not fit");
+            requireError(half.attention(input, input, input, 5), ErrorCode::InvalidArgument, "12 columns for 5 heads");
+            requireError(half.clamp(input, 1.0F, 0.0F), ErrorCode::InvalidArgument, "bounds that are not ordered");
         })
         .Execute();
 }};

@@ -21,6 +21,7 @@ import worldbolt.compute.tensor;
 import worldbolt.compute.host;
 import worldbolt.compute.backend;
 import worldbolt.compute.avx2;
+import worldbolt.compute.half;
 import worldbolt.compute.machine;
 import worldbolt.compute.vulkan;
 import worldbolt.compute.vulkan.backend;
@@ -79,6 +80,9 @@ export namespace worldbolt::app {
     };
     if (kind == BackendKind::Reference) {
         return inHostMemory(std::make_shared<const compute::ReferenceBackend>());
+    }
+    if (kind == BackendKind::Half) {
+        return inHostMemory(std::make_shared<const compute::HalfBackend>());
     }
     if (kind == BackendKind::Vulkan) {
         const auto machine = compute::surveyMachine();
@@ -565,7 +569,8 @@ struct PreparedModel {
         const auto accelerator = options.adapter ? options.adapter : machine->firstVulkanAccelerator();
         offer("Vulkan", makeVulkanBackend(*machine, options.adapter, events), accelerator);
     } else if (options.backend != BackendKind::Fastest) {
-        offer(options.backend == BackendKind::Avx2 ? "AVX2" : "reference", makeBackend(options.backend, {}, events), std::nullopt);
+        offer(options.backend == BackendKind::Avx2 ? "AVX2" : options.backend == BackendKind::Half ? "half-precision" : "reference",
+              makeBackend(options.backend, {}, events), std::nullopt);
     } else {
         // The order decides nothing but the time the choice takes: see the bound above.
         for (std::size_t accelerator = 0; accelerator < machine->inventory.accelerators.size(); ++accelerator) {

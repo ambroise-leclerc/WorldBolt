@@ -17,7 +17,9 @@ enum class ModelKind : std::uint8_t { Persistence, Linear, Learned, Shift };
 enum class GuideKind : std::uint8_t { Predicted, Observed, None };
 /// Which backend computes a learned model. Fastest: the one on which a step of the model was
 /// measured to be the fastest, among all those this machine can run.
-enum class BackendKind : std::uint8_t { Fastest, Reference, Avx2, Vulkan };
+/// `Half` is the reference backend with every tensor kept in 16-bit floats: never chosen as the
+/// fastest, it is asked for to measure what that precision costs.
+enum class BackendKind : std::uint8_t { Fastest, Reference, Avx2, Vulkan, Half };
 /// How the bytes of a weights file reach memory. Mapping: the reference lane.
 enum class LaneKind : std::uint8_t { Mapping, Direct };
 
@@ -101,9 +103,11 @@ constexpr std::string_view usage =
     "                              acquired; or nothing\n"
     "  --drift MM:SECONDS          with --robot, the tissue drifts MM millimetres to each side and back\n"
     "                              in SECONDS (default: 4:4)\n"
-    "  --backend fastest|reference|avx2|vulkan\n"
+    "  --backend fastest|reference|avx2|vulkan|half\n"
     "                              what computes the learned predictor (default: fastest, the one on\n"
     "                              which a step is measured to be the fastest when the workshop starts)\n"
+    "                              half is the reference with every tensor kept in 16-bit floats: no\n"
+    "                              faster, it is there to measure what that precision costs\n"
     "  --adapter N                 with --backend vulkan, the accelerator numbered N by --probe\n"
     "                              (default: the first one a Vulkan driver shows that is a card)\n"
     "  --lane mapping|direct       how the weights are read: through the mapping of the file, or by\n"
@@ -334,6 +338,8 @@ template <typename Integer>
                 options.backend = BackendKind::Avx2;
             } else if (*text == "vulkan") {
                 options.backend = BackendKind::Vulkan;
+            } else if (*text == "half") {
+                options.backend = BackendKind::Half;
             } else {
                 return fail(ErrorCode::InvalidArgument, std::format("unknown backend '{}'", *text));
             }

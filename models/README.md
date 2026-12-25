@@ -148,6 +148,43 @@ What these figures say and do not say:
   hand: one cavity each, the same first-order model. Nothing was measured outside those ranges,
   and how many scenes are needed was not measured either.
 
+## At two precisions
+
+What does a model lose when its numbers are kept in 16-bit floats? The half-precision backend is
+the reference backend with what it is given, weights and frames, and what each operation gives
+rounded to the nearest 16-bit float (ADR-006, point 3; roadmap, E4). Each model is compared with
+itself, on the 16 recordings of scenes no training used and, as a guide of the simulated arm, on
+16 seeds (`worldbolt-train --score ... --half`, `--judge ... --half`). Measured on 2026-12-25.
+
+| | v4 | v5 | v6 | v7 |
+|---|---|---|---|---|
+| Mean squared error on the 16 recordings, in 32-bit floats | 0.002470 | | 0.002363 | 0.002414 |
+| What 16-bit floats add to it, on average | +1.6e-07 | | +6.5e-08 | +9.3e-08 |
+| The same, as a part of the error | +0.006 % | | +0.003 % | +0.004 % |
+| On the recording where it changes most | +4.8e-07 | | +2.0e-07 | +1.9e-07 |
+| In the loop of the arm, 16 seeds: the cavity off centre, in 32-bit floats | | 0.201 mm | 0.216 mm | |
+| What 16-bit floats change of it, seed by seed | | +0.00001 mm | -0.00004 ± 0.00001 mm | |
+
+What these figures say and do not say:
+- **Kept in 16-bit floats, these models predict and guide as they do in 32-bit floats**: the
+  error on images moves in its fifth significant figure, and the arm by a hundredth of a
+  micrometre, where two guides differ by micrometres. One pixel of one frame moves by 2e-3 of an
+  intensity at most: the frames are not the same frames.
+- **It is a lower bound of what the precision costs.** Only what each operation gives is rounded:
+  the sums inside it are those of the reference, in 64-bit floats. A backend that summed in 16-bit
+  floats would lose more, and none does.
+- **Nothing is gained yet**: the half-precision backend is the reference, and no faster. What the
+  measure says is that a backend that held these weights and frames in half the memory would have
+  room to.
+- A small model, whose numbers are of the order of 1. The image encoder, which adds up hundreds
+  of terms in each attention, was not measured.
+
+```bash
+build-gcc/app/worldbolt --source simulated --scene 3 --model learned --weights models/patch-predictor-v6.safetensors --backend half
+build-gcc/app/worldbolt-train --score models/patch-predictor-v6.safetensors --on held10[1-8].wbrec heldsweep10[1-8].wbrec --half
+build-gcc/app/worldbolt-train --judge models/patch-predictor-v5.safetensors --half --loop-runs 16
+```
+
 ## Several frames ahead
 
 From two frames the model can give more than the next one: the latent its predictor gave stands
