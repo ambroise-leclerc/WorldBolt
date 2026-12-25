@@ -102,6 +102,8 @@
         .stage > div::first-line { color: var(--text); }
         .stage > .inside { text-align: center; }
         .stage > .middle { text-align: center; transform: translate(-50%, -50%); }
+        .stage > .told { font-size: 12.5px; line-height: 1.45; overflow-y: auto; pointer-events: auto; scrollbar-width: thin; }
+        .stage > .told::first-line { font-weight: 600; }
         .more { background: rgba(var(--panel), 0.92); border-top: 1px solid var(--line); max-height: 45%; overflow-y: auto; flex: none; }
         .more > summary { padding: 4px 12px; color: var(--muted); cursor: pointer; }
         .more .rows { grid-template-columns: 1fr; }
@@ -272,19 +274,20 @@
                 const label = view.stage.children[index] ?? view.stage.appendChild(element("div"));
                 label.textContent = said.split("\u001f").join("\n");
                 const [left, top, wide, high] = [x, y, width, height].map(Number);
-                label.className = place === "1" ? "inside" : place === "2" ? "middle" : "foot";
+                label.className = place === "1" ? "inside" : place === "2" ? "middle" : place === "3" ? "told" : "foot";
                 if (place === "2") {
                     Object.assign(label.style, { left: `${(left + wide / 2) * 100}%`, top: `${(top + high / 2) * 100}%`, bottom: "", width: "",
                                                  maxWidth: `${Math.max(wide, 0.2) * 100}%` });
-                } else if (place === "1") {
-                    Object.assign(label.style, { left: `${left * 100}%`, top: `${top * 100}%`, bottom: "", width: `${wide * 100}%`, maxWidth: "" });
+                } else if (place === "1" || place === "3") {
+                    Object.assign(label.style, { left: `${left * 100}%`, top: `${top * 100}%`, bottom: "", width: `${wide * 100}%`, maxWidth: "",
+                                                 maxHeight: place === "3" ? `${high * 100}%` : "" });
                 } else {
                     Object.assign(label.style, { left: `${left * 100}%`, top: "", bottom: `${(1 - top - high) * 100}%`, width: `${wide * 100}%`, maxWidth: "" });
                 }
             });
             // The rows say more than the picture; beside the scene, the words of the picture are listed with them.
             const said = over ? [] : words.map(([, , text]) => { const [first, ...rest] = text.split("\u001f"); return [first, rest.join("; ")]; });
-            rows(view.listed, [...said, ...given.filter(([kind, of]) => kind === "R" && of === id).map(([, , label, value]) => [label, value])]);
+            rows(view.listed, [...said, ...given.filter(([kind, of]) => kind === "R" && of === id).map(([, , label, value, from, id]) => [label, value, , from, id])]);
         }
     };
 

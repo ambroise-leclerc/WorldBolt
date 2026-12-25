@@ -94,6 +94,13 @@ frame and the path of its own latent. Simulated data.</sub>
 numbers go into the encoder, 256 latents of 64 numbers come out. Sizes, taken from the weights
 file: nothing in this view is measured. Simulated data.</sub>
 
+![The guided path of a session with the simulated arm, at its fifth station, with the lines it speaks of and where one of them comes from](docs/images/guided-path.png)
+
+<sub>The guided path of a session, at its last station: why a model that predicts well can guide
+badly, with the error and the offset this session measured. Version 5 of the patch predictor
+guiding the simulated arm: nothing real is moved. The words are written by the program; the
+figures in them are lines of the session. Simulated data.</sub>
+
 ![The panel of a session with two of its lines pressed: under each, where its value comes from](docs/images/explained-figures.png)
 
 <sub>Each line of the panel says where its value comes from when it is pressed: here the error of

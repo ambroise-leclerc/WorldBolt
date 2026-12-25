@@ -101,6 +101,7 @@ std::string lines(const std::vector<Caption>& captions);
 
 /// A view that floats is several lines, each starting with what it is and with the name of the
 /// view: "I", its title and its note; then "C" and a caption, and "R" and a row, for each of its own.
+/// A row is its label, its value, where it comes from, and what tells it from the others.
 std::string lines(const std::vector<Inset>& insets) {
     std::string text;
     for (const Inset& inset : insets) {
@@ -111,7 +112,8 @@ std::string lines(const std::vector<Inset>& insets) {
             text += "C\t" + id + '\t' + caption + '\n';
         }
         for (const Row& row : inset.rows) {
-            text += "R\t" + id + '\t' + plain(row.label) + '\t' + plain(row.value) + '\n';
+            // As a row of a panel: where it comes from, and what tells it from the others of its view.
+            text += "R\t" + id + '\t' + plain(row.label) + '\t' + plain(row.value) + '\t' + plain(row.from) + '\t' + plain(row.id.empty() ? row.label : row.id) + '\n';
         }
     }
     return text;
