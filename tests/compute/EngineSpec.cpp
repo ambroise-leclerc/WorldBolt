@@ -519,6 +519,66 @@ Tensor patternedTensor(std::vector<std::size_t> shape, std::size_t salt) {
     return *tensor;
 }
 
+const speclab::Register turnsPairs{"The pairs of a row are turned as the definition says", "compute,unit", [] {
+    return speclab::Test("CMP-OP-007")
+        .Then("on pairs done by hand each column takes its own cosine and sine, the same for each group of columns; the backends of the processor give the reference's; what does not fit is refused", [] {
+            const ReferenceBackend backend;
+            // The pair 3, 4 by a quarter of a turn is -4, 3; by two angles, cosines 0.5 and 2 and sines 0.25 and 1, it is 3 x 0.5 - 4 x 0.25 and 4 x 2 + 3 x 1.
+            const Tensor rows = matrix(2, 4, {3.0F, 4.0F, 1.0F, 2.0F, 3.0F, 4.0F, 1.0F, 2.0F});
+            const Tensor cosines = matrix(2, 2, {0.0F, 0.0F, 0.5F, 2.0F});
+            const Tensor sines = matrix(2, 2, {1.0F, 1.0F, 0.25F, 1.0F});
+            Assertions::assertTrue(elements(backend.turnPairs(rows, cosines, sines)) == std::vector<float>{-4.0F, 3.0F, -2.0F, 1.0F, 0.5F, 11.0F, 0.0F, 5.0F},
+                                   "each row by its own cosines and sines, each group of two columns by the same");
+            const Tensor many = patternedTensor({5, 24}, 91);
+            const Tensor c = patternedTensor({5, 8}, 92);
+            const Tensor s = patternedTensor({5, 8}, 93);
+            const auto expected = elements(backend.turnPairs(many, c, s));
+            if (const auto fast = Avx2Backend::create(probeProcessor().vectorUnits); fast) {
+                Assertions::assertTrue(elements((*fast)->turnPairs(many, c, s)) == expected, "AVX2 gives the reference's, bit for bit");
+            }
+            const HalfBackend half;
+            const auto kept = elements(half.turnPairs(many, c, s));
+            Assertions::assertTrue(std::ranges::equal(kept, expected, [](float narrow, float wide) { return narrow == keptInHalf(wide); }), "at half precision it is rounded");
+
+            requireError(backend.turnPairs(rows, matrix(2, 3, {1, 1, 1, 1, 1, 1}), matrix(2, 3, {1, 1, 1, 1, 1, 1})), ErrorCode::ShapeMismatch, "an odd number of cosines");
+            requireError(backend.turnPairs(many, patternedTensor({5, 10}, 1), patternedTensor({5, 10}, 1)), ErrorCode::ShapeMismatch, "columns that are no whole number of groups");
+            requireError(backend.turnPairs(rows, matrix(1, 2, {1.0F, 1.0F}), matrix(1, 2, {0.0F, 0.0F})), ErrorCode::ShapeMismatch, "cosines for one row of two");
+            requireError(backend.turnPairs(rows, cosines, matrix(2, 4, {0, 0, 0, 0, 0, 0, 0, 0})), ErrorCode::ShapeMismatch, "sines that are not as many as the cosines");
+            requireError(backend.turnPairs(vector({1.0F, 2.0F}), cosines, sines), ErrorCode::ShapeMismatch, "an operand that is not a matrix");
+        })
+        .Execute();
+}};
+
+const speclab::Register tellsPlaces{"Where a token is in a video turns the columns of a head", "compute,unit", [] {
+    return speclab::Test("CMP-BRICK-002")
+        .Then("the time, the row and the column of a token each turn their part of a head, the columns of a pair by two angles; the first token and the columns left over are not turned; a product of two turned tokens is told their places", [] {
+            // A head of 64 columns: 20 for each of the three, 4 that are left.
+            const std::vector<TokenPlace> places{{0, 0, 0}, {3, 0, 0}, {0, 5, 0}, {0, 0, 7}, {2, 3, 4}};
+            const auto turns = PlaceTurns::of(places, 64);
+            Assertions::require(turns.has_value(), "the turns must be computable");
+            const auto c = *turns->cosines.floats();
+            const auto s = *turns->sines.floats();
+            for (std::size_t token = 0; token < places.size(); ++token) {
+                const std::array<double, 3> at{static_cast<double>(places[token].time), static_cast<double>(places[token].row), static_cast<double>(places[token].column)};
+                for (std::size_t j = 0; j < 64; ++j) {
+                    // By hand: column 23 is the fourth of the part of the rows, slowed by 10000 to the power of 3/10; column 33, ten further, is slowed the same.
+                    const double angle = j < 60 ? at[j / 20] * std::pow(10000.0, -static_cast<double>(j % 10) / 10.0) : 0.0;
+                    Assertions::assertNear(std::cos(angle), static_cast<double>(c[token * 64 + j]), 1e-7, "the cosine of a column");
+                    Assertions::assertNear(std::sin(angle), static_cast<double>(s[token * 64 + j]), 1e-7, "its sine");
+                }
+            }
+            Assertions::assertNear(std::sin(5.0 / std::pow(10000.0, 0.3)), static_cast<double>(s[2 * 64 + 23]), 1e-7, "the figure done by hand");
+            Assertions::assertTrue(s[2 * 64 + 22] != s[2 * 64 + 23], "the two columns of a pair have two angles");
+            // A head of 32 columns: 10 for each, 2 left.
+            const auto narrow = PlaceTurns::of(places, 32);
+            Assertions::require(narrow.has_value(), "the turns of a narrower head must be computable");
+            Assertions::assertNear(std::sin(4.0), static_cast<double>((*narrow->sines.floats())[4 * 32 + 20]), 1e-7, "the third part begins at column 20");
+            Assertions::assertTrue((*narrow->cosines.floats())[4 * 32 + 30] == 1.0F && (*narrow->sines.floats())[4 * 32 + 31] == 0.0F, "the last two are not turned");
+            Assertions::assertTrue(!PlaceTurns::of(places, 4).has_value() && !PlaceTurns::of(places, 33).has_value() && !PlaceTurns::of({}, 64).has_value(), "too few columns, an odd number of them, no token");
+        })
+        .Execute();
+}};
+
 const speclab::Register avx2NeedsItsUnit{"The AVX2 backend exists only where the machine can run it", "compute,unit", [] {
     return speclab::Test("CMP-AVX-001")
         .Then("without an AVX2 unit with fused multiply-add it is refused with the reason", [] {

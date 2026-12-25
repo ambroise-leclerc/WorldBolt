@@ -99,6 +99,7 @@ public:
     [[nodiscard]] Result<Tensor> normaliseRows(const Tensor& input, const Tensor& weight, const Tensor& bias, float epsilon) const override {
         return reference_.normaliseRows(input, weight, bias, epsilon);
     }
+    [[nodiscard]] Result<Tensor> turnPairs(const Tensor& input, const Tensor& cosines, const Tensor& sines) const override { return reference_.turnPairs(input, cosines, sines); }
 
     /// The tolerance of attention against the reference backend: an output may differ from the
     /// reference's by this fraction of the largest magnitude among the values of its column that

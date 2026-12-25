@@ -317,6 +317,12 @@ The mean squared error over 200 frames is the same to six digits on the four. Th
 one model on one machine: the first step on an adapter, which pays for what the driver prepares,
 is in the worst time and not shown apart.
 
+**Turning pairs.** `Backend::turnPairs` is defined with a cosine and a sine for each column, and not
+with an angle for each pair: the published model it enters the engine for (roadmap, W4) gives the
+two columns of a pair two angles, which is not a rotation. Written with one angle the engine would
+compute another model. `PlaceTurns` makes the cosines and the sines in 64-bit floats and rounds
+them once; they are placed once, and serve every block.
+
 **In 16-bit floats.** Each kernel that reads or writes tensors is compiled a second time with
 `WORLDBOLT_HALF` (`shaders/precision.glsl`), for buffers of 16-bit floats; the kernels for 32-bit
 floats were compiled to the same words before and after this was added. The linear layer, the
