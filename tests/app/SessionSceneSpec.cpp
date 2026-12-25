@@ -685,4 +685,80 @@ const speclab::Register hasItsArm{"The scene of a session with the simulated arm
         .Execute();
 }};
 
+const speclab::Register opensAnExperiment{"An experiment file is opened in the window, runs for its frames and is compared with what it was saved with", "app,integration", [] {
+    return speclab::Test("APP-WINDOW-007")
+        .Then("given a folder, the scene offers its experiments while the view of the experiment is open; one that is opened makes the session of its options, stops at the frames it was saved with and gives the same figures; changed, it is no longer compared, and the session has the frames it was asked for again; a file that is no experiment, one whose weights are not those it was saved with, and one that is not offered are refused, and the session goes on", [] {
+            const TempFile folder{"experiments"};
+            std::filesystem::create_directory(folder.path());
+            // An experiment of a learned model, run without a window and saved with what it measured.
+            Options saved;
+            saved.source = SourceKind::Simulated;
+            saved.geometry = {64, 64};
+            saved.scene = 3;
+            saved.frames = 7;
+            saved.model = ModelKind::Learned;
+            saved.weights = sixth;
+            saved.backend = BackendKind::Reference;
+            {
+                auto run = prepareRun(saved, nullptr);
+                Assertions::require(run.has_value() && drive(**run, saved.frames).has_value(), "the experiment must run");
+                const auto experiment = experimentOf(saved, measuredOf((*run)->metrics.statistics(), (*run)->chosen.engine));
+                Assertions::require(experiment.has_value() && saveExperiment(folder.path() / "good.wbexp", *experiment).has_value(), "and be saved");
+                Experiment other = *experiment;
+                other.digests["weights"] = std::string(64, '0');
+                Assertions::require(saveExperiment(folder.path() / "others.wbexp", other).has_value(), "with the digest of other weights");
+                other = *experiment;
+                other.measured->meanSquaredError = 0.5;
+                Assertions::require(saveExperiment(folder.path() / "wrong.wbexp", other).has_value(), "and with another figure");
+                std::ofstream{folder.path() / "broken.wbexp"} << "no experiment";
+            }
+            Options options;
+            options.source = SourceKind::Synthetic;
+            options.geometry = {64, 64};
+            options.frames = 0;
+            options.experiments = folder.path();
+            const auto conductor = conducting(options);
+            if (!conductor) {
+                return;
+            }
+            Places places{{}};
+            const SessionScene scene{*conductor, places, nullptr, false, nullptr, {}};
+            const auto opened = [&] {
+                const auto rows = scene.figures("");
+                const auto found = std::ranges::find(rows, std::string{"Opened"}, &window::Row::label);
+                return found != rows.end() ? found->value : std::string{"(not said)"};
+            };
+            beats(*conductor, 2);
+            Assertions::assertTrue(!described(scene, "experiment:open") && !scene.act("experiment:open", "good.wbexp").has_value() && opened() == "(not said)", "closed, the view opens nothing");
+            scene.placeInset("experiment", true, 0.1, 0.5, 0.7, 0.4);
+            const window::Control offered = controlOf(scene, "experiment:open");
+            Assertions::assertTrue(offered.value.empty() && offered.choices.size() == 5, "four files and none");
+            for (const std::string wrong : {"", "broken.wbexp", "others.wbexp", "missing.wbexp", "../good.wbexp"}) {
+                const auto refused = scene.act("experiment:open", wrong);
+                Assertions::require(!refused.has_value() && conductor->state().steps == 2 && opened() == "(not said)", "'{}' is refused, and the session goes on", wrong);
+            }
+            Assertions::assertTrue(scene.act("experiment:open", "others.wbexp").error().contains("is not the weights the experiment was saved with"), "weights that are not those are said");
+            const auto good = scene.act("experiment:open", "good.wbexp");
+            Assertions::require(good.has_value(), "the experiment is opened: {}", good ? "" : good.error());
+            Assertions::assertTrue(conductor->state().steps == 0 && conductor->state().kind == ModelKind::Learned && scene.origin() == "simulated" && controlOf(scene, "experiment:open").value == "good.wbexp" &&
+                                       controlOf(scene, "experiment:scene").value == "3" && opened() == "good.wbexp: 0 of its 7 frames run",
+                                   opened());
+            for (int beat = 0; beat < 12; ++beat) {
+                static_cast<void>(conductor->tick());
+            }
+            Assertions::require(conductor->state().over && conductor->state().statistics.frames == 7 && opened() == "good.wbexp: the same figures as when it was saved, over 7 frames",
+                                "it stops at its frames, and gives the same figures: {}", opened());
+            // Changed, it is no longer that experiment; and the session runs without an end, as the window was asked to.
+            Assertions::require(scene.act("experiment:scene", "4").has_value() && opened() == "good.wbexp: changed since it was opened, and no longer compared", "changed, it is said: {}", opened());
+            beats(*conductor, 9);
+            Assertions::assertTrue(!conductor->state().over && conductor->state().steps == 9, "the session goes on past the frames of the experiment");
+            Assertions::require(scene.act("experiment:open", "wrong.wbexp").has_value(), "a file whose figure is another is opened");
+            for (int beat = 0; beat < 8; ++beat) {
+                static_cast<void>(conductor->tick());
+            }
+            Assertions::require(opened().starts_with("wrong.wbexp: not the figures it was saved with: ") && opened().contains("where it had 0.500000 over 7"), "and its figures are said not to be the same: {}", opened());
+        })
+        .Execute();
+}};
+
 } // namespace
