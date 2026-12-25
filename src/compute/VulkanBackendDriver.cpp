@@ -506,6 +506,9 @@ void VulkanBackend::Device::markStart() {
     const auto first = static_cast<std::uint32_t>(2 * pieces.size());
     api.CmdResetQueryPool(commands, times, first, 2);
     api.CmdWriteTimestamp(commands, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, times, first);
+    // What follows waits for the time to be written, and not only, as it does already, for what came before.
+    api.CmdPipelineBarrier(commands, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr,
+                           0, nullptr);
     pieces.push_back({.part = *openPart});
 }
 
