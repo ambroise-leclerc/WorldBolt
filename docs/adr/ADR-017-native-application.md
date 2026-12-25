@@ -217,7 +217,8 @@ them, and CMP-VKB-004 checks it).
   which is its estimate; and the same over the last 120 frames, every one drawn. On the
   development machine that past showed what the figures of the guidance did not say: guided by a
   predicted frame, the tip swings about the cavity from one frame to the next. The view is drawn
-  as seen from above: the simulation is not drawn in three dimensions.
+  as seen from above, or *(added on 2026-12-25)* in three dimensions from three places, without
+  perspective: what is under the probe enlarged, and the whole arm beside it.
 - **The latents** (points 2 and 6, in part): with a learned model, a panel that floats shows the
   path of the mean latent of a frame over the last 120 steps, and of the latents predicted, along
   the two directions the two together varied most along over the first 50, and the patches of the last frame coloured along the first. On

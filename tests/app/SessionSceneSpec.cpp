@@ -663,6 +663,15 @@ const speclab::Register hasItsArm{"The scene of a session with the simulated arm
             scene.placeInset("arm", true, 0.05, 0.3, 0.6, 0.6);
             scene.placeInset("path", true, 0.3, 0.05, 0.65, 0.5);
             Assertions::require(scene.drawToHost("", 1000, 700).has_value(), "the scene must be drawn with both");
+            // It is looked at from where it is asked, in its words as in its drawing.
+            const auto sayIt = [&](std::string_view start) {
+                const auto shown = scene.insets().front().captions;
+                return std::ranges::any_of(shown, [&](const window::Caption& caption) { return caption.text.starts_with(start); });
+            };
+            Assertions::assertTrue(controlOf(scene, "arm:eye").value == "line" && controlOf(scene, "arm:eye").choices.size() == 4 && sayIt("the line of the tip, enlarged"), "first by its line, enlarged");
+            Assertions::require(scene.act("arm:eye", "left").has_value() && scene.drawToHost("", 1000, 700).has_value(), "then from behind");
+            Assertions::assertTrue(controlOf(scene, "arm:eye").value == "left" && sayIt("under the probe, ") && !sayIt("the line of the tip, enlarged"), "and its words follow");
+            Assertions::assertTrue(!scene.act("arm:eye", "below").has_value() && controlOf(scene, "arm:eye").value == "left", "a place that is not offered is refused");
             const auto open = scene.insets();
             Assertions::assertTrue(!open.front().captions.empty() && !open.front().rows.empty(), "opened, the view of the arm has its words and its lines");
             Assertions::require(scene.act("takeout:arm", "").has_value() && scene.detached().size() == 1, "the arm is taken out into a window of its own");

@@ -42,6 +42,9 @@ struct ArmShown {
     double tissueMetres{0.0};     ///< Where the tissue, and the cavity in it, has drifted to along the line.
     double reachMetres{0.0};      ///< How far to each side the tip may be commanded.
     double imageMetres{0.0};      ///< What the image covers of the line, centred on the tip. 0: not known.
+    double imageDepthMetres{0.0}; ///< How deep under the surface the image goes. 0: not known.
+    double cavityDepthMetres{0.0};  ///< How deep the centre of the cavity is.
+    double cavityRadiusMetres{0.0}; ///< Its radius at this step: it pulsates.
     /// Where the guidance saw the cavity along the line in the last frame: where the tip was, plus
     /// how far from the centre of the image it estimated the cavity. Nothing when it did not find it.
     std::optional<double> seenMetres;
@@ -84,13 +87,247 @@ struct DeviceColours {
 /// "+1.2 mm"
 [[nodiscard]] std::string millimetres(double metres) { return std::format("{:+.1f} mm", metres * 1e3); }
 
+/// From where the arm is looked at: its line enlarged beside the arm from above, which tells
+/// millimetres apart; or in three dimensions, from behind on one of its sides or facing the image
+/// plane.
+enum class ArmEye : std::uint8_t { Line, Left, Right, Facing };
+
+/// How a point of the arm is brought to a view: turned about the vertical, then seen from a
+/// height, with no perspective, so that a length keeps its scale wherever it is. The first
+/// coordinate is along the line of the tip, the second across it, away from the base, the third
+/// up from the surface of the tissue.
+struct ArmProjection {
+    double azimuth{0.0};   ///< Radians the eye has turned about the vertical.
+    double elevation{0.0}; ///< Radians above the surface: 0 along it, a quarter turn from above.
+
+    /// To the right and up in the view, in metres.
+    [[nodiscard]] std::array<double, 2> operator()(const std::array<double, 3>& point) const noexcept {
+        const double away = point[1] * std::cos(azimuth) - point[0] * std::sin(azimuth);
+        return {point[0] * std::cos(azimuth) + point[1] * std::sin(azimuth), point[2] * std::cos(elevation) + away * std::sin(elevation)};
+    }
+};
+
+[[nodiscard]] constexpr ArmProjection projectionOf(ArmEye eye) noexcept {
+    constexpr double degree = std::numbers::pi / 180.0;
+    return eye == ArmEye::Left    ? ArmProjection{-35.0 * degree, 28.0 * degree}
+           : eye == ArmEye::Right ? ArmProjection{35.0 * degree, 28.0 * degree}
+                                  : ArmProjection{0.0, 0.0};
+}
+
+/// The lines that say more of the arm, whatever it is looked at from. `marks` explains its colours.
+[[nodiscard]] std::vector<std::pair<std::string, std::string>> armRows(const ArmShown& arm, std::string marks) {
+    std::vector<std::pair<std::string, std::string>> rows;
+    rows.emplace_back("Arm", std::format("{} (simulated: nothing real is moved)", arm.simulator));
+    rows.emplace_back("Tip", std::format("{} along its line, asked {}, {} off its line", millimetres(arm.tipMetres),
+                                                 millimetres(arm.commandedMetres), millimetres(arm.outOfPlaneMetres)));
+    rows.emplace_back("Cavity", std::format("{} along the line, {:.1f} mm from the tip: the truth of the simulation; {}", millimetres(arm.tissueMetres),
+                                                    std::abs(arm.tissueMetres - arm.tipMetres) * 1e3,
+                                                    arm.seenMetres ? std::format("seen at {}, {:.1f} mm from where it is", millimetres(*arm.seenMetres),
+                                                                                 std::abs(*arm.seenMetres - arm.tissueMetres) * 1e3)
+                                                                   : std::string{"not seen in the last frame"}));
+    rows.emplace_back("Guidance",
+                              std::format("{} in the {}{}", arm.guided ? "commands the arm from where it sees the cavity" : "none: the arm is left where it is, and the cavity is only looked for",
+                                          arm.looksAtPrediction ? "frame the model predicted, before it was acquired" : "frame that was just acquired",
+                                          arm.imageMetres > 0.0 ? std::format("; the image covers {:.0f} mm of the line", arm.imageMetres * 1e3) : std::string{}));
+    if (arm.tracking.frames > 0) {
+        rows.emplace_back("Tracking",
+                                  std::format("cavity off centre by {:.2f} mm on average, {:.2f} mm at worst; found in {} of {} frames{}",
+                                              arm.tracking.meanAbsoluteOffsetMetres * 1e3, arm.tracking.worstAbsoluteOffsetMetres * 1e3,
+                                              arm.tracking.guided, arm.tracking.frames,
+                                              arm.tracking.guided > 0 ? std::format(", and seen {:.2f} mm from where it was on average",
+                                                                                    arm.tracking.meanAbsoluteEstimateErrorMetres * 1e3)
+                                                                      : std::string{}));
+    }
+    if (!arm.failure.empty()) {
+        rows.emplace_back("Simulation", std::format("failed: {}: from then on its figures mean nothing", arm.failure));
+    }
+    rows.emplace_back("The marks", std::move(marks));
+    return rows;
+}
+
+/// The arm in `where` in three dimensions, twice from one eye: what is under its probe, enlarged,
+/// and beside it, or under it in a view that is not wide, the whole arm. In both, the surface of
+/// the tissue with a stroke every ten millimetres of it, which drift with it, the plane of the
+/// image under the probe, the cavity where it is in that plane, and where along the line the
+/// guidance saw it. The guidance says nothing of a depth: what it saw is a stroke through the depth
+/// of the image. Neither scale follows the arm: it would seem to stay in place while the tissue moved.
+[[nodiscard]] DeviceDrawing drawArmInSpace(Area where, const ArmShown& arm, ArmEye eye) {
+    using Shape = compute::VulkanBackend::Shape;
+    using Point = std::array<double, 3>;
+    using Range = std::array<double, 2>;
+    DeviceDrawing drawing;
+    std::vector<Shape>& shapes = drawing.shapes;
+    shapes.push_back({.x0 = where.x, .y0 = where.y, .x1 = where.x + where.width, .y1 = where.y + where.height, .radius = 10.0F, .colour = DeviceColours::backdrop});
+    const ArmProjection seen = projectionOf(eye);
+    const double depth = arm.imageDepthMetres;
+    const double above = arm.joints.linksAboveTip;
+    const double side = arm.joints.elbow[0] >= 0.0 ? 1.0 : -1.0;
+
+    // Where a box of the simulation goes in an area of the view: at the largest scale that holds it.
+    struct Fitted {
+        Area view;
+        Area inside;
+        ArmProjection seen;
+        std::array<double, 2> centre{};
+        double scale{0.0};
+
+        [[nodiscard]] std::array<float, 2> operator()(const Point& point) const {
+            const auto at = seen(point);
+            // A simulation that failed can say anything: what it says is kept in the view.
+            const auto kept = [](double value, float from, float length) {
+                return std::isfinite(value) ? static_cast<float>(std::clamp(value, static_cast<double>(from), static_cast<double>(from + length))) : from;
+            };
+            return {kept(static_cast<double>(inside.x + 0.5F * inside.width) + (at[0] - centre[0]) * scale, view.x + 8.0F, view.width - 16.0F),
+                    kept(static_cast<double>(inside.y + 0.5F * inside.height) - (at[1] - centre[1]) * scale, view.y + 8.0F, view.height - 16.0F)};
+        }
+    };
+    const auto fit = [&](Area inside, Range alongs, Range acrosses, Range heights) {
+        Range least{std::numeric_limits<double>::max(), std::numeric_limits<double>::max()};
+        Range most{std::numeric_limits<double>::lowest(), std::numeric_limits<double>::lowest()};
+        for (const double x : alongs) {
+            for (const double y : acrosses) {
+                for (const double z : heights) {
+                    const auto corner = seen({x, y, z});
+                    for (const std::size_t axis : {0UZ, 1UZ}) {
+                        least[axis] = std::min(least[axis], corner[axis]);
+                        most[axis] = std::max(most[axis], corner[axis]);
+                    }
+                }
+            }
+        }
+        return Fitted{.view = where, .inside = inside, .seen = seen, .centre = {0.5 * (least[0] + most[0]), 0.5 * (least[1] + most[1])},
+                      .scale = std::min(static_cast<double>(inside.width) / (most[0] - least[0]), static_cast<double>(inside.height) / (most[1] - least[1]))};
+    };
+    const auto line = [&](const Fitted& placed, const Point& from, const Point& to, float wide, std::uint32_t colour) {
+        const auto a = placed(from);
+        const auto b = placed(to);
+        shapes.push_back({.kind = Shape::Kind::Line, .x0 = a[0], .y0 = a[1], .x1 = b[0], .y1 = b[1], .radius = wide / 2.0F, .colour = colour});
+    };
+    const auto disc = [&](const Fitted& placed, const Point& at, float radius, std::uint32_t colour) {
+        auto centre = placed(at);
+        centre[0] = std::clamp(centre[0], where.x + radius, where.x + where.width - radius);
+        centre[1] = std::clamp(centre[1], where.y + radius, where.y + where.height - radius);
+        shapes.push_back({.x0 = centre[0] - radius, .y0 = centre[1] - radius, .x1 = centre[0] + radius, .y1 = centre[1] + radius, .radius = radius, .colour = colour});
+    };
+    const double cosine = std::cos(arm.joints.yawRadians);
+    const double sine = std::sin(arm.joints.yawRadians);
+    const auto ofTheProbe = [&](double along, double across, double up) {
+        return Point{arm.tipMetres + along * cosine - across * sine, arm.outOfPlaneMetres + along * sine + across * cosine, up};
+    };
+
+    // What is under the probe and around it: the tissue as far as `along` and `across` the line, the image, and the
+    // probe as high as `height`.
+    const auto aroundTheTip = [&](const Fitted& placed, double along, double across, double height) {
+        line(placed, {-along, -across, 0.0}, {along, -across, 0.0}, 1.0F, DeviceColours::tissue);
+        line(placed, {-along, across, 0.0}, {along, across, 0.0}, 1.0F, DeviceColours::tissue);
+        const int first = static_cast<int>(std::ceil((-along - arm.tissueMetres) / 0.010));
+        const int last = static_cast<int>(std::floor((along - arm.tissueMetres) / 0.010));
+        for (int mark = first; mark <= last; ++mark) {
+            const double at = arm.tissueMetres + 0.010 * mark;
+            line(placed, {at, -across, 0.0}, {at, across, 0.0}, 1.0F, DeviceColours::tissue);
+        }
+        line(placed, {-arm.reachMetres, 0.0, 0.0}, {arm.reachMetres, 0.0, 0.0}, 1.6F, DeviceColours::line);
+        if (arm.imageMetres > 0.0 && depth > 0.0) {
+            constexpr int strokes = 16;
+            for (int stroke = 0; stroke <= strokes; ++stroke) {
+                const double at = arm.imageMetres * (static_cast<double>(stroke) / strokes - 0.5);
+                const bool edge = stroke == 0 || stroke == strokes;
+                line(placed, ofTheProbe(at, 0.0, 0.0), ofTheProbe(at, 0.0, -depth), edge ? 1.6F : 1.0F, edge ? DeviceColours::line : DeviceColours::image);
+            }
+            line(placed, ofTheProbe(-0.5 * arm.imageMetres, 0.0, -depth), ofTheProbe(0.5 * arm.imageMetres, 0.0, -depth), 1.6F, DeviceColours::line);
+            // The cavity, a circle in the plane of the line: what the simulation has of it is its section there.
+            if (arm.cavityRadiusMetres > 0.0) {
+                constexpr int sides = 32;
+                const auto around = [&](int corner) {
+                    const double angle = 2.0 * std::numbers::pi * corner / sides;
+                    return Point{arm.tissueMetres + arm.cavityRadiusMetres * std::cos(angle), 0.0, -arm.cavityDepthMetres + arm.cavityRadiusMetres * std::sin(angle)};
+                };
+                for (int corner = 0; corner < sides; ++corner) {
+                    line(placed, around(corner), around(corner + 1), 2.2F, DeviceColours::cavity);
+                }
+            }
+            if (arm.seenMetres) {
+                line(placed, {*arm.seenMetres, 0.0, 0.0}, {*arm.seenMetres, 0.0, -depth}, 1.8F, DeviceColours::seen);
+            }
+        }
+        // The probe: the edges of its box.
+        const auto [halfAlong, halfAcross] = arm.joints.probeHalf;
+        const std::array<Range, 4> corners{{{-halfAlong, -halfAcross}, {halfAlong, -halfAcross}, {halfAlong, halfAcross}, {-halfAlong, halfAcross}}};
+        for (std::size_t corner = 0; corner < corners.size(); ++corner) {
+            const auto& here = corners[corner];
+            const auto& next = corners[(corner + 1) % corners.size()];
+            line(placed, ofTheProbe(here[0], here[1], 0.0), ofTheProbe(next[0], next[1], 0.0), 1.6F, DeviceColours::tip);
+            line(placed, ofTheProbe(here[0], here[1], 0.0), ofTheProbe(here[0], here[1], height), 1.6F, DeviceColours::tip);
+            if (height >= above) {
+                line(placed, ofTheProbe(here[0], here[1], above), ofTheProbe(next[0], next[1], above), 1.6F, DeviceColours::tip);
+            }
+        }
+        line(placed, {arm.commandedMetres, 0.0, 0.0}, {arm.commandedMetres, 0.0, 0.012}, 2.0F, DeviceColours::commanded);
+        disc(placed, {arm.tipMetres, arm.outOfPlaneMetres, 0.0}, 3.0F, DeviceColours::tip);
+    };
+
+    // Two places: side by side, or one above the other where the view is not wide.
+    constexpr float pad = 14.0F;
+    constexpr float head = 48.0F; // the words above
+    constexpr float foot = 26.0F; // and those below each
+    const bool stacked = where.width < 1.15F * where.height;
+    const float wide = where.width - 2.0F * pad;
+    const float high = where.height - head - foot;
+    const Area enlarged = stacked ? Area{where.x + pad, where.y + head, wide, 0.5F * high - foot} : Area{where.x + pad, where.y + head, 0.55F * wide, high};
+    const Area whole = stacked ? Area{where.x + pad, where.y + head + 0.5F * high, wide, 0.5F * high}
+                               : Area{where.x + pad + 0.58F * wide, where.y + head, 0.42F * wide, high};
+
+    // Under the probe: as far as its image can go.
+    const double nearAlong = arm.reachMetres + 0.5 * arm.imageMetres;
+    constexpr double nearAcross = 0.025;
+    constexpr double nearHeight = 0.020;
+    const Fitted near = fit(enlarged, {-nearAlong, nearAlong}, {-nearAcross, nearAcross}, {-depth, nearHeight});
+    aroundTheTip(near, nearAlong, nearAcross, std::min(nearHeight, above));
+
+    // The whole arm, wherever it reaches.
+    const Fitted all = fit(whole, {-side * nearAlong, side * 0.23}, {-0.38, 0.04}, {-depth, above + 0.025});
+    aroundTheTip(all, nearAlong, 0.04, above);
+    // The arm straight down on the surface, faint: how high it is can then be read.
+    const auto at = [](const Range& joint, double height) { return Point{joint[0], joint[1], height}; };
+    line(all, at(arm.joints.shoulder, 0.0), at(arm.joints.elbow, 0.0), 2.0F, DeviceColours::guide);
+    line(all, at(arm.joints.elbow, 0.0), at(arm.joints.wrist, 0.0), 2.0F, DeviceColours::guide);
+    line(all, at(arm.joints.shoulder, 0.0), at(arm.joints.shoulder, above), 1.0F, DeviceColours::guide);
+    line(all, at(arm.joints.elbow, 0.0), at(arm.joints.elbow, above), 1.0F, DeviceColours::guide);
+    // Its links, about as thick as they are simulated, or as can be seen.
+    const auto thick = [&](double metres, float atLeast) { return std::max(atLeast, static_cast<float>(metres * all.scale)); };
+    line(all, at(arm.joints.shoulder, above), at(arm.joints.elbow, above), thick(0.030, 3.0F), DeviceColours::stroke);
+    line(all, at(arm.joints.elbow, above), at(arm.joints.wrist, above), thick(0.024, 2.5F), DeviceColours::stroke);
+    disc(all, at(arm.joints.shoulder, above), thick(0.020, 3.0F), DeviceColours::body);
+    disc(all, at(arm.joints.elbow, above), thick(0.016, 2.5F), DeviceColours::body);
+
+    const auto words = [&](std::string text, float left, float top, float width, float height, CaptionPlace place) {
+        drawing.captions.push_back({.text = std::move(text), .x = static_cast<double>((left - where.x) / where.width), .y = static_cast<double>((top - where.y) / where.height),
+                                    .width = static_cast<double>(width / where.width), .height = static_cast<double>(height / where.height), .place = place});
+    };
+    words(std::format("tip {}, asked {}\ncavity {}, {}", millimetres(arm.tipMetres), millimetres(arm.commandedMetres), millimetres(arm.tissueMetres),
+                      arm.seenMetres ? std::format("seen at {} in the {} frame", millimetres(*arm.seenMetres), arm.looksAtPrediction ? "predicted" : "observed")
+                                     : std::format("not seen in the {} frame", arm.looksAtPrediction ? "predicted" : "observed")),
+          where.x + pad, where.y + 8.0F, wide, head - 10.0F, CaptionPlace::Inside);
+    words(std::format("under the probe, {:.1f} times larger{}", near.scale / all.scale,
+                      arm.imageMetres > 0.0 && depth > 0.0 ? std::format(": the image is {:.0f} mm by {:.0f} mm deep", arm.imageMetres * 1e3, depth * 1e3) : std::string{}),
+          enlarged.x, enlarged.y + enlarged.height, enlarged.width, foot - 4.0F, CaptionPlace::Foot);
+    words(eye == ArmEye::Facing ? "the arm, facing the image plane" : eye == ArmEye::Left ? "the arm, from behind, on the left" : "the arm, from behind, on the right", whole.x,
+          whole.y + whole.height, whole.width, foot - 4.0F, CaptionPlace::Foot);
+    drawing.rows = armRows(arm, "white box, the probe as it is simulated, cut short where it is enlarged, and white dot, its tip; pale strokes under it, the plane of the "
+                                "image; blue circle, the cavity in that plane, where it is and as large as it is; green stroke, where the guidance saw it along the line, "
+                                "of which it says no depth; amber stroke, where the tip was asked to be; brown strokes, the surface of the tissue every 10 mm. The faint "
+                                "lines are the arm brought straight down on the surface: they are drawn to show how high it is, and nothing of the simulation is there");
+    return drawing;
+}
+
 /// The arm in `where`. To the left, the line of its tip enlarged to its whole reach: the tissue
 /// as marks that drift with it, what the image covers, where the cavity is, where the guidance
 /// saw it, where the tip was asked to be and where it is; under the line, the same over the last
 /// moments, the newest at the top, so that what was estimated can be compared with the truth and
 /// the delay of the arm be seen. To the right, the whole arm seen from above, at its own scale, on
 /// which those few millimetres could not be told apart.
-[[nodiscard]] DeviceDrawing drawArm(Area where, const ArmShown& arm) {
+/// From another eye, in three dimensions (`drawArmInSpace`).
+[[nodiscard]] DeviceDrawing drawArm(Area where, const ArmShown& arm, ArmEye eye = ArmEye::Line) {
     using Shape = compute::VulkanBackend::Shape;
     DeviceDrawing drawing;
     if (where.width <= 0.0F || where.height <= 0.0F || arm.reachMetres <= 0.0) {
@@ -104,6 +341,9 @@ struct DeviceColours {
         drawing.captions.push_back({.text = "this view is too small for the arm: enlarge it", .x = 0.04, .y = 0.1, .width = 0.92, .height = 0.8,
                                     .place = CaptionPlace::Inside});
         return drawing;
+    }
+    if (eye != ArmEye::Line) {
+        return drawArmInSpace(where, arm, eye);
     }
     const auto box = [&](float left, float top, float right, float bottom, float radius, std::uint32_t colour) {
         shapes.push_back({.x0 = left, .y0 = top, .x1 = right, .y1 = bottom, .radius = radius, .colour = colour});
@@ -246,31 +486,7 @@ struct DeviceColours {
          DeviceColours::cavity);
     words("the arm, seen from above", columnLeft, bottom, columnRight, where.y + where.height - 4.0F, CaptionPlace::Foot);
 
-    drawing.rows.emplace_back("Arm", std::format("{} (simulated: nothing real is moved)", arm.simulator));
-    drawing.rows.emplace_back("Tip", std::format("{} along its line, asked {}, {} off its line", millimetres(arm.tipMetres),
-                                                 millimetres(arm.commandedMetres), millimetres(arm.outOfPlaneMetres)));
-    drawing.rows.emplace_back("Cavity", std::format("{} along the line, {:.1f} mm from the tip: the truth of the simulation; {}", millimetres(arm.tissueMetres),
-                                                    std::abs(arm.tissueMetres - arm.tipMetres) * 1e3,
-                                                    arm.seenMetres ? std::format("seen at {}, {:.1f} mm from where it is", millimetres(*arm.seenMetres),
-                                                                                 std::abs(*arm.seenMetres - arm.tissueMetres) * 1e3)
-                                                                   : std::string{"not seen in the last frame"}));
-    drawing.rows.emplace_back("Guidance",
-                              std::format("{} in the {}{}", arm.guided ? "commands the arm from where it sees the cavity" : "none: the arm is left where it is, and the cavity is only looked for",
-                                          arm.looksAtPrediction ? "frame the model predicted, before it was acquired" : "frame that was just acquired",
-                                          arm.imageMetres > 0.0 ? std::format("; the image covers {:.0f} mm of the line", arm.imageMetres * 1e3) : std::string{}));
-    if (arm.tracking.frames > 0) {
-        drawing.rows.emplace_back("Tracking",
-                                  std::format("cavity off centre by {:.2f} mm on average, {:.2f} mm at worst; found in {} of {} frames{}",
-                                              arm.tracking.meanAbsoluteOffsetMetres * 1e3, arm.tracking.worstAbsoluteOffsetMetres * 1e3,
-                                              arm.tracking.guided, arm.tracking.frames,
-                                              arm.tracking.guided > 0 ? std::format(", and seen {:.2f} mm from where it was on average",
-                                                                                    arm.tracking.meanAbsoluteEstimateErrorMetres * 1e3)
-                                                                      : std::string{}));
-    }
-    if (!arm.failure.empty()) {
-        drawing.rows.emplace_back("Simulation", std::format("failed: {}: from then on its figures mean nothing", arm.failure));
-    }
-    drawing.rows.emplace_back("The marks", "on the enlarged line: blue ring, where the cavity is; green cross, where the guidance saw it; amber stroke, "
+    drawing.rows = armRows(arm, "on the enlarged line: blue ring, where the cavity is; green cross, where the guidance saw it; amber stroke, "
                                            "where the tip was asked to be; white dot, where the tip is; pale band, what the image covers; brown marks, "
                                            "the tissue every 10 mm. Under the line, the same over time, enlarged again to the part of the line the two "
                                            "faint strokes come from: blue the cavity, white the tip, green where the cavity was seen");

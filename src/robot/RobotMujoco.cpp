@@ -170,9 +170,13 @@ ArmJoints ProbeHolder::joints() const noexcept {
         const mjtNum* position = simulation_->data->xpos + 3 * body;
         return std::array<double, 2>{position[0], position[1]};
     };
+    const mjtNum* probe = simulation_->model->geom_size + 3 * simulation_->model->body_geomadr[simulation_->bodies[2]];
     return {.shoulder = seenFromAbove(simulation_->bodies[0]),
             .elbow = seenFromAbove(simulation_->bodies[1]),
-            .wrist = seenFromAbove(simulation_->bodies[2])};
+            .wrist = seenFromAbove(simulation_->bodies[2]),
+            .linksAboveTip = simulation_->data->xpos[3 * simulation_->bodies[2] + 2] - simulation_->data->site_xpos[3 * simulation_->tip + 2],
+            .probeHalf = {probe[0], probe[1]},
+            .yawRadians = yawRadians()};
 }
 
 } // namespace worldbolt
