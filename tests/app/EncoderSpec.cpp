@@ -11,6 +11,7 @@ import worldbolt.core;
 import worldbolt.models.vision;
 import worldbolt.compute.tensor;
 import worldbolt.compute.backend;
+import worldbolt.compute.lanes;
 import worldbolt.compute.safetensors;
 import worldbolt.compute.plan;
 import worldbolt.compute.splitplan;
@@ -252,6 +253,18 @@ const speclab::Register sharedOutWithinABudget{"An encoder is shared out so that
                                    *report);
             const auto wholeReport = encoderReport(file.path(), sizes.heads, BackendKind::Reference, std::nullopt);
             Assertions::assertTrue(wholeReport.has_value() && wholeReport->contains("chosen      ") && wholeReport->contains("plan        "), "without a budget it is computed, and has its plan");
+            Assertions::assertTrue(wholeReport->contains(" of the weights as they were read from the file, kept\n"), "which counts the weights that were read");
+            // Read by parts: the plan counts what the parts took at most, which is what the report says they took.
+            auto lane = compute::MappedLane::open(file.path());
+            Assertions::require(lane.has_value(), "the file must be mapped");
+            const auto byParts = compute::WeightsByParts::open(std::move(*lane));
+            Assertions::require(byParts.has_value(), "its parts must be readable");
+            const auto prepared = prepareEncoder(*byParts, config, BackendKind::Reference);
+            Assertions::require(prepared.has_value(), "the encoder must be prepared");
+            Assertions::assertTrue(prepared->asked.reading.byParts && prepared->asked.reading.bytes > 0, "the parts take something");
+            Assertions::assertEqual(byParts->mostHeldBytes(), prepared->asked.reading.bytes); // assembled again for good, it took no more
+            const auto counted = std::ranges::find_if(prepared->plan.holdings, [](const compute::Holding& holding) { return holding.what.starts_with("of parts of the weights"); });
+            Assertions::assertTrue(counted != prepared->plan.holdings.end() && counted->bytes == byParts->mostHeldBytes(), "and the plan has it");
             Assertions::assertTrue(!shareOutWithin(weights, {.heads = 5}, BackendKind::Reference, BackendKind::Half, 1).has_value(), "an encoder that cannot be assembled is refused");
         })
         .Execute();

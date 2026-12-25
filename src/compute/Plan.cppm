@@ -434,7 +434,16 @@ struct ExecutionPlan {
     return nearest;
 }
 
-/// The plan that runs `program` on `executor`, on the machine `inventory` describes.
+/// What reading the weights takes of host memory, beside what the model placed of them: the file read
+/// whole, which stays; or the parts and what they are read into, at most together, each given back
+/// once it is placed.
+struct WeightsInHost {
+    std::uint64_t bytes{0};
+    bool byParts{false};
+};
+
+/// The plan that runs `program` on `executor`, on the machine `inventory` describes. With `reading`,
+/// what reading the weights takes of host memory is counted there too.
 ///
 /// An executor that computes on what the program reads keeps the weights and the results of a
 /// step in host memory, and needs no transfer. An executor that holds its tensors keeps them in
@@ -446,7 +455,7 @@ struct ExecutionPlan {
 /// transfer relies on a link that was not measured; and with InvalidArgument when the executor
 /// names an accelerator or a domain the inventory does not have.
 [[nodiscard]] Result<ExecutionPlan> planOn(const Program& program, const Executor& executor, const Inventory& inventory,
-                                           const MeasuredLinks& links) {
+                                           const MeasuredLinks& links, const std::optional<WeightsInHost>& reading = std::nullopt) {
     const auto domainOf = [&](DomainId id) {
         return std::ranges::find_if(inventory.domains, [id](const MemoryDomain& d) { return d.id == id; });
     };
@@ -489,6 +498,13 @@ struct ExecutionPlan {
         hold(hostDomain, "given to each step", program.placedBytesPerStep);
         hold(hostDomain, "of results of a step, at most together", program.resultBytesPerStep);
     }
+    // Weights read whole are in host memory when the plan is made: what the system says is available is what is left
+    // beside them. The parts of a file are not there yet, or not any more.
+    std::uint64_t alreadyThere = 0;
+    if (reading) {
+        hold(hostDomain, reading->byParts ? "of parts of the weights on their way from the file, at most together, given back once placed" : "of the weights as they were read from the file, kept", reading->bytes);
+        alreadyThere = reading->byParts ? 0 : reading->bytes;
+    }
 
     // What each domain keeps, against what it has. The host has what the system says is
     // available; a card what its drivers say this program may take.
@@ -510,10 +526,14 @@ struct ExecutionPlan {
                 }
             }
         }
-        if (available && bytes > *available) {
+        const std::uint64_t there = domain.id == hostDomain ? alreadyThere : 0;
+        if (available && bytes - there > *available) {
             return fail(ErrorCode::Unsupported,
-                        std::format("the plan keeps {} in the memory of {}, which has {} available", planBytes(bytes), domain.name,
-                                    planBytes(*available)));
+                        std::format("the plan keeps {} in the memory of {}{}, which has {} available", planBytes(bytes - there), domain.name,
+                                    there != 0 ? std::format(" beside the {} already read", planBytes(there)) : std::string{}, planBytes(*available)));
+        }
+        if (available) {
+            *available += there; // what the plan keeps there is given against what there was before the weights were read
         }
         plan.domains.push_back({.domain = domain.id, .name = domain.name, .bytes = bytes, .availableBytes = available});
     }

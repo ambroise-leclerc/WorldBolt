@@ -779,6 +779,19 @@ public:
     WeightsSource(const WeightsByParts& parts) : parts_{&parts} {}     // NOLINT(google-explicit-constructor)
 
     [[nodiscard]] const std::string& sha256() const noexcept { return whole_ != nullptr ? whole_->sha256 : parts_->sha256(); }
+    [[nodiscard]] bool byParts() const noexcept { return parts_ != nullptr; }
+    /// What reading them takes of host memory: every tensor of a file read whole; of one read by parts, the most that
+    /// was held so far, which is what a model takes once one of the same weights was assembled.
+    [[nodiscard]] std::uint64_t hostBytes() const noexcept {
+        if (parts_ != nullptr) {
+            return parts_->mostHeldBytes();
+        }
+        std::uint64_t bytes = 0;
+        for (const auto& [name, tensor] : whole_->tensors) {
+            bytes += tensor.byteSize();
+        }
+        return bytes;
+    }
     [[nodiscard]] std::vector<std::string> names() const {
         std::vector<std::string> all;
         if (whole_ != nullptr) {

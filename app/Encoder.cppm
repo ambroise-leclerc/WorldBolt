@@ -55,6 +55,9 @@ struct EncoderProgram {
     std::uint64_t tokenBytes{0}; ///< Of all the tokens of an image: what goes from one block to the next.
     /// The bytes of the weights two backends would hold, by the number of blocks the first computes.
     std::vector<std::pair<std::uint64_t, std::uint64_t>> weightsShared{};
+    /// What reading its weights takes of host memory. Of a file read by parts it is measured: the encoder was assembled
+    /// once, on a backend that computes nothing, and asked for each part as it does on any other.
+    compute::WeightsInHost reading{};
 };
 
 [[nodiscard]] Result<EncoderProgram> traceEncoder(compute::WeightsSource weights, VisionEncoderConfig config) {
@@ -84,7 +87,8 @@ struct EncoderProgram {
                           .heads = (*encoder)->heads(),
                           .tokens = 1 + (*encoder)->patches(),
                           .tokenBytes = (*encoder)->tokenBytes(),
-                          .weightsShared = std::move(shared)};
+                          .weightsShared = std::move(shared),
+                          .reading = {.bytes = weights.hostBytes(), .byParts = weights.byParts()}};
 }
 
 /// An image whose every number is a formula, between -1 and 1: what an encoding is timed on.
@@ -196,7 +200,7 @@ struct EncoderPrepared {
         one.offer.device = (*backend)->device();
         const auto vulkan = std::dynamic_pointer_cast<const VulkanBackend>(*backend);
         const Executor executor = executorOf(**backend, accelerator, vulkan ? std::optional{vulkan->largestTensorBytes()} : std::nullopt);
-        auto plan = planOn(asked->program, executor, machine->inventory, measureLinksFor(asked->program, executor, *machine));
+        auto plan = planOn(asked->program, executor, machine->inventory, measureLinksFor(asked->program, executor, *machine), asked->reading);
         if (!plan) {
             refuse(plan.error());
             return;

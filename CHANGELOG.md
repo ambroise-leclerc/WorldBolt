@@ -39,6 +39,8 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- A plan counts what reading the weights takes of host memory: the file read whole, or the most its parts
+  took together, measured while the model is assembled once on a backend that computes nothing.
 - Reads of the weights are events of the engine, counted from a file to host memory; the view of the
   machine says them, and which operations of the processor ask for a vector unit.
 - The window has a view of the links of the machine by the size of a transfer: each is measured at four

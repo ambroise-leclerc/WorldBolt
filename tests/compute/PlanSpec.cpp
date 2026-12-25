@@ -205,6 +205,37 @@ const speclab::Register placesAProgram{"A plan says what each memory keeps and w
         .Execute();
 }};
 
+const speclab::Register countsTheReading{"A plan counts what reading the weights takes of host memory", "compute,unit", [] {
+    return speclab::Test("CMP-PLAN-008")
+        .Then("read whole, the weights are kept there beside those placed, and were taken before the plan was made; read by parts, what they take at most is still to be found; either can refuse a plan, and tells two plans apart", [] {
+            const Program program = recordedProgram();
+            const std::uint64_t without = 256 * kibibyte + 2 * 64 * kibibyte; // what is on its way at each step
+            const auto plain = planOn(program, onCard, recordedMachine(), recordedLinks());
+            const auto whole = planOn(program, onCard, recordedMachine(), recordedLinks(), WeightsInHost{.bytes = 3 * mebibyte, .byParts = false});
+            const auto parts = planOn(program, onCard, recordedMachine(), recordedLinks(), WeightsInHost{.bytes = 512 * kibibyte, .byParts = true});
+            Assertions::require(plain && whole && parts, "the three plans hold");
+            Assertions::assertEqual(without, plain->domains[0].bytes);
+            Assertions::assertEqual(without + 3 * mebibyte, whole->domains[0].bytes);
+            Assertions::assertEqual(without + 512 * kibibyte, parts->domains[0].bytes);
+            Assertions::assertEqual(plain->domains[1].bytes, whole->domains[1].bytes); // the card keeps what it kept
+            Assertions::assertTrue(whole->domains[0].availableBytes == 16 * gibibyte + 3 * mebibyte && parts->domains[0].availableBytes == 16 * gibibyte, "what was read already is given against what there was before");
+            Assertions::assertTrue(describe(*whole).contains("  3 MiB of the weights as they were read from the file, kept\n") &&
+                                       describe(*parts).contains("  512 KiB of parts of the weights on their way from the file, at most together, given back once placed\n"),
+                                   describe(*parts));
+            Assertions::assertTrue(identityOf(*plain) != identityOf(*whole) && identityOf(*whole) != identityOf(*parts), "they are not one plan");
+
+            Inventory small = recordedMachine();
+            small.memory.availableBytes = mebibyte;
+            Assertions::assertTrue(planOn(program, onCard, small, recordedLinks(), WeightsInHost{.bytes = 3 * mebibyte, .byParts = false}).has_value(), "3 MiB that were read already do not have to be found again");
+            const auto refused = planOn(program, onCard, small, recordedLinks(), WeightsInHost{.bytes = mebibyte, .byParts = true});
+            Assertions::assertTrue(!refused && refused.error().code == ErrorCode::Unsupported && refused.error().message == "the plan keeps 1.4 MiB in the memory of host, which has 1 MiB available", "parts for which there is no room");
+            small.memory.availableBytes = 64 * kibibyte;
+            const auto beside = planOn(program, onCard, small, recordedLinks(), WeightsInHost{.bytes = 3 * mebibyte, .byParts = false});
+            Assertions::assertTrue(!beside && beside.error().message.contains("384 KiB in the memory of host beside the 3 MiB already read"), "nor for what is on its way, beside them");
+        })
+        .Execute();
+}};
+
 const speclab::Register refusesAPlan{"A plan that exceeds a memory or relies on a link that was not measured is refused", "compute,unit", [] {
     return speclab::Test("CMP-PLAN-003")
         .Then("each refusal gives its reason; a memory whose available size is unknown is not assumed either way", [] {
