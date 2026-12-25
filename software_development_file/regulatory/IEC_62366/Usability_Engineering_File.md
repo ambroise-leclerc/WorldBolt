@@ -41,7 +41,7 @@ the statement of status and the origin of the data, in its title and in its page
 | The panel of the session | The model, the frames observed and scored, the error of the last step, the mean error, the time to predict, whether the session runs, is paused, over or stopped on an error, and how many times it was started. Each line says where its value comes from when it is pressed | Pauses, runs one step, starts again, chooses the model, takes a device out, saves the experiment, walks the path | REQ-UI-09, REQ-UI-14, REQ-APP-47 |
 | The chart | The error of the last steps over time, against the largest shown, which its words state | | REQ-UI-09 |
 | What is shown | The source, the engine of a learned model, what the engine computed and moved, what it holds in each memory: what explains rather than what is watched, folded when the panel lies over the scene | Unfolds it | REQ-UI-14 |
-| Machine | A picture for each part in the order the data of a step goes; links as wide as what was measured on them; where the model is computed; the time of a step against the time between two frames | Unfolds it, reads the conditions of each measure in its rows | REQ-UI-05 |
+| Machine | A picture for each part in the order the data of a step goes; links as wide as what was measured on them; where the model is computed; a gauge of what the engine holds in host memory and on the card, against what each has; the time of a step against the time between two frames | Unfolds it, reads the conditions of each measure in its rows | REQ-UI-05 |
 | Arm | The line of the tip enlarged, the tissue, what the image covers, where the cavity is and where the guidance saw it, now and over the last four seconds; the arm seen from above | Unfolds it, or takes the arm out into a window of its own | REQ-UI-10, REQ-UI-04 |
 | Latents | The path of the mean latent over the last steps along the two directions it varies most along, and the patches of the last frame coloured along the first | Unfolds it; presses a square to follow that patch | REQ-UI-11, REQ-UI-12 |
 | Model | The bricks of a learned model as boxes and links, with the sizes of what passes | Unfolds it | REQ-UI-15 |
@@ -155,7 +155,7 @@ Three ways, and no other:
 | The controls of the session: pause, one step, start again, the model | APP-COND-001, APP-COND-002, APP-WINDOW-001 | Pressed, with pointer and key events | not recorded |
 | Moving, resizing and folding a panel; its place at the next run | APP-PLACES-001 for what is kept | Dragged and folded | not recorded |
 | Taking a device out and bringing it back | APP-DEVICE-001 to APP-DEVICE-003, APP-WINDOW-001, APP-WINDOW-003 | Done with the pointer; never across two screens | not recorded |
-| The view of the machine | APP-MACHINE-001, APP-MACHINE-002 | Unfolded with the pointer, and a capture looked at | not recorded |
+| The view of the machine | APP-MACHINE-001 to APP-MACHINE-003 | Unfolded with the pointer, and a capture looked at; its gauges looked at on a capture on 2026-12-25 | not recorded |
 | The view of the latents, and a patch picked | APP-LATENTVIEW-001 to APP-LATENTVIEW-003 | A patch pressed on an image and on a square | not recorded |
 | The view of a training, started from the window | APP-TRAINWATCH-001, APP-TRAINWATCH-002 | Started with a pointer press | 2026-12-24 |
 | The weights a training wrote put in the session | APP-COND-003 | Pressed | not recorded |
@@ -211,7 +211,11 @@ machine, the latents and a training are not explained this way.
 **Of the machine.** While its panel is dragged the pictures follow it with a delay, which was not
 measured. Its rows are folded, so that the conditions of a measure are one click away from its
 picture (H-42). Beside the scene, the pictures are drawn in a corner of the scene and their words
-listed in the column, apart from them. One card only is drawn.
+listed in the column, apart from them. One card only is drawn; with two cards of one model, what
+each holds is told apart, what each computes is not: their kernels bear one name in the stream.
+The gauge of a memory is small,
+and what a model of a few megabytes holds of a card of gigabytes is two pixels of it; under host
+memory the words "0 B counted" say little without the line that explains them, which is folded.
 
 **Of the arm.** The three scales of its view are told in words and by two faint strokes only
 (H-43), and the scale of its past changes when the cavity, the tip or an estimate goes further.

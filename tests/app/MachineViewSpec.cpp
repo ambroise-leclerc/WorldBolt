@@ -284,6 +284,132 @@ const speclab::Register drawsWhatWasMeasured{"The machine is drawn from what was
         .Execute();
 }};
 
+const speclab::Register gaugesWhatIsHeld{"The machine shows what the engine holds in each memory, against what the memory has", "app,unit", [] {
+    return speclab::Test("APP-MACHINE-003")
+        .Then("between the picture of the card and its words, a gauge as long as its memory is filled as far as what the engine said it holds there, with the most it held behind; the words and a line give both; a memory the engine says nothing of has an empty gauge and says so; a memory of unknown size has no scale and says so; in host memory what is counted is said to be a part; a card is known by its name in the stream, not by a number", [] {
+            const auto events = std::make_shared<EventStream>();
+            const MachineView view{chosen(), events};
+            const auto gaugeOf = [](const MachineInset& inset, std::string_view picture) {
+                // The outline of a gauge: a thin box of its own colour, above the words of its picture.
+                const float about = placeOf(inset, picture);
+                const auto found = std::ranges::find_if(inset.shapes, [&](const Shape& shape) {
+                    return shape.colour == MachineView::gaugeEdge && shape.outline > 0.0F && shape.y1 - shape.y0 < 8.0F && std::abs(middleOf(shape) - about) < 1.0F;
+                });
+                Assertions::require(found != inset.shapes.end(), "a gauge is drawn for '{}'", picture);
+                const auto words = std::ranges::find_if(inset.captions, [&](const Caption& caption) { return caption.text.starts_with(picture); });
+                Assertions::require(static_cast<double>(found->y1) <= words->y * static_cast<double>(area.height) + 1e-3, "the gauge of '{}' is above its words", picture);
+                return *found;
+            };
+            // No stream is read: both gauges are empty, the words of the pictures say nothing of it, the lines say it is not published.
+            const MachineInset silent = view.drawWith(area, 0.0, {}, 0.0, 30.0, nullptr);
+            Assertions::assertTrue(coloured(silent, MachineView::heldNow).empty() && coloured(silent, MachineView::heldMost).empty(), "nothing is drawn as held when nothing was said");
+            Assertions::assertTrue(wordsOf(silent, "card") == "card\n16.0 GiB" && wordsOf(silent, "host memory") == "host memory\n64.0 GiB", "the pictures say what they said");
+            Assertions::assertTrue(rowOf(silent, "Held in host memory").starts_with("not published") && rowOf(silent, "Held on the card").starts_with("not published"),
+                                   "and the lines say that it is not published");
+            (void)gaugeOf(silent, "card");
+            (void)gaugeOf(silent, "host memory");
+
+            // The card's memory is the stream's seventh domain, and is known by its name; another card's is not this one's.
+            events->describeDomain(7, "memory of Test Card (a driver 1.0)");
+            events->describeDomain(9, "memory of Test Card Pro (a driver 3.0)"); // its name begins like this card's, and it is another
+            events->publish({.kind = EventKind::Reserved, .domain = 7, .bytes = 4 * gibibyte});
+            events->publish({.kind = EventKind::Reserved, .domain = 7, .bytes = 2 * gibibyte});
+            events->publish({.kind = EventKind::Released, .domain = 7, .bytes = 2 * gibibyte});
+            events->publish({.kind = EventKind::Reserved, .domain = 9, .bytes = 8 * gibibyte});
+            const Totals all = events->totals();
+            const MachineInset inset = view.drawWith(area, 0.0, {}, 0.0, 30.0, &all);
+            const Shape onCard = gaugeOf(inset, "card");
+            const Shape onHost = gaugeOf(inset, "host memory");
+            const auto now = coloured(inset, MachineView::heldNow);
+            const auto most = coloured(inset, MachineView::heldMost);
+            Assertions::require(now.size() == 1 && most.size() == 1, "one memory has something held: what it holds now, and the most it held");
+            const float whole = onCard.x1 - onCard.x0;
+            Assertions::assertTrue(std::abs(now[0].x0 - onCard.x0) < 1e-3F && std::abs((now[0].x1 - now[0].x0) - 0.25F * whole) < 0.01F,
+                                   "4 GiB of 16 GiB: a quarter of the gauge, from its left end");
+            Assertions::assertTrue(std::abs((most[0].x1 - most[0].x0) - 0.375F * whole) < 0.01F && most[0].y0 == now[0].y0, "6 GiB at most: three eighths, behind");
+            Assertions::assertEqual(std::string{"card\n16.0 GiB\nthe engine holds 4.0 GiB"}, wordsOf(inset, "card"));
+            Assertions::require(rowOf(inset, "Held on the card").starts_with("4.0 GiB now, 6.0 GiB at most since the engine started, of the 16.0 GiB the card announces: 25.0 % of it, "
+                                                                           "and the full width of the gauge. What the backend of this card took of its memory: the engine's own count") &&
+                                    rowOf(inset, "Held on the card").ends_with("not a reading of the machine"),
+                                "the line gives both, the scale, and what the figure is: {}", rowOf(inset, "Held on the card"));
+            // Host memory: the stream is read and says nothing of it, whatever is held on the card.
+            Assertions::assertTrue(wordsOf(inset, "host memory") == "host memory\n64.0 GiB\nheld: not said" && rowOf(inset, "Held in host memory").starts_with("not published") &&
+                                       std::abs(middleOf(now[0]) - middleOf(onHost)) > whole,
+                                   "the gauge of host memory stays empty, and its words say that nothing was said");
+            Assertions::assertTrue(namesCard("Test Card", "Test Card") && namesCard("Test Card (a driver 1.0)", "Test Card") && !namesCard("Test Card Pro", "Test Card") &&
+                                       !namesCard("Test Card Pro (a driver 3.0)", "Test Card") && !namesCard("Test", "Test Card") && !namesCard("anything", ""),
+                                   "a card is named by its whole name, alone or with what follows in brackets");
+            // What a card whose name begins the same computed is not this card's either.
+            {
+                const auto shared = std::make_shared<EventStream>();
+                const MachineView both{chosen(), shared};
+                const Totals before = shared->totals();
+                shared->publish({.kind = EventKind::Kernel, .executor = shared->name("Test Card Pro (a driver 3.0)")});
+                const MachineInset other = both.drawWith(area, 0.0, since(shared->totals(), before), 1.0, 30.0);
+                Assertions::assertTrue(ringsOf(other, MachineView::computing).empty() && !wordsOf(other, "card").contains("the model runs here"),
+                                       "a kernel of another card does not mark this one");
+            }
+            for (const Shape& gauge : {onCard, onHost}) {
+                Assertions::assertTrue(gauge.x0 >= area.x && gauge.x1 <= area.x + area.width && gauge.y0 > area.y && gauge.y1 < area.y + area.height, "a gauge is in the view");
+            }
+
+            // In host memory the engine counts what a backend on a Vulkan adapter takes there, and not what the processor's hold: it is said.
+            events->publish({.kind = EventKind::Reserved, .domain = 0, .bytes = 32 * mebibyte});
+            events->publish({.kind = EventKind::Released, .domain = 0, .bytes = 32 * mebibyte});
+            const Totals withHost = events->totals();
+            const MachineInset counted = view.drawWith(area, 0.0, {}, 0.0, 30.0, &withHost);
+            Assertions::assertEqual(std::string{"host memory\n64.0 GiB\n0 B counted"}, wordsOf(counted, "host memory"));
+            Assertions::assertTrue(rowOf(counted, "Held in host memory").starts_with("0 B now, 32.0 MiB at most since the engine started, of the 64.0 GiB host memory announces: 0.0 % of it") &&
+                                       rowOf(counted, "Held in host memory").contains("What a backend that computes through a Vulkan driver takes in host memory is counted") &&
+                                       rowOf(counted, "Held in host memory").contains("all it holds when its adapter shares host memory") &&
+                                       rowOf(counted, "Held in host memory").contains("What the backends of the processor hold is not published") &&
+                                       rowOf(counted, "Held in host memory").contains("the engine holds more here than this"),
+                                   rowOf(counted, "Held in host memory"));
+            Assertions::assertEqual(std::size_t{2}, coloured(counted, MachineView::heldMost).size());
+
+            // Two cards of one model bear one name: what the second holds is not the first's, which is known by the number of its memory.
+            {
+                MachineSurvey twins = chosen();
+                Accelerator second = twins.machine.inventory.accelerators[0];
+                second.domain = DomainId{2};
+                twins.machine.inventory.accelerators.push_back(second);
+                const auto shared = std::make_shared<EventStream>();
+                const MachineView pair{twins, shared};
+                shared->describeDomain(1, "memory of Test Card (a driver 1.0)");
+                shared->describeDomain(2, "memory of Test Card (a driver 1.0)");
+                shared->publish({.kind = EventKind::Reserved, .domain = 1, .bytes = 1 * gibibyte});
+                shared->publish({.kind = EventKind::Reserved, .domain = 2, .bytes = 8 * gibibyte});
+                const Totals held = shared->totals();
+                const MachineInset first = pair.drawWith(area, 0.0, {}, 0.0, 30.0, &held);
+                Assertions::assertTrue(wordsOf(first, "card") == "card\n16.0 GiB\nthe engine holds 1.0 GiB" && rowOf(first, "Held on the card").starts_with("1.0 GiB now, 1.0 GiB at most"),
+                                       rowOf(first, "Held on the card"));
+            }
+
+            // So little that it could not be seen: two pixels, and the line says under a tenth of a percent.
+            const auto little = std::make_shared<EventStream>();
+            const MachineView small{chosen(), little};
+            little->describeDomain(1, "memory of Test Card (a driver 1.0)");
+            little->publish({.kind = EventKind::Reserved, .domain = 1, .bytes = 3 * mebibyte});
+            const Totals few = little->totals();
+            const MachineInset faint = small.drawWith(area, 0.0, {}, 0.0, 30.0, &few);
+            Assertions::require(coloured(faint, MachineView::heldNow).size() == 1 && std::abs(coloured(faint, MachineView::heldNow)[0].x1 - coloured(faint, MachineView::heldNow)[0].x0 - 2.0F) < 1e-3F,
+                                "what is held and too little to be seen has two pixels");
+            Assertions::assertTrue(wordsOf(faint, "card") == "card\n16.0 GiB\nthe engine holds 3.0 MiB" && rowOf(faint, "Held on the card").contains("under 0.1 % of it"),
+                                   rowOf(faint, "Held on the card"));
+            Assertions::assertTrue(coloured(faint, MachineView::heldMost).empty(), "the most held is not drawn when it is what is held");
+
+            // A card that does not say how much memory it has: no scale, and it is said.
+            MachineSurvey unknown = chosen();
+            unknown.machine.inventory.accelerators[0].memoryBytes.reset();
+            const MachineView unsized{unknown, little};
+            const MachineInset unscaled = unsized.drawWith(area, 0.0, {}, 0.0, 30.0, &few);
+            Assertions::assertTrue(coloured(unscaled, MachineView::heldNow).empty() && wordsOf(unscaled, "card") == "card\nmemory unknown\nthe engine holds 3.0 MiB" &&
+                                       rowOf(unscaled, "Held on the card").contains("what the card has is unknown, so the gauge has no scale"),
+                                   rowOf(unscaled, "Held on the card"));
+        })
+        .Execute();
+}};
+
 const speclab::Register surveysThisMachine{"The machine the workshop runs on is surveyed for its view", "app,integration", [] {
     return speclab::Test("APP-MACHINE-002")
         .Then("every link has a measure or the reason it has none, the measures have their day, and the view of the survey can be drawn", [] {

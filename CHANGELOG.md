@@ -39,6 +39,8 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- The view of the machine has a gauge of what the engine holds in host memory and on the card,
+  against what each has.
 - The contrast of the words of the window is computed from its style in a scenario, for a white
   image under a panel. Its labels, its refusals and its statement of status did not hold: the
   panels let less of the scene through and the labels are paler.
