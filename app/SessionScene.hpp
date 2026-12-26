@@ -877,17 +877,16 @@ public:
                 return;
             }
         }
-        // A place of the graph is joined, by the control it stands for: the session then starts again.
+        // A place of the graph is joined, or taken away, by the control it stands for.
         if (const Floating floating = floatingAt("graph"); view.empty() && floating.open) {
             const Area where = floatingPlace(floating, graphCorner(scene.width, scene.height), scene.width, scene.height);
             const float atX = static_cast<float>(x) * scene.width;
             const float atY = static_cast<float>(y) * scene.height;
             if (atX >= where.x && atX < where.x + where.width && atY >= where.y && atY < where.y + where.height) {
-                const Options options = conductor_.assembled();
-                const auto place = graphPlaceAt(graphPlaces(where, graphSources(options), conductor_.bricksPlaced()), atX, atY);
-                if (place && !place->joined) {
-                    const Result<std::string> value = place->value == firstFile ? graphFileToJoin(options) : Result<std::string>{place->value};
-                    const auto done = value ? act(place->control, *value) : std::unexpected(value.error().message);
+                const auto place = graphPlaceAt(graphPlaces(where, graphOffered()), atX, atY);
+                if (place && place->answers()) {
+                    const Result<std::string> value = place->offer.value == firstFile ? graphFileToJoin(conductor_.assembled()) : Result<std::string>{place->offer.value};
+                    const auto done = value ? act(place->offer.control, *value) : std::unexpected(value.error().message);
                     const std::lock_guard lock{mutex_};
                     graphRefused_ = done ? std::string{} : done.error();
                 }
@@ -1123,6 +1122,9 @@ private:
     /// Where the graph of the session is until it is placed.
     [[nodiscard]] static Area graphCorner(float width, float height) { return {8.0F, 0.5F * height - 8.0F, 0.6F * width, 0.5F * height}; }
 
+    /// What the graph offers of the session as it stands.
+    [[nodiscard]] GraphOffers graphOffered() const { return graphOffers(conductor_.assembled(), conductor_.bricksPlaced(), conductor_.state().recorder, conductor_.canRecord()); }
+
     /// The graph of the session as it is now, in an area.
     [[nodiscard]] DeviceDrawing graphDrawn(Area where, std::string_view model) const {
         const std::optional<BrickTimes> times = brickTimesNow();
@@ -1131,13 +1133,13 @@ private:
             const std::lock_guard lock{mutex_};
             refused = graphRefused_;
         }
-        return drawGraph(where, conductor_.with(), model, graphSources(conductor_.assembled()), conductor_.bricksPlaced(), times ? &*times : nullptr, refused);
+        return drawGraph(where, conductor_.with(), model, graphOffered(), times ? &*times : nullptr, refused);
     }
 
     /// Whether a choice of the experiment can be made now: any of them with the view of the experiment, and with the
     /// graph those its places stand for.
     [[nodiscard]] bool choiceIsShown(std::string_view choice) const {
-        return floatingAt("experiment").open || (floatingAt("graph").open && (choice == "source" || choice == "recording"));
+        return floatingAt("experiment").open || (floatingAt("graph").open && (choice == "source" || choice == "recording" || choice == "arm" || choice == "guide"));
     }
 
     /// The title a view that floats has in the window.
