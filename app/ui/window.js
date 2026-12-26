@@ -126,6 +126,8 @@
         .stage > .middle { text-align: center; transform: translate(-50%, -50%); }
         .stage > .told { font-size: 12.5px; line-height: 1.45; overflow-y: auto; pointer-events: auto; scrollbar-width: thin; }
         .stage > .told::first-line { font-weight: 600; }
+        /* While the program does not answer, what it last said is not shown: the images go on without it. */
+        .unanswered .stage > div, .unanswered .chart, .unanswered .explained, .unanswered .more > .rows { visibility: hidden; }
         .more { background: rgba(var(--panel), var(--veil-more)); border-top: 1px solid var(--line); max-height: 45%; overflow-y: auto; flex: none; }
         .more > summary { padding: 4px 12px; color: var(--muted); cursor: pointer; }
         .more .rows { grid-template-columns: 1fr; }
@@ -265,7 +267,7 @@
     const changing = element("dl", { className: "rows" });
     const inScene = element("dl", { className: "rows" });
     const fixed = element("dl", { className: "rows" });
-    const explained = element("dl", { className: "rows" });
+    const explained = element("dl", { className: "rows explained" });
     const controls = element("div", { className: "controls" });
     const said = element("div", { className: "said" });
 
@@ -493,6 +495,7 @@
             showControls(controlLines);
             showCharts(chartLines);
             showInsets(insetLines);
+            document.documentElement.classList.remove("unanswered");
             clearTimeout(again);
             again = setTimeout(read, 500);
         } catch {
@@ -501,6 +504,7 @@
             // Nor does what was said of the images stay: they go on without it.
             rows(changing, [["State", webFront.connection === "connected" ? "the program no longer answers" : linkLost]]);
             caption("");
+            document.documentElement.classList.add("unanswered");
             clearTimeout(again);
             again = setTimeout(read, 1000);
         }

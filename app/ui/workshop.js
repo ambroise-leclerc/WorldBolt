@@ -182,6 +182,7 @@
         runButton.textContent = running ? "Pause" : "Run";
         runButton.disabled = ended || starting;
         stepButton.disabled = running || ended || starting;
+        restartButton.disabled = modelSelect.disabled = starting;
     };
 
     // A call that failed: the session waits, and nothing is sent again, since what the program did of it is not known.
