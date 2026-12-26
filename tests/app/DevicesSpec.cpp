@@ -223,7 +223,7 @@ const speclab::Register drawsTheArm{"The simulated arm is drawn from what its si
             const auto lines = coloured(drawing, DeviceColours::line);
             const Shape axis = *std::ranges::max_element(lines, {}, [](const Shape& line) { return std::abs(line.x1 - line.x0); });
             Assertions::assertTrue(std::abs(middleOf(coloured(drawing, DeviceColours::cavity)[0]) - axis.x1) < 0.01F, "a cavity beyond the reach is drawn at the end");
-            Assertions::assertTrue(wordsOf(drawing, "tip ").ends_with("cavity +200.0 mm, not seen in the observed frame"), "and its words keep its true place, and say that it was not seen");
+            Assertions::assertTrue(wordsOf(drawing, "tip ").ends_with("cavity +200.0 mm, not seen in the observed frame\nnothing commands the arm"), "and its words keep its true place, and say that it was not seen");
             Assertions::assertTrue(coloured(drawing, DeviceColours::seen).empty(), "a cavity that was not seen has no cross");
             Assertions::assertTrue(coloured(drawing, DeviceColours::pastCavity).empty() && wordsOf(drawing, "the last ").empty(), "one moment is no past to draw");
             Assertions::assertTrue(rowOf(drawing, "Cavity").ends_with("not seen in the last frame"), "the row says so too");
@@ -231,6 +231,28 @@ const speclab::Register drawsTheArm{"The simulated arm is drawn from what its si
                                    "an arm that is not guided says so");
             Assertions::assertTrue(rowOf(drawing, "Simulation") == "failed: io: the simulation of the arm became unstable: from then on its figures mean nothing",
                                    "a simulation that failed says that its figures mean nothing");
+            // A cavity the image cuts none of is drawn faint, now and over time, and why it is not seen is said.
+            ArmShown away = chosenArm();
+            away.seenMetres.reset();
+            away.cut = false;
+            away.cavityAwayMetres = -0.0092;
+            away.tracking.uncut = 12;
+            away.past[4].cut = away.past[3].cut = false;
+            const DeviceDrawing lost = drawArm(area, away);
+            Assertions::assertTrue(coloured(lost, DeviceColours::cavity).empty() && coloured(lost, DeviceColours::cavityBeyond).size() == 2, "its ring and its dot are faint");
+            Assertions::assertTrue(coloured(lost, DeviceColours::pastCavityAway).size() == 2 && coloured(lost, DeviceColours::pastCavity).size() == 2, "and so is its line while it was away, and no longer");
+            Assertions::assertTrue(wordsOf(lost, "tip ").ends_with("not seen in the predicted frame\n9.2 mm out of the image: the arm keeps its last command"), "the view says why, and what the arm does");
+            Assertions::assertTrue(rowOf(lost, "Out of the plane").starts_with("the centre of the cavity is 9.2 mm from the plane of the image, which cuts nothing of it: the truth of the simulation") &&
+                                       rowOf(lost, "Not seen") == "9.2 mm out of the image: the arm keeps its last command" && rowOf(lost, "Tracking").ends_with("; the image cut none of it in 12"),
+                                   "and its lines");
+            away.goneOn = true;
+            away.tracking.foreseen = 7;
+            const DeviceDrawing goesOn = drawArm(area, away, ArmEye::Left);
+            Assertions::assertTrue(wordsOf(goesOn, "tip ").ends_with("the arm goes on as it learned") && rowOf(goesOn, "Tracking").ends_with("in 12; gone on by what was learned in 7"), "one that goes on is said to, from any place it is looked at");
+            away.cut = true;
+            away.cavityRadiusMetres = 0.0031;
+            Assertions::assertTrue(rowOf(drawArm(area, away), "Not seen") == "the arm goes on as it learned" && rowOf(drawArm(area, away), "Out of the plane").contains("which cuts a disc of 3.1 mm of radius"), "one that could be seen is not said to be away");
+            Assertions::assertTrue(rowOf(drawArm(area, chosenArm()), "Not seen").empty() && rowOf(drawArm(area, chosenArm()), "Out of the plane").empty(), "and a cavity that is seen in its plane has none of these lines");
             // A view too small for the arm to be told from its line draws its ground alone, and says why.
             const DeviceDrawing small = drawArm({0.0F, 0.0F, 200.0F, 150.0F}, arm);
             Assertions::assertTrue(small.shapes.size() == 1 && small.shapes[0].colour == DeviceColours::backdrop && small.rows.empty(), "a view too small draws no arm");
@@ -519,6 +541,32 @@ const speclab::Register conductsAnArm{"A conducted session keeps what its simula
             const auto full = conductor.state().arm;
             Assertions::require(full.has_value() && full->past.size() == ArmShown::momentsKept, "only the last moments are kept");
             Assertions::assertNear(TissueDrift{0.004, 4.0}.at(10.0 / 30.0), full->past.front().tissueMetres, 1e-9, "after 130 steps the oldest kept is the eleventh");
+            // Out of the plane of the image: what is drawn is what the plane cuts, by the geometry of a sphere, frame by frame.
+            {
+                Options leaving = options;
+                leaving.outOfPlane = TissueDrift{0.010, 5.0};
+                leaving.anticipate = 1;
+                leaving.anticipateBy = Anticipation::Learns;
+                leaving.goOnUnseen = true;
+                auto gone = Conductor::create(leaving, nullptr);
+                Assertions::require(gone.has_value(), "the session must be ready: {}", gone ? "" : gone.error().message);
+                std::uint64_t uncut = 0;
+                std::uint64_t went = 0;
+                for (int step = 0; step < 120; ++step) {
+                    Assertions::require((*gone)->tick().has_value(), "step {} must run", step);
+                    const auto shown = (*gone)->state().arm;
+                    const double seconds = step / 30.0;
+                    const double across = TissueDrift{0.010, 5.0}.at(seconds);
+                    const double radius = rendered->cavityRadiusMetres * (1.0 + rendered->cavityPulsation * std::sin(2.0 * std::numbers::pi * (rendered->cyclesPerSecond * seconds + rendered->cyclePhase)));
+                    Assertions::assertNear(across, shown->cavityAwayMetres, 1e-9, "the cavity is as far from the plane as its drift puts it");
+                    Assertions::assertNear(std::sqrt(std::max(0.0, radius * radius - across * across)), shown->cavityRadiusMetres, 1e-9, "and drawn as large as the plane cuts it");
+                    Assertions::assertTrue(shown->cut == (radius > std::abs(across)) && shown->past.back().cut == shown->cut, "or not at all");
+                    uncut += shown->cut ? 0U : 1U;
+                    went += shown->goneOn ? 1U : 0U;
+                    Assertions::assertTrue(shown->tracking.uncut == uncut && shown->tracking.foreseen == went && !(shown->goneOn && shown->seenMetres), "each frame is counted once");
+                }
+                Assertions::assertTrue(uncut > 30 && went > 10, "it left the plane, and the guidance went on");
+            }
             // A session started again has a new arm, at rest.
             Assertions::require(conductor.restart().has_value(), "the session must start again");
             Assertions::assertNear(0.0, conductor.state().arm->tipMetres, 1e-9, "a session started again has its arm at rest");

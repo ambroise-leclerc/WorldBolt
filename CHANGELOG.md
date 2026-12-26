@@ -42,6 +42,8 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
 - Version 8 of the patch predictor, the first trained on acquired images as well as simulated ones, in `models/restricted/`
   with the credit its licence asks for. On four volunteers it never saw it is below persistence, by 11 to 22 %; a linear filter
   fitted on the same images does better than it, and the document says so.
+- The view of the simulated arm says why the cavity is not seen and what the arm does meanwhile, and draws the cavity as the plane of the image cuts
+  it: since the tissue can leave that plane, it had drawn it whole while nothing of it was in the image.
 - A guide that learns how the tissue moves can go on while it finds no cavity: `--go-on-unseen`, in a session, in `worldbolt-train --judge`, in an
   experiment and from the window. Off by default: it helps over a regular drift, and over an uneven one for short losses only (ADR-007).
 - The tissue under the simulated arm can leave the plane of the image: `--out-of-plane MM:SECONDS`, in a session, in `worldbolt-train --judge`, in an

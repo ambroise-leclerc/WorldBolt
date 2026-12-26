@@ -19,6 +19,7 @@ import worldbolt.core;
 import worldbolt.events;
 import worldbolt.terms;
 import worldbolt.sources;
+import worldbolt.sources.simulated;
 import worldbolt.models;
 import worldbolt.models.learned;
 import worldbolt.sinks;
@@ -886,6 +887,10 @@ private:
         const HeldProbe& held = *run.scene.held;
         const ProbeHolder& holder = held.holder();
         const auto failure = held.failure();
+        // What the plane of the image cuts of the cavity at the last frame: the scene and the drift say it, not the image.
+        const double now = frames > 0 ? static_cast<double>(frames - 1) / held.framesPerSecond() : 0.0;
+        const double away = held.tissueOutOfPlaneAt(now);
+        const std::optional<double> section = run.scene.simulated ? std::optional{sectionOf(cavityRadiusAt(*run.scene.simulated, now), away)} : std::nullopt;
         ArmShown arm{.simulator = holder.description(),
                      .joints = holder.joints(),
                      .tipMetres = holder.lateralMetres(),
@@ -896,8 +901,10 @@ private:
                      .imageMetres = run.scene.metresPerColumn * static_cast<double>(run.scene.source->description().geometry.width),
                      .imageDepthMetres = run.scene.simulated ? run.scene.simulated->depthMetres : 0.0,
                      .cavityDepthMetres = run.scene.simulated ? run.scene.simulated->cavityDepthMetres : 0.0,
-                     .cavityRadiusMetres =
-                         run.scene.simulated ? cavityRadiusAt(*run.scene.simulated, frames > 0 ? static_cast<double>(frames - 1) / held.framesPerSecond() : 0.0) : 0.0,
+                     .cavityRadiusMetres = section.value_or(0.0),
+                     .cavityAwayMetres = away,
+                     .cut = !section || *section > 0.0,
+                     .goneOn = run.guidance != nullptr && run.guidance->last() && run.guidance->last()->goneOn,
                      .seenMetres = std::nullopt,
                      .looksAtPrediction = run.guidance == nullptr || run.guidance->look() == GuidanceFrame::Predicted,
                      .guided = run.guidance != nullptr && run.guidance->commands(),
@@ -911,7 +918,7 @@ private:
             if (run.guidance != nullptr && run.guidance->last() && run.guidance->last()->frame == frames - 1 && run.guidance->last()->estimateMetres) {
                 arm.seenMetres = run.guidance->last()->tipMetres + *run.guidance->last()->estimateMetres;
             }
-            past.push_back({.tissueMetres = arm.tissueMetres, .tipMetres = arm.tipMetres, .seenMetres = arm.seenMetres});
+            past.push_back({.tissueMetres = arm.tissueMetres, .tipMetres = arm.tipMetres, .seenMetres = arm.seenMetres, .cut = arm.cut});
             while (past.size() > ArmShown::momentsKept) {
                 past.pop_front();
             }
