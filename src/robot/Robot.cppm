@@ -561,6 +561,7 @@ struct GuidanceLook {
     double tipMetres{0.0};                ///< Where the arm held the probe at that frame, along the line.
     double trueOffsetMetres{0.0};         ///< How far the cavity really was from the centre of the image, to the right when positive.
     std::optional<double> estimateMetres; ///< How far it estimated it to be, or nothing when it did not find it.
+    bool goneOn{false};                   ///< It did not find it, and commanded the arm by what it had learned (`goOnUnseen`).
 };
 
 /// Guides the arm from the frames: finds the cavity in the frame it is told to look at, and
@@ -662,6 +663,7 @@ public:
                 return {}; // too little was learned to say where it is
             }
             ++statistics_.foreseen;
+            last_->goneOn = true;
             const double there = followed_.within(*now + followed_.expected(ahead_ + static_cast<std::uint32_t>(before)).value_or(0.0));
             return commandTo(frame, tip + gain_ * (there - tip));
         }

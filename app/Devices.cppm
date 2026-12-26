@@ -28,6 +28,7 @@ struct ArmMoment {
     double tissueMetres{0.0};         ///< Where the cavity was along the line: the truth of the simulation.
     double tipMetres{0.0};            ///< Where the tip was.
     std::optional<double> seenMetres; ///< Where the guidance saw the cavity, or nothing when it did not find it.
+    bool cut{true};                   ///< The plane of the image cut the cavity: it was there to be seen.
 };
 
 /// The simulated arm at the last step of a session.
@@ -45,7 +46,11 @@ struct ArmShown {
     double imageMetres{0.0};      ///< What the image covers of the line, centred on the tip. 0: not known.
     double imageDepthMetres{0.0}; ///< How deep under the surface the image goes. 0: not known.
     double cavityDepthMetres{0.0};  ///< How deep the centre of the cavity is.
-    double cavityRadiusMetres{0.0}; ///< Its radius at this step: it pulsates.
+    double cavityRadiusMetres{0.0}; ///< The radius of what the plane of the image cuts of it at this step: it pulsates, and can leave the plane. 0: not known, or not cut.
+    double cavityAwayMetres{0.0};   ///< How far its centre is from the plane of the image, across it.
+    bool cut{true};                 ///< The plane of the image cuts the cavity: there is something of it to see.
+    std::uint32_t commandDelay{0};  ///< How many frames a command takes to reach the arm.
+    bool goneOn{false};             ///< The guidance did not find it, and commanded the arm by what it had learned.
     /// Where the guidance saw the cavity along the line in the last frame: where the tip was, plus
     /// how far from the centre of the image it estimated the cavity. Nothing when it did not find it.
     std::optional<double> seenMetres;
@@ -108,6 +113,7 @@ struct DeviceColours {
     static constexpr std::uint32_t image = 0x38E6EDF3U;     ///< What the image covers of the line: a pale band.
     static constexpr std::uint32_t tissue = 0xFFB08968U;    ///< The marks of the tissue, which drift with it.
     static constexpr std::uint32_t pastCavity = 0xD058A6FFU; ///< Over time: where the cavity was.
+    static constexpr std::uint32_t pastCavityAway = 0x5058A6FFU; ///< And where it was while the image cut none of it, faint.
     static constexpr std::uint32_t pastTip = 0xD0FFFFFFU;    ///< Over time: where the tip was.
     static constexpr std::uint32_t pastSeen = 0xF056D364U;   ///< Over time: where the cavity was seen.
     static constexpr std::uint32_t guide = 0x506A7A8AU;      ///< The middle of the line, drawn down through its past.
@@ -145,6 +151,23 @@ struct ArmProjection {
                                   : ArmProjection{0.0, 0.0};
 }
 
+/// What there was to see of the cavity in the last frame and what the guidance made of not finding it, in words; nothing when
+/// it was found.
+[[nodiscard]] std::string whyNotSeen(const ArmShown& arm) {
+    if (arm.seenMetres) {
+        return {};
+    }
+    const std::string there = arm.cut ? std::string{} : std::format("{:.1f} mm out of the image: ", std::abs(arm.cavityAwayMetres) * 1e3);
+    if (!arm.guided) {
+        return there + "nothing commands the arm";
+    }
+    if (arm.commandDelay != 0) {
+        // What the arm does now was asked before: what is said is what is asked of it now.
+        return there + (arm.goneOn ? std::format("commanded as it learned, {} frame{} late", arm.commandDelay, arm.commandDelay == 1 ? "" : "s") : std::string{"no new command is given"});
+    }
+    return there + (arm.goneOn ? "the arm goes on as it learned" : "the arm keeps its last command");
+}
+
 /// The lines that say more of the arm, whatever it is looked at from. `marks` explains its colours.
 [[nodiscard]] std::vector<std::pair<std::string, std::string>> armRows(const ArmShown& arm, std::string marks) {
     std::vector<std::pair<std::string, std::string>> rows;
@@ -156,6 +179,13 @@ struct ArmProjection {
                                                     arm.seenMetres ? std::format("seen at {}, {:.1f} mm from where it is", millimetres(*arm.seenMetres),
                                                                                  std::abs(*arm.seenMetres - arm.tissueMetres) * 1e3)
                                                                    : std::string{"not seen in the last frame"}));
+    if (arm.cavityAwayMetres != 0.0 || !arm.cut) {
+        rows.emplace_back("Out of the plane", std::format("the centre of the cavity is {:.1f} mm from the plane of the image, which cuts {}: the truth of the simulation. The arm cannot follow there",
+                                                          std::abs(arm.cavityAwayMetres) * 1e3, arm.cut ? std::format("a disc of {:.1f} mm of radius", arm.cavityRadiusMetres * 1e3) : std::string{"nothing of it"}));
+    }
+    if (const std::string why = whyNotSeen(arm); !why.empty() && arm.tracking.frames > 0) {
+        rows.emplace_back("Not seen", why);
+    }
     rows.emplace_back("Guidance",
                               std::format("{} in the {}{}", arm.guided ? "commands the arm from where it sees the cavity" : "none: the arm is left where it is, and the cavity is only looked for",
                                           arm.looksAtPrediction ? "frame the model predicted, before it was acquired" : "frame that was just acquired",
@@ -167,7 +197,9 @@ struct ArmProjection {
                                               arm.tracking.guided, arm.tracking.frames,
                                               arm.tracking.guided > 0 ? std::format(", and seen {:.2f} mm from where it was on average",
                                                                                     arm.tracking.meanAbsoluteEstimateErrorMetres * 1e3)
-                                                                      : std::string{}));
+                                                                      : std::string{}) +
+                                      (arm.tracking.uncut > 0 ? std::format("; the image cut none of it in {}", arm.tracking.uncut) : std::string{}) +
+                                      (arm.tracking.foreseen > 0 ? std::format("; gone on by what was learned in {}", arm.tracking.foreseen) : std::string{}));
     }
     if (!arm.failure.empty()) {
         rows.emplace_back("Simulation", std::format("failed: {}: from then on its figures mean nothing", arm.failure));
@@ -267,7 +299,7 @@ struct ArmProjection {
             }
             line(placed, ofTheProbe(-0.5 * arm.imageMetres, 0.0, -depth), ofTheProbe(0.5 * arm.imageMetres, 0.0, -depth), 1.6F, DeviceColours::line);
             // The cavity and what was seen of it, in the plane of the image and as far from its middle as the image has
-            // them: the source renders the tissue along the line only, and knows nothing of it across. What is beyond the
+            // them: what the plane cuts of it, and nothing when it cuts none. What is beyond the
             // edges of the image is faint: it is where the simulation has it, and is not in the image.
             const auto covered = [&](double fromTheMiddle, double deep) { return std::abs(fromTheMiddle) <= 0.5 * arm.imageMetres && deep >= 0.0 && deep <= depth; };
             if (arm.cavityRadiusMetres > 0.0) {
@@ -307,7 +339,7 @@ struct ArmProjection {
 
     // Two places: side by side, or one above the other where the view is not wide.
     constexpr float pad = 14.0F;
-    constexpr float head = 48.0F; // the words above
+    constexpr float head = 76.0F; // the words above: four lines, the last ones saying why the cavity is not seen
     constexpr float foot = 26.0F; // and those below each
     const bool stacked = where.width < 1.15F * where.height;
     const float wide = where.width - 2.0F * pad;
@@ -345,7 +377,7 @@ struct ArmProjection {
     };
     words(std::format("tip {}, asked {}\ncavity {}, {}", millimetres(arm.tipMetres), millimetres(arm.commandedMetres), millimetres(arm.tissueMetres),
                       arm.seenMetres ? std::format("seen at {} in the {} frame", millimetres(*arm.seenMetres), arm.looksAtPrediction ? "predicted" : "observed")
-                                     : std::format("not seen in the {} frame", arm.looksAtPrediction ? "predicted" : "observed")),
+                                     : std::format("not seen in the {} frame{}", arm.looksAtPrediction ? "predicted" : "observed", arm.tracking.frames > 0 ? std::format("\n{}", whyNotSeen(arm)) : std::string{})),
           where.x + pad, where.y + 8.0F, wide, head - 10.0F, CaptionPlace::Inside);
     words(std::format("under the probe, {:.1f} times larger{}", near.scale / all.scale,
                       arm.imageMetres > 0.0 && depth > 0.0 ? std::format(": the image is {:.0f} mm by {:.0f} mm deep", arm.imageMetres * 1e3, depth * 1e3) : std::string{}),
@@ -353,7 +385,7 @@ struct ArmProjection {
     words(eye == ArmEye::Facing ? "the arm, facing the image plane" : eye == ArmEye::Left ? "the arm, from behind, on the left" : "the arm, from behind, on the right", whole.x,
           whole.y + whole.height, whole.width, foot - 4.0F, CaptionPlace::Foot);
     drawing.rows = armRows(arm, "white box, the probe as it is simulated, cut short where it is enlarged, and white dot, its tip; pale strokes under it, the plane of the "
-                                "image; blue circle, the cavity in that plane, where it is and as large as it is; green stroke, where the guidance saw it along the line, "
+                                "image; blue circle, what that plane cuts of the cavity, where it is and as large as it is; green stroke, where the guidance saw it along the line, "
                                 "of which it says no depth; both are faint where the image does not cover them; amber stroke, where the tip was asked to be; brown strokes, the surface of the tissue every 10 mm. The faint "
                                 "lines are the arm brought straight down on the surface: they are drawn to show how high it is, and nothing of the simulation is there");
     return drawing;
@@ -432,7 +464,7 @@ struct ArmProjection {
             line(along(at), lineY + 3.0F, along(at), lineY + 10.0F, 1.4F, DeviceColours::tissue);
         }
     }
-    ring(along(arm.tissueMetres), lineY, 11.0F, 2.2F, DeviceColours::cavity);
+    ring(along(arm.tissueMetres), lineY, 11.0F, 2.2F, arm.cut ? DeviceColours::cavity : DeviceColours::cavityBeyond);
     if (arm.seenMetres) {
         const float x = along(*arm.seenMetres);
         line(x - 6.0F, lineY - 6.0F, x + 6.0F, lineY + 6.0F, 2.0F, DeviceColours::seen);
@@ -445,13 +477,13 @@ struct ArmProjection {
     const std::string_view looked = arm.looksAtPrediction ? "predicted" : "observed";
     words(std::format("tip {}, asked {}\ncavity {}, {}", millimetres(arm.tipMetres), millimetres(arm.commandedMetres), millimetres(arm.tissueMetres),
                       arm.seenMetres ? std::format("seen at {} in the {} frame", millimetres(*arm.seenMetres), looked)
-                                     : std::format("not seen in the {} frame", looked)),
-          left, lineY + 18.0F, right, lineY + 54.0F, CaptionPlace::Inside);
+                                     : std::format("not seen in the {} frame{}", looked, arm.tracking.frames > 0 ? std::format("\n{}", whyNotSeen(arm)) : std::string{})),
+          left, lineY + 18.0F, right, lineY + 76.0F, CaptionPlace::Inside);
 
     // The same over time, under the line: the newest moment at the top, one row a moment. The line is enlarged
     // again to the smallest part of the reach that holds where the cavity and the tip were and where the cavity
     // was seen, so that no mark of the past is moved to its edge; two strokes from the line say which part that is.
-    const float pastTop = lineY + 64.0F;
+    const float pastTop = lineY + 78.0F; // under the words, which have four lines when the cavity is not seen
     if (arm.past.size() >= 2 && foot - pastTop >= 40.0F) {
         const std::size_t count = std::min(arm.past.size(), ArmShown::momentsKept);
         const auto moment = [&](std::size_t age) -> const ArmMoment& { return arm.past[arm.past.size() - 1 - age]; };
@@ -482,7 +514,7 @@ struct ArmProjection {
             const ArmMoment& now = moment(age);
             if (age + 1 < count) {
                 const ArmMoment& before = moment(age + 1);
-                line(alongPast(now.tissueMetres), down(age), alongPast(before.tissueMetres), down(age + 1), 1.8F, DeviceColours::pastCavity);
+                line(alongPast(now.tissueMetres), down(age), alongPast(before.tissueMetres), down(age + 1), 1.8F, now.cut ? DeviceColours::pastCavity : DeviceColours::pastCavityAway);
                 line(alongPast(now.tipMetres), down(age), alongPast(before.tipMetres), down(age + 1), 1.4F, DeviceColours::pastTip);
             }
             if (now.seenMetres) {
@@ -522,10 +554,10 @@ struct ArmProjection {
     const float probe = 0.5F * static_cast<float>(arm.imageMetres > 0.0 ? arm.imageMetres : 0.040) * scale;
     box(wrist[0] - probe, wrist[1] - 0.012F * scale, wrist[0] + probe, wrist[1] + 0.012F * scale, 2.0F, DeviceColours::tip);
     disc(origin + static_cast<float>(std::clamp(arm.tissueMetres, -arm.reachMetres, arm.reachMetres)) * scale, planeY - 0.030F * scale, 3.0F,
-         DeviceColours::cavity);
+         arm.cut ? DeviceColours::cavity : DeviceColours::cavityBeyond);
     words("the arm, seen from above", columnLeft, bottom, columnRight, where.y + where.height - 4.0F, CaptionPlace::Foot);
 
-    drawing.rows = armRows(arm, "on the enlarged line: blue ring, where the cavity is; green cross, where the guidance saw it; amber stroke, "
+    drawing.rows = armRows(arm, "on the enlarged line: blue ring, where the cavity is, faint while the image cuts none of it; green cross, where the guidance saw it; amber stroke, "
                                            "where the tip was asked to be; white dot, where the tip is; pale band, what the image covers; brown marks, "
                                            "the tissue every 10 mm. Under the line, the same over time, enlarged again to the part of the line the two "
                                            "faint strokes come from: blue the cavity, white the tip, green where the cavity was seen");
