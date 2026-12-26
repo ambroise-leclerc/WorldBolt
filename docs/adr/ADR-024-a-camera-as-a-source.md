@@ -1,7 +1,7 @@
 # ADR-024: A camera joined to the machine is a source, read through the interface of the kernel
 
 ## Status
-Proposed (2026-12-26)
+Accepted (2026-12-26)
 
 ## Context
 Every source of the workshop so far is computed or read from a file: each can wait, and gives the same
