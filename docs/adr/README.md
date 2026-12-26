@@ -33,7 +33,7 @@ cites them.
 | [ADR-020](ADR-020-data-sets-from-fetched-files.md) | A published data set is imported from files already fetched, against a manifest | Accepted |
 | [ADR-021](ADR-021-the-engine-does-not-learn-yet.md) | The engine does not learn yet; training stays in the workshop's own trainer | Accepted |
 | [ADR-022](ADR-022-weights-under-restricted-terms.md) | Weights trained on restricted data are committed apart, and say their limits wherever they are used | Accepted |
-| [ADR-023](ADR-023-png-images.md) | PNG images, read by the workshop's own decoder, greys only | Proposed |
+| [ADR-023](ADR-023-png-images.md) | PNG images, read by the workshop's own decoder, greys only | Accepted |
 
 To add a record: copy [`template.md`](template.md), take the next number, add a line to this table,
 and update the documents of the regulatory file that the decision changes in the same commit.
