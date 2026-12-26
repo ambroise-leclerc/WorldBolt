@@ -72,6 +72,7 @@ enum Kernel : std::size_t {
     SoftmaxRowsKernel,
     AttentionSumKernel,
     TurnPairsKernel,
+    BiasScoresKernel,
     kernelCount
 };
 
@@ -161,12 +162,18 @@ const std::uint32_t turnPairsWords[] = {
 const std::uint32_t turnPairsHalfWords[] = {
 #include "turn_pairs_half.spv.inc"
 };
+const std::uint32_t biasScoresWords[] = {
+#include "bias_scores.spv.inc"
+};
+const std::uint32_t biasScoresHalfWords[] = {
+#include "bias_scores_half.spv.inc"
+};
 
 /// The names the kernels have in what the backend publishes, in the order of `Kernel`.
 constexpr std::array<std::string_view, kernelCount> kernelNames{"linear",         "gelu",             "add",          "copy_columns", "mean_of_rows",
                                                                 "repeat_row",     "clamp",            "tile",         "fill",         "shape",
                                                                 "normalise_rows", "attention_scores", "softmax_rows", "attention_sum",
-                                                                "turn_pairs"};
+                                                                "turn_pairs",     "bias_scores"};
 
 /// A kernel for tensors of 32-bit floats, or of 16-bit ones. Those that write a scene and read no tensor are the same.
 [[nodiscard]] std::span<const std::uint32_t> wordsOf(std::size_t kernel, bool half) {
@@ -185,6 +192,7 @@ constexpr std::array<std::string_view, kernelCount> kernelNames{"linear",       
     case AttentionScoresKernel: return half ? Words{attentionScoresHalfWords} : Words{attentionScoresWords};
     case SoftmaxRowsKernel: return half ? Words{softmaxRowsHalfWords} : Words{softmaxRowsWords};
     case TurnPairsKernel: return half ? Words{turnPairsHalfWords} : Words{turnPairsWords};
+    case BiasScoresKernel: return half ? Words{biasScoresHalfWords} : Words{biasScoresWords};
     case AttentionSumKernel: return half ? Words{attentionSumHalfWords} : Words{attentionSumWords};
     default: return half ? Words{clampHalfWords} : Words{clampWords};
     }
@@ -1410,6 +1418,17 @@ Result<Tensor> VulkanBackend::turnPairs(const Tensor& input, const Tensor& cosin
 }
 
 Result<Tensor> VulkanBackend::attention(const Tensor& queries, const Tensor& keys, const Tensor& values, std::size_t heads) const {
+    return attended(queries, keys, values, heads, nullptr);
+}
+
+Result<Tensor> VulkanBackend::biasedAttention(const Tensor& queries, const Tensor& keys, const Tensor& values, const Tensor& bias) const {
+    if (auto fits = biasFits(queries, keys, bias); !fits) {
+        return std::unexpected(fits.error());
+    }
+    return attended(queries, keys, values, bias.shape()[0], &bias);
+}
+
+Result<Tensor> VulkanBackend::attended(const Tensor& queries, const Tensor& keys, const Tensor& values, std::size_t heads, const Tensor* bias) const {
     Device& d = *device_;
     const std::lock_guard lock{d.mutex};
     const auto q = d.own(queries, "the queries of an attention");
@@ -1417,6 +1436,14 @@ Result<Tensor> VulkanBackend::attention(const Tensor& queries, const Tensor& key
     const auto v = d.own(values, "the values of an attention");
     if (!q || !k || !v) {
         return std::unexpected(!q ? q.error() : !k ? k.error() : v.error());
+    }
+    std::shared_ptr<const Buffer> added;
+    if (bias != nullptr) {
+        auto b = d.own(*bias, "the bias of an attention");
+        if (!b) {
+            return std::unexpected(b.error());
+        }
+        added = std::move(*b);
     }
     if (queries.rank() != 2 || keys.rank() != 2 || values.rank() != 2) {
         return fail(ErrorCode::ShapeMismatch, "an attention takes three matrices: queries, keys and values");
@@ -1452,6 +1479,14 @@ Result<Tensor> VulkanBackend::attention(const Tensor& queries, const Tensor& key
     const auto scored = d.own(*scores, "the products of an attention", ElementType::Float32);
     if (!scored) {
         return std::unexpected(scored.error());
+    }
+    if (added != nullptr) {
+        // Added where the products are: no second table of them is kept.
+        if (auto moved = d.run(BiasScoresKernel, {added.get(), scored->get()}, {.count = static_cast<std::uint32_t>(rows * asked)}); !moved) {
+            return std::unexpected(moved.error());
+        }
+        d.inBatch.push_back(added);
+        d.inBatch.push_back(*scored);
     }
     const auto weights = d.produce(SoftmaxRowsKernel, {*scored}, {rows, asked}, {.count = static_cast<std::uint32_t>(rows), .a = static_cast<std::uint32_t>(asked)});
     if (!weights) {

@@ -119,8 +119,9 @@ tolerates.
     two tokens a number that depends on how far apart they are. `biasedAttention` takes that number for
     each head, each query and each key, and knows nothing of an image; the brick `PlacesApart` makes
     them from the table of the weights. It is an operation of its own and not an attention with an
-    operand that may be missing, so that a backend that does not compute it says so. The processor's
-    backends compute it.
+    operand that may be missing, so that a backend that does not compute it says so. Every backend
+    computes it; the Vulkan one adds the bias to its products where they are, by a kernel between the
+    products and the softmax, so that a plan counts no more memory for it than the bias itself.
 
 ## Alternatives Considered
 - **ONNX Runtime** (the first text of this record). A model is an opaque graph; two vendor stacks

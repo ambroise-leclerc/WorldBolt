@@ -52,6 +52,7 @@ Result<Tensor> VulkanBackend::clamp(const Tensor&, float, float) const { return 
 Result<Tensor> VulkanBackend::normaliseRows(const Tensor&, const Tensor&, const Tensor&, float) const { return std::unexpected(absent()); }
 Result<Tensor> VulkanBackend::turnPairs(const Tensor&, const Tensor&, const Tensor&) const { return std::unexpected(absent()); }
 Result<Tensor> VulkanBackend::attention(const Tensor&, const Tensor&, const Tensor&, std::size_t) const { return std::unexpected(absent()); }
+Result<Tensor> VulkanBackend::biasedAttention(const Tensor&, const Tensor&, const Tensor&, const Tensor&) const { return std::unexpected(absent()); }
 VulkanBackend::Activity VulkanBackend::activity() const { return {}; }
 Result<std::vector<VulkanBackend::ImageFormat>> VulkanBackend::exportFormats() const { return std::unexpected(absent()); }
 Result<VulkanBackend::ExportedImage> VulkanBackend::exportImage(const Tensor&, std::uint32_t, std::uint32_t, ImageFormat) const {
