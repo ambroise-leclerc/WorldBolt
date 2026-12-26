@@ -430,6 +430,7 @@ constexpr std::array<std::pair<std::string_view, std::string_view>, 5> brickAnsw
         options.robot = plain.robot;
         options.guide = plain.guide;
         options.anticipate = plain.anticipate;
+        options.anticipateBy = plain.anticipateBy;
         options.drift = plain.drift;
     };
     // What was said of a file is said of that file only.
@@ -486,6 +487,7 @@ constexpr std::array<std::pair<std::string_view, std::string_view>, 5> brickAnsw
         options.robot = !options.robot;
         options.guide = plain.guide;
         options.anticipate = plain.anticipate;
+        options.anticipateBy = plain.anticipateBy;
         options.drift = plain.drift;
         // The arm holds the probe over the scene of ADR-007, with one cavity: it moves the probe itself.
         options.scene = plain.scene;
@@ -500,6 +502,7 @@ constexpr std::array<std::pair<std::string_view, std::string_view>, 5> brickAnsw
         options.guide = value == "predicted" ? GuideKind::Predicted : value == "observed" ? GuideKind::Observed : GuideKind::None;
         if (options.guide != GuideKind::Predicted) {
             options.anticipate = 0; // only a guide that looks at a prediction looks further ahead
+            options.anticipateBy = Options{}.anticipateBy;
         }
     } else if (id == "weights") {
         const std::filesystem::path before = std::exchange(options.weights, options.weights.has_parent_path() ? options.weights.parent_path() / value : std::filesystem::path{value});

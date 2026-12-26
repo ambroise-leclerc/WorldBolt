@@ -213,6 +213,32 @@ enum class GuidanceFrame : std::uint8_t {
                ///< that needs one frame period to acquire and process has in hand.
 };
 
+/// How a guidance that looks further than the frame being acquired finds where the cavity will be.
+enum class Anticipation : std::uint8_t {
+    GoesOn, ///< In the frame the model predicts for a probe that goes on moving as it last did.
+    Stays,  ///< In the frame the model predicts for a probe that stays: the arm is commanded from where it is.
+    Tracks, ///< From where the cavity was seen in the frame of the arm over the last frames: a straight line in time.
+};
+
+/// The names of the ways to anticipate, as they are asked for.
+[[nodiscard]] constexpr std::string_view nameOf(Anticipation by) noexcept {
+    return by == Anticipation::GoesOn ? "moving" : by == Anticipation::Stays ? "staying" : "tracking";
+}
+[[nodiscard]] Result<Anticipation> anticipationNamed(std::string_view name) {
+    for (const Anticipation by : {Anticipation::GoesOn, Anticipation::Stays, Anticipation::Tracks}) {
+        if (name == nameOf(by)) {
+            return by;
+        }
+    }
+    return fail(ErrorCode::InvalidArgument, std::format("'{}' is not a way to anticipate: moving, staying or tracking", name));
+}
+/// The same, as a run says it.
+[[nodiscard]] constexpr std::string_view describe(Anticipation by) noexcept {
+    return by == Anticipation::GoesOn  ? "in the frame predicted for a probe that goes on moving"
+           : by == Anticipation::Stays ? "in the frame predicted for a probe that stays"
+                                       : "along a straight line through where it was over the last frames";
+}
+
 struct GuidanceStatistics {
     std::uint64_t frames{0};          ///< Frames received.
     std::uint64_t guided{0};          ///< Frames in which the cavity was found and the arm commanded.
@@ -245,12 +271,17 @@ public:
     /// The model is asked when a frame is consumed, after the session asked it for the frame
     /// being acquired and before it observes that frame: `model` must be the model of the
     /// session, and outlive the sink. Only a guidance that looks at predictions looks further.
-    void lookAhead(const WorldModel& model, std::uint32_t frames) noexcept {
+    /// `by` says how. The arm is commanded from where it is: what the image shows has to be free of
+    /// the motion it is already making, which `GoesOn` is not (ADR-007).
+    void lookAhead(const WorldModel& model, std::uint32_t frames, Anticipation by = Anticipation::GoesOn) noexcept {
         further_ = &model;
         ahead_ = frames;
+        by_ = by;
     }
     /// How many frames further than the one being acquired the guidance looks. 0: at that frame.
     [[nodiscard]] std::uint32_t ahead() const noexcept { return look_ == GuidanceFrame::Predicted && further_ != nullptr ? ahead_ : 0; }
+
+    [[nodiscard]] Anticipation anticipation() const noexcept { return by_; }
 
     [[nodiscard]] Result<void> consume(const Step& step) override {
         const std::uint64_t frame = step.observed.sequence();
@@ -271,9 +302,9 @@ public:
             return {}; // the model is not ready: the arm keeps its command
         }
         std::optional<Frame> expected;
-        if (ahead() != 0) {
+        if (ahead() != 0 && by_ != Anticipation::Tracks) {
             // The frame expected so many frames after the one being acquired, which the model has not observed.
-            auto predicted = further_->predict(1 + ahead_);
+            auto predicted = by_ == Anticipation::Stays ? further_->predictHeld(1 + ahead_) : further_->predict(1 + ahead_);
             if (!predicted) {
                 if (predicted.error().code == ErrorCode::NotReady) {
                     return {};
@@ -293,7 +324,8 @@ public:
         estimateErrors_ += std::abs(estimate - trueOffset);
         statistics_.meanAbsoluteEstimateErrorMetres = estimateErrors_ / static_cast<double>(statistics_.guided);
         // The cavity seen to the right means the probe is too far left: go right by that much.
-        const double target = std::clamp(probe_->tipAt(frame) + gain_ * estimate, -ProbeHolder::reachMetres, ProbeHolder::reachMetres);
+        const double further = ahead() != 0 && by_ == Anticipation::Tracks ? expectedDrift(frame, probe_->tipAt(frame) + estimate) : 0.0;
+        const double target = std::clamp(probe_->tipAt(frame) + gain_ * (estimate + further), -ProbeHolder::reachMetres, ProbeHolder::reachMetres);
         return probe_->holder().command(target);
     }
 
@@ -307,10 +339,40 @@ public:
     [[nodiscard]] const std::optional<GuidanceLook>& last() const noexcept { return last_; }
 
 private:
+    /// How many of the last frames in which the cavity was found say where it is going.
+    static constexpr std::size_t trackedFrames = 8;
+
+    /// How far the cavity is expected to go in the frames the guidance looks further, from where it
+    /// was seen: `at` now, in the frame of the arm, where the motion of the arm is not in it.
+    [[nodiscard]] double expectedDrift(std::uint64_t frame, double at) {
+        seen_.emplace_back(static_cast<double>(frame), at);
+        if (seen_.size() > trackedFrames) {
+            seen_.erase(seen_.begin());
+        }
+        if (seen_.size() < trackedFrames) {
+            return 0.0;
+        }
+        double meanFrame = 0.0;
+        double meanPlace = 0.0;
+        for (const auto& [when, place] : seen_) {
+            meanFrame += when / static_cast<double>(seen_.size());
+            meanPlace += place / static_cast<double>(seen_.size());
+        }
+        double along = 0.0;
+        double squares = 0.0;
+        for (const auto& [when, place] : seen_) {
+            along += (when - meanFrame) * (place - meanPlace);
+            squares += (when - meanFrame) * (when - meanFrame);
+        }
+        return along / squares * static_cast<double>(ahead_);
+    }
+
     std::shared_ptr<HeldProbe> probe_;
     GuidanceFrame look_;
     const WorldModel* further_{nullptr};
     std::uint32_t ahead_{0};
+    Anticipation by_{Anticipation::GoesOn};
+    std::vector<std::pair<double, double>> seen_; ///< The last frames in which the cavity was found, and where it was along the line.
     double metresPerColumn_;
     double gain_;
     GuidanceStatistics statistics_{};

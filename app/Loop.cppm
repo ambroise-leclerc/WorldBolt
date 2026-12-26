@@ -35,6 +35,7 @@ struct LoopConditions {
     /// How many frames further than the one being acquired the guidance looks, with a frame the
     /// model predicts: 0, at that frame.
     std::uint32_t ahead{0};
+    Anticipation by{Anticipation::GoesOn};     ///< And how it finds where the cavity will be then.
     unsigned workers{1};                          ///< Threads: a run is computed alone, and the result does not depend on them.
 };
 
@@ -114,7 +115,7 @@ struct LoopDifference {
         session.setActions(*probe);
         MetricsSink metrics;
         GuidanceSink guidance{probe, conditions.look, column};
-        guidance.lookAhead(**model, conditions.ahead);
+        guidance.lookAhead(**model, conditions.ahead, conditions.by);
         session.attach(metrics);
         session.attach(guidance);
         if (const auto ran = session.run(); !ran) {

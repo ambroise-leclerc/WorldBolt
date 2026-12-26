@@ -8,6 +8,7 @@
 
 import std;
 import speclab;
+import worldbolt.robot;
 import worldbolt.core;
 import worldbolt.sinks;
 import worldbolt.models.learned;
@@ -76,6 +77,7 @@ const speclab::Register goesToTheCommandLineAndBack{"What defines an experiment 
                 every.push_back(held);
                 held.guide = GuideKind::Predicted;
                 held.anticipate = 2;
+                held.anticipateBy = Anticipation::Stays;
                 held.model = ModelKind::Learned;
                 held.weights = third;
                 held.backend = BackendKind::Half;
@@ -124,7 +126,7 @@ const speclab::Register goesToTheCommandLineAndBack{"What defines an experiment 
                 Assertions::assertTrue(back.source == options.source && back.model == options.model && back.frames == options.frames && back.scene == options.scene && back.cavities == options.cavities && back.secondPulsates == options.secondPulsates &&
                                            back.pulsation == options.pulsation && back.probeSweep == options.probeSweep && back.robot == options.robot &&
                                            back.window == options.window && back.modality == options.modality && back.backend == options.backend &&
-                                           back.adapter == options.adapter && back.lane == options.lane && back.anticipate == options.anticipate &&
+                                           back.adapter == options.adapter && back.lane == options.lane && back.anticipate == options.anticipate && back.anticipateBy == options.anticipateBy &&
                                            back.input == options.input && back.weights == options.weights,
                                        "and give the same experiment");
                 if (options.robot) {

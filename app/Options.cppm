@@ -8,6 +8,7 @@ export module worldbolt.app.options;
 
 import std;
 import worldbolt.core;
+import worldbolt.robot;
 
 export namespace worldbolt::app {
 
@@ -85,6 +86,7 @@ struct Options {
     /// With the arm guided by what the model predicts: how many frames further than the one being
     /// acquired the guidance looks. 0: at that frame.
     std::uint32_t anticipate{0};
+    Anticipation anticipateBy{Anticipation::GoesOn}; ///< And how it finds where the cavity will be then.
     /// With the arm: how far the tissue drifts under it to each side, in metres, and in how many seconds.
     std::pair<double, double> drift{0.004, 4.0};
     std::uint64_t frames{300};    ///< Steps to run; 0: until the source ends.
@@ -214,6 +216,10 @@ constexpr std::string_view usage =
     "  --anticipate N              with --robot guided by what the model predicts: the guidance looks at\n"
     "                              the frame the model predicts N frames further than the one being\n"
     "                              acquired, to command the arm to where the cavity is expected to be\n"
+    "  --anticipate-by moving|staying|tracking\n"
+    "                              with --anticipate, how: in the frame predicted for a probe that goes on\n"
+    "                              moving as it last did (default), or that stays where it is; or from a\n"
+    "                              straight line through where the cavity was over the last 8 frames\n"
     "  --drift MM:SECONDS          with --robot, the tissue drifts MM millimetres to each side and back\n"
     "                              in SECONDS (default: 4:4)\n"
     "  --backend fastest|reference|avx2|vulkan|half|vulkan-half\n"
@@ -692,6 +698,12 @@ template <typename Integer>
                 return fail(ErrorCode::InvalidArgument, std::format("'{}' is not a number of frames between 1 and 30", *text));
             }
             options.anticipate = *frames;
+        } else if (argument == "--anticipate-by") {
+            const auto text = value();
+            if (!text) { return std::unexpected(text.error()); }
+            const auto by = anticipationNamed(*text);
+            if (!by) { return std::unexpected(by.error()); }
+            options.anticipateBy = *by;
         } else if (argument == "--guide") {
             const auto text = value();
             if (!text) { return std::unexpected(text.error()); }
@@ -1152,6 +1164,9 @@ template <typename Integer>
     }
     if (options.anticipate != 0 && (!options.robot || options.guide != GuideKind::Predicted)) {
         return fail(ErrorCode::InvalidArgument, "--anticipate is only used with --robot guided by what the model predicts");
+    }
+    if (options.anticipateBy != Anticipation::GoesOn && options.anticipate == 0) {
+        return fail(ErrorCode::InvalidArgument, "--anticipate-by is only used with --anticipate");
     }
     if ((!options.recordings.empty() || !options.experiments.empty()) && !options.view) {
         return fail(ErrorCode::InvalidArgument, "--recordings and --experiments are only used with --view: it is the window that offers what they hold");

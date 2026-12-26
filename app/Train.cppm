@@ -68,6 +68,7 @@ struct TrainOptions {
     /// With `--judge`: each guide is also judged looking so many frames further than the one being
     /// acquired, against itself looking at that frame (ADR-007). Empty: none.
     std::vector<std::uint32_t> anticipate;
+    Anticipation anticipateBy{Anticipation::GoesOn}; ///< And how.
     /// The frames ahead a prediction is trained on: 1, the next frame; more, the frames after it
     /// too, each predicted in the latent space from the latent predicted before it (roadmap, T5).
     std::size_t latentSteps{1};
@@ -130,6 +131,11 @@ constexpr std::string_view trainUsage =
     "  --loop-runs N       runs of the arm for each guide, one a seed (default: 8)\n"
     "  --loop-seed N       the seed of the first run (default: 101)\n"
     "  --loop-frames N     frames in a run (default: 240)\n"
+    "  --anticipate N      also judge each guide looking N frames further than the frame being\n"
+    "                      acquired; once for each N\n"
+    "  --anticipate-by moving|staying|tracking\n"
+    "                      how: in the frame predicted for a probe that goes on moving (default) or\n"
+    "                      that stays, or along a line through where the cavity was over 8 frames\n"
     "\n"
     "       worldbolt-train --score WEIGHTS... --on RECORDING...\n"
     "\n"
@@ -241,6 +247,16 @@ constexpr std::string_view trainUsage =
                 return fail(ErrorCode::InvalidArgument, std::format("--anticipate is 30 frames at most, not {}", *parsed));
             }
             options.anticipate.push_back(static_cast<std::uint32_t>(*parsed));
+        } else if (argument == "--anticipate-by") {
+            const auto text = value();
+            if (!text) {
+                return std::unexpected(text.error());
+            }
+            const auto by = anticipationNamed(*text);
+            if (!by) {
+                return std::unexpected(by.error());
+            }
+            options.anticipateBy = *by;
         } else if (argument == "--latent-steps" || argument == "--horizon") {
             const auto text = value();
             if (!text) {
@@ -308,6 +324,9 @@ constexpr std::string_view trainUsage =
     }
     if (!options.anticipate.empty() && !judging) {
         return fail(ErrorCode::InvalidArgument, "--anticipate is only used with --judge");
+    }
+    if (options.anticipateBy != Anticipation::GoesOn && options.anticipate.empty()) {
+        return fail(ErrorCode::InvalidArgument, "--anticipate-by is only used with --anticipate");
     }
     if (options.keepCandidates && (lookingAhead || scoring || scoringOn || asking || judging)) {
         return fail(ErrorCode::InvalidArgument, "--candidates is only used with a training: it keeps the weights of the steps a training measures");
@@ -612,6 +631,7 @@ struct OnUnseen {
         for (const std::uint32_t frames : options.anticipate) {
             LoopConditions further = conditions;
             further.ahead = frames;
+            further.by = options.anticipateBy;
             const auto measured = measureLoop(maker, further);
             if (!measured) {
                 return std::unexpected(measured.error());
@@ -625,6 +645,15 @@ struct OnUnseen {
         }
         return {};
     };
+    if (!options.anticipate.empty()) {
+        out << std::format("            looking further, the cavity is expected {}\n", describe(options.anticipateBy));
+    }
+    if (options.anticipateBy == Anticipation::Tracks) {
+        // Followed along a line, the cavity is expected elsewhere even by a model that repeats its last frame.
+        if (const auto further = anticipating(persistence, *reference); !further) {
+            return std::unexpected(further.error());
+        }
+    }
     for (const auto& [name, maker] : others) {
         const auto measured = measureLoop(maker, conditions);
         if (!measured) {

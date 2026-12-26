@@ -294,7 +294,7 @@ struct Run {
                                                        options.guide == GuideKind::Observed ? GuidanceFrame::Observed : GuidanceFrame::Predicted,
                                                        run->scene.metresPerColumn, options.guide == GuideKind::None ? 0.0 : 1.0);
         if (options.guide == GuideKind::Predicted) {
-            run->guidance->lookAhead(*run->chosen.model, options.anticipate);
+            run->guidance->lookAhead(*run->chosen.model, options.anticipate, options.anticipateBy);
         }
         session.attach(*run->guidance);
     }
@@ -468,9 +468,10 @@ struct Run {
         text += std::format("guidance    {}\n", options.guide == GuideKind::None       ? "none: the arm is left where it is"
                                        : options.guide == GuideKind::Observed ? "by the frame just acquired, with no delay"
                                        : run.guidance != nullptr && run.guidance->ahead() != 0
-                                           ? std::format("by the frame the model predicts {} further than the one being acquired: the arm is commanded to "
-                                                         "where the cavity is expected to be",
-                                                         run.guidance->ahead() == 1 ? std::string{"1 frame"} : std::format("{} frames", run.guidance->ahead()))
+                                           ? std::format("by what the model predicts, {} further than the frame being acquired: the arm is commanded to "
+                                                         "where the cavity is expected to be, {}",
+                                                         run.guidance->ahead() == 1 ? std::string{"1 frame"} : std::format("{} frames", run.guidance->ahead()),
+                                                         describe(run.guidance->anticipation()))
                                            : std::string{"by the frame the model predicts, as a system one frame late has it"});
         text += std::format("tracking    cavity off centre by {:.2f} mm on average, {:.2f} mm at worst; found in {} of {} frames; tip {:.2f} mm out of the image plane at most\n",
                      tracked.meanAbsoluteOffsetMetres * 1e3, tracked.worstAbsoluteOffsetMetres * 1e3, tracked.guided, tracked.frames,
