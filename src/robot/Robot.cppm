@@ -91,9 +91,13 @@ struct TissueDrift {
     /// `amplitudeMetres` it goes, as a part of them.
     static constexpr double unevenness = 0.3;
 
-    /// Where the tissue is, from where it is at 0 seconds.
+    /// The shortest cycle a drift has: the cycles of an uneven one are gone through one by one, and a time that is no
+    /// part of what it is taken from would never end them.
+    static constexpr double shortestPeriodSeconds = 0.1;
+
+    /// Where the tissue is, from where it is at 0 seconds. It stays there with a cycle shorter than the shortest.
     [[nodiscard]] double at(double seconds) const noexcept {
-        if (!(periodSeconds > 0.0)) {
+        if (!(periodSeconds >= shortestPeriodSeconds)) {
             return 0.0;
         }
         if (pace == DriftPace::Regular) {
@@ -139,7 +143,7 @@ private:
 [[nodiscard]] Result<TissueDrift> driftNamed(std::string_view text) {
     const auto wrong = [&] {
         return fail(ErrorCode::InvalidArgument,
-                    std::format("'{}' is not a drift such as 4:4 or 4:4:resting (millimetres to each side, seconds, then regular, resting or uneven)", text));
+                    std::format("'{}' is not a drift such as 4:4 or 4:4:resting (millimetres to each side, seconds, 0.1 at least, then regular, resting or uneven)", text));
     };
     TissueDrift drift;
     const std::size_t first = text.find(':');
@@ -148,10 +152,14 @@ private:
     }
     const std::size_t second = text.find(':', first + 1);
     const std::string_view seconds = text.substr(first + 1, second == std::string_view::npos ? std::string_view::npos : second - first - 1);
+    // The whole of the text is a number, and one that a double holds.
+    const auto reads = [](std::string_view number, double& into) {
+        const auto [end, wrongly] = std::from_chars(number.data(), number.data() + number.size(), into);
+        return wrongly == std::errc{} && end == number.data() + number.size();
+    };
     double millimetres = 0.0;
-    if (std::from_chars(text.data(), text.data() + first, millimetres).ptr != text.data() + first || seconds.empty() ||
-        std::from_chars(seconds.data(), seconds.data() + seconds.size(), drift.periodSeconds).ptr != seconds.data() + seconds.size() || !(millimetres >= 0.0) ||
-        !(millimetres <= 1000.0) || !(drift.periodSeconds > 0.0) || !std::isfinite(drift.periodSeconds)) {
+    if (!reads(text.substr(0, first), millimetres) || !reads(seconds, drift.periodSeconds) || !(millimetres >= 0.0) || !(millimetres <= 1000.0) ||
+        !(drift.periodSeconds >= TissueDrift::shortestPeriodSeconds) || !std::isfinite(drift.periodSeconds)) {
         return wrong();
     }
     drift.amplitudeMetres = millimetres / 1000.0;
@@ -169,7 +177,12 @@ private:
 
 /// A drift in words, after "the tissue".
 [[nodiscard]] std::string describe(const TissueDrift& drift) {
-    return std::format("drifts {:.1f} mm to each side in {:.1f} s{}", drift.amplitudeMetres * 1e3, drift.periodSeconds,
+    // With all the digits it was asked with, for two drifts are told apart by these words: "4.0", "2.54".
+    const auto said = [](double number) {
+        std::string digits = std::format("{:.12g}", number);
+        return digits.find_first_of(".e") == std::string::npos ? digits + ".0" : digits;
+    };
+    return std::format("drifts {} mm to each side in {} s{}", said(drift.amplitudeMetres * 1e3), said(drift.periodSeconds),
                        drift.pace == DriftPace::Regular   ? ""
                        : drift.pace == DriftPace::Resting ? ", resting on one side"
                                                           : ", resting on one side, each cycle lasting and going as far as that by 30 % more or less at most");

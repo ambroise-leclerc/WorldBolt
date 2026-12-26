@@ -110,7 +110,12 @@ const speclab::Register driftsAsBreathing{"The tissue can drift as breathing goe
             Assertions::assertTrue(read->pace == DriftPace::Uneven && read->periodSeconds == 3.0 && describe(*read).contains("resting on one side, each cycle lasting and going as far as that by 30 % more or less"), describe(*read));
             Assertions::assertNear(0.0025, read->amplitudeMetres, 1e-12, "in metres");
             Assertions::assertTrue(driftNamed("4:4") == TissueDrift{} && driftNamed("4:4:regular") == TissueDrift{} && describe(TissueDrift{}) == "drifts 4.0 mm to each side in 4.0 s", "a regular one says no more");
-            for (const std::string_view wrong : {"", "4", ":4", "4:", "4:0", "-1:4", "4:4:", "4:4:often", "4:4:resting:2", "4x:4", "2000:4", "4:inf"}) {
+            // Two that are not the same are not said the same.
+            const auto saidOf = [](std::string_view asked) { return describe(driftNamed(asked).value_or(TissueDrift{})); };
+            Assertions::assertTrue(saidOf("4:2.51").contains("4.0 mm to each side in 2.51 s") && saidOf("4:2.54").contains("in 2.54 s") && saidOf("2.504:4").contains("drifts 2.504 mm"), saidOf("2.504:4"));
+            // One made without being read, whose cycles would never end: the tissue stays, and an answer is given.
+            Assertions::assertTrue(TissueDrift{.amplitudeMetres = 0.004, .periodSeconds = 1e-20, .pace = DriftPace::Uneven}.at(1.0) == 0.0, "a cycle too short is no drift");
+            for (const std::string_view wrong : {"", "4", ":4", "4:", "4:0", "-1:4", "4:4:", "4:4:often", "4:4:resting:2", "4x:4", "2000:4", "4:inf", "4:0.09:uneven", "4:1e-20:uneven", "4:1e999:uneven", "1e-999:4", "1e999:4"}) {
                 const auto refused = driftNamed(wrong);
                 Assertions::assertTrue(!refused.has_value() && refused.error().code == ErrorCode::InvalidArgument, std::format("'{}' is refused", wrong));
             }
