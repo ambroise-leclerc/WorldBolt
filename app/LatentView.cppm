@@ -54,23 +54,39 @@ struct PrincipalAxes {
     if (rows.size() < 2 || rows.front().empty()) {
         return fail(ErrorCode::InvalidArgument, "directions are found among two rows at least");
     }
-    const std::size_t size = rows.front().size();
-    if (std::ranges::any_of(rows, [&](const std::vector<double>& row) { return row.size() != size; })) {
+    const std::size_t numbers = rows.front().size();
+    if (std::ranges::any_of(rows, [&](const std::vector<double>& row) { return row.size() != numbers; })) {
         return fail(ErrorCode::InvalidArgument, "the rows directions are found among have one length");
     }
     PrincipalAxes found;
-    found.centre.assign(size, 0.0);
+    found.centre.assign(numbers, 0.0);
     for (const std::vector<double>& row : rows) {
-        for (std::size_t i = 0; i < size; ++i) {
+        for (std::size_t i = 0; i < numbers; ++i) {
             found.centre[i] += row[i] / static_cast<double>(rows.size());
         }
     }
+    // What is brought to a diagonal: the covariance of the numbers, or, when the rows are fewer than their numbers, the
+    // products of the rows with each other. The two have the same directions, which the second gives as sums of rows.
+    const bool byRows = rows.size() < numbers;
+    const std::size_t size = byRows ? rows.size() : numbers;
     std::vector<double> covariance(size * size, 0.0);
-    for (const std::vector<double>& row : rows) {
+    if (byRows) {
         for (std::size_t i = 0; i < size; ++i) {
-            const double a = row[i] - found.centre[i];
             for (std::size_t j = 0; j <= i; ++j) {
-                covariance[i * size + j] += a * (row[j] - found.centre[j]) / static_cast<double>(rows.size());
+                double sum = 0.0;
+                for (std::size_t k = 0; k < numbers; ++k) {
+                    sum += (rows[i][k] - found.centre[k]) * (rows[j][k] - found.centre[k]);
+                }
+                covariance[i * size + j] = sum / static_cast<double>(rows.size());
+            }
+        }
+    } else {
+        for (const std::vector<double>& row : rows) {
+            for (std::size_t i = 0; i < size; ++i) {
+                const double a = row[i] - found.centre[i];
+                for (std::size_t j = 0; j <= i; ++j) {
+                    covariance[i * size + j] += a * (row[j] - found.centre[j]) / static_cast<double>(rows.size());
+                }
             }
         }
     }
@@ -132,13 +148,25 @@ struct PrincipalAxes {
     std::ranges::iota(order, std::size_t{0});
     std::ranges::stable_sort(order, [&](std::size_t first, std::size_t second) { return covariance[first * size + first] > covariance[second * size + second]; });
     for (std::size_t axis = 0; axis < count; ++axis) {
-        std::vector<double> direction(size, 0.0);
+        std::vector<double> direction(numbers, 0.0);
         double held = 0.0;
         // Beyond the numbers of a row there is no direction, and what is left of rounding is none either.
         if (axis < size && covariance[order[axis] * size + order[axis]] > 1e-12 * whole) {
             held = covariance[order[axis] * size + order[axis]];
-            for (std::size_t i = 0; i < size; ++i) {
-                direction[i] = turned[i * size + order[axis]];
+            if (byRows) {
+                for (std::size_t row = 0; row < size; ++row) {
+                    for (std::size_t i = 0; i < numbers; ++i) {
+                        direction[i] += turned[row * size + order[axis]] * (rows[row][i] - found.centre[i]);
+                    }
+                }
+                const double length = std::sqrt(std::inner_product(direction.begin(), direction.end(), direction.begin(), 0.0));
+                for (double& value : direction) {
+                    value /= length;
+                }
+            } else {
+                for (std::size_t i = 0; i < size; ++i) {
+                    direction[i] = turned[i * size + order[axis]];
+                }
             }
             // A direction is kept with its largest component positive, so that it does not turn round from one fit to the next.
             if (const auto largest = std::ranges::max_element(direction, {}, [](double value) { return std::abs(value); }); *largest < 0.0) {

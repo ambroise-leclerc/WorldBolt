@@ -36,6 +36,8 @@ import worldbolt.app.experiment;
 import worldbolt.app.shown;
 import worldbolt.app.devices;
 import worldbolt.app.latentview;
+import worldbolt.app.videoahead;
+import worldbolt.app.videoview;
 import worldbolt.app.modelview;
 
 export namespace worldbolt::app {
@@ -118,6 +120,10 @@ public:
         }
         std::unique_ptr<Conductor> conductor{new Conductor{options, std::move(events)}};
         conductor->eventsFile_ = std::move(file);
+        if (!options.videoLatents.empty()) {
+            const ClipShape shape{.seen = options.videoClip[0], .ahead = options.videoClip[1], .every = options.videoClip[2]};
+            conductor->video_ = std::make_unique<VideoTrace>(videoAssembler(options, shape), shape);
+        }
         if (auto started = conductor->start(options.model); !started) {
             return std::unexpected(started.error());
         }
@@ -158,6 +164,7 @@ public:
         shown_.reset();
         latents_.reset();
         passing_.reset();
+        video_.reset();
         kept_.reset();
         card_.reset();
         const std::lock_guard events{eventsMutex_};
@@ -259,6 +266,16 @@ public:
         const std::lock_guard lock{mutex_};
         return passing_ ? passing_->shown() : std::nullopt;
     }
+
+    /// Whether a video model follows the frames of the sessions, and whether someone looks at its tokens: it computes only
+    /// while someone does.
+    [[nodiscard]] bool hasVideo() const noexcept { return video_ != nullptr; }
+    void wantVideo(bool wanted) {
+        if (video_) {
+            video_->want(wanted);
+        }
+    }
+    [[nodiscard]] std::optional<VideoShown> video() const { return video_ ? std::optional{video_->shown()} : std::nullopt; }
 
     /// Picks a patch of the frames to follow among the latents, or lets go of the one picked. It
     /// is kept when the session is started again.
@@ -673,12 +690,19 @@ private:
             passing->want(passingWanted_.load());
             run->session->attach(*passing);
         }
+        if (video_) {
+            run->session->attach(*video_);
+        }
         // What was done to prepare the session is not the session's.
         run->beforeRun = events_ ? events_->totals() : Totals{};
         // A session whose experiment may be saved says what it reads now, before it runs.
         std::optional<Result<Experiment>> read;
         if (!saveExperimentTo_.empty()) {
             read = experimentOf(options);
+        }
+
+        if (video_) {
+            video_->startAgain(); // under the lock of the session: no frame of the one that is left comes after
         }
 
         const std::lock_guard lock{mutex_};
@@ -872,6 +896,7 @@ private:
     std::shared_ptr<ShownSession> shown_; ///< Declared before the run, whose session points to it: destroyed after.
     std::shared_ptr<PassingTrace> passing_; ///< The same. Null when the model has no bricks.
     std::shared_ptr<LatentTrace> latents_; ///< The same. Null when the model has no latents.
+    std::unique_ptr<VideoTrace> video_; ///< Every session is followed by the same, made with the conductor. Null without one.
     std::atomic<bool> passingWanted_{false}; ///< The same of what passes between the bricks.
     std::atomic<bool> latentsWanted_{false}; ///< Whether someone looks at the latents: kept from one session to the next.
     std::optional<std::size_t> picked_;      ///< The patch picked to be followed, kept the same way. Under the mutex.

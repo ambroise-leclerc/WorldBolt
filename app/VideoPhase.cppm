@@ -71,13 +71,10 @@ struct VideoPhaseMeasured {
     }
     const std::size_t together = (*encoder)->framesTogether();
     const std::size_t patch = (*encoder)->patch();
-    if (shape.ahead == 0 || shape.ahead % together != 0) {
-        return fail(ErrorCode::InvalidArgument, std::format("{} frames ahead are no whole number of times of {} frames", shape.ahead, together));
-    }
     const std::size_t across = shape.side / patch;
     const std::size_t timesSeen = shape.seen / together;
     const std::size_t timesAhead = shape.ahead / together;
-    const auto predictor = VideoPredictor::create(weights, predicting, placesOf(timesSeen, across, across), placesOf(timesAhead, across, across, timesSeen), backend);
+    const auto predictor = predictorOf(weights, predicting, **encoder, shape, backend);
     if (!predictor) {
         return std::unexpected(predictor.error());
     }

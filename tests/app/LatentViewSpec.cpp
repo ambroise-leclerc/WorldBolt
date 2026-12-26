@@ -72,6 +72,23 @@ const speclab::Register findsDirections{"The directions along which rows vary mo
             Assertions::assertNear(along[5][0], placed[0], 1e-9, "a row is where it was put along the first direction");
             Assertions::assertNear(along[5][1], placed[1], 1e-9, "and along the second");
 
+            // The same rows among many more numbers than there are rows: the same directions, found among the rows.
+            std::vector<std::vector<double>> wide;
+            for (const std::vector<double>& row : rows) {
+                std::vector<double> longer(200, 1.5);
+                std::ranges::copy(row, longer.begin() + 90);
+                wide.push_back(std::move(longer));
+            }
+            const auto among = principalAxes(wide, 3);
+            Assertions::require(among.has_value(), "the directions must be found among more numbers than rows");
+            for (std::size_t i = 0; i < 200; ++i) {
+                Assertions::assertNear(i >= 90 && i < 95 ? axes->axes[0][i - 90] : 0.0, among->axes[0][i], 1e-9, "the same first direction");
+                Assertions::assertNear(i >= 90 && i < 95 ? axes->axes[1][i - 90] : 0.0, among->axes[1][i], 1e-9, "the same second");
+                Assertions::assertNear(0.0, among->axes[2][i], 1e-9, "and no third");
+            }
+            Assertions::assertNear(axes->shares[0], among->shares[0], 1e-9, "which holds as much");
+            Assertions::assertNear(axes->shares[1], among->shares[1], 1e-9, "and so does the second");
+
             // Rows that vary along one number only, which a search started evenly among the numbers could miss or not:
             // every direction is found whatever it is.
             std::vector<std::vector<double>> lone;

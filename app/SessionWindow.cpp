@@ -22,6 +22,7 @@ import worldbolt.app.compared;
 import worldbolt.app.shown;
 import worldbolt.app.devices;
 import worldbolt.app.latentview;
+import worldbolt.app.videoview;
 import worldbolt.app.modelview;
 import worldbolt.app.conductor;
 import worldbolt.app.explained;
@@ -169,6 +170,14 @@ int runWindow(const Options& options) {
         std::println("started     {} times from the window: what follows is the last session", starts);
     }
     std::print("{}", *summary);
+    if (const auto video = conductor.video(); video) {
+        std::println("video       {}", !video->refused.empty() ? "not followed: " + video->refused
+                                       : video->clips == 0     ? std::string{"no clip was followed: its view was closed, or not open for long enough"}
+                                                               : std::format("{} clips followed by {} since the last start, by {}; {:.1f} s for the last", video->clips, video->file, video->computedBy, video->seconds));
+        if (video->assembled) {
+            std::println("{}", video->terms); // what limits the use of the weights that were used
+        }
+    }
     for (const Conductor::RecordingEnded& recording : conductor.recordingsEnded()) {
         std::println("recorded    {} frames from the window to {}", recording.frames, recording.file.string());
     }

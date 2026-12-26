@@ -39,6 +39,8 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- `--view --video-latents FILE`: the window shows the tokens a video model gives of the last frames of the session
+  and those it predicts, one clip after the other, beside a session that waits for none.
 - The Vulkan backend can yield its card: what it computes is handed over in short parts, with the same bits. A
   window keeps drawing 60 images a second beside a video encoder on the same card, against 25.
 - `--video-phase FIT:TEST`: the tokens of a video model asked for the phase of the simulated cavity by a straight

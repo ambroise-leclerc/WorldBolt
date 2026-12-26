@@ -47,6 +47,7 @@
 | `worldbolt.app.train`, `worldbolt-train` | `app/Train.cppm`, `app/TrainMain.cpp` | `app_spec` (APP-TRAIN-001, APP-TRAIN-002, APP-TRAIN-003, APP-TRAIN-004, APP-LOOP-001, APP-LOOP-002) |
 | `worldbolt.app.dataset`, `worldbolt-data` | `app/Dataset.cppm`, `app/DataMain.cpp` | `app_spec` (APP-DATA-001, APP-DATA-002) |
 | `worldbolt.app.latentview` | `app/LatentView.cppm` | `app_spec` (APP-LATENTVIEW-001 to APP-LATENTVIEW-003) |
+| `worldbolt.app.videoview` | `app/VideoView.cppm` | `app_spec` (APP-VIDEOVIEW-001, APP-VIDEOVIEW-002) |
 | `worldbolt.app.trainingwatch` | `app/TrainingWatch.cppm` | `app_spec` (APP-TRAINWATCH-001, APP-TRAINWATCH-002) |
 | `worldbolt.app.explained` | `app/Explained.cppm` | `app_spec` (APP-EXPLAIN-001) |
 | `worldbolt.app.modelview` | `app/ModelView.cppm` | `app_spec` (APP-MODELVIEW-001 to APP-MODELVIEW-004) |

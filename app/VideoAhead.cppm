@@ -69,6 +69,18 @@ void normaliseRow(std::span<const float> row, std::vector<double>& into) {
     }
 }
 
+/// The predictor of the tokens that follow what `seeing` encodes, for a clip of `shape`. Fails with InvalidArgument when
+/// the frames ahead are no whole number of times.
+[[nodiscard]] Result<std::unique_ptr<VideoPredictor>> predictorOf(compute::WeightsSource weights, VideoPredictorConfig config, const VideoEncoder& seeing, const ClipShape& shape,
+                                                                  const std::shared_ptr<const compute::Backend>& backend) {
+    const std::size_t together = seeing.framesTogether();
+    if (shape.ahead == 0 || shape.ahead % together != 0) {
+        return fail(ErrorCode::InvalidArgument, std::format("{} frames ahead are no whole number of times of {} frames", shape.ahead, together));
+    }
+    const std::size_t across = shape.side / seeing.patch();
+    return VideoPredictor::create(weights, config, placesOf(shape.seen / together, across, across), placesOf(shape.ahead / together, across, across, shape.seen / together), backend);
+}
+
 /// Scores a video model on clips, each of `shape.seen` + `shape.ahead` frames in their order. Of each clip the frames that
 /// were seen are encoded alone and the prediction is made before the frames that follow are given to anything.
 /// Fails with InvalidArgument when there is no clip or one has another number of frames, and with what the model says
@@ -94,7 +106,7 @@ void normaliseRow(std::span<const float> row, std::vector<double>& into) {
     const std::size_t each = across * across; // tokens of one time
     const std::size_t timesSeen = shape.seen / together;
     const std::size_t timesAhead = shape.ahead / together;
-    const auto predictor = VideoPredictor::create(weights, predicting, placesOf(timesSeen, across, across), placesOf(timesAhead, across, across, timesSeen), backend);
+    const auto predictor = predictorOf(weights, predicting, **seeing, shape, backend);
     if (!predictor) {
         return std::unexpected(predictor.error());
     }
