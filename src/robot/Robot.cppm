@@ -590,9 +590,9 @@ public:
     /// time. 0, as it is without a word: at once. The guidance is not told: it still goes by where the arm is.
     void delayCommands(std::uint32_t frames) noexcept { late_ = frames; }
     /// Has the guidance go on while it finds no cavity: a guidance that learns how the cavity moves then commands the arm to
-    /// where that says it is. Any other, and this one until it has learned enough, leaves the arm its last command.
+    /// where that says it is, or for the part of the way its gain says. Any other, one that only watches, and this one until it has learned enough, leaves the arm its last command.
     void goOnUnseen(bool on) noexcept { goesOnUnseen_ = on; }
-    [[nodiscard]] bool goesOnUnseen() const noexcept { return goesOnUnseen_ && by_ == Anticipation::Learns && ahead() != 0; }
+    [[nodiscard]] bool goesOnUnseen() const noexcept { return goesOnUnseen_ && commands() && by_ == Anticipation::Learns && ahead() != 0; }
 
     /// Tells what counts the frames, and not the guidance, which cavity the source shows: whether the plane of a frame cut it.
     void knowCavity(const SimulatedUltrasoundConfig& config) { cavity_ = config; }
@@ -662,7 +662,8 @@ public:
                 return {}; // too little was learned to say where it is
             }
             ++statistics_.foreseen;
-            return commandTo(frame, followed_.within(*now + followed_.expected(ahead_ + static_cast<std::uint32_t>(before)).value_or(0.0)));
+            const double there = followed_.within(*now + followed_.expected(ahead_ + static_cast<std::uint32_t>(before)).value_or(0.0));
+            return commandTo(frame, tip + gain_ * (there - tip));
         }
         const double place = probe_->tipAt(frame - before) + *columns * metresPerColumn_;
         // What it goes by is what it says: how far the cavity is from the centre of the image, seen from where the probe is.

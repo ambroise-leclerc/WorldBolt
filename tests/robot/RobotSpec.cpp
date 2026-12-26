@@ -866,7 +866,7 @@ const speclab::Register goesOnUnseen{"A guidance that learned how the cavity mov
             if (!ProbeHolder::create().has_value()) {
                 return; // this build has no arm: ROB-ARM-001 covers the refusal
             }
-            const auto run = [](std::optional<TissueDrift> away, Anticipation by, bool goesOn) {
+            const auto run = [](std::optional<TissueDrift> away, Anticipation by, bool goesOn, double gain = 1.0) {
                 auto arm = ProbeHolder::create();
                 Assertions::require(arm.has_value(), "the arm must be creatable");
                 SimulatedUltrasoundConfig config;
@@ -877,7 +877,7 @@ const speclab::Register goesOnUnseen{"A guidance that learned how the cavity mov
                 PersistenceModel model;
                 Session session{**source, model};
                 session.setActions(*probe);
-                GuidanceSink guiding{probe, GuidanceFrame::Predicted, config.widthMetres / config.geometry.width, 1.0};
+                GuidanceSink guiding{probe, GuidanceFrame::Predicted, config.widthMetres / config.geometry.width, gain};
                 guiding.lookAhead(model, 1, by);
                 guiding.goOnUnseen(goesOn);
                 guiding.knowCavity(config);
@@ -892,6 +892,12 @@ const speclab::Register goesOnUnseen{"A guidance that learned how the cavity mov
                          goes.meanAbsoluteOffsetMetres * 1e3, goes.foreseen, goes.frames - goes.guided);
             Assertions::assertTrue(waits.foreseen == 0 && goes.foreseen > 20, "it goes on only when told to");
             Assertions::assertTrue(goes.meanAbsoluteOffsetMetres < 0.85 * waits.meanAbsoluteOffsetMetres, "and is nearer for it");
+            const GuidanceStatistics half = run(away, Anticipation::Learns, true, 0.5);
+            Assertions::assertTrue(half.foreseen > 20 && half.meanAbsoluteOffsetMetres != goes.meanAbsoluteOffsetMetres, "one that corrects a half of what it sees goes on too");
+            const GuidanceStatistics watching = run(away, Anticipation::Learns, true, 0.0);
+            const GuidanceStatistics watchingStill = run(away, Anticipation::Learns, false, 0.0);
+            Assertions::assertTrue(watching.foreseen == 0 && watching.meanAbsoluteOffsetMetres == watchingStill.meanAbsoluteOffsetMetres && watching.worstAbsoluteOffsetMetres == watchingStill.worstAbsoluteOffsetMetres,
+                                   "and one that only watches never moves the arm");
             const GuidanceStatistics seen = run(std::nullopt, Anticipation::Learns, false);
             const GuidanceStatistics seenToo = run(std::nullopt, Anticipation::Learns, true);
             Assertions::assertTrue(seen.meanAbsoluteOffsetMetres == seenToo.meanAbsoluteOffsetMetres && seenToo.foreseen == 0, "in the plane nothing changes");
