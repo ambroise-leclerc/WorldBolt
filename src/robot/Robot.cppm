@@ -67,16 +67,112 @@ private:
     return moment / weight - (static_cast<double>(width) - 1.0) / 2.0;
 }
 
+/// How a drift goes from one side to the other and back.
+enum class DriftPace : std::uint8_t {
+    Regular, ///< As a sine: always the same, and as long on one side as on the other.
+    Resting, ///< It rests on one side, as breathing does once the air is out, and goes to the other and back in less time.
+    Uneven,  ///< The same, and no two cycles are alike: each lasts, and goes as far, up to `TissueDrift::unevenness` more or less.
+};
+
+/// The names of the paces, as they are asked for.
+[[nodiscard]] constexpr std::string_view nameOf(DriftPace pace) noexcept {
+    return pace == DriftPace::Regular ? "regular" : pace == DriftPace::Resting ? "resting" : "uneven";
+}
+
 /// How the tissue moves under the arm, across: back and forth, as with breathing. The arm does
 /// not know it; it is what the guidance has to follow.
 struct TissueDrift {
     double amplitudeMetres{0.004};
     double periodSeconds{4.0};
+    DriftPace pace{DriftPace::Regular};
+    std::uint64_t seed{0}; ///< Which cycles an uneven drift has. The same for a seed on every machine.
 
+    /// How much longer or farther than the others a cycle of an uneven drift is, at most, as a part of them.
+    static constexpr double unevenness = 0.3;
+
+    /// Where the tissue is, from where it is at 0 seconds.
     [[nodiscard]] double at(double seconds) const noexcept {
-        return periodSeconds > 0.0 ? amplitudeMetres * std::sin(2.0 * std::numbers::pi * seconds / periodSeconds) : 0.0;
+        if (!(periodSeconds > 0.0)) {
+            return 0.0;
+        }
+        if (pace == DriftPace::Regular) {
+            return amplitudeMetres * std::sin(2.0 * std::numbers::pi * seconds / periodSeconds);
+        }
+        if (pace == DriftPace::Resting) {
+            return amplitudeMetres * resting(seconds / periodSeconds);
+        }
+        // A cycle starts and ends in the middle, so that two that follow each other meet whatever their sizes.
+        double left = std::max(seconds, 0.0);
+        for (std::uint64_t cycle = 0;; ++cycle) {
+            const double lasts = periodSeconds * (1.0 + unevenness * drawn(2 * cycle));
+            if (left < lasts) {
+                return amplitudeMetres * (1.0 + unevenness * drawn(2 * cycle + 1)) * resting(left / lasts);
+            }
+            left -= lasts;
+        }
+    }
+
+    bool operator==(const TissueDrift&) const = default;
+
+private:
+    /// A cycle that rests on one side: 1 less twice the sixth power of a cosine, the curve used for breathing in
+    /// radiotherapy (Lujan et al., 1999), started where it is 0.
+    [[nodiscard]] static double resting(double cycles) noexcept {
+        const double start = std::acos(std::pow(0.5, 1.0 / 6.0));
+        const double cosine = std::cos(std::numbers::pi * cycles + start);
+        const double square = cosine * cosine;
+        return 1.0 - 2.0 * square * square * square;
+    }
+    /// A number between -1 and 1 for a place in the draws of the seed (splitmix64).
+    [[nodiscard]] double drawn(std::uint64_t place) const noexcept {
+        std::uint64_t mixed = seed * 0x9E3779B97F4A7C15ULL + (place + 1) * 0xD1B54A32D192ED03ULL;
+        mixed = (mixed ^ (mixed >> 30)) * 0xBF58476D1CE4E5B9ULL;
+        mixed = (mixed ^ (mixed >> 27)) * 0x94D049BB133111EBULL;
+        mixed ^= mixed >> 31;
+        return 2.0 * (static_cast<double>(mixed >> 11) * 0x1.0p-53) - 1.0;
     }
 };
+
+/// Reads a drift as it is asked for: MM:SECONDS, millimetres to each side and the length of a cycle, then `:resting` or
+/// `:uneven` when it is not regular. Fails with InvalidArgument.
+[[nodiscard]] Result<TissueDrift> driftNamed(std::string_view text) {
+    const auto wrong = [&] {
+        return fail(ErrorCode::InvalidArgument,
+                    std::format("'{}' is not a drift such as 4:4 or 4:4:resting (millimetres to each side, seconds, then regular, resting or uneven)", text));
+    };
+    TissueDrift drift;
+    const std::size_t first = text.find(':');
+    if (first == std::string_view::npos || first == 0) {
+        return wrong();
+    }
+    const std::size_t second = text.find(':', first + 1);
+    const std::string_view seconds = text.substr(first + 1, second == std::string_view::npos ? std::string_view::npos : second - first - 1);
+    double millimetres = 0.0;
+    if (std::from_chars(text.data(), text.data() + first, millimetres).ptr != text.data() + first || seconds.empty() ||
+        std::from_chars(seconds.data(), seconds.data() + seconds.size(), drift.periodSeconds).ptr != seconds.data() + seconds.size() || !(millimetres >= 0.0) ||
+        !(millimetres <= 1000.0) || !(drift.periodSeconds > 0.0) || !std::isfinite(drift.periodSeconds)) {
+        return wrong();
+    }
+    drift.amplitudeMetres = millimetres / 1000.0;
+    if (second != std::string_view::npos) {
+        const std::string_view name = text.substr(second + 1);
+        const auto paces = {DriftPace::Regular, DriftPace::Resting, DriftPace::Uneven};
+        const auto found = std::ranges::find(paces, name, [](DriftPace pace) { return nameOf(pace); });
+        if (found == paces.end()) {
+            return wrong();
+        }
+        drift.pace = *found;
+    }
+    return drift;
+}
+
+/// A drift in words, after "the tissue".
+[[nodiscard]] std::string describe(const TissueDrift& drift) {
+    return std::format("drifts {:.1f} mm to each side in {:.1f} s{}", drift.amplitudeMetres * 1e3, drift.periodSeconds,
+                       drift.pace == DriftPace::Regular   ? ""
+                       : drift.pace == DriftPace::Resting ? ", resting on one side"
+                                                          : ", resting on one side, each cycle up to 30 % longer or farther than another");
+}
 
 /// The arm that holds the probe: two links that turn in the plane of the surface, each joint
 /// driven by a position servo, simulated by MuJoCo. Its tip is commanded along the line the image

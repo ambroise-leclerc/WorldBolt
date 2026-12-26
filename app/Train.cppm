@@ -75,6 +75,7 @@ struct TrainOptions {
     /// acquired, against itself looking at that frame (ADR-007). Empty: none.
     std::vector<std::uint32_t> anticipate;
     Anticipation anticipateBy{Anticipation::GoesOn}; ///< And how.
+    std::vector<TissueDrift> drifts; ///< With `--judge`: how the tissue drifts, one after the other. None: the drift of ADR-007.
     /// The frames ahead a prediction is trained on: 1, the next frame; more, the frames after it
     /// too, each predicted in the latent space from the latent predicted before it (roadmap, T5).
     std::size_t latentSteps{1};
@@ -144,6 +145,9 @@ constexpr std::string_view trainUsage =
     "  --loop-runs N       runs of the arm for each guide, one a seed (default: 8)\n"
     "  --loop-seed N       the seed of the first run (default: 101)\n"
     "  --loop-frames N     frames in a run (default: 240)\n"
+    "  --drift MM:SECONDS[:regular|resting|uneven]\n"
+    "                      how the tissue drifts under the arm (default: 4:4), as worldbolt --help\n"
+    "                      says; given several times, each guide is judged on each\n"
     "  --anticipate N      also judge each guide looking N frames further than the frame being\n"
     "                      acquired; once for each N\n"
     "  --anticipate-by moving|staying|tracking\n"
@@ -271,6 +275,16 @@ constexpr std::string_view trainUsage =
                 return fail(ErrorCode::InvalidArgument, std::format("--anticipate is 30 frames at most, not {}", *parsed));
             }
             options.anticipate.push_back(static_cast<std::uint32_t>(*parsed));
+        } else if (argument == "--drift") {
+            const auto text = value();
+            if (!text) {
+                return std::unexpected(text.error());
+            }
+            const auto drift = driftNamed(*text);
+            if (!drift) {
+                return std::unexpected(drift.error());
+            }
+            options.drifts.push_back(*drift);
         } else if (argument == "--anticipate-by") {
             const auto text = value();
             if (!text) {
@@ -377,6 +391,9 @@ constexpr std::string_view trainUsage =
     }
     if (options.latentsSweep && !asking) {
         return fail(ErrorCode::InvalidArgument, "--probe-sweep is only used with --latents: a training is told how the probe moves by its recordings");
+    }
+    if (!options.drifts.empty() && !judging) {
+        return fail(ErrorCode::InvalidArgument, "--drift is only used with --judge");
     }
     if (!options.anticipate.empty() && !judging) {
         return fail(ErrorCode::InvalidArgument, "--anticipate is only used with --judge");
@@ -686,27 +703,13 @@ struct OnUnseen {
     return {};
 }
 
-/// Judges weights files as guides of the simulated arm, beside the reference predictors, and says
-/// what each did in `out`.
-[[nodiscard]] Result<void> runJudging(const TrainOptions& options, std::ostream& out) {
-    if (const auto said = sayTerms(options.judge, out); !said) {
-        return said;
-    }
-    const unsigned threads = options.threads != 0 ? options.threads : std::max(1U, std::thread::hardware_concurrency());
-    LoopConditions conditions{.firstSeed = options.loopSeed, .runs = options.loopRuns, .frames = options.loopFrames, .workers = threads};
-    std::vector<std::pair<std::string, ModelMaker>> guides;
-    for (const std::filesystem::path& path : options.judge) {
-        auto maker = makerOf(path);
-        if (!maker) {
-            return fail(maker.error().code, std::format("'{}': {}", path.string(), maker.error().message));
-        }
-        guides.emplace_back(path.filename().string(), std::move(*maker));
-    }
+/// Judges guides of the simulated arm in given conditions, beside the reference predictors, and says what each did in `out`.
+[[nodiscard]] Result<void> judgeIn(const LoopConditions& conditions, const std::vector<std::pair<std::string, ModelMaker>>& guides, const TrainOptions& options,
+                                   std::ostream& out) {
     const ModelMaker persistence = [](double) -> Result<std::unique_ptr<WorldModel>> { return std::make_unique<PersistenceModel>(); };
-    out << std::format("judged      as guides of the simulated arm (nothing real is moved): {} runs of {} frames, seeds {} to {}; the tissue drifts "
-                       "{:.1f} mm to each side in {:.1f} s\n",
+    out << std::format("judged      as guides of the simulated arm (nothing real is moved): {} runs of {} frames, seeds {} to {}; the tissue {}\n",
                        conditions.runs, conditions.frames, conditions.firstSeed, conditions.firstSeed + conditions.runs - 1,
-                       conditions.drift.amplitudeMetres * 1e3, conditions.drift.periodSeconds);
+                       describe(conditions.drift));
     out << "            the cavity off the centre of the frames, on average: the truth of the simulation\n";
     LoopConditions noDelay = conditions;
     noDelay.look = GuidanceFrame::Observed;
@@ -790,6 +793,31 @@ struct OnUnseen {
                                "  the same, kept in 16-bit floats", inHalf->offset * 1e3, inHalf->spread * 1e3, inHalf->imageError, apart.mean * 1e3,
                                apart.standardError * 1e3)
                 << std::flush;
+        }
+    }
+    return {};
+}
+
+/// Judges weights files as guides of the simulated arm, beside the reference predictors, and says
+/// what each did in `out`.
+[[nodiscard]] Result<void> runJudging(const TrainOptions& options, std::ostream& out) {
+    if (const auto said = sayTerms(options.judge, out); !said) {
+        return said;
+    }
+    const unsigned threads = options.threads != 0 ? options.threads : std::max(1U, std::thread::hardware_concurrency());
+    std::vector<std::pair<std::string, ModelMaker>> guides;
+    for (const std::filesystem::path& path : options.judge) {
+        auto maker = makerOf(path);
+        if (!maker) {
+            return fail(maker.error().code, std::format("'{}': {}", path.string(), maker.error().message));
+        }
+        guides.emplace_back(path.filename().string(), std::move(*maker));
+    }
+    // The drifts are one after the other: what is measured on one does not depend on the others.
+    const std::vector<TissueDrift> drifts = options.drifts.empty() ? std::vector{TissueDrift{}} : options.drifts;
+    for (const TissueDrift& drift : drifts) {
+        if (const auto judged = judgeIn({.firstSeed = options.loopSeed, .runs = options.loopRuns, .frames = options.loopFrames, .drift = drift, .workers = threads}, guides, options, out); !judged) {
+            return judged;
         }
     }
     return {};

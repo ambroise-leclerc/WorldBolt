@@ -279,6 +279,9 @@ build-gcc/app/worldbolt --frames 120 --source simulated --probe-sweep 5:4
 # that is told how far the arm moved the probe
 build-gcc/app/worldbolt --frames 240 --source simulated --robot
 
+# The same over tissue that rests on one side as breathing does, no two cycles alike
+build-gcc/app/worldbolt --frames 240 --source simulated --robot --drift 4:4:uneven
+
 # Record a session, then replay the recording
 build-gcc/app/worldbolt --frames 120 --record session.wbrec
 build-gcc/app/worldbolt --source replay --input session.wbrec --frames 0

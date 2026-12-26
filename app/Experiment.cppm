@@ -129,7 +129,8 @@ struct Experiment {
         if (options.robot) {
             add("--robot");
             add("--guide", options.guide == GuideKind::Predicted ? "predicted" : options.guide == GuideKind::Observed ? "observed" : "none");
-            add("--drift", std::format("{}:{}", millimetresOf(options.drift.first), options.drift.second));
+            add("--drift", std::format("{}:{}{}{}", millimetresOf(options.drift.amplitudeMetres), options.drift.periodSeconds, options.drift.pace == DriftPace::Regular ? "" : ":",
+                                       options.drift.pace == DriftPace::Regular ? std::string_view{} : nameOf(options.drift.pace)));
             if (options.anticipate != 0) {
                 add("--anticipate", std::to_string(options.anticipate));
                 if (options.anticipateBy != Anticipation::GoesOn) {

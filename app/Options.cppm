@@ -87,8 +87,7 @@ struct Options {
     /// acquired the guidance looks. 0: at that frame.
     std::uint32_t anticipate{0};
     Anticipation anticipateBy{Anticipation::GoesOn}; ///< And how it finds where the cavity will be then.
-    /// With the arm: how far the tissue drifts under it to each side, in metres, and in how many seconds.
-    std::pair<double, double> drift{0.004, 4.0};
+    TissueDrift drift{}; ///< With the arm: how the tissue drifts under it. Its seed is that of the session.
     std::uint64_t frames{300};    ///< Steps to run; 0: until the source ends.
     std::uint64_t seed{1};
     bool ui{false};        ///< Serve the interface instead of printing a summary.
@@ -223,8 +222,10 @@ constexpr std::string_view usage =
     "                              with --anticipate, how: in the frame predicted for a probe that goes on\n"
     "                              moving as it last did (default), or that stays where it is; or from a\n"
     "                              straight line through where the cavity was over the last 8 frames\n"
-    "  --drift MM:SECONDS          with --robot, the tissue drifts MM millimetres to each side and back\n"
-    "                              in SECONDS (default: 4:4)\n"
+    "  --drift MM:SECONDS[:regular|resting|uneven]\n"
+    "                              with --robot, the tissue drifts MM millimetres to each side and back\n"
+    "                              in SECONDS (default: 4:4), regularly (default), resting on one side as\n"
+    "                              breathing does, or so with no two cycles alike\n"
     "  --backend fastest|reference|avx2|vulkan|half|vulkan-half\n"
     "                              what computes the learned predictor (default: fastest, the one on\n"
     "                              which a step is measured to be the fastest when the workshop starts)\n"
@@ -680,7 +681,14 @@ template <typename Integer>
                 return fail(ErrorCode::InvalidArgument, std::format("'{}' is not a window such as -160:240", *text));
             }
             options.window = std::pair{low, high};
-        } else if (argument == "--probe-sweep" || argument == "--drift") {
+        } else if (argument == "--drift") {
+            const auto text = value();
+            if (!text) { return std::unexpected(text.error()); }
+            const auto drift = driftNamed(*text);
+            if (!drift) { return std::unexpected(drift.error()); }
+            options.drift = *drift;
+            driftGiven = true;
+        } else if (argument == "--probe-sweep") {
             const auto text = value();
             if (!text) { return std::unexpected(text.error()); }
             const auto separator = text->find(':');
@@ -694,12 +702,7 @@ template <typename Integer>
                 return fail(ErrorCode::InvalidArgument,
                             std::format("'{}' is not a motion such as 5:4 (millimetres to each side, then seconds)", *text));
             }
-            if (argument == "--drift") {
-                options.drift = std::pair{millimetres / 1000.0, seconds};
-                driftGiven = true;
-            } else {
-                options.probeSweep = std::pair{millimetres / 1000.0, seconds};
-            }
+            options.probeSweep = std::pair{millimetres / 1000.0, seconds};
         } else if (argument == "--robot") {
             options.robot = true;
         } else if (argument == "--anticipate") {

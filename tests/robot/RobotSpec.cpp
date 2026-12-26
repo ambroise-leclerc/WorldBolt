@@ -49,6 +49,75 @@ const speclab::Register scriptedActions{"A scripted probe tells how far it moved
         .Execute();
 }};
 
+const speclab::Register driftsAsBreathing{"The tissue can drift as breathing goes, with no two cycles alike", "robot,unit", [] {
+    return speclab::Test("ROB-DRIFT-001")
+        .Then("every pace starts in the middle and goes no farther than asked; one that rests is on one side most of the time; an uneven one is the same for a seed, another for another, without a jump, and its cycles differ by what is said; and a drift is read as it is asked for, or refused", [] {
+            const auto along = [](const TissueDrift& drift, double seconds) {
+                std::vector<double> places;
+                for (std::size_t i = 0; static_cast<double>(i) * 0.001 < seconds; ++i) {
+                    places.push_back(drift.at(static_cast<double>(i) * 0.001));
+                }
+                return places;
+            };
+            const auto partAbove = [](const std::vector<double>& places, double level) {
+                return static_cast<double>(std::ranges::count_if(places, [&](double place) { return place > level; })) / static_cast<double>(places.size());
+            };
+            const TissueDrift regular{.amplitudeMetres = 0.004, .periodSeconds = 4.0};
+            TissueDrift resting = regular;
+            resting.pace = DriftPace::Resting;
+            TissueDrift uneven = regular;
+            uneven.pace = DriftPace::Uneven;
+            uneven.seed = 7;
+            for (const TissueDrift& drift : {regular, resting, uneven}) {
+                Assertions::assertNear(0.0, drift.at(0.0), 1e-12, "it starts in the middle");
+            }
+            const auto [low, high] = std::ranges::minmax(along(resting, 4.0));
+            Assertions::assertNear(-0.004, low, 1e-6, "it goes as far as asked on one side");
+            Assertions::assertNear(0.004, high, 1e-6, "and on the other");
+            Assertions::assertNear(resting.at(1.3), resting.at(5.3), 1e-12, "and again after its period");
+            // On its side by more than half of the way: a sine a third of the time, one that rests much more. 1 - 2 c^6 is
+            // above a half where c^6 is under a quarter: the angle whose cosine is 0.7937, 0.2081 of a half turn, on both sides.
+            Assertions::assertNear(1.0 / 3.0, partAbove(along(regular, 4.0), 0.002), 2e-3, "a sine, a third of the time");
+            Assertions::assertNear(1.0 - 2.0 * std::acos(std::pow(0.25, 1.0 / 6.0)) / std::numbers::pi, partAbove(along(resting, 4.0), 0.002), 2e-3, "one that rests, more than half of it");
+
+            const std::vector<double> places = along(uneven, 60.0);
+            Assertions::assertTrue(places == along(uneven, 60.0), "the same cycles for a seed");
+            TissueDrift other = uneven;
+            other.seed = 8;
+            Assertions::assertTrue(places != along(other, 60.0), "others for another");
+            double jump = 0.0;
+            std::vector<double> starts; // where it leaves the middle for the side it does not rest on
+            for (std::size_t i = 1; i < places.size(); ++i) {
+                jump = std::max(jump, std::abs(places[i] - places[i - 1]));
+                if (places[i - 1] >= 0.0 && places[i] < 0.0) {
+                    starts.push_back(static_cast<double>(i) * 0.001);
+                }
+            }
+            // The steepest of 1 - 2 c^6 is 12 c^5 s for each radian, where c^5 s is 0.259 at most; the shortest cycle is 0.7 of 4 s.
+            Assertions::assertTrue(jump < 0.001 * 0.004 * 1.3 * 12.0 * 0.26 * std::numbers::pi / (4.0 * 0.7), "it never jumps");
+            std::vector<double> lasts;
+            for (std::size_t i = 1; i < starts.size(); ++i) {
+                lasts.push_back(starts[i] - starts[i - 1]);
+            }
+            const auto [shortest, longest] = std::ranges::minmax(lasts);
+            Assertions::require(lasts.size() >= 10 && shortest >= 4.0 * 0.7 - 0.01 && longest <= 4.0 * 1.3 + 0.01 && longest - shortest > 0.8, "{} cycles of {} to {} seconds", lasts.size(), shortest,
+                                longest);
+            const auto [least, most] = std::ranges::minmax(places);
+            Assertions::assertTrue(least >= -0.004 * 1.3 - 1e-9 && most <= 0.004 * 1.3 + 1e-9, "none goes farther than what is said");
+
+            const auto read = driftNamed("2.5:3:uneven");
+            Assertions::require(read.has_value(), "a drift with its pace is read");
+            Assertions::assertTrue(read->pace == DriftPace::Uneven && read->periodSeconds == 3.0 && describe(*read).contains("resting on one side, each cycle up to 30 %"), describe(*read));
+            Assertions::assertNear(0.0025, read->amplitudeMetres, 1e-12, "in metres");
+            Assertions::assertTrue(driftNamed("4:4") == TissueDrift{} && driftNamed("4:4:regular") == TissueDrift{} && describe(TissueDrift{}) == "drifts 4.0 mm to each side in 4.0 s", "a regular one says no more");
+            for (const std::string_view wrong : {"", "4", ":4", "4:", "4:0", "-1:4", "4:4:", "4:4:often", "4:4:resting:2", "4x:4", "2000:4", "4:inf"}) {
+                const auto refused = driftNamed(wrong);
+                Assertions::assertTrue(!refused.has_value() && refused.error().code == ErrorCode::InvalidArgument, std::format("'{}' is refused", wrong));
+            }
+        })
+        .Execute();
+}};
+
 const speclab::Register findsTheCavity{"The cavity is found in a frame, or said not to be there", "robot,unit", [] {
     return speclab::Test("ROB-CAVITY-001")
         .Then("a dark block is found at its centre, the cavity of a simulated frame where the pose of the probe puts it, and a frame without one gives nothing", [] {

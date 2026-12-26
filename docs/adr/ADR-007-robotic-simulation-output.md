@@ -97,9 +97,30 @@ What these figures say and do not say:
   worse, 0.344 mm against 0.217 mm over one run of 120 frames, since the motion of the arm is taken for that
   of the tissue (ROB-GUIDE-002).
 - **How far to look was read on these runs**, for one drift, slow and regular, and one arm. From
-  three frames further version 5 is worse again (0.230 mm along a line, four seeds). Another
-  drift was not tried, nor a change of pace, which a line would miss.
+  three frames further version 5 is worse again (0.230 mm along a line, four seeds). Other drifts
+  were tried since: see below.
 - Looking no further stays the default: it is what the figures above were measured with.
+
+*(added on 2026-12-26)* **Under a drift that is not regular, the learned model is worth its place.** A sine is
+the easiest motion to follow. The tissue can now drift otherwise (`--drift MM:SECONDS:resting|uneven`): resting
+on one side and going to the other and back in less time, by the curve 1 - 2 cos⁶ used for breathing in
+radiotherapy (Lujan et al., Medical Physics, 1999); or so with each cycle lasting, and going as far, up to 30 % more or less, drawn
+from the seed of the run. It is a curve and not a recording: no breathing was measured. Each guide on 16 runs, seeds
+201 to 216, along a line; the drifts are of 4 mm to each side (`worldbolt-train --judge ... --drift ...`):
+
+| What guides the arm | Regular, 4 s | Resting, 4 s | Uneven, 4 s | Uneven, 2.5 s |
+|---|---|---|---|---|
+| The frame just acquired, with no delay | 0.193 mm | 0.203 mm | 0.215 mm | 0.321 mm |
+| Shifted persistence, 2 frames further | **0.121 mm** | 0.165 mm | 0.180 mm | 0.347 mm |
+| Version 5, 1 frame further | **0.121 mm** | **0.139 mm** | **0.142 mm** | **0.244 mm** |
+
+- **What was said above of the line held for the regular drift only.** There shifted persistence is as good a guide as
+  version 5; on the other three it is 0.026, 0.038 and 0.103 mm worse, and on the fastest it is worse than the frame just
+  acquired. Shifted persistence takes the tissue to be still, and has to look two frames further to make up for it: a line
+  looks far wrong where the motion turns. Version 5 predicts part of the motion, so it has to look less far.
+- The same four drifts on seeds 101 to 108 give the same order: 0.120 and 0.121, 0.162 and 0.138, 0.149 and 0.127, 0.312
+  and 0.230 mm.
+- A faster drift leaves every guide farther: the arm needs about three frames to settle.
 
 Two things in it were not expected. Guiding by the predicted frame of the simplest model costs
 little against guiding with no delay: the arm takes about three frames to settle, and that, not
