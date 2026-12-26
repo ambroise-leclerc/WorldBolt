@@ -168,6 +168,17 @@ struct ArmProjection {
     return there + (arm.goneOn ? "the arm goes on as it learned" : "the arm keeps its last command");
 }
 
+/// Whether the guidance found the cavity in the last frame it looked at, in words, for a panel that does not show the arm;
+/// nothing before it looked at one.
+[[nodiscard]] std::string whetherFound(const ArmShown& arm) {
+    if (arm.tracking.frames == 0) {
+        return {};
+    }
+    const std::string_view frame = arm.looksAtPrediction ? "predicted" : "observed";
+    const std::string all = std::format("found in {} of {} frames", arm.tracking.guided, arm.tracking.frames);
+    return arm.seenMetres ? std::format("found in the {} frame; {}", frame, all) : std::format("not found in the {} frame; {}; {}", frame, whyNotSeen(arm), all);
+}
+
 /// The lines that say more of the arm, whatever it is looked at from. `marks` explains its colours.
 [[nodiscard]] std::vector<std::pair<std::string, std::string>> armRows(const ArmShown& arm, std::string marks) {
     std::vector<std::pair<std::string, std::string>> rows;

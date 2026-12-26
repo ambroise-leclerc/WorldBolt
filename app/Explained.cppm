@@ -140,6 +140,14 @@ constexpr std::string_view fromTheEvents =
                         "the time the model took to give its prediction, read by the session on the clock of the machine around that call alone: the "
                         "mean and the largest over the frames scored. Drawing and the source are not in it"});
     }
+    if (state.arm) {
+        // Said here too: the view of the arm can be closed, and an arm that no longer sees what it follows is not to be missed.
+        if (std::string found = whetherFound(*state.arm); !found.empty()) {
+            rows.push_back({"Cavity", std::move(found), false,
+                            "whether the guidance of the simulated arm found the cavity in the last frame it looked at, how far the simulation puts it out of the image when "
+                            "the image cuts none of it, and what is asked of the arm meanwhile; the view of the arm says more. Nothing real is moved"});
+        }
+    }
     rows.push_back(session);
     if (state.starts > 1) {
         rows.push_back({"Started", std::format("{} times: the figures are of the last", state.starts), false,
