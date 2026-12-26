@@ -42,6 +42,8 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
 - Version 8 of the patch predictor, the first trained on acquired images as well as simulated ones, in `models/restricted/`
   with the credit its licence asks for. On four volunteers it never saw it is below persistence, by 11 to 22 %; a linear filter
   fitted on the same images does better than it, and the document says so.
+- In the graph of a session, the predictors that learn nothing and the learned model are joined by pressing their places,
+  and so is the predictor the model is compared with, which is drawn beside it.
 - In the graph of a session, the simulated arm and the recorder are joined and taken away by pressing their places, and
   the loop the arm closes, from the frame that guides it to the source whose probe it moves, is drawn.
 - In the graph of a session, the sources it can be made of have a place each, and a source that is pressed is joined in the

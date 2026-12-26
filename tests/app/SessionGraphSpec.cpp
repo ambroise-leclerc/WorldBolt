@@ -58,7 +58,7 @@ using speclab::core::Assertions;
 
 const speclab::Register placesABrickInTheGraph{"A place pressed in the graph of a session takes the brick of its column", "app,integration", [] {
     return speclab::Test("APP-WINDOW-018")
-        .Then("closed, the graph takes no press; open, a place that is pressed starts the session again with the brick of its column there, which the graph, the choices and the engine then say, and which a saved experiment holds; a place that is taken already changes nothing, nor does a point between two places; a session that cannot start again so goes on as it was, and the graph says why; another model has no place", [] {
+        .Then("closed, the graph takes no press; open, a place that is pressed starts the session again with the brick of its column there, which the graph, the choices and the engine then say, and which a saved experiment holds; a place that is taken already changes nothing, nor does a point between two places; a session that cannot start again so goes on as it was, and the graph says why; with a model that is a rule, a press there brings the learned model back as it was", [] {
             const TempFile file{"graph.wbexp"};
             const TempFile weights{"graph.safetensors"};
             std::filesystem::copy_file(sixth, weights.path(), std::filesystem::copy_options::overwrite_existing);
@@ -129,8 +129,9 @@ const speclab::Register placesABrickInTheGraph{"A place pressed in the graph of 
             Assertions::require(scene.act("model", "persistence").has_value(), "another model is taken");
             drawn();
             const std::uint64_t starts = conductor->state().starts;
+            Assertions::assertTrue(rowOf("Placed").contains("no backend computes it") && !conductor->bricksPlaced(), "a rule has no brick to place");
             press(1, BackendKind::Half);
-            Assertions::assertTrue(conductor->state().starts == starts && rowOf("Placed").contains("no backend computes it"), "a rule has no place to press");
+            Assertions::assertTrue(conductor->state().starts == starts + 1 && conductor->state().kind == ModelKind::Learned && conductor->bricksPlaced()->on[1] == BackendKind::Reference, "a press there brings the learned model back, each brick where it was");
         })
         .Execute();
 }};
@@ -267,6 +268,47 @@ const speclab::Register joinsAnOutputInTheGraph{"What a session gives is joined 
             beats(*conductor, 2);
             press("the arm");
             Assertions::assertTrue(conductor->state().starts == 3 && !conductor->state().arm && !conductor->assembled().robot && scene.detached().empty(), "pressed again it is taken away, and its window with it");
+        })
+        .Execute();
+}};
+
+const speclab::Register joinsAModelInTheGraph{"A model pressed in the graph of a session is the one that predicts", "app,integration", [] {
+    return speclab::Test("APP-WINDOW-021")
+        .Then("a predictor that is pressed takes the place of the model, and the learned model that is pressed comes back with each brick where it was; a predictor pressed in the row under is run beside the model, and pressed again is taken away; each starts the session again, as the choices of the panel do, and what is in force there is what the graph shows", [] {
+            Options options;
+            options.source = SourceKind::Simulated;
+            options.geometry = {64, 64};
+            options.frames = 0;
+            options.model = ModelKind::Learned;
+            options.weights = sixth;
+            options.bricks = std::array{BackendKind::Reference, BackendKind::Half, BackendKind::Reference};
+            const auto conductor = conducting(options);
+            if (!conductor) {
+                return;
+            }
+            Places places{{}};
+            const SessionScene scene{*conductor, places, nullptr, false};
+            beats(*conductor, 2);
+            Assertions::require(scene.drawToHost("", 1200, 800).has_value(), "the scene must be drawn");
+            scene.placeInset("graph", true, 0.1, 0.3, 0.7, 0.6);
+            const auto press = [&](std::string_view words) {
+                const auto all = graphPlaces({120.0F, 240.0F, 840.0F, 480.0F}, graphOffers(conductor->assembled(), conductor->bricksPlaced(), {}, false, conductor->offered(), conductor->comparable()));
+                const auto place = std::ranges::find(all, words, [](const GraphPlace& one) -> std::string_view { return one.offer.words; });
+                Assertions::require(place != all.end(), "'{}' has a place", words);
+                scene.point("", static_cast<double>(place->box.x + 0.5F * place->box.width) / 1200.0, static_cast<double>(place->box.y + 0.5F * place->box.height) / 800.0);
+            };
+            press("linear");
+            Assertions::assertTrue(conductor->state().starts == 2 && conductor->state().kind == ModelKind::Linear && controlOf(scene, "model").value == "linear" && !conductor->bricksPlaced(), "the rule predicts, and the session starts again");
+            press("linear");
+            Assertions::assertTrue(conductor->state().starts == 2, "the one that predicts takes no press");
+            press("vs persistence");
+            Assertions::assertTrue(conductor->state().starts == 3 && conductor->comparedWith() == ModelKind::Persistence && controlOf(scene, "compare").value == "persistence", "another is run beside it");
+            beats(*conductor, 3);
+            press("the learned model");
+            const auto placed = conductor->bricksPlaced();
+            Assertions::assertTrue(conductor->state().starts == 4 && placed && placed->on == *options.bricks && conductor->comparedWith() == ModelKind::Persistence, "the learned model comes back with its bricks where they were, and is compared");
+            press("vs persistence");
+            Assertions::assertTrue(conductor->state().starts == 5 && !conductor->comparedWith() && controlOf(scene, "compare").value.empty(), "pressed again, nothing is run beside it");
         })
         .Execute();
 }};
