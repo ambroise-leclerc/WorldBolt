@@ -407,6 +407,85 @@ const speclab::Register startsFromAFilter{"A patch predictor of the fourth forma
         .Execute();
 }};
 
+const speclab::Register filtersEachFrameAhead{"A model that starts from a filter applies it again at each frame ahead", "models,unit", [] {
+    return speclab::Test("MOD-LEARNED-029")
+        .Then("with bricks that decode one known change, each frame carried ahead in the latent space is what the filter makes of the two before it, themselves predicted, plus that change, on every backend and with the bricks on two; one frame ahead it is the prediction of a step; and a probe that goes on moving sees those frames displaced", [] {
+            compute::WeightsFile weights = besideWeights();
+            weights.metadata["format"] = std::string{PatchPredictor::formatWithFilter};
+            weights.tensors.at("decoder.2.weight") = *compute::Tensor::fromFloats({64, 1}, std::vector<float>(64, 0.0F));
+            weights.tensors.at("decoder.2.bias") = *compute::Tensor::fromFloats({64}, std::vector<float>(64, 0.1F));
+            // Half of the pixel below in the last frame and a quarter of the one before, in place of the last frame.
+            std::vector<float> filter(PixelFilter::numbers, 0.0F);
+            const std::size_t centre = PixelFilter::reach * PixelFilter::side + PixelFilter::reach;
+            filter[centre] = -1.0F;
+            filter[centre + PixelFilter::side] = 0.5F;
+            filter[PixelFilter::side * PixelFilter::side + centre] = 0.25F;
+            weights.tensors.emplace("filter", *compute::Tensor::fromFloats({filter.size()}, filter));
+
+            const Frame previous = synthetic(7, 0, {32, 24});
+            const Frame last = synthetic(7, 1, {32, 24});
+            const ImageMotion motion{.toLast = 1.0, .toNext = 3.0};
+            // By hand, as seen from where the first step leaves the probe.
+            std::vector<Frame> expected{shiftedAcross(previous, motion.toLast + motion.toNext), shiftedAcross(last, motion.toNext)};
+            for (int step = 0; step < 4; ++step) {
+                const Frame& before = expected[expected.size() - 2];
+                const Frame& now = expected.back();
+                Frame next = now;
+                for (std::uint32_t y = 0; y < 24; ++y) {
+                    for (std::uint32_t x = 0; x < 32; ++x) {
+                        next.pixels()[y * 32 + x] = std::clamp(0.5F * now.at(x, std::min(y + 1, 23U)) + 0.25F * before.at(x, y) + 0.1F, 0.0F, 1.0F);
+                    }
+                }
+                expected.push_back(std::move(next));
+            }
+            const auto reference = std::make_shared<const compute::ReferenceBackend>();
+            std::vector<PatchPredictor::Backends> shared{{reference, reference, reference}};
+            const auto add = [&](const std::shared_ptr<const compute::Backend>& backend) {
+                shared.push_back({backend, backend, backend});
+                shared.push_back({backend, reference, reference});
+                shared.push_back({reference, reference, backend});
+            };
+            if (const auto avx2 = compute::Avx2Backend::create(compute::probeProcessor().vectorUnits); avx2) {
+                add(*avx2);
+            }
+            if (const auto adapters = compute::enumerateVulkanAdapters(); adapters) {
+                for (std::size_t adapter = 0; adapter < adapters->size(); ++adapter) {
+                    if (const auto backend = compute::VulkanBackend::create(adapter, compute::hostDomain); backend) {
+                        add(*backend);
+                    }
+                }
+            }
+            for (const PatchPredictor::Backends& backends : shared) {
+                const auto model = PatchPredictor::create(weights, backends);
+                Assertions::require(model.has_value(), "the weights must give a model: {}", model ? "" : model.error().message);
+                const auto ahead = (*model)->ahead(previous, last, 4, motion);
+                const auto step = (*model)->step(previous, last, motion);
+                Assertions::require(ahead.has_value() && ahead->size() == 4 && step.has_value(), "four frames ahead must be computed: {}", ahead ? "" : ahead.error().message);
+                Assertions::assertTrue(std::ranges::equal(ahead->front().pixels(), step->pixels()), "the first is the prediction of a step");
+                for (std::size_t at = 0; at < 4; ++at) {
+                    float largest = 0.0F;
+                    for (std::size_t i = 0; i < last.pixels().size(); ++i) {
+                        largest = widened(largest, std::abs((*ahead)[at].pixels()[i] - expected[at + 2].pixels()[i]));
+                    }
+                    Assertions::require(largest <= 1e-5F, "on {}, the decoder on {}, {} frames ahead: the largest difference is {}", backends[0]->name(), backends[2]->name(), at + 1, largest);
+                }
+                // Two columns, then none, then one more: what was at column x + 2 or x + 3 is at column x. Away from the edge no column is made up.
+                const auto goesOn = (*model)->ahead(previous, last, 4, motion, std::array{2.0, 0.0, 1.0});
+                Assertions::require(goesOn.has_value() && goesOn->size() == 4, "a probe that goes on moving must be computed");
+                float apart = 0.0F;
+                for (const auto& [at, columns] : {std::pair{1U, 2U}, std::pair{2U, 2U}, std::pair{3U, 3U}}) {
+                    for (std::uint32_t y = 0; y < 24; ++y) {
+                        for (std::uint32_t x = 4; x + 8 < 32; ++x) {
+                            apart = widened(apart, std::abs((*goesOn)[at].at(x, y) - (*ahead)[at].at(x + columns, y)));
+                        }
+                    }
+                }
+                Assertions::require(apart <= 1e-6F, "the frames ahead are those of a probe that stays, displaced: {} apart", apart);
+            }
+        })
+        .Execute();
+}};
+
 const speclab::Register givesItsLatents{"The patch predictor gives the latents of a step to whoever looks", "models,integration", [] {
     return speclab::Test("MOD-LEARNED-013")
         .Then("they are those the trainer computes from the same weights, the same on every backend within a tolerance, and asking for them leaves the model as it was", [] {
@@ -1118,6 +1197,49 @@ const speclab::Register heldProbe{"A model gives the frames ahead of a probe tha
             LinearExtrapolationModel linear;
             Assertions::require(linear.observe(previous).has_value() && linear.observe(last).has_value(), "two frames must be observed");
             Assertions::assertTrue(std::ranges::equal(linear.predict(3)->pixels(), linear.predictHeld(3)->pixels()), "a model that uses no action has one answer");
+        })
+        .Execute();
+}};
+
+const speclab::Register ninthLooksAhead{"Version 9 looks three frames ahead in its latent space on scenes it never saw", "models,integration", [] {
+    return speclab::Test("MOD-LEARNED-030")
+        .Then("on three scenes no training used, with the probe still, version 9 carried in the latent space is, three frames ahead, below the last frame on each, and over the three below version 6 carried the same way", [] {
+            const auto sixth = loadVersion("v6");
+            const auto ninth = loadVersion("v9");
+            const auto between = [](const Frame& x, const Frame& y) {
+                double sum = 0.0;
+                for (std::size_t i = 0; i < x.pixels().size(); ++i) {
+                    const double difference = static_cast<double>(x.pixels()[i]) - static_cast<double>(y.pixels()[i]);
+                    sum += difference * difference;
+                }
+                return sum / static_cast<double>(x.pixels().size());
+            };
+            double sixthInAll = 0.0;
+            double ninthInAll = 0.0;
+            for (const std::uint64_t scene : {301U, 302U, 303U}) {
+                auto source = SimulatedUltrasoundSource::create(sceneOf(scene, {.frameCount = 24, .seed = scene}));
+                Assertions::require(source.has_value(), "scene {} must be a source", scene);
+                std::vector<Frame> frames;
+                for (auto frame = (*source)->next(); frame; frame = (*source)->next()) {
+                    frames.push_back(std::move(*frame));
+                }
+                double still = 0.0;
+                double bySixth = 0.0;
+                double byNinth = 0.0;
+                for (std::size_t last = 1; last + 3 < frames.size(); ++last) {
+                    const auto six = sixth->ahead(frames[last - 1], frames[last], 3);
+                    const auto nine = ninth->ahead(frames[last - 1], frames[last], 3);
+                    Assertions::require(six.has_value() && nine.has_value(), "both versions must compute three frames ahead");
+                    still += between(frames[last], frames[last + 3]);
+                    bySixth += between(six->back(), frames[last + 3]);
+                    byNinth += between(nine->back(), frames[last + 3]);
+                }
+                std::println("scene {}, three frames ahead in the latent space, as a part of the last frame: v6 {:.4f}, v9 {:.4f}", scene, bySixth / still, byNinth / still);
+                Assertions::assertTrue(byNinth < still, std::format("version 9 is below the last frame on scene {}", scene));
+                sixthInAll += bySixth;
+                ninthInAll += byNinth;
+            }
+            Assertions::assertTrue(ninthInAll < sixthInAll, "and below version 6 over the three");
         })
         .Execute();
 }};

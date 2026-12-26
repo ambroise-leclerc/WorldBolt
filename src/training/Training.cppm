@@ -858,7 +858,8 @@ void addSample(Batch<Real>& batch, const Shape& shape, std::span<const float> fi
 
 /// The frames the weights predict after two frames, one step and then `steps - 1` more carried in
 /// the latent space, as the model of the workshop would (`PatchPredictor::ahead`): the changes
-/// the decoder gives are added one after the other to the last frame, and each sum is clamped.
+/// the decoder gives are added one after the other to the last frame, and each sum is clamped;
+/// or, from a filter, each to what the filter makes of the two frames before.
 template <std::floating_point Real>
 [[nodiscard]] std::vector<Frame> predictedAhead(const Weights<Real>& weights, const Frame& previous, const Frame& last, std::size_t steps,
                                                 ImageMotion motion = {}) {
@@ -882,6 +883,15 @@ template <std::floating_point Real>
     frames.reserve(steps);
     for (std::size_t step = 0; step < steps; ++step) {
         const std::vector<Real>& change = step == 0 ? pass.decoded.output : further[step - 1].decoded.output;
+        if (step != 0 && weights.shape.filter) {
+            const Frame start = filtered<float>(frames[step - 1], step == 1 ? shiftedAcross(last, motion.toNext) : frames[step - 2], weights.filter);
+            const auto from = start.pixels();
+            for (std::size_t at = 0; at < changed.size(); ++at) {
+                const std::size_t inPatch = at % (patch * patch);
+                const std::size_t of = at / (patch * patch);
+                changed[at] = static_cast<Real>(from[(of / across * patch + inPatch / patch) * width + of % across * patch + inPatch % patch]);
+            }
+        }
         Frame frame = last;
         const auto pixels = frame.pixels();
         for (std::size_t py = 0; py < down; ++py) {
@@ -1076,6 +1086,10 @@ public:
         }
         if (config.latentSteps == 0 || config.latentSteps > 16) {
             return fail(ErrorCode::InvalidArgument, "a prediction is trained over 1 to 16 frames ahead");
+        }
+        // Further ahead such a model applies its filter to frames it predicted, and the loss does not go through that.
+        if (config.latentSteps > 1 && config.shape.filter) {
+            return fail(ErrorCode::InvalidArgument, "a model that starts from a filter is trained on the next frame only");
         }
         for (const Stream& stream : streams) {
             if (const auto fit = fits(config.shape, stream); !fit) {
