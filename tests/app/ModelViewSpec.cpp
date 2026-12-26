@@ -294,6 +294,12 @@ const speclab::Register drawsBricks{"The view of a model joins its bricks as the
                                    row(weighed, "Its weights"));
             const DeviceDrawing low = drawModel({where.x, where.y, where.width, 224.0F}, started);
             Assertions::assertTrue(squares(low, ModelColours::nothing) == 0 && !row(low, "Its weights").empty(), "with no room for them they are not drawn over the words");
+            const DeviceDrawing narrow = drawModel({where.x, where.y, 600.0F, 250.0F}, started);
+            Assertions::assertTrue(squares(narrow, ModelColours::nothing) == 0 && narrow.captions.size() == drawModel({where.x, where.y, 600.0F, 250.0F}, shown).captions.size(), "nor in a box too narrow for its words and them");
+            // Where they are drawn the words of the box end above them.
+            const auto words = std::ranges::find_if(weighed.captions, [](const Caption& caption) { return caption.text.starts_with("the frame predicted"); });
+            const auto named = std::ranges::find_if(weighed.captions, [](const Caption& caption) { return caption.text.starts_with("the filter, on"); });
+            Assertions::assertTrue(words != weighed.captions.end() && named != weighed.captions.end() && words->y + words->height <= named->y + 0.01 && named->y + named->height <= static_cast<double>(taken->y0), "the words of the box, those of the maps, the maps");
             // A predictor that is not given four latents is not this model: nothing is joined.
             BricksShown other = shown;
             other.bricks.predictorInputs = 50;

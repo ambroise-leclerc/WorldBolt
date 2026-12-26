@@ -355,8 +355,9 @@ struct ModelColours {
         if (shown.filter.size() == PixelFilter::numbers) {
             const std::span<const float> weights{shown.filter};
             const auto sumOf = [](std::span<const float> of) { return std::accumulate(of.begin(), of.end(), 0.0); };
-            drawing.rows.emplace_back("Its weights", std::format("what each pixel adds to the last frame. Those around it in the last frame weigh {:+.3f} together, and those in the frame before {:+.3f}: of opposite "
-                                                                 "signs, they carry on a part of what changed between the two. In the maps green adds, violet takes away, and the brightest is {:.3f}",
+            drawing.rows.emplace_back("Its weights", std::format("what each pixel adds to the last frame. Those around it in the last frame weigh {:+.3f} together, and those in the frame before {:+.3f}: as "
+                                                                 "much above zero in the last as below it in the one before would carry on that part of what changed between the two. The program computes "
+                                                                 "it, in the time that cuts the frames into patches. In the maps green adds, violet takes away, and the brightest is {:.3f}",
                                                                  sumOf(weights.first(PixelFilter::side * PixelFilter::side)), sumOf(weights.subspan(PixelFilter::side * PixelFilter::side, PixelFilter::side * PixelFilter::side)),
                                                                  static_cast<double>(largestOf(weights.first(PixelFilter::numbers - 1)))));
         }
@@ -505,9 +506,10 @@ struct ModelColours {
     const float rowGap = 12.0F;
     const float rowHeight = (bottom - top - rowGap) / 2.0F;
     const auto left = [&](std::size_t column) { return where.x + pad + static_cast<float>(column) * (boxWidth + gap); };
-    const auto box = [&](std::size_t column, float y0, float y1, std::uint32_t colour, std::string text) {
+    // `foot` is what is kept at the bottom of a box for something other than its words.
+    const auto box = [&](std::size_t column, float y0, float y1, std::uint32_t colour, std::string text, float foot = 0.0F) {
         shapes.push_back({.x0 = left(column), .y0 = y0, .x1 = left(column) + boxWidth, .y1 = y1, .radius = 6.0F, .outline = 1.6F, .colour = colour});
-        words(std::move(text), left(column) + 4.0F, y0 + 4.0F, left(column) + boxWidth - 4.0F, y1 - 4.0F, CaptionPlace::Inside);
+        words(std::move(text), left(column) + 4.0F, y0 + 4.0F, left(column) + boxWidth - 4.0F, y1 - 4.0F - foot, CaptionPlace::Inside);
     };
     // A link goes from the right edge of the box of one column to the left edge of the box of the next, at a height.
     // One that goes from a backend to another is drawn in the colour of what crosses, and says it.
@@ -547,14 +549,23 @@ struct ModelColours {
                     timed ? std::format("\n\n{} each time", took(times->seconds[1])) : std::string{}));
     box(3, firstTop, secondBottom, ModelColours::decoder,
         std::format("decoder\n{} > {} > {}{}{}", b.latent, b.decoderHidden, b.pixels, by(2), timed ? std::format("\n\n{} each time", took(times->seconds[2])) : std::string{}));
-    box(4, firstTop, secondBottom, ModelColours::frame,
-        std::format("the frame predicted\n{} x {}\n\n{} plus the change, kept between 0 and 1", shown.geometry.width, shown.geometry.height,
-                    b.fromFilter ? "what a filter predicts from the two frames" : b.toldTheMotion ? "the last frame, displaced," : "the last frame"));
+    const std::string predictedSaid = std::format("the frame predicted\n{} x {}\n\n{} plus the change, kept between 0 and 1", shown.geometry.width, shown.geometry.height,
+                                                  b.fromFilter ? "what a filter predicts from the two frames" : b.toldTheMotion ? "the last frame, displaced," : "the last frame");
     // The weights of the filter, at the foot of the box of what they predict: a square for each pixel around the one predicted.
+    // They are drawn where the words of the box leave them the room, counted with letters and lines no smaller than those of the page.
     constexpr std::size_t side = PixelFilter::side;
     const float square = std::min(9.0F, (boxWidth - 24.0F) / static_cast<float>(2 * side));
     const float mapSide = square * static_cast<float>(side);
-    if (shown.filter.size() == PixelFilter::numbers && square >= 3.0F && secondBottom - firstTop >= mapSide + 190.0F) {
+    const float footOfFilter = mapSide + 58.0F; // the maps, and up to three lines that say what they are
+    const auto letters = static_cast<std::size_t>(std::max(1.0F, (boxWidth - 22.0F) / 6.5F));
+    std::size_t lines = 0;
+    for (const auto paragraph : std::views::split(predictedSaid, '\n')) {
+        const auto length = static_cast<std::size_t>(std::ranges::distance(paragraph));
+        lines += std::max<std::size_t>(1, (length + letters - 1) / letters) + (length > letters ? 1 : 0); // a line more, for words are not cut
+    }
+    const bool weighed = shown.filter.size() == PixelFilter::numbers && square >= 3.0F && secondBottom - firstTop >= footOfFilter + 14.0F * static_cast<float>(lines) + 12.0F;
+    box(4, firstTop, secondBottom, ModelColours::frame, predictedSaid, weighed ? footOfFilter : 0.0F);
+    if (weighed) {
         const float mapTop = secondBottom - 10.0F - mapSide;
         const float brightest = largestOf(std::span{shown.filter}.first(2 * side * side));
         for (std::size_t frame = 0; frame < 2; ++frame) { // the frame before on the left, as time goes
@@ -568,7 +579,7 @@ struct ModelColours {
                                   .colour = between(ModelColours::nothing, weight < 0.0F ? ModelColours::darker : ModelColours::lighter, brightest > 0.0F ? std::abs(weight) / brightest : 0.0F)});
             }
         }
-        words("the filter, on the frame before and on the last", left(4) + 7.0F, mapTop - 34.0F, left(4) + boxWidth - 4.0F, mapTop - 3.0F, CaptionPlace::Foot);
+        words("the filter, on the frame before and on the last", left(4) + 7.0F, mapTop - 47.0F, left(4) + boxWidth - 4.0F, mapTop - 3.0F, CaptionPlace::Foot);
     }
     link(0, firstMiddle, patchesSaid);
     link(0, secondMiddle, patchesSaid);
