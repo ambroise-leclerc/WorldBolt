@@ -484,7 +484,8 @@ private:
             const auto found = poses.find(frame);
             const auto states = [&](std::string_view what) { return fail(ErrorCode::Format, std::format("is not a tracked sequence that can be followed: its frame {} {}", frame, what)); };
             const auto& pose = *found->second.toTracker;
-            // A pose turns and carries: the three columns of its turn are of length one and square to each other.
+            // A pose turns and carries: the three columns of its turn are of length one and square to each other, and in the
+            // order that no mirror gives, which their determinant tells: 1 for a turn, -1 for a mirror.
             for (std::size_t a = 0; a < 3; ++a) {
                 for (std::size_t b = a; b < 3; ++b) {
                     const double product = pose[a] * pose[b] + pose[4 + a] * pose[4 + b] + pose[8 + a] * pose[8 + b];
@@ -492,6 +493,9 @@ private:
                         return states("states a pose that is not a turn and a move");
                     }
                 }
+            }
+            if (!(pose[0] * (pose[5] * pose[10] - pose[6] * pose[9]) - pose[1] * (pose[4] * pose[10] - pose[6] * pose[8]) + pose[2] * (pose[4] * pose[9] - pose[5] * pose[8]) > 0.0)) {
+                return states("states a pose that mirrors its tool, which is not a turn and a move");
             }
             if (!found->second.seconds || (!taken.empty() && !(*found->second.seconds > taken.back().seconds))) {
                 return states("does not state a time after that of the frame before");

@@ -453,6 +453,18 @@ const speclab::Register refusesABrokenTrack{"A tracked sequence is given where i
             refused(std::format("Seq_Frame0004_ProbeToTrackerTransform = {}", probe[0]), "Seq_Frame0004_ProbeToTrackerTransform = 1.5", "not a turn and a move");
             refused(std::format("Seq_Frame0006_Timestamp = {}", good.seconds[6]), "Seq_Frame0006_Timestamp = 100", "frame 6 does not state a time after");
             refused("Seq_Frame0002_Timestamp", "Seq_Frame0002_Stamp", "frame 2 does not state a time after");
+            {
+                // Every pose mirrors the tool, its columns still of length one and square to each other.
+                std::string header = good.header;
+                for (int frame = 0; frame < trackedFrames; ++frame) {
+                    const std::size_t at = header.find(std::format("Seq_Frame{:04}_ProbeToTrackerTransform = ", frame));
+                    header.replace(at, header.find('\n', at) - at,
+                                   std::format("Seq_Frame{:04}_ProbeToTrackerTransform = {} {} {} 0 {} {} {} 0 {} {} {} 0 0 0 0 1", frame, -probe[0], probe[1], probe[2], -probe[3], probe[4], probe[5], -probe[6], probe[7], probe[8]));
+                }
+                write(file.path(), header, trackedElements());
+                const auto source = MetaImageSource::open(file.path(), {.calibration = good.calibration});
+                Assertions::require(!source.has_value() && source.error().message.contains("frame 0 states a pose that mirrors its tool"), "a mirror is not a pose: {}", source ? "it opened" : source.error().message);
+            }
             // A pose that is a turn and a move, but turned by much from the one before it: what is between them cannot be said. Half a
             // turn, and 70 degrees about a diagonal, which turns no axis by as much as 60; 50 degrees about it is followed.
             for (const auto& [degrees, axis, opens] : {std::tuple{180.0, std::array{0.0, 0.0, 1.0}, false}, std::tuple{70.0, std::array{1.0, 1.0, 1.0}, false}, std::tuple{50.0, std::array{1.0, 1.0, 1.0}, true}}) {
