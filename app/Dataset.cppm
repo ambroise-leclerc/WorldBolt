@@ -22,6 +22,11 @@
 //                   This line may be missing: the licence is then one to read, wherever it is said
 //   r  <day>        the day that statement was read
 //   o  <origin>     what its data is: real, simulated or synthetic
+//   p  <tool>  <delay>  <12 numbers>
+//                   the calibration of the probe of a tracked set, as its publisher gives it (ADR-019,
+//                   point 9): the tool the tracker follows, how many seconds after a frame its pose was
+//                   taken, and three rows of four, where a pixel (column, row, 0, 1) is in the frame of the
+//                   tool, in millimetres. This line may be missing: no recording then tells its probe
 //   f  <path>  <sha256>  <modality>
 //                   a file of the set, by its path under the folder the set was fetched to, the
 //                   SHA-256 it must have, and what kind of image it holds
@@ -65,6 +70,7 @@ struct Dataset {
     std::string limits{}; ///< What it limits, as whoever wrote the manifest read it. Empty: not stated.
     std::string read;    ///< The day that statement was read.
     Provenance origin{Provenance::Real};
+    std::optional<ProbeCalibration> calibration{}; ///< Of the probe of a tracked set. Absent: its recordings do not tell their probe.
     std::vector<DatasetFile> files;
 
     bool operator==(const Dataset&) const = default;
@@ -110,14 +116,39 @@ constexpr std::size_t longestSetWord = 40;
     return entries;
 }
 
+/// The calibration of a probe in fourteen fields: the tool, the delay in seconds, and the twelve numbers that place a pixel.
+[[nodiscard]] Result<ProbeCalibration> calibrationOf(std::span<const std::string_view> fields) {
+    ProbeCalibration calibration;
+    const auto number = [](std::string_view text, double& into) {
+        const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), into);
+        return error == std::errc{} && end == text.data() + text.size() && std::isfinite(into);
+    };
+    bool whole = fields.size() == 14 && !fields[0].empty() && fields[0].size() <= longestSetWord && number(fields[1], calibration.delaySeconds);
+    for (std::size_t i = 0; whole && i < calibration.pixelToTool.size(); ++i) {
+        whole = number(fields[i + 2], calibration.pixelToTool[i]);
+    }
+    if (!whole) {
+        return fail(ErrorCode::Format, "the calibration of a probe is its tool, a delay in seconds and twelve numbers, three rows of four");
+    }
+    calibration.tool = std::string{fields[0]};
+    return calibration;
+}
+
 /// A manifest as text.
 [[nodiscard]] std::string encodeDataset(const Dataset& set) {
     std::string text = std::format("{}\nn\t{}\nv\t{}\nu\t{}\nl\t{}\n{}r\t{}\no\t{}\n", datasetSignature, set.name, set.version, set.address, set.licence,
                                    set.limits.empty() ? "" : std::format("c\t{}\n", set.limits), set.read, toString(set.origin));
+    if (set.calibration) {
+        text += std::format("p\t{}\t{}", set.calibration->tool, set.calibration->delaySeconds);
+        for (const double number : set.calibration->pixelToTool) {
+            text += std::format("\t{}", number);
+        }
+        text += '\n';
+    }
     for (const DatasetFile& file : set.files) {
         text += std::format("f\t{}\t{}\t{}\n", file.path, file.sha256, toString(file.modality));
     }
-    text += std::format("z\t{}\n", (set.limits.empty() ? 7 : 8) + set.files.size());
+    text += std::format("z\t{}\n", 7 + (set.limits.empty() ? 0U : 1U) + (set.calibration ? 1U : 0U) + set.files.size());
     return text;
 }
 
@@ -186,6 +217,15 @@ constexpr std::size_t longestSetWord = 40;
                 }
                 set.origin = *known;
             }
+        } else if (kind == "p") {
+            auto calibration = calibrationOf(std::span{fields}.subspan(1));
+            if (!calibration) {
+                return fail(ErrorCode::Format, std::format("line {} of the manifest: {}", lines + 1, calibration.error().message));
+            }
+            if (!said.insert('p').second) {
+                return fail(ErrorCode::Format, std::format("line {} of the manifest gives the calibration of the probe a second time", lines + 1));
+            }
+            set.calibration = std::move(*calibration);
         } else if (kind == "f") {
             if (fields.size() != 4) {
                 return fail(ErrorCode::Format, std::format("line {} of the manifest: a file is its path, its SHA-256 and its modality", lines + 1));
@@ -339,7 +379,7 @@ struct Described {
         }
     }
     for (const std::string& path : paths) {
-        if (const auto source = MetaImageSource::open(from / path, {.modality = modality, .origin = stated.origin, .window = std::nullopt}); !source) {
+        if (const auto source = MetaImageSource::open(from / path, {.modality = modality, .origin = stated.origin, .window = std::nullopt, .calibration = stated.calibration}); !source) {
             return fail(source.error().code, std::format("{}. No manifest is written: the import would stop there", source.error().message));
         }
         const auto digest = digestOf(from / path);
@@ -375,6 +415,8 @@ struct Imported {
     std::uint64_t frames{0};
     FrameGeometry geometry{};
     std::pair<double, double> window{}; ///< The values of the file shown as black and as white.
+    std::optional<ProbeTravel> travel{}; ///< How far the probe went between two frames. Absent: the recording does not tell its probe.
+    std::uint64_t left{0};               ///< Frames of the file the recording does not hold: outside the longest stretch the tracker followed, or whose pose was not taken.
 };
 
 /// The name of the index of a set that was imported, in the folder its recordings are in: the
@@ -458,7 +500,7 @@ struct Imported {
             undo();
             return fail(error.code, std::format("'{}': {}. Nothing of the set is kept", (from / file.path).string(), error.message));
         };
-        auto source = MetaImageSource::open(from / file.path, {.modality = file.modality, .origin = set.origin, .window = std::nullopt});
+        auto source = MetaImageSource::open(from / file.path, {.modality = file.modality, .origin = set.origin, .window = std::nullopt, .calibration = set.calibration});
         if (!source) {
             return failed(source.error());
         }
@@ -467,7 +509,7 @@ struct Imported {
         described.terms = termEntriesOf(set);
         // The file is created only if nothing has its name, and written through the very file that was created: a file
         // or a link that appeared since the check above is neither written over nor written through.
-        auto writer = RecordingWriter::create(recording, described, false, true);
+        auto writer = RecordingWriter::create(recording, described, (*source)->carriesActions(), true);
         if (!writer) {
             return failed(writer.error()); // it created nothing that stays: there is nothing of this file to remove
         }
@@ -481,7 +523,8 @@ struct Imported {
                 }
                 break;
             }
-            if (const auto written = writer->write(*frame, nullptr); !written) {
+            const auto action = (*source)->actionOfLast();
+            if (const auto written = writer->write(*frame, action ? &*action : nullptr); !written) {
                 return failed(written.error());
             }
             ++frames;
@@ -504,7 +547,9 @@ struct Imported {
                             .sourceSha256 = file.sha256,
                             .frames = frames,
                             .geometry = described.geometry,
-                            .window = (*source)->window()});
+                            .window = (*source)->window(),
+                            .travel = (*source)->carriesActions() ? std::optional{(*source)->travel()} : std::nullopt,
+                            .left = (*source)->framesWithoutPose()});
         // Said once the whole set is kept, and not before: a later file can still undo this one.
         done += std::format("imported    {}: {} frames of {} x {}, from {}\n", recording.filename().string(), frames, described.geometry.width, described.geometry.height,
                             file.path);
@@ -518,11 +563,23 @@ struct Imported {
                                    "A recording is never committed.\n\n"
                                    "What was lost on the way, for every recording: the orientation and the spacing of the images are not applied, and what the\n"
                                    "file says of them is not kept; the values of a file are brought between 0 and 1, over its smallest and its largest value,\n"
-                                   "given below, and kept as 32-bit floats; no other element of the file is kept.\n\n",
-                                   set.name, set.version, set.address, set.read, set.licence, set.limits.empty() ? "not stated: read the licence" : set.limits, toString(set.origin));
+                                   "given below, and kept as 32-bit floats; no other element of the file is kept.\n{}\n",
+                                   set.name, set.version, set.address, set.read, set.licence, set.limits.empty() ? "not stated: read the licence" : set.limits, toString(set.origin),
+                                   set.calibration ? std::format("Each frame carries how far the probe went along the rows of its image since the frame before, from the poses of '{}' {} s after\n"
+                                                                 "each frame and the calibration of the manifest. What it went in depth and out of the plane of the image, given below as a mean\n"
+                                                                 "between two frames, and how it turned are not kept.\n",
+                                                                 set.calibration->tool, set.calibration->delaySeconds)
+                                                   : std::string{});
     for (const Imported& each : imported) {
         text += std::format("{}\n  sha256 {}\n  {} frames of {} x {}\n  made from {}\n  sha256 {}\n  values {} to {} shown as black to white\n", each.recording.filename().string(),
                             each.sha256, each.frames, each.geometry.width, each.geometry.height, each.source, each.sourceSha256, each.window.first, each.window.second);
+        if (each.travel) {
+            text += std::format("  the probe went {:.3f} mm across, {:.3f} mm in depth and {:.3f} mm out of the plane, on average, between two frames\n", each.travel->across * 1e3,
+                                each.travel->inDepth * 1e3, each.travel->outOfPlane * 1e3);
+        }
+        if (each.left != 0) {
+            text += std::format("  {} frames of the file are left out: their pose was not taken at that delay, or the tracker lost the probe there or between them and the others\n", each.left);
+        }
     }
     std::ofstream written{index, std::ios::binary | std::ios::noreplace};
     if (!written) {
@@ -549,7 +606,7 @@ constexpr std::string_view dataUsage =
     "Usage: worldbolt-data MANIFEST --from FOLDER --into FOLDER\n"
     "       worldbolt-data --describe MANIFEST --from FOLDER --name NAME --set-version VERSION\n"
     "                      --address URL --licence LICENCE --licence-read DAY --origin ORIGIN\n"
-    "                      --modality MODALITY [--limits WORDS]\n"
+    "                      --modality MODALITY [--limits WORDS] [--probe CALIBRATION]\n"
     "\n"
     "Brings a published set of images into the workshop as recordings. The workshop fetches\n"
     "nothing: FOLDER holds the files as they were fetched, and MANIFEST says which set they are of,\n"
@@ -572,6 +629,10 @@ constexpr std::string_view dataUsage =
     "                      \"computed tomography\" or unknown\n"
     "  --limits WORDS      what the licence limits, as you read it: attribution, non-commercial, share-alike,\n"
     "                      research-only, separated by commas, or none. Left out: said to be unread\n"
+    "  --probe CALIBRATION the calibration of the probe of a tracked set, as its publisher gives it: the tool\n"
+    "                      its tracker follows, the seconds from a frame to its pose, and twelve numbers,\n"
+    "                      three rows of four, that take a pixel (column, row, 0, 1) to the frame of the\n"
+    "                      tool, in millimetres; in one argument. The recordings then tell their probe\n"
     "  --digest FILE...    print the SHA-256 of files, to write a manifest with\n"
     "  --help              print this text\n"
     "\n"

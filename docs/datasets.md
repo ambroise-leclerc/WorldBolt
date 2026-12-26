@@ -118,6 +118,14 @@ The line `c` holds the words of [ADR-022](adr/ADR-022-weights-under-restricted-t
 It may be left out: the licence is then said, everywhere, to be one to read. Each recording keeps
 these terms, and weights trained on it state them.
 
+A tracked set may have one more line, before its files, for the calibration of its probe: `p`, the name
+of the tool the tracker follows, the seconds from a frame to its pose, and twelve numbers, three rows of
+four, that take a pixel (column, row, 0, 1) to the frame of the tool in millimetres
+([ADR-019](adr/ADR-019-metaimage-sequences.md), point 9). `--describe` writes it from `--probe "TOOL DELAY
+N1 ... N12"`. Read which axis of the image the publisher calls the first: the forearm set gives the rows
+first. The recordings then tell a model how far the probe went along the rows of its image, and the index
+says what of the motion they do not tell.
+
 ```bash
 build-gcc/app/worldbolt-data --describe set.wbset --from fetched --name "Name of the set" --set-version v1.2 \
     --address https://example.org/the-set --licence "CC BY-NC-SA 4.0" --licence-read 2026-12-25 \
@@ -129,8 +137,8 @@ The first command writes the manifest: it finds the sequences and their digests,
 set what it is told. Every file is checked against its digest before anything is written. Each sequence becomes a
 recording whose stream names its set, its version and its licence as stated, and an index says
 what each recording was made from and what was lost on the way. Only MetaImage sequences are
-read, compressed or not (ADR-019). **No set of this page was imported whole**: two sequences
-of the forearm set were ([what the models made of them](../models/README.md#on-acquired-images)), and the tool was tried on
+read, compressed or not (ADR-019). **No set of this page was imported whole**: fourteen sequences
+of the forearm set were, with the motion of their probe ([what the models made of two of them](../models/README.md#on-acquired-images)), and the tool was tried on
 files built for it.
 
 ## What could not be verified
