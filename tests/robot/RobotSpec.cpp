@@ -661,6 +661,8 @@ const speclab::Register anticipatesFromWhereTheArmIs{"The guidance anticipates f
                              told->guidance.meanAbsoluteOffsetMetres * 1e3);
                 Assertions::assertNear(told->guidance.meanAbsoluteOffsetMetres, untold.guidance.meanAbsoluteOffsetMetres, 0.05 * told->guidance.meanAbsoluteOffsetMetres,
                                        "the arm's own motion is not taken for that of the tissue");
+                Assertions::assertNear(told->guidance.meanAbsoluteEstimateErrorMetres, untold.guidance.meanAbsoluteEstimateErrorMetres, 0.05 * told->guidance.meanAbsoluteEstimateErrorMetres,
+                                       "and where the guidance says it saw the cavity is where it goes by");
             }
             const Ran quietToo = run(2, Anticipation::Learns, true, 0.0);
             Assertions::assertTrue(quietToo.guidance.meanAbsoluteOffsetMetres < 1e-4, "nor is it carried away over tissue that stays");

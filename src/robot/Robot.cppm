@@ -518,22 +518,21 @@ public:
         if (!columns) {
             return {}; // the cavity is not in view: the arm keeps its command
         }
-        const double estimate = *columns * metresPerColumn_;
+        const double tip = probe_->tipAt(frame);
+        // A model told nothing of the arm shows the cavity from where the probe was one frame before: that is where it
+        // was then, in the frame of the arm, and one more frame is to be foreseen. Taken as seen from where the probe
+        // is, the arm's own motion would be followed, and commanded again.
+        const bool byPlaces = ahead() != 0 && followsPlaces(by_);
+        const std::uint64_t before = !byPlaces || further_->usesActions() || frame == 0 ? 0 : 1;
+        const double place = probe_->tipAt(frame - before) + *columns * metresPerColumn_;
+        // What it goes by is what it says: how far the cavity is from the centre of the image, seen from where the probe is.
+        const double estimate = before == 0 ? *columns * metresPerColumn_ : place - tip;
         last_->estimateMetres = estimate;
         ++statistics_.guided;
         estimateErrors_ += std::abs(estimate - trueOffset);
         statistics_.meanAbsoluteEstimateErrorMetres = estimateErrors_ / static_cast<double>(statistics_.guided);
         // The cavity seen to the right means the probe is too far left: go right by that much.
-        const double tip = probe_->tipAt(frame);
-        double offset = estimate;
-        if (ahead() != 0 && followsPlaces(by_)) {
-            // A model told nothing of the arm shows the cavity from where the probe was one frame before: that is where it
-            // was then, in the frame of the arm, and one more frame is to be foreseen. Taken as seen from where the probe
-            // is, the arm's own motion would be followed, and commanded again.
-            const std::uint64_t before = further_->usesActions() || frame == 0 ? 0 : 1;
-            const double place = probe_->tipAt(frame - before) + estimate;
-            offset = place + expectedDrift(frame - before, place, ahead_ + static_cast<std::uint32_t>(before)) - tip;
-        }
+        const double offset = byPlaces ? place + expectedDrift(frame - before, place, ahead_ + static_cast<std::uint32_t>(before)) - tip : estimate;
         const double target = std::clamp(tip + gain_ * offset, -ProbeHolder::reachMetres, ProbeHolder::reachMetres);
         return probe_->holder().command(target);
     }
