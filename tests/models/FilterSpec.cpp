@@ -128,6 +128,21 @@ const speclab::Register filterStartsAsPersistence{"A filter fitted as the stream
             Assertions::assertTrue(model.weights().empty() && !model.predict(1).has_value(), "nothing is left");
             Assertions::require(model.observe(stream(0)).has_value() && model.observe(stream(1)).has_value(), "the same frames");
             Assertions::assertTrue(run() == first, "give the same predictions");
+
+            // The operations it is made of read no pixel that is not there: frames of two sizes are not filtered, nor learned from.
+            const Frame small = frameOf({8, 8}, 1, [](std::uint32_t, std::uint32_t) { return 0.5; });
+            const std::vector<double> weights(PixelFilter::numbers, 0.25);
+            Assertions::assertTrue(std::ranges::equal(filtered<double>(stream(1), small, weights).pixels(), stream(1).pixels()) &&
+                                       !std::ranges::equal(filtered<double>(stream(1), stream(0), weights).pixels(), stream(1).pixels()),
+                                   "a frame before of another size leaves the last frame");
+            FilterFit fit;
+            fit.learnFrom(small, stream(1), stream(2));
+            fit.learnFrom(stream(0), small, stream(2));
+            fit.learnFrom(stream(0), stream(1), small);
+            FilterFit same;
+            fit.learnFrom(stream(0), stream(1), stream(2));
+            same.learnFrom(stream(0), stream(1), stream(2));
+            Assertions::assertTrue(fit.solved().has_value() && fit.solved() == same.solved(), "frames of two sizes teach nothing");
         })
         .Execute();
 }};

@@ -754,7 +754,10 @@ also given how far each was displaced. What is learned is what is left once the 
 taken out. Told nothing, or not what a column of the image covers, it displaces nothing.
 
 A third format (`worldbolt.patch-predictor.v3`) is of the same model whose encoder also sees a margin of pixels around each
-patch, as wide as its metadata say (`margin`): REQ-MOD-57. No committed version is of it yet.
+patch, as wide as its metadata say (`margin`): REQ-MOD-57. No committed version is of it: a training with a margin of
+4 pixels, all else as version 8, was stopped at 20,000 of its 24,000 steps because it did no better (0.860 of the best
+persistence on the recordings it is chosen on, against 0.850 for version 8 at the same step). A fourth
+(`worldbolt.patch-predictor.v4`) starts from a filter, held in its tensor `filter`, instead of the last frame: REQ-MOD-58.
 
 Trained by `worldbolt-train` in 24,000 steps of 16 samples, seed 1: 684 s on the 24 threads of the
 development machine, 28.5 ms a step. Its recordings, all of 200 frames:

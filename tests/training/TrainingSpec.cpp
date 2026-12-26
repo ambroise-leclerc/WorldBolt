@@ -12,6 +12,7 @@ import speclab;
 import worldbolt.core;
 import worldbolt.sources;
 import worldbolt.models;
+import worldbolt.models.filter;
 import worldbolt.models.learned;
 import worldbolt.compute.tensor;
 import worldbolt.compute.backend;
@@ -33,8 +34,17 @@ Real widened(Real largest, Real difference) {
 }
 
 /// A model small enough for every one of its weights to be moved by hand.
-Shape smallShape(bool actions, std::size_t margin = 0) {
-    return {.patch = 2, .latent = 3, .encoderHidden = 4, .predictorHidden = 5, .decoderHidden = 4, .actions = actions, .margin = margin};
+Shape smallShape(bool actions, std::size_t margin = 0, bool filter = false) {
+    return {.patch = 2, .latent = 3, .encoderHidden = 4, .predictorHidden = 5, .decoderHidden = 4, .actions = actions, .margin = margin, .filter = filter};
+}
+
+/// A filter that changes every pixel, by something else at each place.
+std::vector<float> drawnFilter(Random& random) {
+    std::vector<float> filter(PixelFilter::numbers);
+    for (float& weight : filter) {
+        weight = static_cast<float>(0.02 * random.unit() - 0.01);
+    }
+    return filter;
 }
 
 /// A frame whose pixels are drawn from `random`.
@@ -50,10 +60,13 @@ Frame drawnFrame(FrameGeometry geometry, Random& random, std::uint64_t sequence 
 const speclab::Register gradientOfStepsAhead{"The gradient of a prediction carried over several steps is the one finite differences give", "training,unit", [] {
     return speclab::Test("TRN-GRAD-002")
         .Then("with three frames ahead, for every weight, told the motion or not, the derivative of the whole loss is what moving that weight a little shows; a sample that is not carried adds nothing ahead", [] {
-            for (const auto& [actions, margin] : {std::pair{false, 0U}, std::pair{true, 0U}, std::pair{true, 1U}}) {
-                const Shape shape = smallShape(actions, margin);
+            for (const auto& [actions, margin, filter] : {std::tuple{false, 0U, false}, std::tuple{true, 0U, false}, std::tuple{true, 1U, false}, std::tuple{true, 0U, true}}) {
+                const Shape shape = smallShape(actions, margin, filter);
                 Random random{actions ? 17U : 15U};
                 Weights<double> weights = started<double>(shape, random);
+                if (filter) {
+                    weights.filter = drawnFilter(random);
+                }
                 const Perceptron<double> target = started<double>(shape, random).encoder;
                 const FrameGeometry geometry{4, 4};
                 const auto drawn = [&] { return drawnFrame(geometry, random); };
@@ -63,10 +76,10 @@ const speclab::Register gradientOfStepsAhead{"The gradient of a prediction carri
                 const std::vector<Frame> first{drawn(), drawn()};
                 const std::vector<Frame> second{drawn(), drawn()};
                 const std::vector<Frame> third{drawn(), drawn()};
-                addSample(batch, shape, drawn(), drawn(), drawn(), ImageMotion{.toLast = 0.4, .toNext = -1.3}, first, true);
-                addSample(batch, shape, drawn(), drawn(), drawn(), ImageMotion{}, second, true);
+                addSample(batch, shape, weights.filter, drawn(), drawn(), drawn(), ImageMotion{.toLast = 0.4, .toNext = -1.3}, first, true);
+                addSample(batch, shape, weights.filter, drawn(), drawn(), drawn(), ImageMotion{}, second, true);
                 Batch<double> withoutTheThird = batch;
-                addSample(batch, shape, drawn(), drawn(), drawn(), ImageMotion{.toLast = 0.2, .toNext = 0.7}, third, false);
+                addSample(batch, shape, weights.filter, drawn(), drawn(), drawn(), ImageMotion{.toLast = 0.2, .toNext = 0.7}, third, false);
                 Assertions::require(batch.samples == 3 && batch.further == 2 && batch.carried.size() == 3 && batch.later.size() == 3 * 2 * 4 * shape.seen(),
                                     "the batch is three samples that each hold two more frames");
                 Assertions::assertEqual(actions ? 3 * PatchPredictor::motionFeatures : 0, batch.toldLater.size());
@@ -109,7 +122,7 @@ const speclab::Register gradientOfStepsAhead{"The gradient of a prediction carri
                 }
                 Assertions::assertEqual((margin != 0 ? 83U : 35U) + (actions ? 103U : 83U) + 36U, checked);
                 std::println("gradient over three frames ahead, a small model {}: {} weights, the largest difference with finite differences {:.2e}",
-                             margin != 0 ? "that sees around its patches" : actions ? "told the motion" : "told nothing", checked, largest);
+                             filter ? "that starts from a filter" : margin != 0 ? "that sees around its patches" : actions ? "told the motion" : "told nothing", checked, largest);
                 // The steps ahead do reach the weights: the gradient is not that of the first step alone.
                 Weights<double> ofOneStep;
                 static_cast<void>(lossOf(weights, target, oneStep, &ofOneStep));
@@ -123,16 +136,19 @@ const speclab::Register gradientOfStepsAhead{"The gradient of a prediction carri
 const speclab::Register gradientIsRight{"The gradient the trainer computes is the one finite differences give", "training,unit", [] {
     return speclab::Test("TRN-GRAD-001")
         .Then("for every weight of a small model, told the motion or not, the derivative of the loss is what moving that weight a little shows", [] {
-            for (const auto& [actions, margin] : {std::pair{false, 0U}, std::pair{true, 0U}, std::pair{true, 1U}}) {
-                const Shape shape = smallShape(actions, margin);
+            for (const auto& [actions, margin, filter] : {std::tuple{false, 0U, false}, std::tuple{true, 0U, false}, std::tuple{true, 1U, false}, std::tuple{true, 0U, true}}) {
+                const Shape shape = smallShape(actions, margin, filter);
                 Random random{actions ? 7U : 5U};
                 Weights<double> weights = started<double>(shape, random);
+                if (filter) {
+                    weights.filter = drawnFilter(random);
+                }
                 const Perceptron<double> target = started<double>(shape, random).encoder;
                 // Two samples of four patches each, the second with a probe that moved.
                 Batch<double> batch;
                 const FrameGeometry geometry{4, 4};
                 for (const ImageMotion motion : {ImageMotion{}, ImageMotion{.toLast = 0.4, .toNext = -1.3}}) {
-                    addSample(batch, shape, drawnFrame(geometry, random), drawnFrame(geometry, random), drawnFrame(geometry, random), motion);
+                    addSample(batch, shape, weights.filter, drawnFrame(geometry, random), drawnFrame(geometry, random), drawnFrame(geometry, random), motion);
                 }
                 Assertions::require(batch.samples == 2 && batch.patches == 4, "the batch is two samples of four patches");
                 Assertions::assertEqual(actions ? 2 * PatchPredictor::motionFeatures : 0, batch.told.size());
@@ -164,7 +180,7 @@ const speclab::Register gradientIsRight{"The gradient the trainer computes is th
                 // 4*4+4 + 3*4+3, or 16*4+4 + 3*4+3 when a pixel is seen on each side, (12 or 16)*5+5 + 3*5+3, 3*4+4 + 4*4+4
                 Assertions::assertEqual((margin != 0 ? 83U : 35U) + (actions ? 103U : 83U) + 36U, checked);
                 std::println("gradient of a small model {}: {} weights, the largest difference with finite differences {:.2e}",
-                             margin != 0 ? "that sees around its patches" : actions ? "told the motion" : "told nothing", checked, largest);
+                             filter ? "that starts from a filter" : margin != 0 ? "that sees around its patches" : actions ? "told the motion" : "told nothing", checked, largest);
                 // The weights that only the motion reaches have a gradient: the row told to the predictor is used.
                 if (actions) {
                     const std::vector<double>& first = gradient.predictor.first.weight;
@@ -419,12 +435,62 @@ const speclab::Register learns{"A training lowers the error of the model on fram
         .Execute();
 }};
 
+const speclab::Register fitsTheFilter{"The filter a training starts from is fitted on its streams, displaced as the probe moved", "training,unit", [] {
+    return speclab::Test("TRN-FILTER-001")
+        .Then("on frames that are each a known sum of the pixels of the two before, seen from where the probe is, the weights found are those of the sum, the same on any number of threads; the training starts from them and leaves them as they are; and a filter is of a model told the motion", [] {
+            // The next pixel: 0.6 of the pixel to the right in the last frame, 0.3 of that below in the one before, and 0.05.
+            std::vector<float> truth(PixelFilter::numbers, 0.0F);
+            const std::size_t centre = PixelFilter::reach * PixelFilter::side + PixelFilter::reach;
+            truth[centre] = -1.0F; // what is added to the last frame takes it away first
+            truth[centre + 1] = 0.6F;
+            truth[PixelFilter::side * PixelFilter::side + centre + PixelFilter::side] = 0.3F;
+            truth.back() = 0.05F;
+            Random random{19};
+            std::vector<Stream> streams;
+            for (const double column : {0.0, 2.0}) {
+                // Two frames drawn at random for each one that follows them: enough for the least squares to tell the pixels apart.
+                for (std::size_t take = 0; take < 6; ++take) {
+                    Stream stream{.frames = {drawnFrame({48, 40}, random), drawnFrame({48, 40}, random, 1)}, .columns = {0.0, column, column}};
+                    stream.frames.push_back(filtered<float>(shiftedAcross(stream.frames[1], column), shiftedAcross(stream.frames[0], 2.0 * column), truth));
+                    stream.frames.back().setSequence(2);
+                    streams.push_back(std::move(stream));
+                }
+            }
+            const auto found = fittedFilter(streams, 1);
+            Assertions::require(found.has_value() && found->size() == truth.size(), "a filter is found: {}", found ? "" : found.error().message);
+            float largest = 0.0F;
+            for (std::size_t i = 0; i < truth.size(); ++i) {
+                largest = widened(largest, std::abs((*found)[i] - truth[i]));
+            }
+            std::println("the weights of a known filter, fitted again: the largest difference is {:.2e}", largest);
+            Assertions::require(largest < 2e-3F, "the weights are those of the sum: the largest difference is {}", largest);
+            Assertions::assertTrue(*fittedFilter(streams, 5) == *found, "the same on five threads");
+
+            std::vector<Stream> untold = streams;
+            untold.back().columns.pop_back();
+            std::vector<Stream> uneven = streams;
+            uneven.back().frames.back() = drawnFrame({40, 40}, random, 2);
+            Assertions::assertTrue(!fittedFilter(untold).has_value() && !fittedFilter(uneven).has_value() && !fittedFilter({}).has_value(),
+                                   "a motion told for some frames only, frames of two sizes and no stream are refused");
+
+            auto training = Training::create({.shape = {.actions = true, .filter = true}, .steps = 3, .batch = 2, .seed = 1, .workers = 3}, streams);
+            Assertions::require(training.has_value() && training->weights().filter == *found, "a training starts from the filter of its streams");
+            for (std::size_t step = 0; step < 3; ++step) {
+                static_cast<void>(training->step());
+            }
+            Assertions::assertTrue(training->weights().filter == *found, "and does not move it");
+            Assertions::assertTrue(!Training::create({.shape = {.filter = true}}, streams).has_value(), "a model told nothing starts from the last frame");
+        })
+        .Execute();
+}};
+
 const speclab::Register agreesWithTheEngine{"The trainer and the engine compute the same model", "training,integration", [] {
     return speclab::Test("TRN-ENGINE-001")
         .Then("the weights of the trainer, written as a file and read back, give in the engine the frame the trainer predicts, and the frames it predicts several frames ahead, told the motion or not", [] {
-            for (const auto& [actions, margin] : {std::pair{false, 0U}, std::pair{true, 0U}, std::pair{true, 3U}, std::pair{true, 8U}}) {
+            for (const auto& [actions, margin, filter] : {std::tuple{false, 0U, false}, std::tuple{true, 0U, false}, std::tuple{true, 3U, false}, std::tuple{true, 8U, false}, std::tuple{true, 0U, true},
+                                                          std::tuple{true, 3U, true}}) {
                 Random random{actions ? 11U : 13U};
-                const Shape shape{.actions = actions, .margin = margin};
+                const Shape shape{.actions = actions, .margin = margin, .filter = filter};
                 // Weights larger than a training starts from, so that every part of the model matters in what it predicts.
                 Weights<float> weights = started<float>(shape, random);
                 for (const auto values : parametersOf(weights)) {
@@ -432,12 +498,18 @@ const speclab::Register agreesWithTheEngine{"The trainer and the engine compute 
                         value *= 3.0F;
                     }
                 }
+                if (filter) {
+                    weights.filter = drawnFilter(random);
+                }
                 auto tensors = tensorsOf(weights);
                 Assertions::require(tensors.has_value(), "the weights must be given as tensors");
-                const auto file = compute::encodeSafetensors(
-                    *tensors, {{"format", std::string{margin != 0 ? PatchPredictor::formatWithMargin : actions ? PatchPredictor::formatWithActions : PatchPredictor::format}},
-                               {"patch", "8"},
-                               {"margin", std::to_string(margin)}});
+                std::map<std::string, std::string, std::less<>> metadata{
+                    {"format", std::string{filter ? PatchPredictor::formatWithFilter : margin != 0 ? PatchPredictor::formatWithMargin : actions ? PatchPredictor::formatWithActions : PatchPredictor::format}},
+                    {"patch", "8"}};
+                if (margin != 0) {
+                    metadata["margin"] = std::to_string(margin);
+                }
+                const auto file = compute::encodeSafetensors(*tensors, metadata);
                 Assertions::require(file.has_value(), "the file must be written");
                 const auto read = compute::parseSafetensors(*file);
                 Assertions::require(read.has_value(), "what the workshop writes it reads: {}", read ? "" : read.error().message);
@@ -459,8 +531,8 @@ const speclab::Register agreesWithTheEngine{"The trainer and the engine compute 
                     largest = widened(largest, std::abs(trainer.pixels()[i] - engine->pixels()[i]));
                     moved = std::max(moved, std::abs(trainer.pixels()[i] - last.pixels()[i]));
                 }
-                std::println("the same weights in the trainer and in the engine, {}, a margin of {}: the largest difference of a pixel is {:.2e}",
-                             actions ? "told the motion" : "told nothing", margin, largest);
+                std::println("the same weights in the trainer and in the engine, {}, a margin of {}{}: the largest difference of a pixel is {:.2e}",
+                             actions ? "told the motion" : "told nothing", margin, filter ? ", from a filter" : "", largest);
                 Assertions::assertTrue(moved > 0.05F, "the model changes the frame: the comparison is not of two copies of the last frame");
                 Assertions::require(largest <= 1e-5F, "the largest difference is {}, above the tolerance of 1e-5", largest);
                 // Several frames ahead, carried in the latent space: the engine and the trainer give the same frames,

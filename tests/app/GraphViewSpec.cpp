@@ -466,6 +466,10 @@ const speclab::Register writesTheGraph{"The graph of a session is written as tex
             const std::vector<GraphMove> moves = graphMoves({.on = {BackendKind::Avx2, BackendKind::Avx2, BackendKind::Avx2}}, around);
             Assertions::assertTrue(moves.size() == 5 && moves[0].what.contains("65536 numbers each") && moves[3].what.contains("the last frame once more") && moves[3].what.contains("16384 numbers"),
                                    "what the encoder sees goes to it, and the frame to the decoder");
+            BricksShown filteredFirst = shown;
+            filteredFirst.bricks.fromFilter = true;
+            const std::vector<GraphMove> started = graphMoves({.on = {BackendKind::Avx2, BackendKind::Avx2, BackendKind::Avx2}}, filteredFirst);
+            Assertions::assertTrue(started.size() == 5 && started[3].what.contains("what the filter predicts, to the decoder"), "a model that starts from a filter gives its decoder what the filter predicts");
 
             Options file;
             file.source = SourceKind::Replay;

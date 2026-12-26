@@ -15,6 +15,7 @@ export module worldbolt.app.modelview;
 import std;
 import worldbolt.core;
 import worldbolt.events;
+import worldbolt.models.filter;
 import worldbolt.models.learned;
 import worldbolt.sinks;
 import worldbolt.compute.tensor;
@@ -336,9 +337,14 @@ struct ModelColours {
                                           b.predictorHidden, b.latent, shown.predictorWeights()));
     drawing.rows.emplace_back("Decoder", std::format("{} numbers of a predicted latent, {} hidden, {} out: the change of the patch. {} weights", b.latent, b.decoderHidden,
                                                      b.pixels, shown.decoderWeights()));
-    drawing.rows.emplace_back("Predicted frame", std::format("the last frame{} plus the change, each intensity kept between 0 and 1: {} rows of {} numbers, put back as an image",
-                                                             b.toldTheMotion ? ", displaced as the probe moved," : "", patches, b.pixels));
-    drawing.rows.emplace_back("Weights", std::format("{} in all, read from the file of the model", shown.encoderWeights() + shown.predictorWeights() + shown.decoderWeights()));
+    if (b.fromFilter) {
+        drawing.rows.emplace_back("Filter", std::format("a weighted sum of the {} x {} pixels around each pixel in the two frames, displaced as the probe moved, and a constant: {} weights, computed by the program",
+                                                        PixelFilter::side, PixelFilter::side, PixelFilter::numbers));
+    }
+    drawing.rows.emplace_back("Predicted frame", std::format("{} plus the change, each intensity kept between 0 and 1: {} rows of {} numbers, put back as an image",
+                                                             b.fromFilter ? "what the filter predicts" : b.toldTheMotion ? "the last frame, displaced as the probe moved," : "the last frame", patches, b.pixels));
+    drawing.rows.emplace_back("Weights", std::format("{} in all, read from the file of the model",
+                                                     shown.encoderWeights() + shown.predictorWeights() + shown.decoderWeights() + (b.fromFilter ? PixelFilter::numbers : 0)));
     drawing.rows.emplace_back("Computed by", shown.computedBy);
     if (shown.sharedOut) {
         std::string crossing;
@@ -350,7 +356,8 @@ struct ModelColours {
             add(std::format("the latents predicted, {} numbers, from the predictor to the decoder", patches * b.latent));
         }
         if (shown.crosses(0, 2)) {
-            add(std::format("the last frame is placed twice, {} numbers for the encoder and {} for the decoder, whose change is added to it", patches * b.seen, patches * b.pixels));
+            add(b.fromFilter ? std::format("what the filter predicts is placed for the decoder, whose change is added to it, {} numbers", patches * b.pixels)
+                             : std::format("the last frame is placed twice, {} numbers for the encoder and {} for the decoder, whose change is added to it", patches * b.seen, patches * b.pixels));
         }
         drawing.rows.emplace_back("What crosses", std::format("{}. What goes from a backend to another is brought back to the memory of the program, which waits for it, and placed where the other computes", crossing));
     }
@@ -521,8 +528,8 @@ struct ModelColours {
     box(3, firstTop, secondBottom, ModelColours::decoder,
         std::format("decoder\n{} > {} > {}{}{}", b.latent, b.decoderHidden, b.pixels, by(2), timed ? std::format("\n\n{} each time", took(times->seconds[2])) : std::string{}));
     box(4, firstTop, secondBottom, ModelColours::frame,
-        std::format("the frame predicted\n{} x {}\n\nthe last frame{} plus the change, kept between 0 and 1", shown.geometry.width, shown.geometry.height,
-                    b.toldTheMotion ? ", displaced," : ""));
+        std::format("the frame predicted\n{} x {}\n\n{} plus the change, kept between 0 and 1", shown.geometry.width, shown.geometry.height,
+                    b.fromFilter ? "what a filter predicts from the two frames" : b.toldTheMotion ? "the last frame, displaced," : "the last frame"));
     link(0, firstMiddle, patchesSaid);
     link(0, secondMiddle, patchesSaid);
     link(1, firstMiddle, latentsSaid, shown.crosses(0, 1));

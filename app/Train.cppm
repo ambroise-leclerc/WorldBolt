@@ -41,6 +41,7 @@ struct TrainOptions {
     std::size_t batch{16};
     std::uint64_t seed{1};
     bool actions{false};      ///< Train the model that is told the motion of the probe.
+    bool fromFilter{false};   ///< The model starts from a filter fitted on the recordings, not from the last frame.
     std::size_t margin{0};    ///< The pixels the encoder of the model sees on each side of a patch.
     std::size_t latent{training::Shape{}.latent}; ///< The numbers of a latent. The hidden layers are as many times wider as it is.
     unsigned threads{0};      ///< 0: as many as the machine has.
@@ -102,6 +103,9 @@ constexpr std::string_view trainUsage =
     "                      actions tell it, the others are taken as a probe that did not move\n"
     "  --margin N          with --actions: train the model whose encoder also sees N pixels on each\n"
     "                      side of a patch, 1 to 8 (default: none, the patch alone)\n"
+    "  --from-filter       with --actions: the model starts from a weighted sum of the pixels around\n"
+    "                      each pixel in the last two frames, fitted on the recordings and written\n"
+    "                      with its weights, and learns what is left; without it, from the last frame\n"
     "  --latent N          the numbers a patch is encoded in, a multiple of 32 up to 512 (default:\n"
     "                      64); the hidden layers are as many times wider or narrower\n"
     "  --steps N           steps of the training (default: 6000)\n"
@@ -277,6 +281,8 @@ constexpr std::string_view trainUsage =
                 return std::unexpected(by.error());
             }
             options.anticipateBy = *by;
+        } else if (argument == "--from-filter") {
+            options.fromFilter = true;
         } else if (argument == "--latent") {
             const auto text = value();
             if (!text) {
@@ -381,6 +387,9 @@ constexpr std::string_view trainUsage =
     if (latentGiven && (lookingAhead || scoring || scoringOn || asking || judging)) {
         return fail(ErrorCode::InvalidArgument, "--latent is only used with a training: weights say their own sizes");
     }
+    if (options.fromFilter && (!options.actions || lookingAhead || scoring || scoringOn || asking || judging)) {
+        return fail(ErrorCode::InvalidArgument, "--from-filter is only used with a training with --actions: weights say what they start from");
+    }
     if (options.margin != 0 && (!options.actions || lookingAhead || scoring || scoringOn || asking || judging)) {
         return fail(ErrorCode::InvalidArgument, "--margin is only used with a training with --actions: weights say their own margin");
     }
@@ -437,7 +446,8 @@ constexpr std::string_view trainUsage =
             .predictorHidden = widened(usual.predictorHidden),
             .decoderHidden = widened(usual.decoderHidden),
             .actions = options.actions,
-            .margin = options.margin};
+            .margin = options.margin,
+            .filter = options.fromFilter};
 }
 
 /// A recording read whole, as a training takes it.
@@ -498,6 +508,9 @@ struct LoadedStream {
     if (options.margin != 0) {
         text += std::format(", that sees {} pixel{} around each patch", options.margin, options.margin == 1 ? "" : "s");
     }
+    if (options.fromFilter) {
+        text += ", that starts from a filter fitted on them";
+    }
     if (options.latent != training::Shape{}.latent) {
         text += std::format(", with latents of {} numbers", options.latent);
     }
@@ -506,7 +519,7 @@ struct LoadedStream {
 
 /// Says in the metadata of a weights file which format weights of this shape are of.
 void nameFormat(std::map<std::string, std::string, std::less<>>& metadata, const training::Shape& shape) {
-    metadata["format"] = shape.margin != 0 ? PatchPredictor::formatWithMargin : shape.actions ? PatchPredictor::formatWithActions : PatchPredictor::format;
+    metadata["format"] = shape.filter ? PatchPredictor::formatWithFilter : shape.margin != 0 ? PatchPredictor::formatWithMargin : shape.actions ? PatchPredictor::formatWithActions : PatchPredictor::format;
     if (shape.margin != 0) {
         metadata["margin"] = std::to_string(shape.margin);
     }

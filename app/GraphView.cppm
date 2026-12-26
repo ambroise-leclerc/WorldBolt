@@ -362,9 +362,9 @@ struct GraphMove {
     moves.push_back({GraphMove::source, 1, std::format("the two last frames to the encoder, {} numbers each", seen), computesOnACard(on[0])});
     moves.push_back({1, 2, std::format("their latents to the predictor, {} numbers each", latents), on[0] != on[1]});
     moves.push_back({2, 3, std::format("the latents predicted to the decoder, {} numbers", latents), on[1] != on[2]});
-    if (on[2] != on[0] || shown.bricks.margin != 0) {
+    if (on[2] != on[0] || shown.bricks.margin != 0 || shown.bricks.fromFilter) {
         // Where both are on one backend the last frame is there already, unless the encoder was given more than its patches.
-        moves.push_back({GraphMove::source, 3, std::format("the last frame once more, to the decoder, which adds the change to it, {} numbers", frame), computesOnACard(on[2])});
+        moves.push_back({GraphMove::source, 3, std::format("{}, to the decoder, which adds the change to it, {} numbers", shown.bricks.fromFilter ? "what the filter predicts" : "the last frame once more", frame), computesOnACard(on[2])});
     }
     moves.push_back({3, GraphMove::given, std::format("the frame predicted to the program, {} numbers", frame), computesOnACard(on[2])});
     return moves;
