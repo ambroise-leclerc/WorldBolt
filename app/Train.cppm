@@ -176,6 +176,7 @@ constexpr std::string_view trainUsage =
 
 [[nodiscard]] Result<TrainOptions> parseTrainOptions(std::span<const std::string_view> arguments) {
     TrainOptions options;
+    bool latentGiven = false;
     bool judging = false;
     bool asking = false;
     bool scoring = false;
@@ -289,6 +290,7 @@ constexpr std::string_view trainUsage =
                 return fail(ErrorCode::InvalidArgument, std::format("--latent is a multiple of 32, 512 at most, not {}", *parsed));
             }
             options.latent = static_cast<std::size_t>(*parsed);
+            latentGiven = true;
         } else if (argument == "--margin") {
             const auto text = value();
             if (!text) {
@@ -376,7 +378,7 @@ constexpr std::string_view trainUsage =
     if (options.anticipateBy != Anticipation::GoesOn && options.anticipate.empty()) {
         return fail(ErrorCode::InvalidArgument, "--anticipate-by is only used with --anticipate");
     }
-    if (options.latent != training::Shape{}.latent && (lookingAhead || scoring || scoringOn || asking || judging)) {
+    if (latentGiven && (lookingAhead || scoring || scoringOn || asking || judging)) {
         return fail(ErrorCode::InvalidArgument, "--latent is only used with a training: weights say their own sizes");
     }
     if (options.margin != 0 && (!options.actions || lookingAhead || scoring || scoringOn || asking || judging)) {

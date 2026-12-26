@@ -579,7 +579,9 @@ const speclab::Register trainsOtherSizes{"The trainer is asked for a model of an
             Assertions::assertTrue(!parse({"--margin", "2"}).has_value() && !parse({"--actions", "--margin", "9"}).has_value() && !parse({"--actions", "--margin", "0"}).has_value() &&
                                        !parse({"--latent", "48"}).has_value() && !parse({"--latent", "544"}).has_value() && !parse({"--latent", "0"}).has_value(),
                                    "a margin without --actions, wider than a patch or of nothing, and a latent that is not a multiple of 32 up to 512 are refused");
-            Assertions::assertTrue(!parseTrainOptions(std::vector<std::string_view>{"--score", "a.safetensors", "--on", "x.wbrec", "--latent", "128"}).has_value(), "weights that are scored have their own sizes");
+            Assertions::assertTrue(!parseTrainOptions(std::vector<std::string_view>{"--score", "a.safetensors", "--on", "x.wbrec", "--latent", "128"}).has_value() &&
+                                       !parseTrainOptions(std::vector<std::string_view>{"--score", "a.safetensors", "--on", "x.wbrec", "--latent", "64"}).has_value(),
+                                   "weights that are scored have their own sizes, the usual one included");
         })
         .Execute();
 }};
