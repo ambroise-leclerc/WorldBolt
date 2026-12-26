@@ -39,6 +39,8 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- In the view of a video model, a block pressed on an image is followed: where its own token is at each time seen,
+  and where the model predicts it.
 - `--view --video-latents FILE`: the window shows the tokens a video model gives of the last frames of the session
   and those it predicts, one clip after the other, beside a session that waits for none.
 - The Vulkan backend can yield its card: what it computes is handed over in short parts, with the same bits. A

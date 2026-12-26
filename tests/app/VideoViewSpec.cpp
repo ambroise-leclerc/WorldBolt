@@ -86,6 +86,41 @@ const speclab::Register drawsTheTokens{"The tokens of a video model are drawn al
             Assertions::assertTrue(firstWords(drawing).contains("60 % and 25 %"), "what the directions hold is said");
             Assertions::assertTrue(std::ranges::any_of(drawing.rows, [](const auto& row) { return row.first == "Clip" && row.second.contains("from number 12 to 40"); }), "and so are the frames it is of");
 
+            // A block that was picked has its own paths, about the middle of where it was seen, and its square is framed.
+            VideoShown picking = video;
+            picking.picked = 2;
+            picking.pickedPaths = {{.seen = {{10.0F, 5.0F}, {12.0F, 5.0F}}, .predicted = {{11.0F, 6.0F}}}, {.seen = {{10.0F, 7.0F}, {12.0F, 7.0F}}, .predicted = {{13.0F, 4.0F}}}};
+            const DeviceDrawing picked = drawVideo(area, picking);
+            const auto green = dots(picked, LatentColours::picked, 7.0F);
+            const auto paler = dots(picked, pickedPredicted, 7.0F);
+            Assertions::require(green.size() == 2 && paler.size() == 1, "the last clip of the block, seen then predicted");
+            Assertions::assertTrue(isAt(green[0], -1.0F, 1.0F) && isAt(green[1], 1.0F, 1.0F) && isAt(paler[0], 2.0F, -2.0F), "each from the middle of where it was seen, at the scale of the mean");
+            const auto framed = std::ranges::find_if(picked.shapes, [](const Shape& shape) { return shape.outline == 2.0F && shape.colour == LatentColours::picked; });
+            Assertions::require(framed != picked.shapes.end(), "its square is framed");
+            Assertions::assertTrue(blockAt(area, picking, 0.5F * (framed->x0 + framed->x1), 0.5F * (framed->y0 + framed->y1)) == std::size_t{2}, "and is the one found under a pointer there");
+            Assertions::assertTrue(!blockAt(area, picking, centreX, centreY).has_value(), "there is none on the paths");
+            Assertions::assertTrue(std::ranges::any_of(picked.rows, [](const auto& row) { return row.first == "Picked" && row.second.contains("column 1 and row 2 of 2 x 2"); }), "and it is said which");
+
+            // The pixels of a frame that are of a block are those whose block it is, even when a block is no whole number of them.
+            for (const FrameGeometry geometry : {FrameGeometry{128, 128}, FrameGeometry{100, 37}, FrameGeometry{16, 250}}) {
+                std::size_t counted = 0;
+                for (std::size_t block = 0; block < 256; ++block) {
+                    const Pixels covered = pixelsOfBlock(geometry, 16, block);
+                    for (std::uint32_t row = covered.row; row < covered.row + covered.rows; ++row) {
+                        for (std::uint32_t column = covered.column; column < covered.column + covered.columns; ++column) {
+                            Assertions::require(row < geometry.height && column < geometry.width && blockOfPixel(geometry, 16, column, row) == block, "the pixel {}, {} of {}x{} is of the block {}", column, row,
+                                                geometry.width, geometry.height, block);
+                            ++counted;
+                        }
+                    }
+                }
+                Assertions::assertEqual(geometry.pixelCount(), counted);
+            }
+            for (std::size_t block = 0; block < 256; ++block) {
+                const Pixels covered = pixelsOfBlock({5, 3}, 16, block);
+                Assertions::assertTrue(covered.columns == 1 && covered.rows == 1 && covered.column < 5 && covered.row < 3, "with fewer pixels than blocks, each has one");
+            }
+
             VideoShown waiting;
             waiting.shape = {.seen = 8, .ahead = 8, .every = 4};
             waiting.fitAfter = 4;
@@ -211,11 +246,27 @@ const speclab::Register followsTheSession{"A video model follows a session while
             }
             Assertions::assertNear(axes->project(ahead)[0], static_cast<double>(shown.paths.back().predicted[0][0]), 1e-5, "and the first time predicted");
 
+            // A block that is picked has its path at once in the clips that are kept, its last point where its token is here.
+            trace.pick(4);
+            const VideoShown following = trace.shown();
+            Assertions::require(following.picked == std::size_t{4} && following.pickedPaths.size() == VideoTrace::clipsKept && following.pickedPaths.back().seen.size() == 2 && following.pickedPaths.back().predicted.size() == 2,
+                                "two times seen and two predicted in each clip");
+            const auto ofBlock = axes->project(blocks[4]);
+            Assertions::assertNear(ofBlock[0], static_cast<double>(following.pickedPaths.back().seen[1][0]), 1e-4, "where its own token is, along the first direction");
+            Assertions::assertNear(ofBlock[1], static_cast<double>(following.pickedPaths.back().seen[1][1]), 1e-4, "and along the second");
+            std::vector<double> guessed((*predicted->floats()).begin() + 4 * 28, (*predicted->floats()).begin() + 5 * 28);
+            Assertions::assertNear(axes->project(guessed)[0], static_cast<double>(following.pickedPaths.back().predicted[0][0]), 1e-4, "and where the model predicts it");
+            trace.pick(9);
+            Assertions::assertTrue(!trace.shown().picked.has_value() && trace.shown().pickedPaths.empty(), "a block there is not is let go");
+
             trace.want(false);
             session(&trace, 20, [](std::uint64_t) {});
             trace.settle();
             Assertions::assertTrue(trace.shown().clips == 17 && trace.shown().held == 0, "nobody looks any more: nothing is followed, and no clip will have a gap");
+            trace.pick(4);
+            Assertions::assertTrue(trace.shown().picked == std::size_t{4}, "a block is picked in what is shown still");
             trace.startAgain();
+            Assertions::assertTrue(!trace.shown().picked.has_value() && trace.shown().pickedPaths.empty(), "it is of the images that are left");
             Assertions::assertTrue(trace.shown().clips == 0 && !trace.shown().fitted && trace.shown().paths.empty() && trace.shown().assembled, "a stream that starts again keeps nothing but the model");
 
             // A clip that cannot be computed, its frames of two sizes, stops the following and not the session; the next stream is followed.
