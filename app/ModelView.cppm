@@ -57,6 +57,9 @@ struct BricksShown {
         return sharedOut ? (*sharedOut)[brick].atOnce || (*sharedOut)[brick].timedByAdapter : computedAtOnce || timedByAdapter;
     }
 
+    /// The weights of the filter it starts from, as the file of the model holds them (`PixelFilter`). Empty: it starts from none.
+    std::vector<float> filter{};
+
     /// Patches in a frame.
     [[nodiscard]] std::size_t patches() const noexcept {
         return bricks.patch != 0 ? (geometry.width / bricks.patch) * (geometry.height / bricks.patch) : 0;
@@ -83,7 +86,7 @@ struct BricksShown {
         return backend.device().empty() ? std::format("the {} backend, on the processor", backend.name()) : std::format("the {} backend, on {}", backend.name(), backend.device());
     };
     const compute::Backend& last = learned.backend();
-    BricksShown shown{.bricks = learned.bricks(), .geometry = geometry, .computedBy = told(last), .computedAtOnce = last.computesAtOnce(), .timedByAdapter = last.timesParts()};
+    BricksShown shown{.bricks = learned.bricks(), .geometry = geometry, .computedBy = told(last), .computedAtOnce = last.computesAtOnce(), .timedByAdapter = last.timesParts(), .filter = {std::from_range, learned.filter()}};
     if (!learned.computedByOne()) {
         const PatchPredictor::Backends& backends = learned.backends();
         shown.sharedOut.emplace();
@@ -291,6 +294,15 @@ struct ModelColours {
     static constexpr std::array<std::uint32_t, 7> stages{0xFF6A7A8AU, 0xFF58A6FFU, 0xFFF2CC60U, 0xFFFFA657U, 0xFF56D364U, 0xFFB392F0U, 0xFFC9D4E0U};
 };
 
+/// The largest of some weights, whatever its sign.
+[[nodiscard]] float largestOf(std::span<const float> weights) noexcept {
+    float largest = 0.0F;
+    for (const float weight : weights) {
+        largest = std::max(largest, std::abs(weight));
+    }
+    return largest;
+}
+
 /// The view of a model in an area of a scene, from left to right: the two frames, each through
 /// the encoder; the predictor, given the latents of both and what a patch knows of the rest; the
 /// decoder; and the frame predicted. A box for each brick, a line for each tensor that passes,
@@ -340,6 +352,14 @@ struct ModelColours {
     if (b.fromFilter) {
         drawing.rows.emplace_back("Filter", std::format("a weighted sum of the {} x {} pixels around each pixel in the two frames, displaced as the probe moved, and a constant: {} weights, computed by the program",
                                                         PixelFilter::side, PixelFilter::side, PixelFilter::numbers));
+        if (shown.filter.size() == PixelFilter::numbers) {
+            const std::span<const float> weights{shown.filter};
+            const auto sumOf = [](std::span<const float> of) { return std::accumulate(of.begin(), of.end(), 0.0); };
+            drawing.rows.emplace_back("Its weights", std::format("what each pixel adds to the last frame. Those around it in the last frame weigh {:+.3f} together, and those in the frame before {:+.3f}: of opposite "
+                                                                 "signs, they carry on a part of what changed between the two. In the maps green adds, violet takes away, and the brightest is {:.3f}",
+                                                                 sumOf(weights.first(PixelFilter::side * PixelFilter::side)), sumOf(weights.subspan(PixelFilter::side * PixelFilter::side, PixelFilter::side * PixelFilter::side)),
+                                                                 static_cast<double>(largestOf(weights.first(PixelFilter::numbers - 1)))));
+        }
     }
     drawing.rows.emplace_back("Predicted frame", std::format("{} plus the change, each intensity kept between 0 and 1: {} rows of {} numbers, put back as an image",
                                                              b.fromFilter ? "what the filter predicts" : b.toldTheMotion ? "the last frame, displaced as the probe moved," : "the last frame", patches, b.pixels));
@@ -530,6 +550,26 @@ struct ModelColours {
     box(4, firstTop, secondBottom, ModelColours::frame,
         std::format("the frame predicted\n{} x {}\n\n{} plus the change, kept between 0 and 1", shown.geometry.width, shown.geometry.height,
                     b.fromFilter ? "what a filter predicts from the two frames" : b.toldTheMotion ? "the last frame, displaced," : "the last frame"));
+    // The weights of the filter, at the foot of the box of what they predict: a square for each pixel around the one predicted.
+    constexpr std::size_t side = PixelFilter::side;
+    const float square = std::min(9.0F, (boxWidth - 24.0F) / static_cast<float>(2 * side));
+    const float mapSide = square * static_cast<float>(side);
+    if (shown.filter.size() == PixelFilter::numbers && square >= 3.0F && secondBottom - firstTop >= mapSide + 190.0F) {
+        const float mapTop = secondBottom - 10.0F - mapSide;
+        const float brightest = largestOf(std::span{shown.filter}.first(2 * side * side));
+        for (std::size_t frame = 0; frame < 2; ++frame) { // the frame before on the left, as time goes
+            const float mapLeft = left(4) + (frame == 0 ? 8.0F : boxWidth - 8.0F - mapSide);
+            const std::size_t first = frame == 0 ? side * side : 0;
+            for (std::size_t at = 0; at < side * side; ++at) {
+                const float weight = shown.filter[first + at];
+                const float x = mapLeft + square * static_cast<float>(at % side);
+                const float y = mapTop + square * static_cast<float>(at / side);
+                shapes.push_back({.x0 = x, .y0 = y, .x1 = x + square, .y1 = y + square, .radius = 0.0F,
+                                  .colour = between(ModelColours::nothing, weight < 0.0F ? ModelColours::darker : ModelColours::lighter, brightest > 0.0F ? std::abs(weight) / brightest : 0.0F)});
+            }
+        }
+        words("the filter, on the frame before and on the last", left(4) + 7.0F, mapTop - 34.0F, left(4) + boxWidth - 4.0F, mapTop - 3.0F, CaptionPlace::Foot);
+    }
     link(0, firstMiddle, patchesSaid);
     link(0, secondMiddle, patchesSaid);
     link(1, firstMiddle, latentsSaid, shown.crosses(0, 1));
