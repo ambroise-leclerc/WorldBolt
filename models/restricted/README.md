@@ -19,4 +19,4 @@ does not exist, for this picture only.</sub>
 | File | SHA-256 | Licence | What it limits | Trained on | Read on |
 |---|---|---|---|---|---|
 
-No file is here yet: no published set was imported (roadmap, D2).
+No file is here yet: no weights were trained on a published set (roadmap, D2).

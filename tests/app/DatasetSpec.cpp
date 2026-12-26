@@ -124,6 +124,71 @@ std::string textOf(const std::filesystem::path& path) {
     return {std::istreambuf_iterator<char>{file}, std::istreambuf_iterator<char>{}};
 }
 
+const speclab::Register folderIsDescribed{"The manifest of a set is written from the files of its folder", "app,integration", [] {
+    return speclab::Test("APP-DATA-003")
+        .Then("it names every sequence under the folder in the order of their paths, each with its digest, says what whoever writes it stated, and is one the import takes; what is not a sequence, a link, and what begins with a dot are left out and given back; a sequence that cannot be read, two that would make one recording, a word a manifest cannot hold and a manifest that exists stop it with nothing written", [] {
+            const TempFile folder{"described-set"};
+            const TempFile manifest{"described.wbset"};
+            const TempFile into{"described-into"};
+            for (const TempFile* each : {&folder, &manifest, &into}) {
+                std::filesystem::remove_all(each->path());
+            }
+            std::filesystem::create_directories(folder.path() / "b");
+            std::filesystem::create_directories(folder.path() / ".hidden");
+            writeSequence(folder.path() / "b" / "first.mha", 3, 100);
+            writeSequence(folder.path() / "a.mha", 2, 5000);
+            writeSequence(folder.path() / ".hidden" / "inside.mha", 1, 0);
+            std::ofstream{folder.path() / "b" / "._first.mha"} << "what an archive made on another system adds";
+            std::ofstream{folder.path() / "README.txt"} << "what the set is";
+            std::filesystem::create_symlink(folder.path() / "a.mha", folder.path() / "link.mha");
+
+            Dataset stated = chosen();
+            stated.limits = "attribution";
+            stated.files.clear();
+            const auto described = writeManifest(stated, Modality::Ultrasound, folder.path(), manifest.path());
+            Assertions::require(described.has_value(), "the folder must be described: {}", described ? "" : described.error().message);
+            const auto read = readDataset(manifest.path());
+            Assertions::require(read.has_value() && *read == described->set, "what is written is a manifest: {}", read ? "" : read.error().message);
+            Dataset expected = stated;
+            expected.files = {{.path = "a.mha", .sha256 = *digestOf(folder.path() / "a.mha"), .modality = Modality::Ultrasound},
+                              {.path = "b/first.mha", .sha256 = *digestOf(folder.path() / "b" / "first.mha"), .modality = Modality::Ultrasound}};
+            Assertions::assertTrue(*read == expected, "it says what was stated, and names each sequence with its digest");
+            Assertions::assertTrue(described->left == std::vector<std::string>{".hidden/", "README.txt", "b/._first.mha", "link.mha"}, "what is left out is given back");
+            std::ostringstream quiet;
+            const auto imported = importDataset(*read, folder.path(), into.path(), quiet);
+            Assertions::require(imported.has_value() && imported->size() == 2, "and the import takes it: {}", imported ? "" : imported.error().message);
+
+            const std::string before = textOf(manifest.path());
+            const auto again = writeManifest(stated, Modality::Ultrasound, folder.path(), manifest.path());
+            Assertions::assertTrue(!again.has_value() && again.error().message.contains("is not written over") && textOf(manifest.path()) == before, "a manifest that exists is left as it is");
+            std::filesystem::remove(manifest.path());
+            const auto refused = [&](const Dataset& words, const std::filesystem::path& from, std::string_view said) {
+                const auto result = writeManifest(words, Modality::Ultrasound, from, manifest.path());
+                Assertions::require(!result.has_value() && result.error().message.contains(said) && !std::filesystem::exists(manifest.path()), "it is refused with '{}', not with '{}'", said,
+                                    result ? "nothing" : result.error().message);
+            };
+            Dataset wrong = stated;
+            wrong.licence = "CC BY 4.0\nl\tCC0";
+            refused(wrong, folder.path(), "licence");
+            wrong = stated;
+            wrong.name = "";
+            refused(wrong, folder.path(), "the name of the set is one field");
+            wrong = stated;
+            wrong.limits = "none, non-commercial";
+            refused(wrong, folder.path(), "its licence limits nothing, and what it limits");
+            refused(stated, folder.path() / "none", "cannot be read as a folder");
+            writeSequence(folder.path() / "b" / "a.mha", 1, 0);
+            refused(stated, folder.path(), "'a.mha' and 'b/a.mha' would make one recording");
+            std::filesystem::remove(folder.path() / "b" / "a.mha");
+            std::ofstream{folder.path() / "b" / "broken.mha"} << "ObjectType = Image\n";
+            refused(stated, folder.path(), "broken.mha' ends before its header");
+            std::filesystem::remove_all(folder.path() / "b");
+            std::filesystem::remove(folder.path() / "a.mha");
+            refused(stated, folder.path(), "holds no MetaImage sequence");
+        })
+        .Execute();
+}};
+
 const speclab::Register setBecomesRecordings{"A set is imported as recordings that say which set they are of, or not at all", "app,integration", [] {
     return speclab::Test("APP-DATA-002")
         .Then("every file is checked against its digest before anything is written; each sequence becomes a recording whose stream names its set, its version and its licence, whose data keeps its origin, and whose frames are those of the file; an index says what each was made from and what was lost; a file that is not the one the manifest states, a missing one, and anything that exists stop the import with nothing kept", [] {

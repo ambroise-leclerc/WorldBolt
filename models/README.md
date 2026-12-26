@@ -275,6 +275,36 @@ when the second pulsates, and that of persistence by as much or more, but on sce
 two grow alike. It predicts patch by patch, and a patch at the edge of a cavity looks the same
 whichever cavity it is of: that may be why, and it was not measured. The probe was not swept.
 
+## On acquired images
+
+Every version was trained on simulated and synthetic data. For the first time, the models were run on
+images acquired by a probe: two sequences of a published set, "Freehand ultrasound without external
+trackers" (Zenodo 7740734, version v2, CC BY 4.0 as stated, read on 2026-12-26), a forearm seen by a
+probe that is moved along it by hand, 640 x 480, about 20 frames a second as its publisher says. They
+are the two smallest files of its 228. Mean squared error; versions 1 to 4 and 6 on the reference backend
+(`worldbolt-train --score`), versions 5 and 7 on the Vulkan backend. Measured on 2026-12-26.
+
+| Sequence | Frames | Persistence | Linear | v1 | v2 | v3 | v4 | v5 | v6 | v7 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `LH_Par_L_20220411_182023` | 137 | **0.000683** | 0.001395 | 0.010181 | 0.193680 | 0.007500 | 0.001896 | 0.000843 | 0.002461 | 0.001653 |
+| `RH_Par_L_20220415_175630` | 153 | **0.000606** | 0.001242 | 0.015490 | 0.215560 | 0.010624 | 0.002409 | 0.000768 | 0.003433 | 0.002039 |
+
+What these figures say and do not say:
+- **No version is below persistence on them.** Every one is worse than showing the frame before: version
+  5 has 1.2 and 1.3 times its error, version 7 has 2.4 and 3.4, version 6 has 3.6 and 5.7, version 2
+  some 300. What holds on unseen simulated scenes does not hold here, and nothing measured on
+  simulated data said that it would.
+- **The order of the versions is another**: version 5 is the nearest by far, and below the linear
+  extrapolation, where version 6 is the best of the table of unseen simulated scenes. Why was not
+  measured.
+- **Persistence is strong here**: 32 % of the pixels are the same in every tenth frame looked at, most of
+  them outside the sector the probe sees.
+- The probe moves, and the models are told nothing of it: the poses in the header are not read
+  (ADR-019). How much of the error that makes was not measured.
+- Two sequences, of two forearms, one kind of path: not the set, and nothing about ultrasound images in
+  general. They were chosen for their size alone.
+- The recordings, the files and any image made from them are not in the repository.
+
 ## The candidates of a training
 
 A training measures its weights every so many steps, and writes those of its last step, or with

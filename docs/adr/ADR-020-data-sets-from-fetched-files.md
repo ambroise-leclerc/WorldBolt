@@ -2,10 +2,11 @@
 
 ## Status
 Accepted (2026-12-25) by the author of the workshop. It was proposed the same day, with the import
-implemented and tried on files built for it; no published set was imported yet.
+implemented and tried on files built for it; no published set was imported yet. Two
+sequences of one were on 2026-12-26 (Verification).
 
 ## Context
-The workshop has never read an acquired sequence that someone published. The roadmap asks for a
+When this was written the workshop had never read an acquired sequence that someone published. The roadmap asks for a
 way in (track D, epic D1): "a tool like the one for weights: fetch a set at a pinned version,
 check it, record its licence, convert it to recordings". The survey of what can be downloaded
 ([datasets](../datasets.md)) lists 34 sets, from 1.3 GB to hundreds, each behind its own host,
@@ -58,8 +59,14 @@ the workshop least: a person who may use a set knows where it is and how to get 
 6. **A manifest is not a licence.** The workshop quotes what the publisher stated and does not
    say what it allows. Which sets may feed weights that are committed is another decision, the
    author's (roadmap, D6).
-7. **What is read is what the workshop reads**: MetaImage sequences, uncompressed (ADR-019). A
-   set in another format waits for its reader.
+7. **What is read is what the workshop reads**: MetaImage sequences, compressed or not (ADR-019).
+   A set in another format waits for its reader.
+8. *(added on 2026-12-26)* **A manifest is written from the folder of a set** (`worldbolt-data
+   --describe`): every sequence under it, with its SHA-256. The digests are the files'; the name, the
+   version, the address, the licence, the day it was read and the origin are what whoever writes it
+   states, and none has a default, so that no manifest says a licence nobody read. What is left out,
+   files of other formats, links, and names that begin with a dot, is counted and said. A sequence
+   the import would refuse stops it. Nothing is written over.
 
 ## Alternatives Considered
 - **A fetch tool in the workshop**, as the one for weights (`tools/weights`, in Python). Not
@@ -81,10 +88,12 @@ the workshop least: a person who may use a set knows where it is and how to get 
   holds nothing of the day or of the machine.
 
 ### Negative
-- Fetching is by hand. A set of several hundred files needs a manifest of as many lines:
-  `worldbolt-data --digest` prints the digests, and nothing writes the manifest.
-- Only uncompressed MetaImage sequences. The first set the roadmap names (D2) is to be looked at
-  for its format before anything is promised of it.
+- Fetching is by hand. A digest taken from the files that were fetched says that they did not
+  change since, and not that they are what the publisher put there: where a publisher states
+  digests of its own, comparing them is still by hand.
+- Only MetaImage sequences. The first set the roadmap names (D2) is to be looked at
+  for its format before anything is promised of it. It was, on 2026-12-26: it holds MP4 and PNG files,
+  and is not read.
 - The index is text for a person, not a format a tool reads back.
 
 ### Risks
@@ -100,4 +109,8 @@ the workshop least: a person who may use a set knows where it is and how to get 
   the one stated, or missing, stops the import with nothing written; each recording replayed
   names its set and gives the frames of its file; what exists is not written over; a file the
   reader cannot read leaves no recording.
-- Not verified: any published set. None was fetched.
+- `APP-DATA-003`: the manifest of a folder built in the scenario names its sequences and is one the
+  import takes; what is left out is given back, and what the import would refuse is refused.
+- By hand, on 2026-12-26: two of the 228 sequences of a published set (Zenodo 7740734, version v2, CC BY
+  4.0 as stated) were described and imported, 153 and 137 frames of 640 x 480. A recording of a file
+  was the same as one of its elements decompressed by zlib. The set was not fetched whole.

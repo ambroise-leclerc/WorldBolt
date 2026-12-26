@@ -2,7 +2,7 @@
 
 ## Status
 Accepted (2026-12-25) by the author of the workshop. It was proposed the same day, with the
-reader implemented and tried on files built in scenarios; no published set was read with it yet.
+reader implemented and tried on files built in scenarios; no published set was read with it then.
 
 ## Context
 The workshop reads volumes (NIfTI, ADR-014) and DICOM images (ADR-015). A world model learns from
@@ -75,7 +75,8 @@ D6).
 (every element type), SRC-MHA-003 (what is refused, with the reason), SRC-MHA-004 (compressed
 files), SRC-INFLATE-001 and SRC-INFLATE-002 (the decoder: streams made by zlib, and damaged ones). Every file is built in the
 scenarios, byte by byte: no file of real data is used or needed. `app_spec`: a run on such a file
-(APP-MHA-001). No public set was read with it: that is epic D2.
+(APP-MHA-001). Two sequences of a published set were read with it on 2026-12-26 (ADR-020, Verification): both
+are compressed, and their header holds a pose for each frame, which is ignored.
 
 Tried once by hand, outside the scenarios, on 2026-12-26, against zlib 1.3.2: 400
 files compressed at four levels, with five strategies and two sizes of window and of memory, from
