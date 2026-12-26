@@ -116,6 +116,25 @@ const speclab::Register cameraTimes{"The frames of a camera bear its own numbers
         .Execute();
 }};
 
+const speclab::Register cameraTaken{"A camera says when its last image was taken, and what it missed", "sources,unit", [] {
+    return speclab::Test("SRC-CAM-004")
+        .Then("nothing before the first; then the time of the image given on the clock of the machine, whether the driver gave it, and the images missed since the first", [] {
+            const CameraFormat format{.name = "a scripted camera", .geometry = {4, 4}, .bytesPerRow = 8, .framesPerSecond = 30.0};
+            const auto at = [&](std::uint64_t sequence, int milliseconds) { return imageOf(format, sequence, std::chrono::milliseconds{milliseconds}, [](std::uint32_t, std::uint32_t) { return 51; }); };
+            CameraImage untimed = at(13, 5200);
+            untimed.timed = false;
+            const auto source = CameraSource::create(std::make_shared<ScriptedCamera>(format, std::vector{at(10, 5000), at(11, 5040), untimed}), {2, 2});
+            Assertions::require(source.has_value() && !(*source)->taken().has_value(), "no image was given yet");
+            for (const auto& [milliseconds, timed, missed] : {std::tuple{5000, true, 0ULL}, std::tuple{5040, true, 0ULL}, std::tuple{5200, false, 1ULL}}) {
+                Assertions::require((*source)->next().has_value(), "a frame for each image");
+                const auto taken = (*source)->taken();
+                Assertions::assertTrue(taken && taken->at.time_since_epoch() == std::chrono::milliseconds{milliseconds} && taken->byTheDevice == timed && taken->missed == missed,
+                                       std::format("the image of {} ms", milliseconds));
+            }
+        })
+        .Execute();
+}};
+
 const speclab::Register notCameras{"What is not a camera is refused with the reason", "sources,unit", [] {
     return speclab::Test("SRC-CAM-003")
         .Then("a path where there is nothing, and a file that is no camera", [] {

@@ -241,6 +241,7 @@ struct Run {
     ChosenModel chosen;
     std::optional<Session> session;
     MetricsSink metrics;
+    LatenessSink lateness; ///< Of a source that does not wait. Empty for the others.
     std::unique_ptr<GuidanceSink> guidance;
     std::unique_ptr<ComparedModel> compared; ///< The second predictor run on the same frames, when one was asked for.
     std::unique_ptr<RecordingSink> recording;
@@ -279,6 +280,7 @@ struct Run {
         session.setActions(*actions);
     }
     session.attach(run->metrics);
+    session.attach(run->lateness);
     if (options.compare) {
         // A second predictor on the same frames: a sink, so that the session measures what it would have alone.
         if (*options.compare == ModelKind::Learned) {
@@ -446,6 +448,11 @@ struct Run {
     return computed;
 }
 
+/// Ages, as a line of a run or of a window says them.
+[[nodiscard]] std::string agesInWords(const Ages& ages) {
+    return std::format("mean {:.0f} ms, {:.0f} ms at worst", ages.mean() * 1e3, ages.worst * 1e3);
+}
+
 /// What a run measured, as the lines printed when it is over.
 [[nodiscard]] std::string summary(const Run& run, const Options& options) {
     const PredictionStatistics& statistics = run.metrics.statistics();
@@ -467,6 +474,13 @@ struct Run {
     if (const auto* const camera = dynamic_cast<const CameraSource*>(run.scene.source.get())) {
         text += std::format("camera      {} images it took between these frames were not read; {}\n", camera->missed(),
                             stream.framesPerSecond > 0.0 ? std::format("it states {:g} a second, and can give fewer", stream.framesPerSecond) : std::string{"it does not state how many it takes a second"});
+    }
+    if (const LatenessStatistics& late = run.lateness.statistics(); late.received.count != 0) {
+        text += std::format("age         of an image when it reached the session: {}{}\n", agesInWords(late.received),
+                            late.untimed == 0 ? "" : ", from when it came: the camera does not say when it was taken");
+        if (late.predicted.count != 0) {
+            text += std::format("            when the prediction of it was ready: {}\n", agesInWords(late.predicted));
+        }
     }
     if (statistics.scoredFrames > 0) {
         text += std::format("mean MSE    {:.6f}\n", statistics.meanSquaredError);

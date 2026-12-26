@@ -63,6 +63,10 @@ public:
 
     /// The next frame of the stream, or an EndOfStream error after the last one.
     [[nodiscard]] virtual Result<Frame> next() = 0;
+
+    /// When the last frame given was taken, for a source of what goes on by itself. Nothing for one that is computed or read
+    /// from a file, whose frames have no age, and before the first frame.
+    [[nodiscard]] virtual std::optional<Taken> taken() const noexcept { return std::nullopt; }
 };
 
 struct SyntheticUltrasoundConfig {

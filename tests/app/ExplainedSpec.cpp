@@ -230,4 +230,44 @@ const speclab::Register figuresAreTheSessions{"Every line of a session says wher
         .Execute();
 }};
 
+const speclab::Register agesAreSaid{"A window says how old the images of a camera are, and how many it missed", "app,unit", [] {
+    return speclab::Test("APP-EXPLAIN-002")
+        .Then("when they reached the session, when their prediction was ready and when they were given to the window; how long ago when they stay; whether the time is the camera's; and nothing of it for a source that waits", [] {
+            using namespace std::chrono_literals;
+            Conducted state;
+            const ConductedWith with;
+            const auto lists = [&](std::string_view view, std::string_view label) {
+                return std::ranges::any_of(explainedFigures(state, with, nullptr, Totals{}, view), [&](const Explained& line) { return line.label == label; });
+            };
+            for (const std::string_view label : {"Image age", "Prediction ready", "Shown", "Images missed"}) {
+                Assertions::assertTrue(!lists("", label) && !lists("source", label), std::format("'{}' is not said of a source that waits", label));
+            }
+            state.late.emplace();
+            LatenessStatistics& late = state.late->session;
+            late.received.add(30ms);
+            late.received.add(50ms);
+            late.received.add(34ms);
+            late.predicted.add(52ms);
+            late.predicted.add(36ms);
+            late.missed = 2;
+            state.late->given.add(70ms);
+            state.late->given.add(48ms);
+            for (const std::string_view view : {"", "source"}) {
+                const auto rows = explainedFigures(state, with, nullptr, Totals{}, view);
+                Assertions::assertEqual(std::string{"34 ms when it reached the session (mean 38 ms, 50 ms at worst)"}, lineOf(rows, "Image age").value);
+                Assertions::assertEqual(std::string{"36 ms after the image it is of (mean 44 ms, 52 ms at worst)"}, lineOf(rows, "Prediction ready").value);
+                Assertions::assertEqual(std::string{"48 ms after it was taken (mean 59 ms, 70 ms at worst)"}, lineOf(rows, "Shown").value);
+                Assertions::assertEqual(std::string{"2 of the 5 the camera took"}, lineOf(rows, "Images missed").value);
+                Assertions::assertTrue(lineOf(rows, "Image age").from.contains("the camera's driver gives the image") && lineOf(rows, "Shown").from.contains("the screen take after that is not in it") &&
+                                           lineOf(rows, "Prediction ready").from.contains("never ahead of what it predicts") && lineOf(rows, "Images missed").from.contains("while the session is paused"),
+                                       "and each says what it leaves out");
+            }
+            late.untimed = 1;
+            Assertions::assertTrue(lineOf(explainedFigures(state, with, nullptr, Totals{}, ""), "Image age").from.contains("does not say when it was taken"), "an age from when it came is said to be one");
+            state.late->standing = 12.34;
+            Assertions::assertEqual(std::string{"an image of 12.3 s ago, which stays"}, lineOf(explainedFigures(state, with, nullptr, Totals{}, ""), "Shown").value);
+        })
+        .Execute();
+}};
+
 } // namespace

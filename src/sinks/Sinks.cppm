@@ -14,6 +14,13 @@ import worldbolt.recording;
 
 export namespace worldbolt {
 
+/// How late a step is on what goes on by itself: how old its frame was, counted from when it was taken.
+struct Lateness {
+    Taken taken;
+    std::chrono::nanoseconds received{0}; ///< When the source gave it to the session.
+    std::optional<std::chrono::nanoseconds> predicted{}; ///< When the prediction it is scored against was ready. Nothing without one.
+};
+
 /// One step of a session: the frame that was observed and, when the model was ready, the frame it
 /// had predicted for this step before seeing it. Both references are valid during `consume` only.
 struct Step {
@@ -24,6 +31,8 @@ struct Step {
     /// What was done to the scene since the frame before, when the session is told: the action
     /// that led to `observed` (ADR-007). Null in a session without actions.
     const Action* action{nullptr};
+    /// Nothing for a source whose frames wait to be asked for.
+    std::optional<Lateness> late{};
 };
 
 class Sink {
@@ -129,6 +138,57 @@ private:
     PredictionStatistics statistics_;
     double sum_{0.0};
     double timeSum_{0.0};
+};
+
+/// Ages in seconds, as they are added.
+struct Ages {
+    std::uint64_t count{0};
+    double last{0.0};
+    double worst{0.0};
+    double sum{0.0};
+
+    void add(std::chrono::nanoseconds age) noexcept {
+        last = std::chrono::duration<double>{age}.count();
+        worst = count == 0 ? last : std::max(worst, last);
+        sum += last;
+        ++count;
+    }
+    [[nodiscard]] double mean() const noexcept { return count == 0 ? 0.0 : sum / static_cast<double>(count); }
+};
+
+/// What a LatenessSink has kept so far.
+struct LatenessStatistics {
+    Ages received;             ///< Of the frames when they reached the session.
+    Ages predicted;            ///< Of the frames when the prediction of them was ready.
+    std::uint64_t missed{0};   ///< Images that were not taken, since the first frame.
+    std::uint64_t untimed{0};  ///< Frames whose device did not say when they were taken: their age is from when they came.
+    std::optional<std::chrono::steady_clock::time_point> lastTaken{};
+
+    /// The images the device counted from the first frame given to the last.
+    [[nodiscard]] std::uint64_t counted() const noexcept { return received.count + missed; }
+};
+
+/// Keeps how old the frames of a source that does not wait are, and how many it missed. Stays empty for the other sources.
+class LatenessSink final : public Sink {
+public:
+    [[nodiscard]] Result<void> consume(const Step& step) override {
+        if (!step.late) {
+            return {};
+        }
+        statistics_.received.add(step.late->received);
+        if (step.late->predicted) {
+            statistics_.predicted.add(*step.late->predicted);
+        }
+        statistics_.missed = step.late->taken.missed;
+        statistics_.untimed += step.late->taken.byTheDevice ? 0U : 1U;
+        statistics_.lastTaken = step.late->taken.at;
+        return {};
+    }
+
+    [[nodiscard]] const LatenessStatistics& statistics() const noexcept { return statistics_; }
+
+private:
+    LatenessStatistics statistics_;
 };
 
 } // namespace worldbolt

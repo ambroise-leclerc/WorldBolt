@@ -45,6 +45,7 @@ public:
         }
         const auto beforeSource = std::chrono::steady_clock::now();
         auto observed = source_->next();
+        const auto arrived = std::chrono::steady_clock::now();
         told(Part::Source, beforeSource);
         if (!observed) {
             if (observed.error().code != ErrorCode::EndOfStream) {
@@ -65,18 +66,27 @@ public:
         }
         const auto before = std::chrono::steady_clock::now();
         auto predicted = model_->predict(1);
-        const auto took = std::chrono::steady_clock::now() - before;
+        const auto ready = std::chrono::steady_clock::now();
+        const auto took = ready - before;
         if (!predicted && predicted.error().code != ErrorCode::NotReady) {
             return std::unexpected(predicted.error());
         }
         if (predicted) {
             told(Part::Predict, before);
         }
+        std::optional<Lateness> late;
+        if (const auto taken = source_->taken(); taken) {
+            late = Lateness{.taken = *taken, .received = arrived - taken->at};
+            if (predicted) {
+                late->predicted = ready - taken->at;
+            }
+        }
         const Step current{.observed = *observed,
                            .predicted = predicted ? &*predicted : nullptr,
                            .predictionTime = predicted ? std::chrono::duration_cast<std::chrono::nanoseconds>(took)
                                                        : std::chrono::nanoseconds{0},
-                           .action = action ? &*action : nullptr};
+                           .action = action ? &*action : nullptr,
+                           .late = late};
         const auto beforeSinks = std::chrono::steady_clock::now();
         for (Sink* sink : sinks_) {
             if (auto consumed = sink->consume(current); !consumed) {

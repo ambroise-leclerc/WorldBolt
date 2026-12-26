@@ -45,7 +45,7 @@
 | `worldbolt.models.transformer` | `src/models/Transformer.cppm` | `models_spec`, by the two encoders made of it (MOD-VISION-001, MOD-VIDEO-001) |
 | `worldbolt.sources.metaimage` | `src/sources/MetaImage.cppm` | `sources_spec` (SRC-MHA-001 to SRC-MHA-007) |
 | `worldbolt.sources.png` | `src/sources/Png.cppm` | `sources_spec` (SRC-PNG-001 to SRC-PNG-003) |
-| `worldbolt.sources.camera` | `src/sources/Camera.cppm`, `src/sources/CameraLinux.cpp`, `src/sources/CameraAbsent.cpp` | `sources_spec` (SRC-CAM-001 to SRC-CAM-003); the reading of a real camera by hand (ADR-024) |
+| `worldbolt.sources.camera` | `src/sources/Camera.cppm`, `src/sources/CameraLinux.cpp`, `src/sources/CameraAbsent.cpp` | `sources_spec` (SRC-CAM-001 to SRC-CAM-004); the reading of a real camera by hand (ADR-024) |
 | `worldbolt.sources.inflate` | `src/sources/Inflate.cppm` | `sources_spec` (SRC-INFLATE-001, SRC-INFLATE-002) |
 | `worldbolt.training` | `src/training/Training.cppm` | `training_spec` |
 | `worldbolt.app.train`, `worldbolt-train` | `app/Train.cppm`, `app/TrainMain.cpp` | `app_spec` (APP-TRAIN-001, APP-TRAIN-002, APP-TRAIN-003, APP-TRAIN-004, APP-LOOP-001, APP-LOOP-002) |
@@ -234,6 +234,11 @@ Measured on the development machine, 240 frames at 128 x 128, drift of 4 mm in 4
 **Session.** `Session` holds non-owning pointers to its source, model and sinks, which must
 outlive it. `step` returns `false` at the end of the stream after finishing the sinks; an error of
 the source other than `EndOfStream` is returned as it is and leaves the session unfinished.
+
+**Ages.** `Source::taken` gives when the last frame was taken, on the steady clock, for a source that does not wait. The session
+reads that clock when the source returns and when the model does, and puts both ages in the step; `LatenessSink` keeps them. `ShownSession` reads it
+once more when the scene that has the image was drawn for a window, once for an image. On Linux the time of the driver is of the monotonic clock,
+which is the steady clock of the library; where the driver does not say so, the age is from when the image came.
 
 **Metrics.** `MetricsSink` keeps a running sum of the per-step mean squared errors in a `double`.
 The mean is over scored steps, so the first frames (before the model is ready) do not count.

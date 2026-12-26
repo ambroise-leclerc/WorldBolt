@@ -356,6 +356,80 @@ const speclab::Register predictionTime{"The time a model takes to predict is mea
         .Execute();
 }};
 
+/// A source of what goes on by itself: each frame was taken 20 ms before it is given, and two images were missed before the third.
+class LiveSource final : public Source {
+public:
+    [[nodiscard]] const StreamDescription& description() const noexcept override { return inner_.description(); }
+    [[nodiscard]] Result<Frame> next() override {
+        auto frame = inner_.next();
+        if (frame) {
+            ++given_;
+            taken_ = Taken{.at = std::chrono::steady_clock::now() - std::chrono::milliseconds{20}, .byTheDevice = given_ != 2, .missed = given_ >= 3 ? 2U : 0U};
+        }
+        return frame;
+    }
+    [[nodiscard]] std::optional<Taken> taken() const noexcept override { return taken_; }
+
+private:
+    ScriptedSource inner_{{0.1F, 0.2F, 0.3F, 0.4F}};
+    std::uint64_t given_{0};
+    std::optional<Taken> taken_;
+};
+
+/// Keeps how late each step was, and the most it can have been: its age when the step reached the sinks.
+class LateSink final : public Sink {
+public:
+    [[nodiscard]] Result<void> consume(const Step& step) override {
+        late.push_back(step.late);
+        most.push_back(step.late ? std::chrono::steady_clock::now() - step.late->taken.at : std::chrono::nanoseconds{0});
+        return {};
+    }
+    std::vector<std::optional<Lateness>> late;
+    std::vector<std::chrono::nanoseconds> most;
+};
+
+const speclab::Register howLate{"A session on a source that does not wait says how old its frames are", "session,unit", [] {
+    return speclab::Test("SES-LATE-001")
+        .Then("the age of a frame is counted from when it was taken to when it reached the session, and to when the prediction of it was ready; the images missed are those the source says; "
+              "and a source whose frames wait has none of it", [] {
+            using namespace std::chrono_literals;
+            LiveSource source;
+            SlowModel model; // 3 ms for a prediction
+            LatenessSink lateness;
+            LateSink each;
+            Session session{source, model};
+            session.attach(lateness);
+            session.attach(each);
+            Assertions::require(session.run().has_value() && each.late.size() == 4, "four steps");
+            std::chrono::nanoseconds sum{0};
+            std::chrono::nanoseconds worst{0};
+            for (std::size_t step = 0; step < 4; ++step) {
+                Assertions::require(each.late[step].has_value(), "every step says how late it is");
+                const Lateness& late = *each.late[step];
+                Assertions::assertTrue(late.received >= 20ms && late.received <= each.most[step], "a frame is as old as it was made, and no older than when the sinks had it");
+                Assertions::assertTrue(late.predicted.has_value() == (step != 0), "the first has no prediction");
+                if (late.predicted) {
+                    Assertions::assertTrue(*late.predicted >= late.received + 3ms && *late.predicted <= each.most[step], "the time the model takes is added");
+                }
+                sum += late.received;
+                worst = std::max(worst, late.received);
+            }
+            const LatenessStatistics& kept = lateness.statistics();
+            Assertions::assertTrue(kept.received.count == 4 && kept.predicted.count == 3 && kept.missed == 2 && kept.counted() == 6 && kept.untimed == 1, "four frames, three predictions, two images missed of six, one not timed");
+            Assertions::assertNear(std::chrono::duration<double>{sum}.count() / 4.0, kept.received.mean(), 1e-9, "the mean");
+            Assertions::assertNear(std::chrono::duration<double>{worst}.count(), kept.received.worst, 1e-12, "the worst");
+            Assertions::assertNear(std::chrono::duration<double>{each.late[3]->received}.count(), kept.received.last, 1e-12, "the last");
+
+            ScriptedSource waits{{0.1F, 0.2F}};
+            PersistenceModel repeats;
+            LatenessSink none;
+            Session still{waits, repeats};
+            still.attach(none);
+            Assertions::assertTrue(still.run().has_value() && none.statistics().received.count == 0 && none.statistics().counted() == 0 && !none.statistics().lastTaken, "a frame that waits to be asked for has no age");
+        })
+        .Execute();
+}};
+
 const speclab::Register recordThenReplay{"A recorded session replays to the same figures", "session,integration", [] {
     return speclab::Test("SES-REPLAY-001")
         .Then("persistence scores the same on the synthetic stream and on its recording", [] {

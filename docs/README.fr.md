@@ -147,7 +147,8 @@ build-gcc/app/worldbolt --source dicom --input serie/ --window -160:240 --frames
 build-gcc/app/worldbolt --source png --input images/ --modality ultrasound --frames 0
 
 # Une caméra reliée à la machine, sous Linux. Elle voit quiconque est devant elle : il vous revient
-# d'établir que ces personnes sont d'accord. Rien n'est gardé sans --record (ADR-024)
+# d'établir que ces personnes sont d'accord. Rien n'est gardé sans --record. Le panneau
+# dit l'âge de ses images (ADR-024)
 build-gcc/app/worldbolt --source camera --input /dev/video0 --view
 
 # La page, dans votre navigateur (Entrée dans le terminal pour arrêter) ; avec des poids, elle

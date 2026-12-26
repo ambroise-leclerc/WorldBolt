@@ -22,6 +22,7 @@ import worldbolt.app.shown;
 import worldbolt.app.devices;
 import worldbolt.app.compared;
 import worldbolt.app.conductor;
+import worldbolt.app.run;
 
 export namespace worldbolt::app {
 
@@ -41,6 +42,36 @@ struct Explained {
 constexpr std::string_view fromTheEvents =
     "counted from the events the engine published since the session was last started: each kernel, each batch and each byte moved is an "
     "event it wrote into a stream; this view reads that stream, and the engine never does (ADR-017, point 7)";
+
+/// How old the images of a source that does not wait are, and how many were missed. No line for the other sources.
+[[nodiscard]] std::vector<Explained> explainedLateness(const Conducted& state) {
+    if (!state.late || state.late->session.received.count == 0) {
+        return {};
+    }
+    const LatenessStatistics& late = state.late->session;
+    const auto now = [](double seconds) { return std::format("{:.0f} ms", seconds * 1e3); };
+    const std::string since = late.untimed == 0 ? "from the time the camera's driver gives the image, on the clock of the machine; what the camera did before that time is not in it"
+                                                : "from when the image came to the workshop, since the camera's driver does not say when it was taken: the image is older than that, by what is not known";
+    std::vector<Explained> rows{{"Image age", std::format("{} when it reached the session ({})", now(late.received.last), agesInWords(late.received)), false,
+                                 "how old the last image was when the source gave it to the session, then the mean and the largest since it was last started; " + since}};
+    if (late.predicted.count != 0) {
+        rows.push_back({"Prediction ready", std::format("{} after the image it is of ({})", now(late.predicted.last), agesInWords(late.predicted)), false,
+                        "how old the last image was when the prediction of it was ready: the model predicts it without having seen it, but only once it is there, so that this "
+                        "prediction is never ahead of what it predicts; " + since});
+    }
+    if (state.late->standing) {
+        rows.push_back({"Shown", std::format("an image of {:.1f} s ago, which stays", *state.late->standing), false,
+                        "the session does not step: how long ago the image that stays shown was taken, when this line was read; " + since});
+    } else if (state.late->given.count != 0) {
+        rows.push_back({"Shown", std::format("{} after it was taken ({})", now(state.late->given.last), agesInWords(state.late->given)), false,
+                        "how old the observed image was when it was given to the window, drawn, the first time it was: what the window and the screen take after that is not in it, "
+                        "nor how long it stays there until the next; " + since});
+    }
+    rows.push_back({"Images missed", std::format("{} of the {} the camera took", late.missed, late.counted()), false,
+                    "the images the camera counted between the first and the last given to the session, and that it did not take: the newest is always taken, and those that waited are left. "
+                    "The camera goes on while the session is paused: what it takes then is missed too"});
+    return rows;
+}
 
 /// What a session is, for a view of the window: the whole session, its source alone, or its arm.
 [[nodiscard]] std::vector<Explained> explainedFacts(const Conducted& state, const ConductedWith& with, std::string_view view) {
@@ -75,9 +106,11 @@ constexpr std::string_view fromTheEvents =
                             "its source ended, or stopped by a step that failed, with the reason"};
     if (view == "source") {
         // The window of the source: what it gave, and whether the session takes it.
-        return {{"Frames", std::format("{} given to the session", state.statistics.frames), false,
-                 "counted by the session: one for each frame it took from the source since it was last started"},
-                session};
+        std::vector<Explained> rows{{"Frames", std::format("{} given to the session", state.statistics.frames), false,
+                                     "counted by the session: one for each frame it took from the source since it was last started"}};
+        rows.append_range(explainedLateness(state));
+        rows.push_back(session);
+        return rows;
     }
     if (view == "arm") {
         std::vector<Explained> rows{session};
@@ -140,6 +173,7 @@ constexpr std::string_view fromTheEvents =
                         "the time the model took to give its prediction, read by the session on the clock of the machine around that call alone: the "
                         "mean and the largest over the frames scored. Drawing and the source are not in it"});
     }
+    rows.append_range(explainedLateness(state));
     if (state.arm) {
         // Said here too: the view of the arm can be closed, and an arm that no longer sees what it follows is not to be missed.
         if (std::string found = whetherFound(*state.arm); !found.empty()) {
