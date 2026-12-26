@@ -41,6 +41,8 @@ struct TrainOptions {
     std::size_t batch{16};
     std::uint64_t seed{1};
     bool actions{false};      ///< Train the model that is told the motion of the probe.
+    std::size_t margin{0};    ///< The pixels the encoder of the model sees on each side of a patch.
+    std::size_t latent{training::Shape{}.latent}; ///< The numbers of a latent. The hidden layers are as many times wider as it is.
     unsigned threads{0};      ///< 0: as many as the machine has.
     std::uint64_t report{1000}; ///< Measure on the validation recording every so many steps.
     /// Judge each candidate of a training as a guide of the simulated arm, and choose on both the
@@ -98,6 +100,10 @@ constexpr std::string_view trainUsage =
     "  --output FILE       the weights file to write; a file that exists is never written over\n"
     "  --actions           train the model that is told how the probe moved: recordings that carry\n"
     "                      actions tell it, the others are taken as a probe that did not move\n"
+    "  --margin N          with --actions: train the model whose encoder also sees N pixels on each\n"
+    "                      side of a patch, 1 to 8 (default: none, the patch alone)\n"
+    "  --latent N          the numbers a patch is encoded in, a multiple of 32 up to 512 (default:\n"
+    "                      64); the hidden layers are as many times wider or narrower\n"
     "  --steps N           steps of the training (default: 6000)\n"
     "  --latent-steps N    train the prediction N frames ahead: the frames after the next are each\n"
     "                      predicted in the latent space from the latent predicted before it, where\n"
@@ -170,6 +176,7 @@ constexpr std::string_view trainUsage =
 
 [[nodiscard]] Result<TrainOptions> parseTrainOptions(std::span<const std::string_view> arguments) {
     TrainOptions options;
+    bool latentGiven = false;
     bool judging = false;
     bool asking = false;
     bool scoring = false;
@@ -270,6 +277,33 @@ constexpr std::string_view trainUsage =
                 return std::unexpected(by.error());
             }
             options.anticipateBy = *by;
+        } else if (argument == "--latent") {
+            const auto text = value();
+            if (!text) {
+                return std::unexpected(text.error());
+            }
+            const auto parsed = number(argument, *text, 32);
+            if (!parsed) {
+                return std::unexpected(parsed.error());
+            }
+            if (*parsed > 512 || *parsed % 32 != 0) {
+                return fail(ErrorCode::InvalidArgument, std::format("--latent is a multiple of 32, 512 at most, not {}", *parsed));
+            }
+            options.latent = static_cast<std::size_t>(*parsed);
+            latentGiven = true;
+        } else if (argument == "--margin") {
+            const auto text = value();
+            if (!text) {
+                return std::unexpected(text.error());
+            }
+            const auto parsed = number(argument, *text, 1);
+            if (!parsed) {
+                return std::unexpected(parsed.error());
+            }
+            if (*parsed > training::Shape{}.patch) {
+                return fail(ErrorCode::InvalidArgument, std::format("--margin is {} pixels at most, the side of a patch, not {}", training::Shape{}.patch, *parsed));
+            }
+            options.margin = static_cast<std::size_t>(*parsed);
         } else if (argument == "--latent-steps" || argument == "--horizon") {
             const auto text = value();
             if (!text) {
@@ -344,6 +378,12 @@ constexpr std::string_view trainUsage =
     if (options.anticipateBy != Anticipation::GoesOn && options.anticipate.empty()) {
         return fail(ErrorCode::InvalidArgument, "--anticipate-by is only used with --anticipate");
     }
+    if (latentGiven && (lookingAhead || scoring || scoringOn || asking || judging)) {
+        return fail(ErrorCode::InvalidArgument, "--latent is only used with a training: weights say their own sizes");
+    }
+    if (options.margin != 0 && (!options.actions || lookingAhead || scoring || scoringOn || asking || judging)) {
+        return fail(ErrorCode::InvalidArgument, "--margin is only used with a training with --actions: weights say their own margin");
+    }
     if (options.keepCandidates && (lookingAhead || scoring || scoringOn || asking || judging)) {
         return fail(ErrorCode::InvalidArgument, "--candidates is only used with a training: it keeps the weights of the steps a training measures");
     }
@@ -386,6 +426,18 @@ constexpr std::string_view trainUsage =
         return fail(ErrorCode::InvalidArgument, "a training needs recordings, --validation and --output");
     }
     return options;
+}
+
+/// The sizes of the model a training is asked for.
+[[nodiscard]] training::Shape shapeOf(const TrainOptions& options) {
+    constexpr training::Shape usual;
+    const auto widened = [&](std::size_t hidden) { return hidden * options.latent / usual.latent; };
+    return {.latent = options.latent,
+            .encoderHidden = widened(usual.encoderHidden),
+            .predictorHidden = widened(usual.predictorHidden),
+            .decoderHidden = widened(usual.decoderHidden),
+            .actions = options.actions,
+            .margin = options.margin};
 }
 
 /// A recording read whole, as a training takes it.
@@ -440,6 +492,26 @@ struct LoadedStream {
     return compute::Tensor::fromFloats({frame.geometry().height, frame.geometry().width}, frame.pixels());
 }
 
+/// What a training makes, in words: what it is told, and its sizes when they are not the usual ones.
+[[nodiscard]] std::string modelInWords(const TrainOptions& options) {
+    std::string text{options.actions ? "told the motion of the probe" : "told nothing"};
+    if (options.margin != 0) {
+        text += std::format(", that sees {} pixel{} around each patch", options.margin, options.margin == 1 ? "" : "s");
+    }
+    if (options.latent != training::Shape{}.latent) {
+        text += std::format(", with latents of {} numbers", options.latent);
+    }
+    return text;
+}
+
+/// Says in the metadata of a weights file which format weights of this shape are of.
+void nameFormat(std::map<std::string, std::string, std::less<>>& metadata, const training::Shape& shape) {
+    metadata["format"] = shape.margin != 0 ? PatchPredictor::formatWithMargin : shape.actions ? PatchPredictor::formatWithActions : PatchPredictor::format;
+    if (shape.margin != 0) {
+        metadata["margin"] = std::to_string(shape.margin);
+    }
+}
+
 /// The bytes of the weights file of a training: its weights, where they come from, and one
 /// example for the engine to reproduce, taken from the validation stream: two frames, how the
 /// probe moved around them, and the frame the weights predict, computed here in the precision
@@ -470,7 +542,7 @@ struct LoadedStream {
     if (weights.shape.actions) {
         tensors->emplace("golden.motion", std::move(*goldenMotion));
     }
-    metadata["format"] = weights.shape.actions ? PatchPredictor::formatWithActions : PatchPredictor::format;
+    nameFormat(metadata, weights.shape);
     metadata["patch"] = std::to_string(weights.shape.patch);
     metadata["latent"] = std::to_string(weights.shape.latent);
     return compute::encodeSafetensors(*tensors, metadata);
@@ -519,7 +591,7 @@ struct LoadedStream {
     }
     auto file = std::make_shared<compute::WeightsFile>();
     file->tensors = std::move(*tensors);
-    file->metadata["format"] = weights.shape.actions ? PatchPredictor::formatWithActions : PatchPredictor::format;
+    nameFormat(file->metadata, weights.shape);
     file->metadata["patch"] = std::to_string(weights.shape.patch);
     const auto backend = std::make_shared<const compute::ReferenceBackend>();
     return ModelMaker{[file, backend](double metresPerColumn) -> Result<std::unique_ptr<WorldModel>> {
@@ -1287,7 +1359,7 @@ struct TrainingFollowed {
         digests += std::format("{}{}", digests.empty() ? "" : ",", loaded->sha256);
     }
     // The recording kept apart is measured on and gives the example of the file: it has to fit the model too.
-    if (const auto fit = training::fits({.actions = options.actions}, validation->stream); !fit) {
+    if (const auto fit = training::fits(shapeOf(options), validation->stream); !fit) {
         return fail(fit.error().code, std::format("'{}': {}", options.validation.string(), fit.error().message));
     }
     // What the weights are chosen on is none of what they learn from or are measured on, and is there once.
@@ -1305,10 +1377,10 @@ struct TrainingFollowed {
         if (!known.insert(loaded->sha256).second) {
             return fail(ErrorCode::InvalidArgument, std::format("'{}' is already a recording of this training: what its weights are chosen on is none of what it learns from or is measured on, and is given once", path.string()));
         }
-        if (const auto fit = training::fits({.actions = options.actions}, loaded->stream); !fit) {
+        if (const auto fit = training::fits(shapeOf(options), loaded->stream); !fit) {
             return fail(fit.error().code, std::format("'{}': {}", path.string(), fit.error().message));
         }
-        if (const training::Measured still = training::measure(training::Weights<float>::sized({.actions = options.actions}), loaded->stream, 1); !(std::min(still.persistence, still.shifted) > 0.0)) {
+        if (const training::Measured still = training::measure(training::Weights<float>::sized(shapeOf(options)), loaded->stream, 1); !(std::min(still.persistence, still.shifted) > 0.0)) {
             return fail(ErrorCode::InvalidArgument, std::format("'{}' cannot choose anything: repeating its last frame has no error on it", path.string()));
         }
         unseen.push_back(std::move(loaded->stream));
@@ -1355,7 +1427,7 @@ struct TrainingFollowed {
     };
     std::size_t candidatesKept = 0;
     const unsigned threads = options.threads != 0 ? options.threads : std::max(1U, std::thread::hardware_concurrency());
-    const training::Config config{.shape = {.actions = options.actions},
+    const training::Config config{.shape = shapeOf(options),
                                   .steps = options.steps,
                                   .batch = options.batch,
                                   .seed = options.seed,
@@ -1370,7 +1442,7 @@ struct TrainingFollowed {
         frames += stream.frames.size();
     }
     out << std::format("training    {} recordings, {} frames; a patch predictor {}; {} steps of {} samples, seed {}, {} threads\n", streams.size(),
-                       frames, options.actions ? "told the motion of the probe" : "told nothing", options.steps, options.batch, options.seed, threads);
+                       frames, modelInWords(options), options.steps, options.batch, options.seed, threads);
     if (options.latentSteps > 1) {
         std::size_t still = 0;
         for (const training::Stream& stream : streams) {

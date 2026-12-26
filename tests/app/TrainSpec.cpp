@@ -533,6 +533,59 @@ const speclab::Register measuresAhead{"Weights are measured several frames ahead
         .Execute();
 }};
 
+const speclab::Register trainsOtherSizes{"The trainer is asked for a model of another size, that sees around its patches", "app,integration", [] {
+    return speclab::Test("APP-TRAIN-006")
+        .Then("the file says the format, the margin and the latent asked for, and the engine reads them and gives the example of the file; without them a training is as it was; and sizes no model has, or asked without a training, are refused", [] {
+            const TempFile stream{"sizes.wbrec"};
+            const TempFile apart{"sizes-apart.wbrec"};
+            record(stream.path(), 1, true);
+            record(apart.path(), 3, true);
+            const TempFile output{"sizes.safetensors"};
+            const auto parsed = parseTrainOptions(std::vector<std::string_view>{stream.path().native(), "--validation", apart.path().native(), "--output", output.path().native(), "--actions", "--margin", "2",
+                                                                                "--latent", "32", "--steps", "10", "--batch", "2", "--report", "10", "--threads", "2"});
+            Assertions::require(parsed.has_value() && parsed->margin == 2 && parsed->latent == 32, "the sizes are read: {}", parsed ? "" : parsed.error().message);
+            std::ostringstream said;
+            const auto trained = runTraining(*parsed, said);
+            Assertions::require(trained.has_value(), "the training must run: {}", trained ? "" : trained.error().message);
+            Assertions::assertTrue(said.str().contains("told the motion of the probe, that sees 2 pixels around each patch, with latents of 32 numbers; 10 steps"), said.str());
+            const auto weights = compute::readSafetensors(output.path());
+            Assertions::require(weights.has_value(), "the file must be read");
+            Assertions::assertTrue(weights->metadata.at("format") == PatchPredictor::formatWithMargin && weights->metadata.at("margin") == "2" && weights->metadata.at("latent") == "32", "it says its sizes");
+            const auto model = PatchPredictor::create(*weights, std::make_shared<const compute::ReferenceBackend>());
+            Assertions::require(model.has_value(), "the engine must take it: {}", model ? "" : model.error().message);
+            const PatchPredictor::Bricks bricks = (*model)->bricks();
+            Assertions::assertTrue(bricks.margin == 2 && bricks.seen == 144 && bricks.latent == 32 && bricks.encoderHidden == 64 && bricks.predictorHidden == 96 && bricks.decoderHidden == 64, "a latent half as long, and hidden layers half as wide");
+            const auto frameOf = [&](std::string_view name) {
+                auto frame = Frame::create({32, 32}, 0, Timestamp{});
+                std::ranges::copy(*weights->find(name)->floats(), frame->pixels().begin());
+                return *frame;
+            };
+            const auto moved = *weights->find("golden.motion")->floats();
+            const auto step = (*model)->step(frameOf("golden.previous"), frameOf("golden.last"), {.toLast = static_cast<double>(moved[0]), .toNext = static_cast<double>(moved[1])});
+            Assertions::require(step.has_value(), "the example must be computed");
+            const Frame expected = frameOf("golden.output");
+            float largest = 0.0F;
+            for (std::size_t i = 0; i < expected.pixels().size(); ++i) {
+                largest = std::max(largest, std::abs(step->pixels()[i] - expected.pixels()[i]));
+            }
+            Assertions::require(largest <= 1e-5F, "the example of the file is given back: the largest difference is {}", largest);
+
+            const auto parse = [](std::initializer_list<std::string_view> more) {
+                std::vector<std::string_view> arguments{"x.wbrec", "--validation", "v.wbrec", "--output", "o.safetensors"};
+                arguments.insert(arguments.end(), more);
+                return parseTrainOptions(arguments);
+            };
+            Assertions::assertTrue(shapeOf(*parse({"--actions"})) == training::Shape{.actions = true} && shapeOf(*parse({})) == training::Shape{}, "asked for nothing, a model has the sizes it had");
+            Assertions::assertTrue(!parse({"--margin", "2"}).has_value() && !parse({"--actions", "--margin", "9"}).has_value() && !parse({"--actions", "--margin", "0"}).has_value() &&
+                                       !parse({"--latent", "48"}).has_value() && !parse({"--latent", "544"}).has_value() && !parse({"--latent", "0"}).has_value(),
+                                   "a margin without --actions, wider than a patch or of nothing, and a latent that is not a multiple of 32 up to 512 are refused");
+            Assertions::assertTrue(!parseTrainOptions(std::vector<std::string_view>{"--score", "a.safetensors", "--on", "x.wbrec", "--latent", "128"}).has_value() &&
+                                       !parseTrainOptions(std::vector<std::string_view>{"--score", "a.safetensors", "--on", "x.wbrec", "--latent", "64"}).has_value(),
+                                   "weights that are scored have their own sizes, the usual one included");
+        })
+        .Execute();
+}};
+
 const speclab::Register scoresOnRecordings{"Weights are scored on recordings, beside the two persistences", "app,integration", [] {
     return speclab::Test("APP-SCORE-001")
         .Then("each recording is replayed with its actions to the references and to each weights file; a recording that tells no motion has no shifted persistence; the count of those below both is that of the figures; and told nothing of the motion, weights do as on the same frames of a recording that tells none", [] {
