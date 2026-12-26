@@ -280,7 +280,7 @@ whichever cavity it is of: that may be why, and it was not measured. The probe w
 Every version was trained on simulated and synthetic data. For the first time, the models were run on
 images acquired by a probe: two sequences of a published set, "Freehand ultrasound without external
 trackers" (Zenodo 7740734, version v2, CC BY 4.0 as stated, read on 2026-12-26), a forearm seen by a
-probe that is moved along it by hand, 640 x 480, about 20 frames a second as its publisher says. They
+probe that is moved along it by hand, 640 x 480, a frame every 81 and 82 ms on average by the times the files state. They
 are the two smallest files of its 228. Mean squared error; versions 1 to 4 and 6 on the reference backend
 (`worldbolt-train --score`), versions 5 and 7 on the Vulkan backend. Measured on 2026-12-26.
 
@@ -299,11 +299,44 @@ What these figures say and do not say:
   measured.
 - **Persistence is strong here**: 32 % of the pixels are the same in every tenth frame looked at, most of
   them outside the sector the probe sees.
-- The probe moves, and the models are told nothing of it: the poses in the header are not read
-  (ADR-019). How much of the error that makes was not measured.
-- Two sequences, of two forearms, one kind of path: not the set, and nothing about ultrasound images in
-  general. They were chosen for their size alone.
+- The probe moves, and the models are told nothing of it: the poses in the header were not
+  read. How much of the error that makes was not measured.
+- Two sequences, of two forearms, one kind of path. They were chosen for their size alone. Twelve more follow.
 - The recordings, the files and any image made from them are not in the repository.
+
+### On fourteen sequences
+
+The same day, twelve more sequences of that set were read, one of each of twelve other volunteers: in turn
+for the six kinds of path its publisher names, the smallest file. With the two above, fourteen sequences of
+fourteen volunteers. The error of each model as a multiple of that of persistence, which is given itself;
+no model was told how the probe moved, the motion having been taken out of the recordings. Every version on
+the Vulkan backend.
+
+| Sequence | Frames | Persistence | Linear | v1 | v2 | v3 | v4 | v5 | v6 | v7 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `LH_Par_C_20220418_134227` | 176 | 0.000669 | 1.86 | 26.3 | 325 | 16.2 | 3.89 | 1.22 | 5.36 | 3.28 |
+| `LH_Par_C_20220420_172243` | 269 | 0.000460 | 1.82 | 29.5 | 465 | 21.3 | 4.57 | 1.24 | 6.73 | 3.85 |
+| `LH_Par_L_20220411_182023` | 133 | 0.000700 | 2.04 | 13.8 | 274 | 10.4 | 2.65 | 1.22 | 3.42 | 2.33 |
+| `LH_Par_S_20220408_122914` | 197 | 0.000568 | 1.96 | 42.4 | 390 | 22.4 | 5.14 | 1.45 | 7.38 | 4.40 |
+| `LH_Par_S_20220420_175954` | 261 | 0.000508 | 1.77 | 43.4 | 421 | 21.9 | 5.38 | 1.41 | 6.41 | 4.35 |
+| `LH_Ver_C_20220421_133108` | 320 | 0.000376 | 1.90 | 36.4 | 562 | 26.6 | 5.27 | 1.36 | 8.07 | 4.55 |
+| `LH_Ver_S_20220421_101347` | 327 | 0.000378 | 1.97 | 26.6 | 496 | 19.6 | 3.87 | 1.36 | 5.59 | 3.62 |
+| `LH_Ver_S_20220421_141539` | 312 | 0.000341 | 1.93 | 51.6 | 622 | 31.2 | 6.45 | 1.55 | 9.37 | 5.47 |
+| `RH_Par_L_20220415_175630` | 150 | 0.000614 | 2.05 | 24.8 | 350 | 17.2 | 3.88 | 1.26 | 5.55 | 3.30 |
+| `RH_Par_L_20220421_161058` | 257 | 0.000366 | 1.83 | 28.2 | 559 | 23.0 | 4.44 | 1.27 | 6.60 | 3.87 |
+| `RH_Par_L_20220425_140700` | 267 | 0.000439 | 1.86 | 27.4 | 455 | 19.5 | 4.22 | 1.26 | 5.92 | 3.68 |
+| `RH_Ver_C_20220420_185316` | 295 | 0.000420 | 1.83 | 31.2 | 472 | 20.8 | 4.24 | 1.32 | 6.14 | 3.84 |
+| `RH_Ver_L_20220408_124932` | 232 | 0.000404 | 2.12 | 55.1 | 548 | 30.5 | 6.38 | 1.55 | 9.41 | 5.41 |
+| `RH_Ver_L_20220421_151624` | 274 | 0.000322 | 2.01 | 39.3 | 646 | 28.6 | 5.49 | 1.44 | 8.33 | 4.73 |
+| **Geometric mean** | | 1 | **1.92** | **32.2** | **457** | **21.3** | **4.59** | **1.35** | **6.53** | **3.96** |
+
+- **None is below persistence on any of the fourteen**, the linear extrapolation included: what was seen on
+  two sequences holds on the twelve others, for every kind of path.
+- **The order is the same on all fourteen**: persistence, version 5 (1.22 to 1.55 times its error), the linear
+  extrapolation, versions 7, 4, 6, 3, 1 and 2. On unseen simulated scenes, version 6 is the best.
+- The recordings hold the frames whose pose is known, a few less than the files (ADR-020), so the figures of
+  the first two sequences differ from those above by a little.
+- Fourteen of 228 sequences, one apparatus, one part of the body: nothing about ultrasound images in general.
 
 ## The candidates of a training
 

@@ -39,6 +39,7 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- The models are measured on fourteen acquired sequences of fourteen volunteers (`models/README.md`): none is below persistence on any.
 - A tracked set is imported with the motion of its probe, when its manifest gives the calibration (`worldbolt-data --describe
   --probe`, ADR-020, point 9): a model told the motion can be run on real probes.
 - The motion of the probe is read from the poses of a tracked MetaImage sequence, when the calibration of its probe is given (ADR-019,

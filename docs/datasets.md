@@ -138,7 +138,7 @@ set what it is told. Every file is checked against its digest before anything is
 recording whose stream names its set, its version and its licence as stated, and an index says
 what each recording was made from and what was lost on the way. Only MetaImage sequences are
 read, compressed or not (ADR-019). **No set of this page was imported whole**: fourteen sequences
-of the forearm set were, with the motion of their probe ([what the models made of two of them](../models/README.md#on-acquired-images)), and the tool was tried on
+of the forearm set were, with the motion of their probe ([what the models made of them](../models/README.md#on-acquired-images)), and the tool was tried on
 files built for it.
 
 ## What could not be verified
