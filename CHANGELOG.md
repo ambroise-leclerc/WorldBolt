@@ -43,9 +43,10 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   with the credit its licence asks for. On four volunteers it never saw it is below persistence, by 11 to 22 %; a linear filter
   fitted on the same images does better than it, and the document says so.
 - `worldbolt-train --where WEIGHTS... --on RECORDING...` says where the error of a model is, by how far a pixel is from the edge of
-  its patch, beside persistence and the fitted filter: half of what version 8 lacks on acquired images is at the edges.
+  its patch, beside persistence and the fitted filter, and by how much the image changed around it: half of what version 8 lacks on acquired images is
+  at the edges, and four fifths of it where the image changes most.
 - `--model filter` and `--compare filter`: a reference predictor fitted on the frames of the session as they come, which says
-  what averaging the noise gives. Versions 6 and 7 are below it on simulated images; version 8 is above it on acquired ones.
+  what a weighted sum of a few pixels gives. Versions 6 and 7 are below it on simulated images; version 8 is above it on acquired ones.
 - `worldbolt --graph` prints the graph of a session as a Mermaid flowchart, which GitHub and other pages draw.
 - What was changed in a session from its window can be undone and made again, from the graph or by a button, and the graph
   says what each would change.

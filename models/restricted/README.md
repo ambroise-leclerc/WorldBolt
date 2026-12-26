@@ -59,8 +59,8 @@ Measured on 2026-12-26.
 - **A linear filter does better.** The next pixel taken as a weighted sum of the 7 x 7 pixels around it in the last
   two frames, its 99 numbers fitted on the same eight volunteers, has 0.73 to 0.85 of the error of persistence on
   the four, 0.78 on average, where version 8 has 0.78 to 0.88, 0.82 on average, on the same frames; with 5 x 5 pixels, 0.80; with 3 x 3, 0.84. This was computed by hand,
-  outside the workshop, on one pair of frames in four. So what version 8 learned of these images is no more than
-  what averaging the noise away gives: **nothing here shows that it predicts what the tissue does.**
+  outside the workshop, on one pair of frames in four. So what version 8 learned of these images is less than
+  what a weighted sum of a few pixels gives: **nothing here shows that it predicts what the tissue does.**
 - **The workshop has that filter since**, fitted on the frames of the sequence itself as they come (`--model filter`): 0.74,
   0.80, 0.73 and 0.82 of the error of persistence, in the order of the table, and version 8, told nothing of the motion, is
   6 to 8 % above it on each; told the motion recorded, 16 to 28 % above (`--compare filter`, on the frames both had predicted, AVX2 backend).
@@ -74,7 +74,22 @@ Measured on 2026-12-26.
   | Version 8 | 0.000727 (0.84) | 0.000703 (0.82) | 0.000690 (0.80) | 0.000687 (0.80) |
 
   Were every pixel predicted as those in the middle, its error would still be 3 % above the filter, where it is 7 % above.
-  So letting the model see around the patch is worth trying, and would not be enough.
+  So letting the model see around the patch is worth trying, and might not be enough.
+- **What it lacks is where the image changes, not in the averaging of noise.** The same measure, by quarter of each frame, its pixels
+  put in the order of how much the image changed around them (a mean over 5 x 5 pixels):
+
+  | The image changed | Least | Less | More | Most |
+  |---|---|---|---|---|
+  | Persistence | 0.000188 | 0.000285 | 0.000567 | 0.002409 |
+  | Fitted filter | 0.000208 (1.11) | 0.000281 (0.98) | 0.000485 (0.85) | 0.001682 (0.70) |
+  | Version 8 | 0.000215 (1.15) | 0.000290 (1.02) | 0.000506 (0.89) | 0.001828 (0.76) |
+
+  Four fifths of what separates version 8 from the filter is in the quarter that changed most, and nine tenths of what the
+  filter gains on persistence is there too. An earlier version of this page said that the filter averages the noise away: on these
+  images it hardly does, or it would gain where little changed, as it does on simulated images (0.83 to 0.85 in the three quarters
+  that changed least of the stream of seed 100). What it gives here is a following of what moves from one pixel to the next,
+  which a model that sees one patch alone cannot do across an edge. The quarters are made knowing the frame to come: they
+  say where the errors are, not what could have been known.
 - On the whole images of the same sequences, black border included, it has 0.85, 0.93, 0.86 and 0.97 of the error of
   persistence, where version 6 has 5.4 to 6.4 times it (Vulkan backend).
 - **Told how the probe moves, it is worse than persistence**, 1.2 to 1.6 times its error on those whole images. The acquired

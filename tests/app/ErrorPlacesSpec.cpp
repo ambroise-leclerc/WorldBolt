@@ -54,6 +54,41 @@ const speclab::Register placesTheError{"The error of a model is told by how far 
         .Execute();
 }};
 
+const speclab::Register toldByTheChange{"The error of a model is told by how much the image changed around a pixel", "app,unit", [] {
+    return speclab::Test("APP-PLACE-003")
+        .Then("the change around a pixel is the mean of what its neighbours gained, at the border too; noise that alternates is little of it and a change of the scene is all of it; and persistence errs where the image changed", [] {
+            constexpr FrameGeometry geometry{16, 16};
+            auto before = Frame::create(geometry, 0, Timestamp{});
+            auto now = Frame::create(geometry, 1, Timestamp{});
+            Assertions::require(before.has_value() && now.has_value(), "the frames must be creatable");
+            // The left half alternates by 0.1 from one pixel to the next; the right half rises by 0.1.
+            for (std::uint32_t y = 0; y < 16; ++y) {
+                for (std::uint32_t x = 0; x < 16; ++x) {
+                    before->at(x, y) = 0.5F;
+                    now->at(x, y) = x < 8 ? ((x + y) % 2 == 0 ? 0.6F : 0.4F) : 0.6F;
+                }
+            }
+            const std::vector<float> change = changeAround(*now, *before);
+            Assertions::assertNear(0.1 / 25.0, static_cast<double>(change[7 * 16 + 4]), 1e-6, "of 25 pixels that alternate, one is left");
+            Assertions::assertNear(0.1 / 9.0, static_cast<double>(change[0]), 1e-6, "in a corner there are 9 of them");
+            Assertions::assertNear(0.1, static_cast<double>(change[7 * 16 + 12]), 1e-6, "a change of all is a change");
+            Assertions::assertNear(0.1, static_cast<double>(change[15 * 16 + 15]), 1e-6, "in a corner as well");
+            // A prediction that is wrong only on the right half, where the image changed.
+            auto predicted = *now;
+            for (std::uint32_t y = 0; y < 16; ++y) {
+                for (std::uint32_t x = 8; x < 16; ++x) {
+                    predicted.at(x, y) = 0.1F;
+                }
+            }
+            PlacedErrorSink sink{8};
+            Assertions::require(sink.consume({.observed = *before}).has_value() && sink.consume({.observed = *now, .predicted = &predicted}).has_value(), "both steps are taken");
+            Assertions::assertTrue(sink.errorWhereChanged(0) == 0.0 && sink.errorWhereChanged(1) == 0.0, "nothing is wrong where only the noise changed");
+            Assertions::assertNear(0.25, sink.errorWhereChanged(2), 1e-6, "all of it is where the image did");
+            Assertions::assertNear(0.25, sink.errorWhereChanged(3), 1e-6, "in both quarters of it");
+        })
+        .Execute();
+}};
+
 const speclab::Register asksWhere{"Weights are asked where their error is, on recordings", "app,integration", [] {
     return speclab::Test("APP-PLACE-002")
         .Then("persistence, the fitted filter and each weights file are scored on the same frames, the figures are the same on any number of threads, and what is said is what was measured; two questions at once are refused", [] {
@@ -87,6 +122,9 @@ const speclab::Register asksWhere{"Weights are asked where their error is, on re
             Assertions::require(whole.has_value(), "the recording must be scored");
             Assertions::assertNear((10.0 * whole->recordings[0].learned[0] + 3.0 * whole->recordings[1].learned[0]) / 13.0, together(placed->models[2].fromEdge), 1e-9,
                                    "over every frame of both recordings, the longer counting for more; a learned model is scored from the third frame on in both");
+            const auto changed = placed->models[2].whereChanged;
+            Assertions::require(changed.size() == 4, "four quarters");
+            Assertions::assertNear(together(placed->models[2].fromEdge), std::ranges::fold_left(changed, 0.0, std::plus{}) / 4.0, 1e-9, "and so are the quarters");
             TrainOptions options;
             options.score = weights;
             options.scoreOn = recordings;
