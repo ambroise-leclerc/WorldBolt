@@ -162,11 +162,6 @@ const speclab::Register choicesAreCommandLines{"What a window offers of an exper
             }
             Assertions::assertTrue(!std::ranges::contains(ids(chosen(arm, "guide", "observed")), std::string{"ahead"}) && !chosenIn(chosen(arm, "guide", "none"), "ahead", "1:learning").has_value(),
                                    "one that looks at no prediction is not offered to look further");
-            Options learnedNothing = arm;
-            learnedNothing.model = ModelKind::Persistence;
-            Assertions::assertTrue(answer(learnedNothing, "ahead").answers[4].first == "1:learning" && answer(learnedNothing, "ahead").answers[4].second.ends_with("told nothing of the arm") &&
-                                       !answer(arm, "ahead").answers[4].second.contains("runs away"),
-                                   "with a model told nothing of the arm, the way that runs away is said to");
             Options ahead = arm;
             ahead.anticipate = 2;
             ahead.anticipateBy = Anticipation::Tracks;

@@ -164,24 +164,26 @@ const speclab::Register learnsHowItMoves{"Where a number goes is foreseen by how
         .Execute();
 }};
 
-/// Persistence whose prediction of one frame is blank: nothing dark is in it to be found.
+/// Shifted persistence whose prediction of one frame is blank: nothing dark is in it to be found.
 class Blinks final : public WorldModel {
 public:
-    explicit Blinks(std::uint64_t at) : at_{at} {}
+    Blinks(std::uint64_t at, std::unique_ptr<WorldModel> inner) : at_{at}, inner_{std::move(inner)} {}
+    void act(const Action& action) override { inner_->act(action); }
+    [[nodiscard]] bool usesActions() const noexcept override { return inner_->usesActions(); }
     [[nodiscard]] std::string_view name() const noexcept override { return "blinks"; }
-    [[nodiscard]] Result<void> observe(const Frame& frame) override { return inner_.observe(frame); }
+    [[nodiscard]] Result<void> observe(const Frame& frame) override { return inner_->observe(frame); }
     [[nodiscard]] Result<Frame> predict(std::uint32_t horizon) const override {
-        auto frame = inner_.predict(horizon);
+        auto frame = inner_->predict(horizon);
         if (frame && frame->sequence() == at_) {
             std::ranges::fill(frame->pixels(), 1.0F);
         }
         return frame;
     }
-    void reset() noexcept override { inner_.reset(); }
+    void reset() noexcept override { inner_->reset(); }
 
 private:
     std::uint64_t at_;
-    PersistenceModel inner_;
+    std::unique_ptr<WorldModel> inner_;
 };
 
 /// Keeps, after each frame, what the guidance estimated and how far beyond it the arm was asked to go.
@@ -223,7 +225,9 @@ const speclab::Register fallsBackOnTheLastPlaces{"A guidance that learns goes al
             const auto probe = std::make_shared<HeldProbe>(*arm, TissueDrift{.amplitudeMetres = 0.004, .periodSeconds = 4.0}, config.framesPerSecond);
             auto source = SimulatedUltrasoundSource::create(config, probe);
             Assertions::require(source.has_value(), "the source must be creatable");
-            Blinks model{lost};
+            auto shifted = ProbeShiftModel::create(column);
+            Assertions::require(shifted.has_value(), "the model must be creatable");
+            Blinks model{lost, std::move(*shifted)};
             Session session{**source, model};
             session.setActions(*probe);
             GuidanceSink guiding{probe, GuidanceFrame::Predicted, column, 1.0};
@@ -585,6 +589,7 @@ class AskedHeld final : public WorldModel {
 public:
     explicit AskedHeld(std::unique_ptr<WorldModel> inner) : inner_{std::move(inner)} {}
     void act(const Action& action) override { inner_->act(action); }
+    [[nodiscard]] bool usesActions() const noexcept override { return inner_->usesActions(); }
     [[nodiscard]] std::string_view name() const noexcept override { return "asked"; }
     [[nodiscard]] Result<void> observe(const Frame& frame) override { return inner_->observe(frame); }
     [[nodiscard]] Result<Frame> predict(std::uint32_t horizon) const override {
@@ -606,7 +611,7 @@ private:
 
 const speclab::Register anticipatesFromWhereTheArmIs{"The guidance anticipates from where the arm is, by a probe that stays or along a line", "robot,integration", [] {
     return speclab::Test("ROB-GUIDE-002")
-        .Then("by a probe that stays, the model is asked for the frame of such a probe and nothing else; along a line, it is asked nothing further, and the cavity is kept nearer the centre when the model is told the motion of the arm, and farther when it is not; over tissue that does not drift, a line adds little", [] {
+        .Then("by a probe that stays, the model is asked for the frame of such a probe and nothing else; along a line, it is asked nothing further, and the cavity is kept nearer the centre, by persistence one frame further as by shifted persistence two; over tissue that does not drift, a line adds little", [] {
             if (!ProbeHolder::create().has_value()) {
                 return; // this build has no arm: ROB-ARM-001 covers the refusal
             }
@@ -645,19 +650,18 @@ const speclab::Register anticipatesFromWhereTheArmIs{"The guidance anticipates f
             std::println("120 frames, shifted persistence: {:.3f} mm off centre, {:.3f} mm along a line two frames further", plain.guidance.meanAbsoluteOffsetMetres * 1e3,
                          line.guidance.meanAbsoluteOffsetMetres * 1e3);
             Assertions::assertTrue(line.guidance.meanAbsoluteOffsetMetres < 0.6 * plain.guidance.meanAbsoluteOffsetMetres, "and keeps the cavity nearer the centre");
-            // Told nothing, a model repeats a frame seen from where the arm no longer is: its motion is taken for that of the tissue.
-            const Ran untold = run(0, Anticipation::Tracks, false);
-            const Ran untoldLine = run(2, Anticipation::Tracks, false);
-            std::println("persistence, told nothing: {:.3f} mm, {:.3f} mm along a line", untold.guidance.meanAbsoluteOffsetMetres * 1e3, untoldLine.guidance.meanAbsoluteOffsetMetres * 1e3);
-            Assertions::assertTrue(untoldLine.guidance.meanAbsoluteOffsetMetres > 1.2 * untold.guidance.meanAbsoluteOffsetMetres, "with a model told nothing of the arm, a line is worse");
             const Ran learning = run(2, Anticipation::Learns, true);
             Assertions::assertTrue(learning.moving == 0 && learning.held.empty() && learning.guidance.meanAbsoluteOffsetMetres < 0.6 * plain.guidance.meanAbsoluteOffsetMetres,
                                    "one that learns how the cavity moves asks the model for nothing further either, and keeps it nearer the centre");
-            // Told nothing of the arm, the motion that is learned is that of the arm, and commanded again: it runs away.
-            const Ran astray = run(1, Anticipation::Learns, false);
-            std::println("persistence, told nothing: {:.3f} mm by how it moved so far, one frame further", astray.guidance.meanAbsoluteOffsetMetres * 1e3);
-            Assertions::assertTrue(astray.guidance.meanAbsoluteOffsetMetres > 2.0 * run(1, Anticipation::Tracks, false).guidance.meanAbsoluteOffsetMetres,
-                                   "with a model told nothing of the arm, learning is far worse than a line");
+            // Told nothing, a model repeats a frame seen from where the arm was one frame before. That is what shifted persistence says too,
+            // from where the arm is: one frame further with the first is two with the second, but for what displacing an image loses.
+            for (const auto& [by, told] : {std::pair{Anticipation::Tracks, &line}, std::pair{Anticipation::Learns, &learning}}) {
+                const Ran untold = run(1, by, false);
+                std::println("{}: persistence, told nothing, one frame further {:.4f} mm; shifted persistence, two {:.4f} mm", nameOf(by), untold.guidance.meanAbsoluteOffsetMetres * 1e3,
+                             told->guidance.meanAbsoluteOffsetMetres * 1e3);
+                Assertions::assertNear(told->guidance.meanAbsoluteOffsetMetres, untold.guidance.meanAbsoluteOffsetMetres, 0.05 * told->guidance.meanAbsoluteOffsetMetres,
+                                       "the arm's own motion is not taken for that of the tissue");
+            }
             const Ran quietToo = run(2, Anticipation::Learns, true, 0.0);
             Assertions::assertTrue(quietToo.guidance.meanAbsoluteOffsetMetres < 1e-4, "nor is it carried away over tissue that stays");
             const Ran quiet = run(2, Anticipation::Tracks, true, 0.0);

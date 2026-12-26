@@ -358,12 +358,9 @@ struct ExperimentOpened {
                                .value = options.guide == GuideKind::Predicted ? "predicted" : options.guide == GuideKind::Observed ? "observed" : "none"});
             if (options.guide == GuideKind::Predicted) { // only a guide that looks at a prediction looks further
                 ExperimentChoice ahead{.id = "ahead", .label = "Looking", .answers = {{std::string{noFurther}, aheadInWords(0, options.anticipateBy)}}, .value = aheadAnswer(options.anticipate, options.anticipateBy)};
-                // Told nothing of the arm, a model shows the arm its own motion: a guide that learns it runs away (ADR-007).
-                const bool toldNothing = options.model == ModelKind::Persistence || options.model == ModelKind::Linear || options.model == ModelKind::Filter;
                 for (std::uint32_t frames = 1; frames <= aheadOffered; ++frames) {
                     for (const Anticipation by : {Anticipation::GoesOn, Anticipation::Stays, Anticipation::Tracks, Anticipation::Learns}) {
-                        ahead.answers.emplace_back(aheadAnswer(frames, by),
-                                                   aheadInWords(frames, by) + (toldNothing && by == Anticipation::Learns ? ": runs away, this model being told nothing of the arm" : ""));
+                        ahead.answers.emplace_back(aheadAnswer(frames, by), aheadInWords(frames, by));
                     }
                 }
                 if (!std::ranges::contains(ahead.answers, ahead.value, [](const auto& answer) { return answer.first; })) {

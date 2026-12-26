@@ -42,6 +42,7 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
 - Version 8 of the patch predictor, the first trained on acquired images as well as simulated ones, in `models/restricted/`
   with the credit its licence asks for. On four volunteers it never saw it is below persistence, by 11 to 22 %; a linear filter
   fitted on the same images does better than it, and the document says so.
+- A guide of the simulated arm that goes by places no longer takes the arm's own motion for that of the tissue with a model told nothing of the arm: persistence, which ran away when the motion was learned (5.6 to 7.0 mm off centre), leaves 0.121 to 0.226 mm.
 - Version 9 of the patch predictor starts from a filter: on five volunteers nothing had used it is below version 8 by 2 to 3 %, and a filter fitted on the sequence itself is still 4 to 13 % below it.
 - The window chooses how the tissue drifts under the simulated arm, and how far its guide looks and by what.
 - A guide of the simulated arm can learn how the tissue moves as the frames come (`--anticipate-by learning`): 0.193 mm off centre on the hardest drift tried, against 0.244 mm along a line.

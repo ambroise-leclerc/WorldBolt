@@ -49,6 +49,9 @@ public:
     /// asked to predict the next one. A model that does not use actions ignores it, which is what
     /// this does. The action is forgotten once the next frame is observed.
     virtual void act(const Action& action) { static_cast<void>(action); }
+    /// Whether what it is told of the scene is in what it predicts: a frame as seen from where the probe will be. A model
+    /// that uses no action predicts a frame as seen from where the probe was.
+    [[nodiscard]] virtual bool usesActions() const noexcept { return false; }
 
     /// The frame expected `horizon` steps after the last observed one (horizon >= 1). Its sequence
     /// number and time are those the predicted frame should have. NotReady until the model has
@@ -157,6 +160,7 @@ public:
     }
 
     void act(const Action& action) override { action_ = action; }
+    [[nodiscard]] bool usesActions() const noexcept override { return true; }
 
     /// Beyond one step, the probe is taken to keep moving as it did.
     [[nodiscard]] Result<Frame> predict(std::uint32_t horizon) const override { return afterMoving(horizon, horizon); }
