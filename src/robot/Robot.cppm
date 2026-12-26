@@ -87,7 +87,8 @@ struct TissueDrift {
     DriftPace pace{DriftPace::Regular};
     std::uint64_t seed{0}; ///< Which cycles an uneven drift has. The same for a seed on every machine.
 
-    /// How much longer or farther than the others a cycle of an uneven drift is, at most, as a part of them.
+    /// How much longer or shorter than `periodSeconds` a cycle of an uneven drift is at most, and farther or nearer than
+    /// `amplitudeMetres` it goes, as a part of them.
     static constexpr double unevenness = 0.3;
 
     /// Where the tissue is, from where it is at 0 seconds.
@@ -171,7 +172,7 @@ private:
     return std::format("drifts {:.1f} mm to each side in {:.1f} s{}", drift.amplitudeMetres * 1e3, drift.periodSeconds,
                        drift.pace == DriftPace::Regular   ? ""
                        : drift.pace == DriftPace::Resting ? ", resting on one side"
-                                                          : ", resting on one side, each cycle up to 30 % longer or farther than another");
+                                                          : ", resting on one side, each cycle lasting and going as far as that by 30 % more or less at most");
 }
 
 /// The arm that holds the probe: two links that turn in the plane of the surface, each joint

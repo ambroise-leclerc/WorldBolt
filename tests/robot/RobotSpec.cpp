@@ -107,7 +107,7 @@ const speclab::Register driftsAsBreathing{"The tissue can drift as breathing goe
 
             const auto read = driftNamed("2.5:3:uneven");
             Assertions::require(read.has_value(), "a drift with its pace is read");
-            Assertions::assertTrue(read->pace == DriftPace::Uneven && read->periodSeconds == 3.0 && describe(*read).contains("resting on one side, each cycle up to 30 %"), describe(*read));
+            Assertions::assertTrue(read->pace == DriftPace::Uneven && read->periodSeconds == 3.0 && describe(*read).contains("resting on one side, each cycle lasting and going as far as that by 30 % more or less"), describe(*read));
             Assertions::assertNear(0.0025, read->amplitudeMetres, 1e-12, "in metres");
             Assertions::assertTrue(driftNamed("4:4") == TissueDrift{} && driftNamed("4:4:regular") == TissueDrift{} && describe(TissueDrift{}) == "drifts 4.0 mm to each side in 4.0 s", "a regular one says no more");
             for (const std::string_view wrong : {"", "4", ":4", "4:", "4:0", "-1:4", "4:4:", "4:4:often", "4:4:resting:2", "4x:4", "2000:4", "4:inf"}) {
