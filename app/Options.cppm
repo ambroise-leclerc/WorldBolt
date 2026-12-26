@@ -116,6 +116,7 @@ struct Options {
     bool probe{false};     ///< Print the inventory of the machine and its measured links, then stop.
     bool underLoad{false}; ///< With the probe, or for the view of the machine: each link between memories is measured again while the other logical processors compute.
     std::filesystem::path probeRead; ///< With the probe: a file whose storage is read directly.
+    bool graph{false}; ///< Print the graph of the session, then stop: no frame is run.
     std::filesystem::path weightsInfo; ///< Print what this weights file holds, then stop.
     /// Score the video model of this weights file on clips of the source, in its latent space, then stop.
     std::filesystem::path videoAhead;
@@ -308,6 +309,9 @@ constexpr std::string_view usage =
     "  --under-load                with the probe, or for the view of the machine with --view, measure each\n"
     "                              link between memories a second time while every other logical\n"
     "                              processor computes\n"
+    "  --graph                     print the session as a graph, a Mermaid flowchart: what is joined, on\n"
+    "                              what each brick is computed and what is moved. The session is made\n"
+    "                              ready on this machine, and no frame is run\n"
     "  --weights-info FILE         print what a safetensors file holds, from its header alone: its\n"
     "                              tensors, their element types and what the engine reads of them\n"
     "  --encoder-info FILE         print what the image encoder of a safetensors file is, what it asks of\n"
@@ -446,6 +450,8 @@ template <typename Integer>
 
         } else if (argument == "--probe") {
             options.probe = true;
+        } else if (argument == "--graph") {
+            options.graph = true;
         } else if (argument == "--weights-info") {
             const auto text = value();
             if (!text) { return std::unexpected(text.error()); }
@@ -1170,6 +1176,10 @@ template <typename Integer>
     }
     if ((!options.recordings.empty() || !options.experiments.empty()) && !options.view) {
         return fail(ErrorCode::InvalidArgument, "--recordings and --experiments are only used with --view: it is the window that offers what they hold");
+    }
+    if (options.graph && (options.ui || options.view || options.probe || options.events || !options.record.empty() || !options.eventsFile.empty() || !options.eventsRead.empty() || !options.saveExperiment.empty() ||
+                          !options.savePlan.empty() || !options.weightsInfo.empty() || !options.encoderInfo.empty() || !options.videoAhead.empty())) {
+        return fail(ErrorCode::InvalidArgument, "--graph runs no frame: it is used with what a session is made of, and nothing that shows, records or saves one");
     }
     if (options.compare && *options.compare == options.model) {
         return fail(ErrorCode::InvalidArgument, "--compare names the model of the session: a predictor compared with itself says nothing");

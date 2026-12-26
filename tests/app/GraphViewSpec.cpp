@@ -17,6 +17,7 @@ import worldbolt.app.modelview;
 import worldbolt.app.conductor;
 import worldbolt.app.experimentview;
 import worldbolt.app.graphview;
+import worldbolt.app.graphtext;
 
 namespace {
 
@@ -407,6 +408,85 @@ const speclab::Register showsTheTrainer{"The graph of a session shows the traini
             for (const float down : {0.1F, 0.5F, 0.9F}) {
                 const auto place = graphPlaceAt(places, box.x + 0.5F * box.width, box.y + down * box.height);
                 Assertions::assertTrue(place && place->offer.words == "the trainer", "its place is its own");
+            }
+        })
+        .Execute();
+}};
+
+const speclab::Register writesTheGraph{"The graph of a session is written as text", "app,unit", [] {
+    return speclab::Test("APP-GRAPH-007")
+        .Then("what is joined is there, each brick in the backend that computes it, what is moved is on the lines, and what could be joined and is not is left out", [] {
+            Options options;
+            options.source = SourceKind::Simulated;
+            options.model = ModelKind::Learned;
+            options.weights = "somewhere/patch-predictor-v7.safetensors";
+            options.robot = true;
+            options.guide = GuideKind::Predicted;
+            options.compare = ModelKind::Linear;
+            const std::vector comparable{ModelKind::Persistence, ModelKind::Linear};
+            const BricksShown shown{.bricks = {.patch = 8, .pixels = 64, .latent = 32, .encoderHidden = 128, .predictorInputs = 128, .predictorHidden = 128, .decoderHidden = 128}, .geometry = {128, 128}, .computedBy = "what computes them"};
+            StreamDescription stream;
+            stream.name = "a \"simulated\" source";
+            stream.geometry = {128, 128};
+            const GraphOffers offers = graphOffers(options, BricksPlaced{.on = {BackendKind::Avx2, BackendKind::Vulkan, BackendKind::Avx2}}, {}, false, {}, comparable,
+                                                   {.names = {"patch-predictor-v6.safetensors", "patch-predictor-v7.safetensors"}, .found = 2});
+            const std::string_view expected = R"(flowchart LR
+    subgraph program ["the program, in its memory"]
+        source["a #quot;simulated#quot; source<br/>128 x 128"]
+        compared["linear, run on the same frames"]
+        error["its error"]
+        arm["the simulated arm: nothing real is moved"]
+    end
+    subgraph on1 ["processor AVX2"]
+        encoder["encoder"]
+        decoder["decoder"]
+    end
+    subgraph on3 ["card Vulkan"]
+        predictor["predictor"]
+    end
+    subgraph storage ["storage"]
+        weights[("patch-predictor-v7.safetensors")]
+    end
+    source -->|"the two last frames to the encoder, 16384 numbers each"| encoder
+    encoder -->|"their latents to the predictor, 8192 numbers each"| predictor
+    predictor -->|"the latents predicted to the decoder, 8192 numbers"| decoder
+    decoder -->|"the frame predicted to the program, 16384 numbers"| error
+    weights -.->|"placed when the session is made"| encoder & predictor & decoder
+    source -->|"the last frames"| compared
+    compared -->|"the frame predicted"| error
+    source -->|"the frame observed"| error
+    decoder -->|"the frame predicted guides it"| arm
+    arm -->|"moves the probe"| source
+)";
+            Assertions::assertEqual(std::string{expected}, graphText(offers, stream, "a model", shown));
+
+            Options file;
+            file.source = SourceKind::Replay;
+            file.input = "elsewhere/loop.wbrec";
+            const std::string_view rule = R"(flowchart LR
+    subgraph program ["the program, in its memory"]
+        source["a #quot;simulated#quot; source<br/>128 x 128"]
+        model["persistence"]
+        error["its error"]
+    end
+    subgraph storage ["storage"]
+        file[("loop.wbrec")]
+    end
+    file -->|"read"| source
+    source -->|"the last frames"| model
+    model -->|"the frame predicted"| error
+    source -->|"the frame observed"| error
+)";
+            Assertions::assertEqual(std::string{rule}, graphText(graphOffers(file, std::nullopt), stream, "persistence", std::nullopt));
+        })
+        .Then("the command line makes the session ready and runs no frame; with what shows, records or saves a session it is refused", [] {
+            const auto parse = [](std::initializer_list<std::string_view> arguments) { return parseOptions(std::vector<std::string_view>{arguments}); };
+            const auto options = parse({"--graph", "--source", "simulated", "--model", "shift"});
+            Assertions::require(options.has_value(), "--graph takes what a session is made of");
+            const auto text = graphReport(*options);
+            Assertions::assertTrue(text && text->starts_with("flowchart LR") && text->contains("model[\"shifted persistence\"]"), "the graph of that session");
+            for (const auto& refused : {std::vector<std::string_view>{"--graph", "--view"}, {"--graph", "--record", "a.wbrec"}, {"--graph", "--model", "learned", "--weights", "a.safetensors", "--save-plan", "a.wbplan"}, {"--graph", "--probe"}, {"--graph", "--save-experiment", "a.wbexp"}}) {
+                Assertions::require(!parseOptions(refused).has_value(), "{} is refused with --graph", refused[1]);
             }
         })
         .Execute();

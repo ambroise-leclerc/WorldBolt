@@ -87,6 +87,15 @@ struct BricksPlaced {
     std::optional<std::size_t> accelerator{}; ///< The card, when one computes a brick.
 };
 
+/// Who computes each brick of a learned model that was chosen. Nothing for another model.
+[[nodiscard]] std::optional<BricksPlaced> bricksPlacedOf(const ChosenModel& chosen) {
+    if (chosen.learned == nullptr || !chosen.kept) {
+        return std::nullopt;
+    }
+    const BackendKind one = chosen.kept->computedOn;
+    return BricksPlaced{.on = chosen.kept->bricks.value_or(std::array{one, one, one}), .accelerator = chosen.kept->accelerator};
+}
+
 /// What a conducted session is made of, in words.
 struct ConductedWith {
     StreamDescription stream;
@@ -387,11 +396,7 @@ public:
     [[nodiscard]] std::optional<BricksPlaced> bricksPlaced() const {
         const std::lock_guard session{session_};
         const std::lock_guard lock{mutex_};
-        if (run_ == nullptr || run_->chosen.learned == nullptr || !run_->chosen.kept) {
-            return std::nullopt;
-        }
-        const BackendKind one = run_->chosen.kept->computedOn;
-        return BricksPlaced{.on = run_->chosen.kept->bricks.value_or(std::array{one, one, one}), .accelerator = run_->chosen.kept->accelerator};
+        return run_ != nullptr ? bricksPlacedOf(run_->chosen) : std::nullopt;
     }
 
     /// Makes of the session the experiment of `options`, and starts it from its first frame: another
