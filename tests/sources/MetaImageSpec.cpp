@@ -306,4 +306,230 @@ const speclab::Register refusesWhatItDoesNotRead{"A MetaImage file the reader do
         .Execute();
 }};
 
+
+/// A turn by three angles, as three rows of three.
+std::array<double, 9> turn(double a, double b, double c) {
+    const double ca = std::cos(a), sa = std::sin(a), cb = std::cos(b), sb = std::sin(b), cc = std::cos(c), sc = std::sin(c);
+    return {ca * cb, ca * sb * sc - sa * cc, ca * sb * cc + sa * sc, sa * cb, sa * sb * sc + ca * cc, sa * sb * cc - ca * sc, -sb, cb * sc, cb * cc};
+}
+
+std::array<double, 3> turned(const std::array<double, 9>& by, const std::array<double, 3>& v) {
+    return {by[0] * v[0] + by[1] * v[1] + by[2] * v[2], by[3] * v[0] + by[4] * v[1] + by[5] * v[2], by[6] * v[0] + by[7] * v[1] + by[8] * v[2]};
+}
+
+constexpr int trackedFrames = 12;
+
+/// The header of a tracked sequence whose probe, turned any way, moves in the frame of its image at a constant speed in
+/// each direction (millimetres a second), and the calibration that goes with it. Frames are not evenly spaced in time.
+struct Tracked {
+    ProbeCalibration calibration;
+    std::vector<double> seconds;
+    std::string header;
+};
+
+Tracked trackedAt(const std::array<double, 3>& speed, double delay, const std::array<double, 9>& probe, std::string_view tool = "Probe") {
+    Tracked made;
+    const std::array<double, 9> image = turn(0.4, -0.7, 1.1); // of the image in the tool
+    constexpr double column = 0.25;
+    constexpr double row = 0.5;
+    made.calibration = {.tool = std::string{tool}, .pixelToTool = {column * image[0], row * image[1], 0.0, -60.0, column * image[3], row * image[4], 0.0, 12.0, column * image[6], row * image[7], 0.0, 5.0},
+                        .delaySeconds = delay};
+    made.header = std::format("ObjectType = Image\nNDims = 3\nDimSize = 4 2 {}\nElementType = MET_UCHAR\nBinaryData = True\n", trackedFrames);
+    const std::array<double, 3> velocity = turned(probe, turned(image, speed)); // in the frame of the tracker
+    for (int frame = 0; frame < trackedFrames; ++frame) {
+        const double seconds = 100.0 + 0.1 * frame + (frame % 3 == 1 ? 0.03 : 0.0);
+        made.seconds.push_back(seconds);
+        const double since = seconds - 100.0;
+        made.header += std::format("Seq_Frame{0:04}_{1}ToTrackerTransform = {2} {3} {4} {5} {6} {7} {8} {9} {10} {11} {12} {13} 0 0 0 1 \n", frame, tool, probe[0], probe[1], probe[2],
+                                   300.0 + velocity[0] * since, probe[3], probe[4], probe[5], -40.0 + velocity[1] * since, probe[6], probe[7], probe[8], 7.0 + velocity[2] * since);
+        made.header += std::format("Seq_Frame{0:04}_{1}ToTrackerTransformStatus = OK\nSeq_Frame{0:04}_StylusToTrackerTransform = -nan(ind) 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1\n"
+                                   "Seq_Frame{0:04}_StylusToTrackerTransformStatus = MISSING\nSeq_Frame{0:04}_Timestamp = {2}\n", frame, tool, seconds);
+    }
+    made.header += "ElementDataFile = LOCAL\n";
+    return made;
+}
+
+std::vector<std::uint8_t> trackedElements() {
+    std::vector<std::uint8_t> elements(4 * 2 * trackedFrames);
+    std::ranges::iota(elements, std::uint8_t{0});
+    return elements;
+}
+
+const speclab::Register followsTheProbe{"A tracked sequence tells how far its probe went along its image, once the probe is calibrated", "sources,unit", [] {
+    return speclab::Test("SRC-MHA-005")
+        .Then("whatever way the probe is turned, the motion told is the part of its travel along the rows of the image, over the time between two frames and as late as the calibration says; what it went in depth and out of the plane is measured apart; a column has the width of the calibration; and without a calibration nothing is told", [] {
+            const TempFile file{"tracked.mha"};
+            for (const auto& [a, b, c] : {std::tuple{0.0, 0.0, 0.0}, std::tuple{2.1, -0.3, 0.8}, std::tuple{-1.2, 1.4, 3.0}}) {
+                for (const double delay : {0.0, 0.05, 0.2, -0.15}) {
+                    const Tracked tracked = trackedAt({12.0, -3.0, 7.0}, delay, turn(a, b, c));
+                    write(file.path(), tracked.header, trackedElements());
+                    auto source = MetaImageSource::open(file.path(), {.modality = Modality::Ultrasound, .calibration = tracked.calibration});
+                    Assertions::require(source.has_value(), "the sequence must open: {}", source ? "" : source.error().message);
+                    Assertions::assertNear(0.25e-3, (*source)->description().metresPerColumn, 1e-12, "what a column covers");
+                    // The frames whose pose was taken, and no other.
+                    std::vector<std::size_t> kept;
+                    for (std::size_t i = 0; i < tracked.seconds.size(); ++i) {
+                        if (tracked.seconds[i] + delay >= tracked.seconds.front() && tracked.seconds[i] + delay <= tracked.seconds.back()) {
+                            kept.push_back(i);
+                        }
+                    }
+                    Assertions::assertEqual(kept.size(), static_cast<std::size_t>((*source)->frameCount()));
+                    Assertions::assertEqual(tracked.seconds.size() - kept.size(), static_cast<std::size_t>((*source)->framesWithoutPose()));
+                    Assertions::assertTrue((*source)->carriesActions() && !(*source)->actionOfLast(), "nothing is told before the first frame");
+                    double elapsed = 0.0;
+                    for (std::size_t i = 0; i < kept.size(); ++i) {
+                        const auto frame = (*source)->next();
+                        Assertions::require(frame.has_value(), "frame {} must be read", i);
+                        Assertions::assertEqual(static_cast<std::uint64_t>(i), frame->sequence());
+                        Assertions::assertNear(static_cast<float>(kept[i] * 8) / 95.0F, frame->pixels()[0], 1e-6F, "it is the frame of the file whose pose was taken");
+                        const double apart = i == 0 ? 0.0 : tracked.seconds[kept[i]] - tracked.seconds[kept[i - 1]];
+                        elapsed += apart;
+                        Assertions::assertNear(elapsed, std::chrono::duration<double>(frame->time()).count(), 1e-6, "its time is the one the file states");
+                        const auto action = (*source)->actionOfLast();
+                        Assertions::require(action.has_value(), "frame {} comes with a motion", i);
+                        Assertions::assertNear(0.012 * apart, action->probeLateralMetres, 1e-9, "the motion told is the travel along the rows");
+                    }
+                    Assertions::assertTrue((*source)->next().error().code == ErrorCode::EndOfStream, "and the stream ends there");
+                    const double mean = elapsed / static_cast<double>(kept.size() - 1);
+                    Assertions::assertNear(0.012 * mean, (*source)->travel().across, 1e-9, "the travel across");
+                    Assertions::assertNear(0.003 * mean, (*source)->travel().inDepth, 1e-9, "the travel in depth");
+                    Assertions::assertNear(0.007 * mean, (*source)->travel().outOfPlane, 1e-9, "the travel out of the plane");
+                }
+            }
+            // A probe that turns evenly about the origin of its tool, which stays where it is: the image, 60 mm away, goes round it, and
+            // between two poses too. Half a radian a second, the poses taken between two frames.
+            {
+                const Tracked still = trackedAt({0.0, 0.0, 0.0}, 0.05, turn(0.0, 0.0, 0.0));
+                std::string header = still.header;
+                const auto turnedAt = [&](double seconds) { return turn(0.5 * (seconds - 100.0), 0.0, 0.0); };
+                for (std::size_t i = 0; i < still.seconds.size(); ++i) {
+                    const auto by = turnedAt(still.seconds[i]);
+                    const std::size_t at = header.find(std::format("Seq_Frame{:04}_ProbeToTrackerTransform = ", i));
+                    header.replace(at, header.find('\n', at) - at,
+                                   std::format("Seq_Frame{:04}_ProbeToTrackerTransform = {} {} {} 300 {} {} {} -40 {} {} {} 7 0 0 0 1", i, by[0], by[1], by[2], by[3], by[4], by[5], by[6], by[7], by[8]));
+                }
+                write(file.path(), header, trackedElements());
+                auto source = MetaImageSource::open(file.path(), {.calibration = still.calibration});
+                Assertions::require(source.has_value() && (*source)->next().has_value(), "a probe that turns is followed: {}", source ? "" : source.error().message);
+                const auto& m = still.calibration.pixelToTool;
+                const std::array<double, 3> centre{m[0] * 1.5 + m[1] * 0.5 + m[3], m[4] * 1.5 + m[5] * 0.5 + m[7], m[8] * 1.5 + m[9] * 0.5 + m[11]}; // of an image of 4 by 2
+                for (std::size_t i = 1; i < (*source)->frameCount(); ++i) {
+                    Assertions::require((*source)->next().has_value(), "frame {} must be read", i);
+                    const auto from = turned(turnedAt(still.seconds[i - 1] + 0.05), centre);
+                    const auto to = turned(turnedAt(still.seconds[i] + 0.05), centre);
+                    const auto along = turned(turnedAt(still.seconds[i - 1] + 0.05), {m[0] / 0.25, m[4] / 0.25, m[8] / 0.25});
+                    const double expected = ((to[0] - from[0]) * along[0] + (to[1] - from[1]) * along[1] + (to[2] - from[2]) * along[2]) / 1000.0;
+                    Assertions::assertNear(expected, (*source)->actionOfLast()->probeLateralMetres, 1e-9, "the image goes round the tool");
+                }
+            }
+            write(file.path(), trackedAt({12.0, -3.0, 7.0}, 0.0, turn(0.0, 0.0, 0.0)).header, trackedElements());
+            // The same file with no calibration is a sequence like any other.
+            auto plain = MetaImageSource::open(file.path(), {});
+            Assertions::require(plain.has_value(), "the sequence opens without a calibration");
+            Assertions::assertEqual(static_cast<std::uint64_t>(trackedFrames), (*plain)->frameCount());
+            Assertions::assertTrue((*plain)->next().has_value() && !(*plain)->carriesActions() && !(*plain)->actionOfLast() && (*plain)->description().metresPerColumn == 0.0,
+                                   "and tells nothing of its probe");
+        })
+        .Execute();
+}};
+
+const speclab::Register refusesABrokenTrack{"A tracked sequence is given where its tracker followed the probe, and refused where that cannot be told", "sources,unit", [] {
+    return speclab::Test("SRC-MHA-006")
+        .Then("a stretch the tracker followed is given alone when it lost the probe elsewhere; a pose that is not a turn and a move, or half a turn from the one before, a time that does not advance, a tool the file does not follow, a delay no pose answers and a calibration that places no image are each refused, with the reason; and the file opens still with no calibration", [] {
+            const TempFile file{"tracked.mha"};
+            const std::array<double, 9> probe = turn(0.3, 0.2, 0.1);
+            const Tracked good = trackedAt({12.0, 0.0, 0.0}, 0.1, probe);
+            const auto refused = [&](std::string_view from, std::string_view to, std::string_view reason) {
+                std::string header = good.header;
+                const std::size_t at = header.find(from);
+                Assertions::require(at != std::string::npos, "the header holds '{}'", from);
+                header.replace(at, from.size(), to);
+                write(file.path(), header, trackedElements());
+                const auto source = MetaImageSource::open(file.path(), {.calibration = good.calibration});
+                Assertions::require(!source.has_value() && source.error().message.contains(reason), "'{}' is refused for '{}': {}", to, reason, source ? "it opened" : source.error().message);
+                Assertions::assertTrue(MetaImageSource::open(file.path(), {}).has_value(), "it opens when its poses are not asked");
+            };
+            // The tracker lost the probe: the longest stretch it followed is given, whichever way the file says it, and wherever it is.
+            const auto keeps = [&](std::string_view from, std::string_view to, std::size_t first, std::size_t end) {
+                // Of the stretch, the frames whose pose was taken before its last one.
+                std::size_t count = 0;
+                while (first + count < end && good.seconds[first + count] + good.calibration.delaySeconds <= good.seconds[end - 1]) {
+                    ++count;
+                }
+                std::string header = good.header;
+                const std::size_t at = header.find(from);
+                Assertions::require(at != std::string::npos && count > 1, "the header holds '{}'", from);
+                header.replace(at, from.size(), to);
+                write(file.path(), header, trackedElements());
+                auto source = MetaImageSource::open(file.path(), {.calibration = good.calibration});
+                Assertions::require(source.has_value(), "a sequence whose tracker lost the probe for a while opens: {}", source ? "" : source.error().message);
+                Assertions::assertEqual(count, static_cast<std::size_t>((*source)->frameCount()));
+                Assertions::assertEqual(trackedFrames - count, static_cast<std::size_t>((*source)->framesWithoutPose()));
+                for (std::size_t i = 0; i < count; ++i) {
+                    const auto frame = (*source)->next();
+                    Assertions::require(frame.has_value() && (*source)->actionOfLast().has_value(), "frame {} is given with its motion", i);
+                    Assertions::assertNear(static_cast<float>((first + i) * 8) / 95.0F, frame->pixels()[0], 1e-6F, "it is a frame of the longest stretch");
+                    Assertions::assertNear(i == 0 ? 0.0 : 0.012 * (good.seconds[first + i] - good.seconds[first + i - 1]), (*source)->actionOfLast()->probeLateralMetres, 1e-9, "with the motion that led to it");
+                }
+                Assertions::assertTrue(!(*source)->next().has_value(), "and none after");
+            };
+            keeps("Seq_Frame0005_ProbeToTrackerTransform =", "Seq_Frame0005_Other =", 6, trackedFrames);
+            keeps("Seq_Frame0003_ProbeToTrackerTransformStatus = OK", "Seq_Frame0003_ProbeToTrackerTransformStatus = MISSING", 4, trackedFrames);
+            keeps(std::format("Seq_Frame0008_ProbeToTrackerTransform = {}", probe[0]), "Seq_Frame0008_ProbeToTrackerTransform = -nan(ind)", 0, 8);
+            keeps("Seq_Frame0000_ProbeToTrackerTransformStatus = OK", "Seq_Frame0000_ProbeToTrackerTransformStatus = MISSING", 1, trackedFrames);
+            refused(std::format("Seq_Frame0004_ProbeToTrackerTransform = {}", probe[0]), "Seq_Frame0004_ProbeToTrackerTransform = 1.5", "not a turn and a move");
+            refused(std::format("Seq_Frame0006_Timestamp = {}", good.seconds[6]), "Seq_Frame0006_Timestamp = 100", "frame 6 does not state a time after");
+            refused("Seq_Frame0002_Timestamp", "Seq_Frame0002_Stamp", "frame 2 does not state a time after");
+            {
+                // Every pose mirrors the tool, its columns still of length one and square to each other.
+                std::string header = good.header;
+                for (int frame = 0; frame < trackedFrames; ++frame) {
+                    const std::size_t at = header.find(std::format("Seq_Frame{:04}_ProbeToTrackerTransform = ", frame));
+                    header.replace(at, header.find('\n', at) - at,
+                                   std::format("Seq_Frame{:04}_ProbeToTrackerTransform = {} {} {} 0 {} {} {} 0 {} {} {} 0 0 0 0 1", frame, -probe[0], probe[1], probe[2], -probe[3], probe[4], probe[5], -probe[6], probe[7], probe[8]));
+                }
+                write(file.path(), header, trackedElements());
+                const auto source = MetaImageSource::open(file.path(), {.calibration = good.calibration});
+                Assertions::require(!source.has_value() && source.error().message.contains("frame 0 states a pose that mirrors its tool"), "a mirror is not a pose: {}", source ? "it opened" : source.error().message);
+            }
+            // A pose that is a turn and a move, but turned by much from the one before it: what is between them cannot be said. Half a
+            // turn, and 70 degrees about a diagonal, which turns no axis by as much as 60; 50 degrees about it is followed.
+            for (const auto& [degrees, axis, opens] : {std::tuple{180.0, std::array{0.0, 0.0, 1.0}, false}, std::tuple{70.0, std::array{1.0, 1.0, 1.0}, false}, std::tuple{50.0, std::array{1.0, 1.0, 1.0}, true}}) {
+                const double angle = degrees * std::numbers::pi / 180.0;
+                const double length = std::sqrt(axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]);
+                const double x = axis[0] / length, y = axis[1] / length, z = axis[2] / length, c = std::cos(angle), s = std::sin(angle), k = 1.0 - c;
+                const std::array<double, 9> by{c + x * x * k, x * y * k - z * s, x * z * k + y * s, y * x * k + z * s, c + y * y * k, y * z * k - x * s, z * x * k - y * s, z * y * k + x * s, c + z * z * k};
+                std::string header = good.header;
+                for (int frame = 7; frame < trackedFrames; ++frame) {
+                    const std::size_t at = header.find(std::format("Seq_Frame{:04}_ProbeToTrackerTransform = ", frame));
+                    std::string pose;
+                    for (std::size_t r = 0; r < 3; ++r) {
+                        for (std::size_t q = 0; q < 3; ++q) {
+                            pose += std::format("{} ", by[3 * r] * probe[q] + by[3 * r + 1] * probe[3 + q] + by[3 * r + 2] * probe[6 + q]);
+                        }
+                        pose += "0 ";
+                    }
+                    header.replace(at, header.find('\n', at) - at, std::format("Seq_Frame{:04}_ProbeToTrackerTransform = {}0 0 0 1", frame, pose));
+                }
+                write(file.path(), header, trackedElements());
+                const auto source = MetaImageSource::open(file.path(), {.calibration = good.calibration});
+                Assertions::require(opens ? source.has_value() : !source.has_value() && source.error().message.contains("frame 7 is turned by 60 degrees or more"), "a probe turned by {} degrees at once {}: {}", degrees,
+                                    opens ? "is followed" : "is refused", source ? "it opened" : source.error().message);
+            }
+            write(file.path(), good.header, trackedElements());
+            const auto with = [&](auto&& change, std::string_view reason) {
+                ProbeCalibration calibration = good.calibration;
+                change(calibration);
+                const auto source = MetaImageSource::open(file.path(), {.calibration = calibration});
+                Assertions::require(!source.has_value() && source.error().message.contains(reason), "a calibration is refused for '{}': {}", reason, source ? "it opened" : source.error().message);
+            };
+            with([](ProbeCalibration& c) { c.tool = "Needle"; }, "no pose of the tool 'Needle'");
+            with([](ProbeCalibration& c) { c.delaySeconds = 60.0; }, "the delay of the calibration");
+            with([](ProbeCalibration& c) { c.delaySeconds = std::numeric_limits<double>::quiet_NaN(); }, "finite numbers");
+            with([](ProbeCalibration& c) { c.pixelToTool[0] = c.pixelToTool[4] = c.pixelToTool[8] = 0.0; }, "square to each other");
+            with([](ProbeCalibration& c) { c.pixelToTool[1] += c.pixelToTool[0]; c.pixelToTool[5] += c.pixelToTool[4]; c.pixelToTool[9] += c.pixelToTool[8]; }, "square to each other");
+        })
+        .Execute();
+}};
+
 } // namespace

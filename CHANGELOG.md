@@ -39,6 +39,8 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- The motion of the probe is read from the poses of a tracked MetaImage sequence, when the calibration of its probe is given (ADR-019,
+  point 9): how far the image went along its rows, at the delay the calibration states.
 - The catalogue of published weights has a written decision for each of eleven models for ultrasound, listed by `catalogue decisions`. It no
   longer says that none is both permissively licensed and in safetensors: classifiers and a generator are. It says that EchoFM states two licences.
 - The speckle of the simulated source is compared with the whole law theory gives it. The record of the source says how much contrast its

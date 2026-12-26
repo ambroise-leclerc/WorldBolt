@@ -12,9 +12,9 @@
 // the zlib format, all frames in one stream, which is how the format does it. A compressed file is
 // read once whole when it is opened, to find it damaged there and not in the middle of a session.
 //
-// What is not, and is refused with the reason: elements in another file; several channels. And what is ignored: every other line of the header. A file of a tracked
-// sequence states a pose of the probe for each frame there: it is not read, and no action is
-// made of it. The format gives the spacing of the elements and no unit for it: nothing is stated
+// What is not, and is refused with the reason: elements in another file; several channels. And what is ignored: every other line of the header. The poses
+// that a file of a tracked sequence states for its frames are read when whoever opens it gives
+// the calibration of the probe, and are ignored otherwise. The format gives the spacing of the elements and no unit for it: nothing is stated
 // of what a column covers.
 //
 // As for the other clinical formats, the reader keeps the elements it needs to show pixels and
@@ -93,6 +93,29 @@ enum class MetaElement : std::uint8_t { Unsigned8, Signed8, Unsigned16, Signed16
 
 export namespace worldbolt {
 
+/// What ties the images of a tracked probe to the tool the tracker follows. A file does not say
+/// it: it is measured on the probe, and whoever published a set states it.
+struct ProbeCalibration {
+    /// The tool whose pose is the probe's: the lines read are Seq_Frame<n>_<tool>ToTrackerTransform.
+    std::string tool{"Probe"};
+    /// Three rows of four: where a pixel of the image as it is stored, (column, row, 0, 1), is in
+    /// the frame of the tool, in millimetres.
+    std::array<double, 12> pixelToTool{};
+    /// How long after the time a frame states its pose was taken, in seconds.
+    double delaySeconds{0.0};
+
+    bool operator==(const ProbeCalibration&) const = default;
+};
+
+/// How far a tracked probe went from one frame to the next, on average and without its sign, in
+/// metres: along the rows of its image, which is what an action says, and in the two directions
+/// an action does not say.
+struct ProbeTravel {
+    double across{0.0};
+    double inDepth{0.0};
+    double outOfPlane{0.0};
+};
+
 struct MetaImageOptions {
     /// The format does not say which modality produced an image: the user does.
     Modality modality{Modality::Unknown};
@@ -101,6 +124,8 @@ struct MetaImageOptions {
     Provenance origin{Provenance::Real};
     /// The values shown as black and as white. Absent: the smallest and the largest value of the file.
     std::optional<std::pair<double, double>> window{};
+    /// What makes the motion of the probe of the poses of a tracked sequence. Absent: its poses are ignored.
+    std::optional<ProbeCalibration> calibration{};
 };
 
 class MetaImageSource final : public Source {
@@ -126,6 +151,12 @@ public:
         bool compressed = false;
         std::optional<std::uint64_t> compressedBytes; // as the header says it, when it does
         bool located = false;
+        std::map<std::uint64_t, TrackedPose> poses; // of the frames that state one, when a calibration was given
+        if (options.calibration) {
+            if (auto usable = check(*options.calibration); !usable) {
+                return std::unexpected(usable.error());
+            }
+        }
         std::string line;
         std::size_t read = 0;
         while (!located) {
@@ -215,6 +246,8 @@ public:
                     return wrong(ErrorCode::Unsupported, "keeps its elements in another file: only elements that follow the header in the same file are read");
                 }
                 located = true;
+            } else if (options.calibration && key.starts_with("Seq_Frame")) {
+                notePose(poses, key.substr(9), value, options.calibration->tool);
             }
             // Every other line is ignored: nothing else of the header is kept.
         }
@@ -254,12 +287,18 @@ public:
         if (compressed) {
             source->compressedBytes_ = stored;
         }
+        if (options.calibration) {
+            if (auto followed = source->follow(poses, *options.calibration, geometry); !followed) {
+                return wrong(followed.error().code, followed.error().message);
+            }
+        }
         source->description_ = {.name = "MetaImage, frames as stored (orientation and spacing not applied)",
                                 .geometry = geometry,
                                 .modality = options.modality,
                                 .provenance = options.origin,
                                 .origin = options.origin,
-                                .framesPerSecond = 0.0};
+                                .framesPerSecond = 0.0,
+                                .metresPerColumn = options.calibration ? lengthOf(columnOf(*options.calibration)) / 1000.0 : 0.0};
         if (options.window) {
             source->low_ = options.window->first;
             source->high_ = options.window->second;
@@ -273,19 +312,34 @@ public:
     }
 
     [[nodiscard]] const StreamDescription& description() const noexcept override { return description_; }
-    [[nodiscard]] std::uint64_t frameCount() const noexcept { return frames_; }
+    /// The frames the source gives: those of the file, less those whose pose was not taken.
+    [[nodiscard]] std::uint64_t frameCount() const noexcept { return end_ - first_; }
+    /// The frames of the file that are not given: the tracker did not see the tool, or did elsewhere in the file for
+    /// longer, or their pose would have been taken before the first or after the last.
+    [[nodiscard]] std::uint64_t framesWithoutPose() const noexcept { return frames_ - frameCount(); }
+    /// Whether each frame comes with the motion of the probe that led to it.
+    [[nodiscard]] bool carriesActions() const noexcept { return !tracked_.empty(); }
+    /// The motion that led to the frame `next` gave last, or nothing when the poses are not read, and before the first
+    /// frame. That of the first frame is none: nothing says where the probe came from.
+    [[nodiscard]] std::optional<Action> actionOfLast() const noexcept {
+        return tracked_.empty() || index_ == first_ ? std::nullopt : std::optional{tracked_[static_cast<std::size_t>(index_ - first_ - 1)].action};
+    }
+    /// How far the probe went from one frame to the next, in each direction.
+    [[nodiscard]] const ProbeTravel& travel() const noexcept { return travel_; }
     /// The values shown as black and as white.
     [[nodiscard]] std::pair<double, double> window() const noexcept { return {low_, high_}; }
 
     [[nodiscard]] Result<Frame> next() override {
-        if (index_ >= frames_) {
+        if (index_ >= end_) {
             return fail(ErrorCode::EndOfStream, "the file has no more frame");
         }
         if (auto read = readFrame(index_); !read) {
             return std::unexpected(read.error());
         }
-        // The file does not say when its frames were taken: each is given the time of its rank at one frame a second.
-        auto frame = Frame::create(description_.geometry, index_, std::chrono::seconds{static_cast<std::int64_t>(index_)});
+        // A file that is not tracked does not say when its frames were taken: each is given the time of its rank at one frame a second.
+        const std::uint64_t rank = index_ - first_;
+        auto frame = Frame::create(description_.geometry, rank,
+                                   tracked_.empty() ? Timestamp{std::chrono::seconds{static_cast<std::int64_t>(rank)}} : tracked_[static_cast<std::size_t>(rank)].time);
         if (!frame) {
             return frame;
         }
@@ -302,7 +356,227 @@ private:
     MetaImageSource(std::ifstream file, std::filesystem::path path, FrameGeometry geometry, std::uint64_t frames, std::uint64_t dataOffset, MetaElement element,
                     bool bigEndian)
         : file_{std::move(file)}, path_{std::move(path)}, frames_{frames}, dataOffset_{dataOffset}, element_{element}, bigEndian_{bigEndian},
-          buffer_(geometry.pixelCount() * bytesOf(element)) {}
+          end_{frames}, buffer_(geometry.pixelCount() * bytesOf(element)) {}
+
+    using Vector = std::array<double, 3>;
+
+    /// What a frame states of its tool: its pose, three rows of four, and when the frame was taken.
+    struct TrackedPose {
+        std::optional<std::array<double, 12>> toTracker;
+        std::optional<bool> followed; ///< Whether the tracker says that it saw the tool.
+        std::optional<double> seconds;
+    };
+
+    /// A frame that is given with the motion that led to it.
+    struct TrackedFrame {
+        Timestamp time{};
+        Action action{};
+    };
+
+    [[nodiscard]] static double dot(const Vector& a, const Vector& b) noexcept { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+    [[nodiscard]] static double lengthOf(const Vector& a) noexcept { return std::sqrt(dot(a, a)); }
+    [[nodiscard]] static Vector scaled(const Vector& a, double by) noexcept { return {a[0] * by, a[1] * by, a[2] * by}; }
+    /// What a column of the image, and a row, is in the frame of the tool, in millimetres.
+    [[nodiscard]] static Vector columnOf(const ProbeCalibration& of) noexcept { return {of.pixelToTool[0], of.pixelToTool[4], of.pixelToTool[8]}; }
+    [[nodiscard]] static Vector rowOf(const ProbeCalibration& of) noexcept { return {of.pixelToTool[1], of.pixelToTool[5], of.pixelToTool[9]}; }
+
+    /// A calibration places an image: its columns and its rows have a length, and are square to each other.
+    [[nodiscard]] static Result<void> check(const ProbeCalibration& calibration) {
+        if (!std::ranges::all_of(calibration.pixelToTool, [](double value) { return std::isfinite(value); }) || !std::isfinite(calibration.delaySeconds)) {
+            return fail(ErrorCode::InvalidArgument, "the calibration of a probe is made of finite numbers");
+        }
+        const Vector column = columnOf(calibration);
+        const Vector row = rowOf(calibration);
+        const double product = lengthOf(column) * lengthOf(row);
+        if (!(product > 0.0) || !std::isfinite(product) || std::abs(dot(column, row)) > 0.01 * product) {
+            return fail(ErrorCode::InvalidArgument, "the calibration of a probe gives its image columns and rows that have a length and are square to each other");
+        }
+        return {};
+    }
+
+    /// Keeps what a line of a tracked sequence says of the pose of `tool` or of the time of a frame. `key` is what follows "Seq_Frame".
+    static void notePose(std::map<std::uint64_t, TrackedPose>& poses, std::string_view key, std::string_view value, std::string_view tool) {
+        std::uint64_t frame = 0;
+        const auto [end, error] = std::from_chars(key.data(), key.data() + key.size(), frame);
+        if (error != std::errc{} || end == key.data() + key.size() || *end != '_') {
+            return;
+        }
+        const std::string_view what = key.substr(static_cast<std::size_t>(end - key.data()) + 1);
+        std::vector<double> numbers;
+        const auto read = [&] {
+            for (const char* at = value.data(); at != value.data() + value.size() && numbers.size() <= 16;) {
+                if (*at == ' ' || *at == '\t') {
+                    ++at;
+                    continue;
+                }
+                double number = 0.0;
+                const auto [next, failed] = std::from_chars(at, value.data() + value.size(), number);
+                if (failed != std::errc{} || !std::isfinite(number)) {
+                    return false; // among them "nan", which a tracker writes for a tool it did not see
+                }
+                numbers.push_back(number);
+                at = next;
+            }
+            return true;
+        };
+        if (what == "Timestamp") {
+            if (read() && numbers.size() == 1) {
+                poses[frame].seconds = numbers[0];
+            }
+        } else if (what.starts_with(tool)) {
+            const std::string_view rest = what.substr(tool.size());
+            if (rest == "ToTrackerTransformStatus") {
+                poses[frame].followed = value == "OK";
+            } else if (rest == "ToTrackerTransform" && read() && numbers.size() == 16 && numbers[12] == 0.0 && numbers[13] == 0.0 && numbers[14] == 0.0 && numbers[15] == 1.0) {
+                poses[frame].toTracker.emplace();
+                std::ranges::copy_n(numbers.begin(), 12, poses[frame].toTracker->begin());
+            }
+        }
+    }
+
+    /// Makes the motion of the probe of its poses: from one frame to the next, how far the centre
+    /// of the image went along the rows of the image it left. The pose of a frame is that of
+    /// `delaySeconds` after its time, between the two poses that were taken around it; a frame for
+    /// which none was is not given, nor is any but those of the longest stretch the tracker followed.
+    [[nodiscard]] Result<void> follow(const std::map<std::uint64_t, TrackedPose>& poses, const ProbeCalibration& calibration, FrameGeometry geometry) {
+        /// A pose of the tool in the frame of the tracker: where its origin is, and its three axes.
+        struct Posed {
+            double seconds;
+            Vector origin;
+            std::array<Vector, 3> axes;
+        };
+        /// Where the image is, when the tool is somewhere.
+        struct Placed {
+            Vector centre;
+            std::array<Vector, 3> axes; ///< Of the image, in the frame of the tracker: along its rows, in depth, out of its plane.
+        };
+        const auto plus = [](const Vector& a, const Vector& b) { return Vector{a[0] + b[0], a[1] + b[1], a[2] + b[2]}; };
+        const auto cross = [](const Vector& a, const Vector& b) { return Vector{a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]}; };
+        const auto turned = [&](const Posed& pose, const Vector& v) { return plus(plus(scaled(pose.axes[0], v[0]), scaled(pose.axes[1], v[1])), scaled(pose.axes[2], v[2])); };
+        const auto unit = [](const Vector& v) { return scaled(v, 1.0 / lengthOf(v)); };
+        const Vector column = columnOf(calibration);
+        const Vector row = rowOf(calibration);
+        const Vector normal = cross(column, row);
+        const double middleColumn = (static_cast<double>(geometry.width) - 1.0) / 2.0;
+        const double middleRow = (static_cast<double>(geometry.height) - 1.0) / 2.0;
+        Vector centre{};
+        for (std::size_t i = 0; i < 3; ++i) {
+            centre[i] = column[i] * middleColumn + row[i] * middleRow + calibration.pixelToTool[4 * i + 3];
+        }
+        // A tracker loses its tool now and then. What the probe did meanwhile is not known, and is not made up: the longest
+        // stretch of frames that all have their pose is given, and no other.
+        const auto isFollowed = [&](std::uint64_t frame) {
+            const auto found = poses.find(frame);
+            return found != poses.end() && found->second.toTracker && found->second.followed != false;
+        };
+        std::uint64_t start = 0;
+        std::uint64_t stop = 0;
+        for (std::uint64_t at = 0, from = 0; at <= frames_; ++at) {
+            if (at == frames_ || !isFollowed(at)) {
+                if (at - from > stop - start) {
+                    start = from;
+                    stop = at;
+                }
+                from = at + 1;
+            }
+        }
+        first_ = start;
+        end_ = stop;
+        if (end_ - first_ < 2) {
+            return fail(ErrorCode::Format, std::format("states no pose of the tool '{}' for two frames that follow each other, or says that the tracker did not see it", calibration.tool));
+        }
+        std::vector<Posed> taken;
+        for (std::uint64_t frame = first_; frame < end_; ++frame) {
+            const auto found = poses.find(frame);
+            const auto states = [&](std::string_view what) { return fail(ErrorCode::Format, std::format("is not a tracked sequence that can be followed: its frame {} {}", frame, what)); };
+            const auto& pose = *found->second.toTracker;
+            // A pose turns and carries: the three columns of its turn are of length one and square to each other, and in the
+            // order that no mirror gives, which their determinant tells: 1 for a turn, -1 for a mirror.
+            for (std::size_t a = 0; a < 3; ++a) {
+                for (std::size_t b = a; b < 3; ++b) {
+                    const double product = pose[a] * pose[b] + pose[4 + a] * pose[4 + b] + pose[8 + a] * pose[8 + b];
+                    if (std::abs(product - (a == b ? 1.0 : 0.0)) > 1e-3) {
+                        return states("states a pose that is not a turn and a move");
+                    }
+                }
+            }
+            if (!(pose[0] * (pose[5] * pose[10] - pose[6] * pose[9]) - pose[1] * (pose[4] * pose[10] - pose[6] * pose[8]) + pose[2] * (pose[4] * pose[9] - pose[5] * pose[8]) > 0.0)) {
+                return states("states a pose that mirrors its tool, which is not a turn and a move");
+            }
+            if (!found->second.seconds || (!taken.empty() && !(*found->second.seconds > taken.back().seconds))) {
+                return states("does not state a time after that of the frame before");
+            }
+            const Posed now{.seconds = *found->second.seconds, .origin = {pose[3], pose[7], pose[11]}, .axes = {{{pose[0], pose[4], pose[8]}, {pose[1], pose[5], pose[9]}, {pose[2], pose[6], pose[10]}}}};
+            // Between two poses the tool is placed on the way from one to the other, which is known only while it turns by little.
+            // The products of the axes with themselves add up to 1 + 2 cos(angle) for a turn by that angle: 2 at 60 degrees.
+            if (!taken.empty() && !(dot(now.axes[0], taken.back().axes[0]) + dot(now.axes[1], taken.back().axes[1]) + dot(now.axes[2], taken.back().axes[2]) > 2.0)) {
+                return states("is turned by 60 degrees or more from the one before: its probe cannot be followed");
+            }
+            taken.push_back(now);
+        }
+        const auto placedWith = [&](const Posed& pose) {
+            return Placed{.centre = plus(pose.origin, turned(pose, centre)), .axes = {unit(turned(pose, column)), unit(turned(pose, row)), unit(turned(pose, normal))}};
+        };
+        /// Where the image is at a time that is between the first and the last pose. Between two poses the origin of the tool goes
+        /// straight and the tool turns evenly about one axis; the image, which can be far from that origin, is placed after.
+        const auto placedAt = [&](double seconds) {
+            const auto next = std::ranges::upper_bound(taken, seconds, {}, &Posed::seconds);
+            if (next == taken.end()) {
+                return placedWith(taken.back());
+            }
+            const Posed& before = *std::prev(next);
+            const double part = (seconds - before.seconds) / (next->seconds - before.seconds);
+            Posed between{.seconds = seconds, .origin = plus(scaled(before.origin, 1.0 - part), scaled(next->origin, part)), .axes = before.axes};
+            // The products of the axes across two poses add up to twice the axis of the turn, times the sine of its angle.
+            Vector about{};
+            double along = 0.0;
+            for (std::size_t axis = 0; axis < 3; ++axis) {
+                about = plus(about, scaled(cross(before.axes[axis], next->axes[axis]), 0.5));
+                along += dot(before.axes[axis], next->axes[axis]);
+            }
+            if (const double sine = lengthOf(about); sine > 1e-12) {
+                const double angle = part * std::atan2(sine, (along - 1.0) / 2.0);
+                about = scaled(about, 1.0 / sine);
+                for (Vector& axis : between.axes) {
+                    axis = plus(plus(scaled(axis, std::cos(angle)), scaled(cross(about, axis), std::sin(angle))), scaled(about, dot(about, axis) * (1.0 - std::cos(angle))));
+                }
+            }
+            return placedWith(between);
+        };
+        const auto posed = [&](std::uint64_t frame) {
+            const double seconds = taken[static_cast<std::size_t>(frame - start)].seconds + calibration.delaySeconds;
+            return seconds >= taken.front().seconds && seconds <= taken.back().seconds;
+        };
+        while (first_ < end_ && !posed(first_)) {
+            ++first_;
+        }
+        while (end_ > first_ && !posed(end_ - 1)) {
+            --end_;
+        }
+        if (first_ == end_) {
+            return fail(ErrorCode::InvalidArgument, std::format("has no frame whose pose was taken {} s after it: the delay of the calibration is not that of this sequence", calibration.delaySeconds));
+        }
+        index_ = first_;
+        std::optional<Placed> before;
+        const double began = taken[static_cast<std::size_t>(first_ - start)].seconds;
+        for (std::uint64_t frame = first_; frame < end_; ++frame) {
+            const double seconds = taken[static_cast<std::size_t>(frame - start)].seconds;
+            const Placed now = placedAt(seconds + calibration.delaySeconds);
+            TrackedFrame tracked{.time = Timestamp{std::llround((seconds - began) * 1e9)}};
+            if (before) {
+                const Vector moved{now.centre[0] - before->centre[0], now.centre[1] - before->centre[1], now.centre[2] - before->centre[2]};
+                tracked.action.probeLateralMetres = dot(moved, before->axes[0]) / 1000.0;
+                travel_.across += std::abs(tracked.action.probeLateralMetres);
+                travel_.inDepth += std::abs(dot(moved, before->axes[1])) / 1000.0;
+                travel_.outOfPlane += std::abs(dot(moved, before->axes[2])) / 1000.0;
+            }
+            tracked_.push_back(tracked);
+            before = now;
+        }
+        const double moves = std::max(1.0, static_cast<double>(end_ - first_) - 1.0);
+        travel_ = {.across = travel_.across / moves, .inDepth = travel_.inDepth / moves, .outOfPlane = travel_.outOfPlane / moves};
+        return {};
+    }
 
     /// The next frame of the compressed stream, which is read in order: from its beginning again when a frame before is asked.
     [[nodiscard]] Result<void> inflateFrame(std::uint64_t index) {
@@ -393,6 +667,8 @@ private:
     std::uint64_t dataOffset_;
     MetaElement element_;
     bool bigEndian_;
+    std::uint64_t first_{0}; ///< The first frame of the file that is given.
+    std::uint64_t end_;      ///< One after the last.
     double low_{0.0};
     double high_{1.0};
     bool flat_{false}; ///< The file holds one value, the largest there is: it is shown black, under its window.
@@ -401,6 +677,8 @@ private:
     std::optional<Inflater> inflater_;
     std::uint64_t inflated_{0}; ///< Frames that came out of `inflater_`.
     std::uint64_t index_{0};
+    std::vector<TrackedFrame> tracked_; ///< One for each frame given, when the poses are read.
+    ProbeTravel travel_{};
 };
 
 } // namespace worldbolt
