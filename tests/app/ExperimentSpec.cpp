@@ -110,6 +110,9 @@ const speclab::Register goesToTheCommandLineAndBack{"What defines an experiment 
                 series.input = "/data/series";
                 series.origin = Provenance::Simulated;
                 every.push_back(series);
+                series.source = SourceKind::Png;
+                series.modality = Modality::Ultrasound;
+                every.push_back(series);
             }
             for (const Options& options : every) {
                 const auto arguments = experimentArguments(options);

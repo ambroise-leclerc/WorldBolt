@@ -531,6 +531,9 @@ const speclab::Register sourceChoice{"The source asked for is the one that is op
             options.source = SourceKind::Dicom;
             const auto image = makeSource(options);
             Assertions::require(!image.has_value() && image.error().code == ErrorCode::Io, "and so is a missing DICOM image");
+            options.source = SourceKind::Png;
+            const auto picture = makeSource(options);
+            Assertions::require(!picture.has_value() && picture.error().code == ErrorCode::Io, "and so is a missing PNG image");
             options.source = SourceKind::Replay;
             const auto recording = makeSource(options);
             Assertions::require(!recording.has_value() && recording.error().code == ErrorCode::Io, "and so is a missing recording");

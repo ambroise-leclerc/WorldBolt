@@ -21,6 +21,7 @@ import worldbolt.app.engine;
 import worldbolt.app.run;
 
 #include "../TempFile.hpp"
+#include "../sources/PngBytes.hpp"
 
 namespace {
 
@@ -136,6 +137,38 @@ const speclab::Register runsOnAMetaImage{"A session runs on a MetaImage file", "
             Assertions::assertNear((15.0 * (1.0 / 15.0) * (1.0 / 15.0) + 1.0) / 16.0, statistics.meanSquaredError, 1e-6, "the error is that of a ramp moved by one column");
             const std::string text = summary(**run, options);
             Assertions::assertTrue(text.contains("MetaImage, frames as stored") && text.contains("16x8, ultrasound") && text.contains("synthetic"),
+                                   std::format("the run names the format, the geometry and what the data is: {}", text));
+        })
+        .Execute();
+}};
+
+const speclab::Register pngSession{"A session runs on a folder of PNG images", "app,unit", [] {
+    return speclab::Test("APP-PNG-001")
+        .Then("the images are those of the session in the order of their names, a predictor is scored on them, and what the run prints names the format and what the data is", [] {
+            const TempFile folder{"frames"};
+            std::filesystem::create_directories(folder.path());
+            // Twelve images of 16 x 8, each a ramp that moves by one column: "10" comes after "9".
+            for (unsigned frame = 0; frame < 12; ++frame) {
+                test::PngImageSpec image{.width = 16, .height = 8};
+                for (unsigned i = 0; i < 16 * 8; ++i) {
+                    image.samples.push_back((i % 16 + frame) % 16 * 17);
+                }
+                test::writePng(folder.path() / std::format("frame{}.png", frame), test::pngOf(image));
+            }
+            Options options;
+            options.source = SourceKind::Png;
+            options.input = folder.path();
+            options.origin = Provenance::Synthetic;
+            options.modality = Modality::Ultrasound;
+            options.frames = 0;
+            auto run = prepareRun(options, nullptr);
+            Assertions::require(run.has_value(), "the run must be preparable: {}", run ? "" : run.error().message);
+            const auto steps = drive(**run, 0);
+            Assertions::require(steps.has_value() && *steps == 12, "the twelve images are run: {}", steps ? "" : steps.error().message);
+            // As for the MetaImage file above. Out of order, two frames would differ by more than one column.
+            Assertions::assertNear((15.0 * (1.0 / 15.0) * (1.0 / 15.0) + 1.0) / 16.0, (*run)->metrics.statistics().meanSquaredError, 1e-6, "the error is that of a ramp moved by one column");
+            const std::string text = summary(**run, options);
+            Assertions::assertTrue(text.contains("PNG images of a folder, in the order of their names") && text.contains("16x8, ultrasound") && text.contains("synthetic"),
                                    std::format("the run names the format, the geometry and what the data is: {}", text));
         })
         .Execute();

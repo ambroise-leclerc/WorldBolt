@@ -16,6 +16,7 @@ import worldbolt.sources;
 import worldbolt.sources.nifti;
 import worldbolt.sources.metaimage;
 import worldbolt.sources.dicom;
+import worldbolt.sources.png;
 import worldbolt.sources.simulated;
 import worldbolt.compute.inventory;
 import worldbolt.compute.tensor;
@@ -250,6 +251,7 @@ export namespace worldbolt::app {
         return NiftiSource::open(options.input, {.modality = options.modality, .origin = options.origin, .window = options.window});
     case SourceKind::MetaImage:
         return MetaImageSource::open(options.input, {.modality = options.modality, .origin = options.origin, .window = options.window});
+    case SourceKind::Png: return PngSource::open(options.input, {.modality = options.modality, .origin = options.origin, .window = options.window});
     case SourceKind::Dicom: return DicomSource::open(options.input, {.origin = options.origin, .window = options.window});
     case SourceKind::Simulated: {
         std::shared_ptr<const ProbeMotion> motion;

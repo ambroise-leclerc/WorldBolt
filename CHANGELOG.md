@@ -42,6 +42,8 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
 - Version 8 of the patch predictor, the first trained on acquired images as well as simulated ones, in `models/restricted/`
   with the credit its licence asks for. On four volunteers it never saw it is below persistence, by 11 to 22 %; a linear filter
   fitted on the same images does better than it, and the document says so.
+- PNG images are a source, one or a folder of them (`--source png`), read by the workshop's own decoder: greys only, a colour
+  is refused and not converted (ADR-023, proposed).
 - A part of each image of a set can be brought in, without the black border of a scanner (`worldbolt-data --describe --region`,
   ADR-020, point 10).
 - Why version 5 is the nearest on acquired images: it was stopped early, and the black around the image, which no training had, is what
