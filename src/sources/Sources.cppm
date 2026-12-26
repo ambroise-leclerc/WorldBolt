@@ -38,6 +38,20 @@ namespace worldbolt {
 
 export namespace worldbolt {
 
+/// A part of an image as it is stored, in pixels: from a column and a row, so many across and down.
+struct ImageRegion {
+    std::uint32_t column{0};
+    std::uint32_t row{0};
+    FrameGeometry geometry{};
+
+    /// Whether it is a part of an image of `whole`, with a pixel at least.
+    [[nodiscard]] constexpr bool within(FrameGeometry whole) const noexcept {
+        return geometry.valid() && geometry.width <= whole.width && column <= whole.width - geometry.width && geometry.height <= whole.height && row <= whole.height - geometry.height;
+    }
+
+    bool operator==(const ImageRegion&) const = default;
+};
+
 class Source {
 public:
     Source() = default;

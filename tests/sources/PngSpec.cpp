@@ -230,6 +230,26 @@ const speclab::Register streamsSeries{"A PNG image, or a folder of them, is a st
                 }
                 Assertions::assertTrue((*source)->next().error().code == ErrorCode::EndOfStream, "and then it ends");
             }
+            const auto wide = [&] {
+                test::PngImageSpec image{.width = 4, .height = 3};
+                for (unsigned i = 0; i < 12; ++i) {
+                    image.samples.push_back(20 * i);
+                }
+                return test::pngOf(image);
+            }();
+            const TempFile whole{"wide.png"};
+            test::writePng(whole.path(), wide);
+            auto part = PngSource::openSeries({whole.path(), whole.path()}, "named", {.region = ImageRegion{1, 1, {2, 2}}});
+            Assertions::require(part.has_value() && (*part)->description().name == "named" && (*part)->description().geometry == FrameGeometry{2, 2} && (*part)->frameCount() == 2, "images can be given one by one, and a part of each asked for");
+            const auto cut = (*part)->next();
+            Assertions::require(cut.has_value(), "the part must be read");
+            for (const auto& [i, value] : {std::pair{0, 100.0F}, std::pair{1, 120.0F}, std::pair{2, 180.0F}, std::pair{3, 200.0F}}) {
+                Assertions::assertNear(value / 255.0F, cut->pixels()[static_cast<std::size_t>(i)], 1e-6F, "each pixel is that of the image at its place");
+            }
+            Assertions::assertTrue(!PngSource::openSeries({whole.path()}, "", {.region = ImageRegion{3, 0, {2, 2}}}).has_value() && !PngSource::openSeries({}, "").has_value(), "a part that is not inside the image, and no image at all, are refused");
+            Assertions::assertTrue(!PngSource::openSeries({whole.path()}, "", {.origin = Provenance::Replayed}).has_value() &&
+                                       !PngSource::openSeries({whole.path()}, "", {.window = std::pair{9.0, 9.0}}).has_value(),
+                                   "nor is an origin that is not one, or a window with no width, however the images are given");
             auto one = PngSource::open(at("f10.png"));
             Assertions::assertTrue(one.has_value() && (*one)->frameCount() == 1 && (*one)->description().provenance == Provenance::Real, "one image is a stream of one frame, real unless it is said otherwise");
             for (const auto& [width, bits] : {std::pair<std::uint32_t, std::uint8_t>{3, 8}, {2, 16}}) {
