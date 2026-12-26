@@ -363,6 +363,6 @@ write and answer for them.
 ## Licence
 
 [EUPL-1.2](LICENSE) ([ADR-001](docs/adr/ADR-001-licence-eupl-1-2.md)), except the weights under
-[`models/restricted`](models/restricted/README.md), each under the terms it states: version 8 of
+[`models/restricted`](models/restricted/README.md), each under the terms it states: versions 8 and 9 of
 the patch predictor ([ADR-022](docs/adr/ADR-022-weights-under-restricted-terms.md)).
 Copyright (c) 2026 Ambroise Leclerc and the WorldBolt contributors.
