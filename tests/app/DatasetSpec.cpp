@@ -410,6 +410,37 @@ const speclab::Register trackedSetTellsItsProbe{"A tracked set is imported with 
             Assertions::require(untold.has_value(), "the set is imported without it: {}", untold ? "" : untold.error().message);
             auto still = ReplaySource::open((*untold)[0].recording);
             Assertions::assertTrue(still.has_value() && !(*still)->carriesActions() && (*still)->description().metresPerColumn == 0.0 && (*untold)[0].frames == 6, "its recording tells no motion");
+            // A part of each image.
+            {
+                std::filesystem::remove_all(into.path());
+                Dataset cut = *set;
+                cut.region = ImageRegion{.column = 1, .row = 0, .geometry = {2, 2}};
+                const auto read = parseDataset(encodeDataset(cut));
+                Assertions::require(read.has_value() && *read == cut, "the part of the images is read back: {}", read ? "" : read.error().message);
+                const auto some = importDataset(cut, fetched.path(), into.path(), quiet);
+                Assertions::require(some.has_value() && (*some)[0].geometry == FrameGeometry{2, 2}, "only that part is brought in: {}", some ? "" : some.error().message);
+                auto of = ReplaySource::open((*some)[0].recording);
+                const auto first = (*of)->next();
+                Assertions::require(first.has_value(), "its recording is replayed");
+                const std::array<float, 4> expected{1.0F / 47.0F, 2.0F / 47.0F, 5.0F / 47.0F, 6.0F / 47.0F};
+                for (std::size_t i = 0; i < expected.size(); ++i) {
+                    Assertions::assertNear(expected[i], first->pixels()[i], 1e-6F, "with the black and the white of the whole file");
+                }
+                const std::string told = textOf(into.path() / indexNameOf(cut));
+                Assertions::assertTrue(told.contains("only 2 x 2 pixels from column 1, row 0, are kept"), told);
+                const std::string written = encodeDataset(cut);
+                const std::string stating = "i\t1\t0\t2\t2\n";
+                Assertions::assertTrue(written.contains(stating), written);
+                for (const std::string_view wrong : {"i\t1\t0\t2\n", "i\t1\t0\t2\t0\n", "i\t-1\t0\t2\t2\n", "i\t1\t0\t2\t2\t2\n", "i\t1\t0\t2.5\t2\n", "i\t1\t0\t2\t2\ni\t1\t0\t2\t2\n"}) {
+                    std::string changed = written;
+                    changed.replace(changed.find(stating), stating.size(), wrong);
+                    Assertions::assertTrue(!parseDataset(changed).has_value(), std::format("'{}' states no part of an image", wrong));
+                }
+                std::filesystem::remove_all(into.path());
+                cut.region = ImageRegion{.column = 3, .row = 0, .geometry = {2, 2}};
+                const auto outside = importDataset(cut, fetched.path(), into.path(), quiet);
+                Assertions::require(!outside.has_value() && outside.error().message.contains("is not a part of them"), "a part outside the images stops the import: {}", outside ? "" : outside.error().message);
+            }
             // A calibration that is not whole, or given twice.
             const std::string text = encodeDataset(*set);
             const std::size_t at = text.find("p\tProbe");

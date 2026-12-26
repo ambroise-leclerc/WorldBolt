@@ -90,7 +90,7 @@ D6).
 `sources_spec`: SRC-MHA-001 (frames, byte orders, a window, what the stream says), SRC-MHA-002
 (every element type), SRC-MHA-003 (what is refused, with the reason), SRC-MHA-004 (compressed
 files), SRC-MHA-005 and SRC-MHA-006 (the poses of a tracked sequence: probes turned three ways that
-move at a known speed, and a tracker that lost them or is not to be believed), SRC-INFLATE-001 and SRC-INFLATE-002 (the decoder: streams made by zlib, and damaged ones). Every file is built in the
+move at a known speed, and a tracker that lost them or is not to be believed), SRC-MHA-007 (a part of each image), SRC-INFLATE-001 and SRC-INFLATE-002 (the decoder: streams made by zlib, and damaged ones). Every file is built in the
 scenarios, byte by byte: no file of real data is used or needed. `app_spec`: a run on such a file
 (APP-MHA-001). Two sequences of a published set were read with it on 2026-12-26 (ADR-020, Verification): both
 are compressed, and their header holds a pose for each frame, which was ignored that day.

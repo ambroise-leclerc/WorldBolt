@@ -37,7 +37,7 @@ int main(int argc, char** argv) {
     std::filesystem::path manifest;
     // Each option, with what was given for it: none is given twice, and none is left without its value.
     std::map<std::string_view, std::string> given;
-    static constexpr std::array<std::string_view, 12> known{"--from", "--into", "--describe", "--name", "--set-version", "--address", "--licence", "--licence-read", "--origin", "--modality", "--limits", "--probe"};
+    static constexpr std::array<std::string_view, 13> known{"--from", "--into", "--describe", "--name", "--set-version", "--address", "--licence", "--licence-read", "--origin", "--modality", "--limits", "--probe", "--region"};
     for (std::size_t i = 0; i < arguments.size(); ++i) {
         if (std::ranges::contains(known, arguments[i])) {
             if (i + 1 == arguments.size()) {
@@ -72,15 +72,27 @@ int main(int argc, char** argv) {
         if (!origin || !modality) {
             return refused(!origin ? std::format("'{}' is not real, simulated or synthetic", given["--origin"]) : std::format("'{}' is not a modality the workshop names", given["--modality"]));
         }
-        std::optional<ProbeCalibration> calibration;
-        if (given.contains("--probe")) {
-            std::vector<std::string_view> fields;
-            for (const auto field : std::views::split(std::string_view{given["--probe"]}, ' ')) {
-                if (!field.empty()) {
-                    fields.emplace_back(field);
+        // The words of an argument that holds several.
+        const auto wordsOf = [](std::string_view text) {
+            std::vector<std::string_view> words;
+            for (const auto word : std::views::split(text, ' ')) {
+                if (!word.empty()) {
+                    words.emplace_back(word);
                 }
             }
-            auto read = app::calibrationOf(fields);
+            return words;
+        };
+        std::optional<ImageRegion> region;
+        if (given.contains("--region")) {
+            const auto read = app::regionOf(wordsOf(given["--region"]));
+            if (!read) {
+                return refused(read.error().message);
+            }
+            region = *read;
+        }
+        std::optional<ProbeCalibration> calibration;
+        if (given.contains("--probe")) {
+            auto read = app::calibrationOf(wordsOf(given["--probe"]));
             if (!read) {
                 return refused(read.error().message);
             }
@@ -94,6 +106,7 @@ int main(int argc, char** argv) {
                                                    .read = given["--licence-read"],
                                                    .origin = *origin,
                                                    .calibration = calibration,
+                                                   .region = region,
                                                    .files = {}},
                                                   *modality, given["--from"], given["--describe"]);
         if (!described) {

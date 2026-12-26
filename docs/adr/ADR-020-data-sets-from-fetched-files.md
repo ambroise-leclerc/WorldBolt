@@ -72,6 +72,10 @@ the workshop least: a person who may use a set knows where it is and how to get 
    depend on the files. The recordings then carry the motion of the probe (ADR-019, point 9), so that a
    session or a training reads it as it reads that of a simulated probe. The index says what is lost of
    it: the travel in depth and out of the plane, given as a mean, the turns, and the frames left out.
+10. *(added on 2026-12-26)* **A manifest may state one part of the images**, the same for every file. The
+   images of a scanner have a black border, and what a model makes of it can hide what it makes of the image
+   (`models/README.md`); a training needs frames of one size. Several parts are several manifests, each
+   imported into a folder of its own. The part is chosen by whoever writes the manifest: the workshop does not look for the image.
 
 ## Alternatives Considered
 - **A fetch tool in the workshop**, as the one for weights (`tools/weights`, in Python). Not

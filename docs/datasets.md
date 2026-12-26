@@ -118,6 +118,10 @@ The line `c` holds the words of [ADR-022](adr/ADR-022-weights-under-restricted-t
 It may be left out: the licence is then said, everywhere, to be one to read. Each recording keeps
 these terms, and weights trained on it state them.
 
+A line `i`, before the files, gives the part of each image to bring in, in pixels: its first column, its first
+row, its width and its height. `--describe` writes it from `--region "COLUMN ROW WIDTH HEIGHT"`. It leaves out the black
+border of a scanner, or gives frames of the size of the others to a training.
+
 A tracked set may have one more line, before its files, for the calibration of its probe: `p`, the name
 of the tool the tracker follows, the seconds from a frame to its pose, and twelve numbers, three rows of
 four, that take a pixel (column, row, 0, 1) to the frame of the tool in millimetres

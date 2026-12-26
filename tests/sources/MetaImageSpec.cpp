@@ -532,4 +532,56 @@ const speclab::Register refusesABrokenTrack{"A tracked sequence is given where i
         .Execute();
 }};
 
+
+const speclab::Register givesAPartOfEachImage{"A part of each image of a sequence is given, and nothing else of it", "sources,unit", [] {
+    return speclab::Test("SRC-MHA-007")
+        .Then("each pixel is that of the whole image at its place, black and white being those of the whole file; the motion of a tracked probe is that of the centre of the part; and a part that is not inside the image is refused", [] {
+            const TempFile file{"part.mha"};
+            // A probe that turns about its tool: the parts of its image do not go as far.
+            const Tracked still = trackedAt({0.0, 0.0, 0.0}, 0.0, turn(0.0, 0.0, 0.0));
+            std::string header = still.header;
+            const auto turnedAt = [&](std::size_t i) { return turn(0.5 * (still.seconds[i] - 100.0), 0.0, 0.0); };
+            for (std::size_t i = 0; i < still.seconds.size(); ++i) {
+                const auto by = turnedAt(i);
+                const std::size_t at = header.find(std::format("Seq_Frame{:04}_ProbeToTrackerTransform = ", i));
+                header.replace(at, header.find('\n', at) - at,
+                               std::format("Seq_Frame{:04}_ProbeToTrackerTransform = {} {} {} 300 {} {} {} -40 {} {} {} 7 0 0 0 1", i, by[0], by[1], by[2], by[3], by[4], by[5], by[6], by[7], by[8]));
+            }
+            write(file.path(), header, trackedElements());
+            for (const ImageRegion region : {ImageRegion{0, 0, {4, 2}}, ImageRegion{1, 0, {3, 1}}, ImageRegion{2, 1, {2, 1}}, ImageRegion{3, 0, {1, 2}}}) {
+                auto whole = MetaImageSource::open(file.path(), {.calibration = still.calibration});
+                auto part = MetaImageSource::open(file.path(), {.calibration = still.calibration, .region = region});
+                Assertions::require(whole.has_value() && part.has_value(), "a part inside the image is given: {}", part ? "" : part.error().message);
+                Assertions::assertTrue((*part)->description().geometry == region.geometry && (*part)->window() == (*whole)->window() && (*part)->frameCount() == (*whole)->frameCount(),
+                                       "of the size asked, with the black and the white of the whole");
+                const auto& m = still.calibration.pixelToTool;
+                const double column = region.column + (region.geometry.width - 1.0) / 2.0;
+                const double row = region.row + (region.geometry.height - 1.0) / 2.0;
+                const std::array<double, 3> centre{m[0] * column + m[1] * row + m[3], m[4] * column + m[5] * row + m[7], m[8] * column + m[9] * row + m[11]};
+                for (std::size_t i = 0; i < (*part)->frameCount(); ++i) {
+                    const auto all = (*whole)->next();
+                    const auto some = (*part)->next();
+                    Assertions::require(all.has_value() && some.has_value(), "frame {} must be read", i);
+                    for (std::uint32_t y = 0; y < region.geometry.height; ++y) {
+                        for (std::uint32_t x = 0; x < region.geometry.width; ++x) {
+                            Assertions::require(some->pixels()[y * region.geometry.width + x] == all->pixels()[(region.row + y) * 4 + region.column + x], "a pixel of the part is that of the image, frame {}, {}, {}", i, x, y);
+                        }
+                    }
+                    if (i > 0) {
+                        const auto from = turned(turnedAt(i - 1), centre);
+                        const auto to = turned(turnedAt(i), centre);
+                        const auto along = turned(turnedAt(i - 1), {m[0] / 0.25, m[4] / 0.25, m[8] / 0.25});
+                        Assertions::assertNear(((to[0] - from[0]) * along[0] + (to[1] - from[1]) * along[1] + (to[2] - from[2]) * along[2]) / 1000.0, (*part)->actionOfLast()->probeLateralMetres, 1e-9,
+                                               "the motion is that of the centre of the part");
+                    }
+                }
+            }
+            for (const ImageRegion region : {ImageRegion{0, 0, {5, 2}}, ImageRegion{0, 0, {4, 3}}, ImageRegion{1, 0, {4, 2}}, ImageRegion{0, 1, {4, 2}}, ImageRegion{0, 0, {0, 2}}, ImageRegion{0xFFFF'FFFFU, 0, {2, 2}}}) {
+                const auto refused = MetaImageSource::open(file.path(), {.region = region});
+                Assertions::require(!refused.has_value() && refused.error().message.contains("is not a part of them"), "a part that is not inside is refused: {}", refused ? "it opened" : refused.error().message);
+            }
+        })
+        .Execute();
+}};
+
 } // namespace
