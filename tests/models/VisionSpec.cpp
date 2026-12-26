@@ -17,6 +17,8 @@ import worldbolt.compute.avx2;
 import worldbolt.compute.host;
 import worldbolt.compute.vulkan;
 import worldbolt.compute.vulkan.backend;
+import worldbolt.sources.simulated;
+import worldbolt.sources;
 import worldbolt.compute.plan;
 import worldbolt.compute.safetensors;
 import worldbolt.compute.sha256;
@@ -613,6 +615,47 @@ std::vector<float> imageOfTheExample(std::size_t side) {
     return pixels;
 }
 
+/// The other images DINOv2 is compared on, by the greys their formulas give, 0 to 255, brought between -2 and 2: a dark
+/// disc in a texture, squares of the two extremes, one grey, and a frame of the simulated source.
+std::vector<float> otherImage(std::string_view name) {
+    constexpr std::size_t side = 518;
+    constexpr std::size_t small = 74; // each pixel of the simulated frame is repeated 7 x 7
+    std::vector<std::size_t> frame;
+    if (name == "simulated") {
+        auto source = SimulatedUltrasoundSource::create({.geometry = {small, small}, .frameCount = 6, .seed = 100});
+        Assertions::require(source.has_value(), "the simulated source must be creatable");
+        for (std::size_t index = 0; index < 6; ++index) {
+            const auto next = (*source)->next();
+            Assertions::require(next.has_value(), "the simulated source must give frame {}", index);
+            frame.clear();
+            for (const float value : next->pixels()) {
+                frame.push_back(static_cast<std::size_t>(std::floor(static_cast<double>(value) * 255.0 + 0.5)));
+            }
+        }
+    }
+    const auto level = [&](std::size_t c, std::size_t y, std::size_t x) -> std::size_t {
+        if (name == "disc") {
+            const std::size_t across = x > 259 ? x - 259 : 259 - x;
+            const std::size_t down = y > 200 ? y - 200 : 200 - y;
+            const std::size_t texture = 37 * x + 91 * y + 5 * ((x * y) % 61);
+            return across * across + down * down < 8100 ? 20 + texture % 40 : 90 + texture % 120;
+        }
+        if (name == "edges") {
+            return (x / 37 + y / 53 + c) % 2 * 255;
+        }
+        return name == "simulated" ? frame[(y / 7) * small + x / 7] : 128;
+    };
+    std::vector<float> pixels(3 * side * side);
+    for (std::size_t c = 0; c < 3; ++c) {
+        for (std::size_t y = 0; y < side; ++y) {
+            for (std::size_t x = 0; x < side; ++x) {
+                pixels[(c * side + y) * side + x] = static_cast<float>(static_cast<double>(level(c, y, x)) / 255.0 * 4.0 - 2.0);
+            }
+        }
+    }
+    return pixels;
+}
+
 /// The tolerance of a published encoder against the example its publisher's code computed: a
 /// number of a token may differ from the example's by this much, for tokens whose numbers go up to
 /// about 8. The publisher's code sums in 32-bit floats, in an order of its own, through twelve
@@ -741,6 +784,84 @@ const speclab::Register reproducesAPublishedModel{"The engine gives what the cod
     return speclab::Test("MOD-VISION-004")
         .Then("the example kept with the workshop is of the image its formula gives; and where the published weights were fetched, on every backend the engine can use, the token of the image, the tokens of five patches and the mean of the tokens of all the patches are those of the example within the tolerance", [] {
             compareWithItsPublisher({.example = "dinov2-small.example.safetensors", .repository = "facebook/dinov2-small", .licence = "apache-2.0", .width = 384, .heads = 6, .patch = 14, .side = 518});
+        })
+        .Execute();
+}};
+
+const speclab::Register reproducesItOnOtherImages{"The engine gives what the code of its publisher gives of a published image encoder on images of other kinds", "models,integration", [] {
+    return speclab::Test("MOD-VISION-009")
+        .Then("a dark disc in a texture, squares of the two extremes, one grey and a frame of the simulated source are the images the example states; where the published weights were fetched, on the fastest backend at hand, the token of each image, the tokens of three patches and the mean of all are those of the example within the tolerance", [] {
+            const auto example = compute::readSafetensors(std::filesystem::path{WORLDBOLT_MODELS_DIR} / "published" / "dinov2-small-images.example.safetensors");
+            Assertions::require(example.has_value(), "the example must be readable: {}", example ? "" : example.error().message);
+            const auto said = [&](const std::string& key) {
+                const auto found = example->metadata.find(key);
+                Assertions::require(found != example->metadata.end(), "the example says its '{}'", key);
+                return found->second;
+            };
+            Assertions::assertTrue(said("format") == "worldbolt.published-examples.v1" && said("images") == "disc;edges;flat;simulated" && said("patches") == "0,0;18,14;36,36" &&
+                                       said("licence_stated_by_the_repository") == "apache-2.0" && said("computed_with").contains("transformers") && !said("computed_on").empty(),
+                                   "the example says its images, its patches, the licence its repository states and what computed it");
+            constexpr std::array<std::pair<std::size_t, std::size_t>, 3> kept{{{0, 0}, {18, 14}, {36, 36}}};
+            const std::array<std::string, 4> names{"disc", "edges", "flat", "simulated"};
+            std::map<std::string, std::vector<float>> images;
+            for (const std::string& name : names) {
+                images[name] = otherImage(name);
+                const auto& pixels = images[name];
+                Assertions::assertEqual(said(name + ".image_sha256"), compute::sha256(std::span{reinterpret_cast<const std::uint8_t*>(pixels.data()), pixels.size() * sizeof(float)}));
+            }
+            const auto fetched = std::filesystem::path{WORLDBOLT_FETCHED_WEIGHTS_DIR} / "huggingface" / "facebook/dinov2-small" / said("revision") / "model.safetensors";
+            std::error_code ignored;
+            if (!std::filesystem::exists(fetched, ignored)) {
+                std::println("the weights of {} were not fetched ({}): the engine is not compared with the example here", said("model"), fetched.string());
+                return;
+            }
+            const auto weights = compute::readSafetensors(fetched);
+            Assertions::require(weights.has_value(), "the fetched weights must be readable: {}", weights ? "" : weights.error().message);
+            Assertions::assertEqual(said("weights_sha256"), weights->sha256);
+            // A card where there is one: the other backends are compared on the image of MOD-VISION-004, which takes them seconds.
+            std::shared_ptr<const compute::Backend> backend;
+            if (auto card = compute::VulkanBackend::create(0, compute::hostDomain); card) {
+                backend = std::move(*card);
+            } else if (auto avx2 = compute::Avx2Backend::create(compute::probeProcessor().vectorUnits); avx2) {
+                backend = std::move(*avx2);
+            } else {
+                backend = std::make_shared<const compute::ReferenceBackend>();
+            }
+            const auto encoder = VisionEncoder::create(*weights, {.heads = 6, .epsilon = 1e-6F}, backend);
+            Assertions::require(encoder.has_value(), "the published weights must give an encoder: {}", encoder ? "" : encoder.error().message);
+            for (const std::string& name : names) {
+                const auto encoded = (*encoder)->encode(images[name], 518, 518);
+                Assertions::require(encoded.has_value(), "the image '{}' must be encoded: {}", name, encoded ? "" : encoded.error().message);
+                const auto wanted = [&](const std::string& what, std::size_t count) {
+                    const compute::Tensor* tensor = example->find(name + what);
+                    Assertions::require(tensor != nullptr && tensor->elementCount() == count * 384, "the example holds '{}{}'", name, what);
+                    return *tensor->floats();
+                };
+                double largest = 0.0;
+                double highest = 0.0;
+                const auto apart = [&](std::span<const float> computed, std::span<const float> expected) {
+                    for (std::size_t i = 0; i < expected.size(); ++i) {
+                        largest = widened(largest, std::abs(static_cast<double>(computed[i]) - static_cast<double>(expected[i])));
+                        highest = std::max(highest, std::abs(static_cast<double>(expected[i])));
+                    }
+                };
+                apart(encoded->ofTheImage(), wanted(".of_the_image", 1));
+                for (std::size_t index = 0; index < kept.size(); ++index) {
+                    apart(encoded->ofPatch(kept[index].first, kept[index].second), wanted(".of_patches", 3).subspan(index * 384, 384));
+                }
+                std::vector<double> sums(384, 0.0);
+                for (std::size_t patch = 0; patch < 37 * 37; ++patch) {
+                    const auto token = encoded->ofPatch(patch % 37, patch / 37);
+                    for (std::size_t i = 0; i < sums.size(); ++i) {
+                        sums[i] += static_cast<double>(token[i]) / (37.0 * 37.0);
+                    }
+                }
+                std::vector<float> mean(sums.size());
+                std::ranges::transform(sums, mean.begin(), [](double sum) { return static_cast<float>(sum); });
+                apart(mean, wanted(".mean_of_patches", 1));
+                std::println("DINOv2 small on {}, the image '{}': the largest difference from its publisher's code is {:.2e}, among numbers up to {:.2f}", backend->name(), name, largest, highest);
+                Assertions::require(largest <= publishedTolerance, "the image '{}': the largest difference is {}, above the tolerance of {}", name, largest, publishedTolerance);
+            }
         })
         .Execute();
 }};

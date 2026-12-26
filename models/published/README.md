@@ -8,6 +8,7 @@ on an image or a video whose every number is a formula, so that the engine can b
 | File | Model | Weights it was computed from | Licence its repository states |
 |---|---|---|---|
 | `dinov2-small.example.safetensors` | DINOv2 ViT-S/14, an image encoder: 12 blocks, tokens of 384 numbers, 6 heads, patches of 14 pixels | `facebook/dinov2-small` at revision `ed25f3a31f01632728cabb09d1542f84ab7b0056`, `model.safetensors`, SHA-256 `ae1e99fcefd534ed978cdeb8326f08030c96e28b7a81ffcbc98a857c84d14be1` | `apache-2.0`, as its repository said on 2026-12-24: quoted, not interpreted |
+| `dinov2-small-images.example.safetensors` | The same, on four other images | The same file | The same |
 | `vjepa2-vitl.example.safetensors` | V-JEPA 2 ViT-L/16, its video encoder: 24 blocks, tokens of 1,024 numbers, 16 heads, tokens of 2 frames of 16 x 16 pixels | `facebook/vjepa2-vitl-fpc64-256` at revision `b3c1679b7c34d3255ef3547f27c7b226aefab26f`, `model.safetensors`, SHA-256 `25466aef85727d16546c6cf8c99f12fcfad9cbca8225d45f23685e2e025b786b` | `mit`, as its repository said on 2026-12-25: quoted, not interpreted |
 | `vjepa2-vitl-predictor.example.safetensors` | The same, its encoder then its predictor: 12 blocks, tokens of 384 numbers inside, 12 heads | The same file | The same |
 | `usfm.example.safetensors` | USFM, an encoder of ultrasound images, ViT-B/16: 12 blocks, tokens of 768 numbers, 12 heads, patches of 16 pixels | `Larxel/USFM` at revision `0a70731bcf51c73594f7151bf0a480ea13447451`, `model.safetensors`, SHA-256 `13c60f7d05ac946d53616d846be6db70c66d72289b070d290dce789c296064a0`: a port, which its authors did not publish | `cc-by-nc-4.0`, as that repository said on 2026-12-26: quoted, not interpreted |
@@ -70,12 +71,30 @@ python3 tools/weights/worldbolt_weights.py fetch facebook/dinov2-small model.saf
 ctest --preset gcc -R "publisher"   # compares where the weights were fetched, and says so where they were not
 ```
 
+## DINOv2: on four other images
+
+A pattern exercises an encoder in one way. On 2026-12-26 the same was done with four images of other
+kinds, 518 x 518: the token of the image, the tokens of three patches and the mean of all, for each.
+What each image is made of is in the metadata of the file. The engine on the card of the development machine
+(MOD-VISION-009):
+
+| Image | Largest difference from its publisher's code | Among numbers up to |
+|---|---|---|
+| A dark disc in a texture | 6.89e-05 | 11.8 |
+| Squares of the two extremes, 0 and 255 | 4.74e-05 | 13.5 |
+| One grey, 128 everywhere | 4.60e-05 | 30.9 |
+| A frame of the simulated source, 74 x 74, each pixel repeated 7 x 7 | 2.46e-05 | 12.7 |
+
+The scenario compares them on one backend, a card where there is one: the others take seconds an image and are
+compared on the first. The example was computed as the first, with the same versions; this time the weights were loaded
+by the library itself, which said that it found every tensor and none it did not know.
+
 ## DINOv2: what this says and does not say
 
 - **The engine computes this published model as its publisher's code does**, to five parts in a
   million of its largest number, on every backend: the operations of a transformer, their order,
   and the way the weights are read are the publisher's.
-- **One image, and a pattern.** Nothing was compared on a photograph, nor on a medical image.
+- **Five images, none acquired.** Nothing was compared on a photograph, nor on a medical image.
 - **Only where the weights were fetched.** Continuous integration does not fetch 84 MiB: there the
   scenario checks the example file and the image, says that the weights are absent, and compares
   nothing.

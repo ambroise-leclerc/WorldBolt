@@ -42,6 +42,8 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
 - Version 8 of the patch predictor, the first trained on acquired images as well as simulated ones, in `models/restricted/`
   with the credit its licence asks for. On four volunteers it never saw it is below persistence, by 11 to 22 %; a linear filter
   fitted on the same images does better than it, and the document says so.
+- DINOv2 small is compared with its publisher's code on four more images, a frame of the simulated source among them:
+  within 7e-5 on a card.
 - The tokens of an image encoder can be asked for the phase of the simulated cavity (`--encoder-phase`): from two images,
   those of USFM tell it to 1.7 degrees, the pixels to 4.3, and those of DINOv2 small to 6.7 (`models/published`).
 - An encoder of ultrasound images, USFM, is computed by the engine as the library of its port computes it, within 3e-6 on a
