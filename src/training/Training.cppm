@@ -1034,8 +1034,14 @@ template <std::floating_point Real>
 
 /// The weights of the filter that does best on streams, by least squares: each next frame from the two before it as a model
 /// told the motion displaces them. A number of pixels of every frame are looked at, the same for the same streams, and the
-/// streams are added in their order: the result does not depend on `workers`.
+/// streams are added in their order: the result does not depend on `workers`. Fails with InvalidArgument on a stream that
+/// cannot be learned from (`fits`).
 [[nodiscard]] Result<std::vector<float>> fittedFilter(std::span<const Stream> streams, unsigned workers = 1) {
+    for (const Stream& stream : streams) {
+        if (const auto fit = fits({.patch = 1, .actions = true, .filter = true}, stream); !fit) {
+            return std::unexpected(fit.error());
+        }
+    }
     constexpr std::size_t pixelsOfAFrame = 1024;
     std::vector<FilterFit> each(streams.size());
     forEach(streams.size(), workers, [&](std::size_t index) {

@@ -466,6 +466,13 @@ const speclab::Register fitsTheFilter{"The filter a training starts from is fitt
             Assertions::require(largest < 2e-3F, "the weights are those of the sum: the largest difference is {}", largest);
             Assertions::assertTrue(*fittedFilter(streams, 5) == *found, "the same on five threads");
 
+            std::vector<Stream> untold = streams;
+            untold.back().columns.pop_back();
+            std::vector<Stream> uneven = streams;
+            uneven.back().frames.back() = drawnFrame({40, 40}, random, 2);
+            Assertions::assertTrue(!fittedFilter(untold).has_value() && !fittedFilter(uneven).has_value() && !fittedFilter({}).has_value(),
+                                   "a motion told for some frames only, frames of two sizes and no stream are refused");
+
             auto training = Training::create({.shape = {.actions = true, .filter = true}, .steps = 3, .batch = 2, .seed = 1, .workers = 3}, streams);
             Assertions::require(training.has_value() && training->weights().filter == *found, "a training starts from the filter of its streams");
             for (std::size_t step = 0; step < 3; ++step) {
