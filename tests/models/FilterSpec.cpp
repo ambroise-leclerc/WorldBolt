@@ -213,4 +213,55 @@ const speclab::Register filterGoesByNow{"A filter fitted on the last frames foll
         .Execute();
 }};
 
+const speclab::Register doesNotGoAstray{"The filter fitted on the last frames does not go astray further ahead", "models,integration", [] {
+    return speclab::Test("MOD-FILTER-004")
+        .Then("on a smooth texture that slides and changes a little at each frame, applied again to what it predicted, it has a smaller part of the error of the last frame eight frames ahead than four, and under a fifth of it", [] {
+            // Smooth, as an acquired image is: neighbouring pixels say nearly the same, and a few frames leave many weights that fit them as well.
+            constexpr FrameGeometry geometry{120, 90};
+            constexpr std::size_t waves = 60;
+            std::mt19937_64 random{11};
+            std::uniform_real_distribution<double> part{-1.0, 1.0};
+            struct Wave {
+                double across, down, phase;
+            };
+            std::vector<Wave> all(waves);
+            for (Wave& wave : all) {
+                wave = {.across = 0.45 * part(random), .down = 0.45 * part(random), .phase = std::numbers::pi * part(random)};
+            }
+            std::vector<Frame> frames;
+            for (std::uint64_t at = 0; at < 40; ++at) {
+                const double moved = 0.8 * static_cast<double>(at);
+                for (Wave& wave : all) {
+                    wave.phase += 0.3 * part(random);
+                }
+                std::mt19937_64 noise{500 + at};
+                std::normal_distribution<double> apart{0.0, 0.002};
+                frames.push_back(frameOf(geometry, at, [&](std::uint32_t x, std::uint32_t y) {
+                    double sum = 0.0;
+                    for (const Wave& wave : all) {
+                        sum += std::cos(wave.across * (x + moved) + wave.down * y + wave.phase);
+                    }
+                    return std::clamp(0.5 + 0.03 * sum + apart(noise), 0.0, 1.0);
+                }));
+            }
+            RecentFilterModel model;
+            std::array<double, 8> filtered{};
+            std::array<double, 8> still{};
+            for (std::size_t last = 0; last + 8 < frames.size(); ++last) {
+                Assertions::require(model.observe(frames[last]).has_value(), "a frame");
+                for (std::size_t ahead = 1; last >= 6 && ahead <= 8; ++ahead) {
+                    filtered[ahead - 1] += meanSquaredError(*model.predict(static_cast<std::uint32_t>(ahead)), frames[last + ahead]).value();
+                    still[ahead - 1] += meanSquaredError(frames[last], frames[last + ahead]).value();
+                }
+            }
+            for (std::size_t ahead = 1; ahead <= 8; ++ahead) {
+                std::println("{} frames ahead, the recent filter has {:.3f} of the error of the last frame", ahead, filtered[ahead - 1] / still[ahead - 1]);
+            }
+            const double four = filtered[3] / still[3];
+            const double eight = filtered[7] / still[7];
+            Assertions::require(eight < four && eight < 0.2, "{} of the error of the last frame four frames ahead, {} eight", four, eight);
+        })
+        .Execute();
+}};
+
 } // namespace
