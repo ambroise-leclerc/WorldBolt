@@ -485,7 +485,7 @@ const speclab::Register writesTheGraph{"The graph of a session is written as tex
             Assertions::require(options.has_value(), "--graph takes what a session is made of");
             const auto text = graphReport(*options);
             Assertions::assertTrue(text && text->starts_with("flowchart LR") && text->contains("model[\"shifted persistence\"]"), "the graph of that session");
-            for (const auto& refused : {std::vector<std::string_view>{"--graph", "--view"}, {"--graph", "--record", "a.wbrec"}, {"--graph", "--probe"}, {"--graph", "--save-experiment", "a.wbexp"}}) {
+            for (const auto& refused : {std::vector<std::string_view>{"--graph", "--view"}, {"--graph", "--record", "a.wbrec"}, {"--graph", "--model", "learned", "--weights", "a.safetensors", "--save-plan", "a.wbplan"}, {"--graph", "--probe"}, {"--graph", "--save-experiment", "a.wbexp"}}) {
                 Assertions::require(!parseOptions(refused).has_value(), "{} is refused with --graph", refused[1]);
             }
         })

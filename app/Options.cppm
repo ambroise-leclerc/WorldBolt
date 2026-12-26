@@ -1178,7 +1178,7 @@ template <typename Integer>
         return fail(ErrorCode::InvalidArgument, "--recordings and --experiments are only used with --view: it is the window that offers what they hold");
     }
     if (options.graph && (options.ui || options.view || options.probe || options.events || !options.record.empty() || !options.eventsFile.empty() || !options.eventsRead.empty() || !options.saveExperiment.empty() ||
-                          !options.weightsInfo.empty() || !options.encoderInfo.empty() || !options.videoAhead.empty())) {
+                          !options.savePlan.empty() || !options.weightsInfo.empty() || !options.encoderInfo.empty() || !options.videoAhead.empty())) {
         return fail(ErrorCode::InvalidArgument, "--graph runs no frame: it is used with what a session is made of, and nothing that shows, records or saves one");
     }
     if (options.compare && *options.compare == options.model) {
