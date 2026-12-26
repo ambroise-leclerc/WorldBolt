@@ -43,6 +43,7 @@
 | `worldbolt.models.video` | `src/models/Video.cppm` | `models_spec` (MOD-VIDEO-001 to MOD-VIDEO-008) |
 | `worldbolt.models.transformer` | `src/models/Transformer.cppm` | `models_spec`, by the two encoders made of it (MOD-VISION-001, MOD-VIDEO-001) |
 | `worldbolt.sources.metaimage` | `src/sources/MetaImage.cppm` | `sources_spec` (SRC-MHA-001 to SRC-MHA-007) |
+| `worldbolt.sources.png` | `src/sources/Png.cppm` | `sources_spec` (SRC-PNG-001 to SRC-PNG-003) |
 | `worldbolt.sources.inflate` | `src/sources/Inflate.cppm` | `sources_spec` (SRC-INFLATE-001, SRC-INFLATE-002) |
 | `worldbolt.training` | `src/training/Training.cppm` | `training_spec` |
 | `worldbolt.app.train`, `worldbolt-train` | `app/Train.cppm`, `app/TrainMain.cpp` | `app_spec` (APP-TRAIN-001, APP-TRAIN-002, APP-TRAIN-003, APP-TRAIN-004, APP-LOOP-001, APP-LOOP-002) |
@@ -125,6 +126,15 @@ says are stored, sign-extended from them when it says two's complement, times th
 intercept of its image. The window of the first image is DICOM's linear one: a center c and a
 width w show the values from c - 0.5 - (w - 1) / 2 to c - 0.5 + (w - 1) / 2. Without a window from
 the user or from the file, the stream is read once at opening to find its range.
+
+**PNG source.** The file is read whole, 1 GiB at most, and walked part by part: each length is checked
+against what is left of the file, then the check of the part (CRC-32) against what it holds. The parts
+that hold the pixels are kept as views of the file and given in turn to the zlib reader; the palette
+becomes one grey a colour, with whether it is one and whether it is opaque; any other part is skipped,
+or refuses the image when its name says that the image needs it. A row is read at a time, its filter
+taken off with the row above, and its samples checked to be grey and opaque as they are kept. A folder
+is listed once; of each file but the first only the head is read then, and its pixels when its frame
+is asked.
 
 The one real-world file at hand is compressed with lossless JPEG and is refused. With its header
 kept, its transfer syntax declared uncompressed and synthetic pixels in place of its own, it was

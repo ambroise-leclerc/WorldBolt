@@ -97,15 +97,17 @@ struct FilesOffered {
     return filesOffered(folder, std::span{&extension, 1}, current);
 }
 
-/// How many entries of a folder are looked at to tell that it holds DICOM images, and how many of
+/// How many entries of a folder are looked at to tell which images it holds, and how many of
 /// their files are opened for it: a window asks this twice a second.
 constexpr std::size_t mostEntriesLookedAt = 256;
 constexpr std::size_t mostFilesLookedInto = 4;
 
-/// Whether a folder looks like that of a series: it holds a file named as a DICOM image, or, since
-/// these often have no extension, one without any that starts as a DICOM file does. Whether its
-/// images are those of one series is found when it is chosen.
-[[nodiscard]] bool looksLikeASeries(const std::filesystem::path& folder) {
+/// The source that reads a folder which looks like that of a series: it holds a file named as a DICOM
+/// image, or, since these often have no extension, one without any that starts as a DICOM file does;
+/// or else files named as PNG images. Whether its images are those of one series is found when it is
+/// chosen.
+[[nodiscard]] std::optional<SourceKind> seriesIn(const std::filesystem::path& folder) {
+    std::optional<SourceKind> found;
     std::error_code ignored;
     std::size_t looked = 0;
     std::size_t opened = 0;
@@ -115,10 +117,13 @@ constexpr std::size_t mostFilesLookedInto = 4;
             continue;
         }
         if (extensionOf(entry->path()) == ".dcm" || (!entry->path().has_extension() && opened < mostFilesLookedInto && (++opened, hasDicomMark(entry->path())))) {
-            return true;
+            return SourceKind::Dicom;
+        }
+        if (extensionOf(entry->path()) == ".png") {
+            found = SourceKind::Png;
         }
     }
-    return false;
+    return found;
 }
 
 /// What the name of a folder ends with among the answers of a choice: no file has such a name.
@@ -133,7 +138,7 @@ void offerSeries(FilesOffered& files, const std::filesystem::path& folder, const
     for (std::filesystem::directory_iterator entry{folder, ignored}, end; !ignored && entry != end; entry.increment(ignored)) {
         std::error_code unread;
         const std::string name = entry->path().filename().string();
-        if (entry->is_directory(unread) && name.find_first_of("=|\t\n") == std::string::npos && (name + folderMark == current || looksLikeASeries(entry->path()))) {
+        if (entry->is_directory(unread) && name.find_first_of("=|\t\n") == std::string::npos && (name + folderMark == current || seriesIn(entry->path()).has_value())) {
             names.push_back(name + folderMark);
         }
     }
@@ -153,19 +158,20 @@ void offerSeries(FilesOffered& files, const std::filesystem::path& folder, const
 }
 
 /// The files a source of the workshop reads, by their extension. A folder that holds the images of
-/// a DICOM series is read too, by the source of these images.
-constexpr std::array<std::string_view, 4> sourceExtensions{".wbrec", ".nii", ".mha", ".dcm"};
+/// a series is read too, by the source of these images.
+constexpr std::array<std::string_view, 5> sourceExtensions{".wbrec", ".nii", ".mha", ".dcm", ".png"};
 
 [[nodiscard]] std::optional<SourceKind> sourceOf(const std::filesystem::path& file) {
     std::error_code ignored;
     if (std::filesystem::is_directory(file, ignored)) {
-        return SourceKind::Dicom; // the one source that reads a folder
+        return seriesIn(file).value_or(SourceKind::Dicom); // which refuses a folder that holds no image it knows
     }
     const std::string extension = extensionOf(file);
     return extension == ".wbrec" ? std::optional{SourceKind::Replay}
            : extension == ".nii" ? std::optional{SourceKind::Nifti}
            : extension == ".mha" ? std::optional{SourceKind::MetaImage}
            : extension == ".dcm" ? std::optional{SourceKind::Dicom}
+           : extension == ".png" ? std::optional{SourceKind::Png}
                                  : std::nullopt;
 }
 
@@ -280,9 +286,9 @@ struct ExperimentOpened {
             choices.push_back(std::move(recording));
         }
     }
-    // What a file does not say of itself, its reader has to be told, and the window says what it was told: a volume says
+    // What a file does not say of itself, its reader has to be told, and the window says what it was told: a volume or an image of PNG says
     // neither what produced it nor whether it is of the world, an image of DICOM only the first.
-    if (options.source == SourceKind::Nifti || options.source == SourceKind::MetaImage) {
+    if (needsModality(options.source)) {
         choices.push_back({.id = "modality",
                            .label = "Produced by",
                            .answers = {{"unknown", "not said"}, {"ultrasound", "ultrasound"}, {"radiograph", "a radiograph"}, {"ct", "computed tomography"}, {"mr", "magnetic resonance"}},
@@ -292,7 +298,7 @@ struct ExperimentOpened {
                                     : options.modality == Modality::MagneticResonance  ? "mr"
                                                                                        : "unknown"});
     }
-    if (options.source == SourceKind::Nifti || options.source == SourceKind::MetaImage || options.source == SourceKind::Dicom) {
+    if (readsImages(options.source)) {
         choices.push_back({.id = "origin",
                            .label = "Its data is",
                            .answers = {{"real", "real"}, {"synthetic", "synthetic"}, {"simulated", "simulated"}},

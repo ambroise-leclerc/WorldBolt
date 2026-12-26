@@ -43,8 +43,8 @@ by a third party under a more permissive tag: the tag is not the owner's.
 - **A strong trivial reference.** Consecutive frames are nearly the same: persistence is compared
   on every real set, as on the simulated one.
 - **Split by subject**, never by clip: several sets hold many clips of one person.
-- **Formats.** The workshop reads its own recordings, NIfTI-1, uncompressed monochrome DICOM, and
-  MetaImage sequences, compressed or not, whose elements follow their header (`.mha`,
+- **Formats.** The workshop reads its own recordings, NIfTI-1, uncompressed monochrome DICOM, PNG
+  images of greys ([ADR-023](adr/ADR-023-png-images.md)), and MetaImage sequences, compressed or not, whose elements follow their header (`.mha`,
   [ADR-019](adr/ADR-019-metaimage-sequences.md)): one whose elements are in another file is not
   read. HDF5 and MP4 need a converter that does not exist yet
   ([roadmap](roadmap.md), track D). Of this survey, two sequences of

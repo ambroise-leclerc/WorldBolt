@@ -103,7 +103,8 @@ flowchart TB
 | `worldbolt.sources.simulated` | Ultrasound frames from a physical model: point scatterers, a pulse, a receiver; the pose of the probe as an input (ADR-016) | core, sources |
 | `worldbolt.models` | `WorldModel`; persistence; linear extrapolation; what a model may be told of an action, and shifted persistence, which uses one | core |
 | `worldbolt.sources.metaimage` | A source that reads a MetaImage file frame by frame: elements that follow a header of text, compressed or not (ADR-019) | core, sources, sources.inflate |
-| `worldbolt.sources.inflate` | The decoder of the zlib format, for compressed MetaImage files; it only reads (ADR-019) | core |
+| `worldbolt.sources.png` | A source that reads a PNG image, or a folder of them as a series; greys only (ADR-023) | core, sources, sources.inflate |
+| `worldbolt.sources.inflate` | The decoder of the zlib format, for compressed MetaImage files and PNG images; it only reads (ADR-019, ADR-023) | core |
 | `worldbolt.models.vision` | An image encoder made of the blocks of a transformer, assembled from bricks under the names its publisher gave its tensors: not a world model, the model the operations of a transformer enter the engine for | core, compute, models.transformer |
 | `worldbolt.models.video` | A video encoder made of the same blocks, whose attentions are told the time, the row and the column of their tokens by turning queries and keys, and its predictor, which gives the tokens of places that were not seen from those of places that were: a world model of the latent space, whose predictions are no images and which is not scored as a `WorldModel` | core, compute, models.transformer |
 | `worldbolt.models.transformer` | The block of a transformer and the normalisation of rows, with the names of their layers given: what the two encoders are made of | core, compute |

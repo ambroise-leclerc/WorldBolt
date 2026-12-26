@@ -11,7 +11,13 @@ import worldbolt.core;
 
 export namespace worldbolt::app {
 
-enum class SourceKind : std::uint8_t { Synthetic, Simulated, Replay, Nifti, Dicom, MetaImage };
+enum class SourceKind : std::uint8_t { Synthetic, Simulated, Replay, Nifti, Dicom, MetaImage, Png };
+/// Whether a source reads a file or a folder of images made elsewhere, whose origin and window the user can state.
+[[nodiscard]] constexpr bool readsImages(SourceKind source) noexcept {
+    return source == SourceKind::Nifti || source == SourceKind::Dicom || source == SourceKind::MetaImage || source == SourceKind::Png;
+}
+/// Whether what it reads does not say which modality produced it.
+[[nodiscard]] constexpr bool needsModality(SourceKind source) noexcept { return readsImages(source) && source != SourceKind::Dicom; }
 enum class ModelKind : std::uint8_t { Persistence, Linear, Learned, Shift };
 /// What the simulated arm is guided by.
 enum class GuideKind : std::uint8_t { Predicted, Observed, None };
@@ -44,7 +50,7 @@ struct Options {
     /// With a recording that tells how the probe moved: the session is told nothing of it. It is how `worldbolt-train --score`
     /// measures what telling it changes; no option of `worldbolt` sets it, and an experiment does not hold it.
     bool untold{false};
-    std::filesystem::path input;  ///< Recording to replay, volume to read, or DICOM image or folder of one series.
+    std::filesystem::path input;  ///< Recording to replay, volume to read, or an image or the folder of a series, of DICOM or of PNG.
     Modality modality{Modality::Unknown}; ///< Of a volume, which does not say it itself.
     Provenance origin{Provenance::Real};  ///< Of a volume: what its data was when it was produced.
     std::optional<std::pair<double, double>> window{}; ///< Of a volume: the values shown as black and as white.
@@ -167,26 +173,28 @@ struct Options {
 constexpr std::string_view usage =
     "Usage: worldbolt [options]\n"
     "\n"
-    "  --source synthetic|simulated|replay|nifti|dicom|mha\n"
+    "  --source synthetic|simulated|replay|nifti|dicom|mha|png\n"
     "                              where frames come from (default: synthetic). synthetic is a test\n"
     "                              pattern; simulated computes ultrasound images from a physical model\n"
     "  --input PATH                recording to replay, NIfTI volume (.nii) to read slice by slice,\n"
-    "                              DICOM image, folder that holds the DICOM images of one series, or\n"
-    "                              MetaImage file (.mha) to read frame by frame\n"
+    "                              DICOM image, folder that holds the DICOM images of one series,\n"
+    "                              MetaImage file (.mha) to read frame by frame, or PNG image of greys\n"
+    "                              or folder of them, read in the order of their names\n"
     "  --modality ultrasound|radiograph|ct|mr\n"
-    "                              what produced a NIfTI volume or a MetaImage file, which the file does\n"
-    "                              not say\n"
+    "                              what produced a NIfTI volume, a MetaImage file or PNG images, which\n"
+    "                              the file does not say\n"
     "  --origin real|synthetic|simulated\n"
-    "                              what the data of a volume or of DICOM images is (default: real)\n"
+    "                              what the data of a volume or of images is (default: real)\n"
     "  --window LOW:HIGH           values shown as black and as white (default: the range of a volume;\n"
-    "                              for DICOM images the window they state, or else their range)\n"
+    "                              for DICOM images the window they state, or else their range; for PNG\n"
+    "                              images 0 and the largest grey their format can hold)\n"
     "  --experiments FOLDER        with --view, the window offers to open the experiments of FOLDER, files\n"
     "                              whose names end in .wbexp, and says whether each gives the figures it\n"
     "                              was saved with\n"
     "  --recordings FOLDER         with --view, the window offers the files of FOLDER as the source of the\n"
     "                              session, by their names: recordings (.wbrec), NIfTI volumes (.nii),\n"
-    "                              MetaImage files (.mha) and DICOM images (.dcm); and the folders in it\n"
-    "                              that hold DICOM images, each as one series\n"
+    "                              MetaImage files (.mha), DICOM images (.dcm) and PNG images (.png); and\n"
+    "                              the folders in it that hold DICOM or PNG images, each as one series\n"
     "  --compare persistence|linear|shift\n"
     "                              run that predictor, which learns nothing, on the same frames beside the\n"
     "                              model, and give both errors over the frames both had predicted\n"
@@ -567,6 +575,8 @@ template <typename Integer>
                 options.source = SourceKind::Dicom;
             } else if (*text == "mha") {
                 options.source = SourceKind::MetaImage;
+            } else if (*text == "png") {
+                options.source = SourceKind::Png;
             } else {
                 return fail(ErrorCode::InvalidArgument, std::format("unknown source '{}'", *text));
             }
@@ -869,12 +879,14 @@ template <typename Integer>
     if (options.source == SourceKind::MetaImage && options.input.empty()) {
         return fail(ErrorCode::InvalidArgument, "--source mha needs --input FILE");
     }
-    const bool clinicalFormat = options.source == SourceKind::Nifti || options.source == SourceKind::Dicom || options.source == SourceKind::MetaImage;
-    if (!clinicalFormat && (originGiven || options.window)) {
-        return fail(ErrorCode::InvalidArgument, "--origin and --window are only used with --source nifti, --source dicom or --source mha");
+    if (options.source == SourceKind::Png && options.input.empty()) {
+        return fail(ErrorCode::InvalidArgument, "--source png needs --input FILE or --input FOLDER");
     }
-    if (options.source != SourceKind::Nifti && options.source != SourceKind::MetaImage && modalityGiven) {
-        return fail(ErrorCode::InvalidArgument, "--modality is only used with --source nifti or --source mha: other sources state their own");
+    if (!readsImages(options.source) && (originGiven || options.window)) {
+        return fail(ErrorCode::InvalidArgument, "--origin and --window are only used with --source nifti, --source dicom, --source mha or --source png");
+    }
+    if (!needsModality(options.source) && modalityGiven) {
+        return fail(ErrorCode::InvalidArgument, "--modality is only used with --source nifti, --source mha or --source png: other sources state their own");
     }
     if (options.model == ModelKind::Learned && options.weights.empty()) {
         return fail(ErrorCode::InvalidArgument, "--model learned needs --weights FILE");
@@ -1168,10 +1180,10 @@ template <typename Integer>
         return fail(ErrorCode::InvalidArgument, "--probe-sweep is only used with --source simulated");
     }
     if (options.source == SourceKind::Simulated && !options.input.empty()) {
-        return fail(ErrorCode::InvalidArgument, "--input is only used with --source replay, --source nifti, --source dicom or --source mha");
+        return fail(ErrorCode::InvalidArgument, "--input is only used with --source replay, --source nifti, --source dicom, --source mha or --source png");
     }
     if (options.source == SourceKind::Synthetic && !options.input.empty()) {
-        return fail(ErrorCode::InvalidArgument, "--input is only used with --source replay, --source nifti, --source dicom or --source mha");
+        return fail(ErrorCode::InvalidArgument, "--input is only used with --source replay, --source nifti, --source dicom, --source mha or --source png");
     }
     return options;
 }

@@ -173,6 +173,10 @@ const speclab::Register everyOption{"Every option is read", "app,unit", [] {
             Assertions::require(sequence.has_value() && sequence->source == SourceKind::MetaImage && sequence->input == "loop.mha" &&
                                     sequence->modality == Modality::Ultrasound && sequence->origin == Provenance::Synthetic && sequence->window == std::pair{0.0, 255.0},
                                 "a MetaImage file is a source, with the modality, the origin and the window the user gives");
+            const auto stills = parse({"--source", "png", "--input", "loop/", "--modality", "ultrasound", "--origin", "simulated", "--window", "0:100"});
+            Assertions::require(stills.has_value() && stills->source == SourceKind::Png && stills->input == "loop/" && stills->modality == Modality::Ultrasound && stills->origin == Provenance::Simulated &&
+                                    stills->window == std::pair{0.0, 100.0},
+                                "PNG images are a source, with the same");
             const auto plain = parse({"--source", "nifti", "--input", "head.nii"});
             Assertions::require(plain.has_value(), "a volume alone is valid");
             Assertions::assertTrue(plain->origin == Provenance::Real && plain->modality == Modality::Unknown && !plain->window,
@@ -335,6 +339,7 @@ const speclab::Register refusals{"A command line that cannot be honoured is refu
                 {"--source", "simulated", "--robot", "--anticipate", "0"},
                 {"--source", "simulated", "--robot", "--anticipate", "31"},
                 {"--source", "mha"},
+                {"--source", "png"},
                 {"--source", "simulated", "--modality", "ultrasound"},
                 {"--encoder-heads", "6"},
                 {"--encoder-info", "e.safetensors", "--encoder-heads", "0"},

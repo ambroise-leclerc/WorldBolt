@@ -41,6 +41,7 @@ target_sources(worldbolt
             sources/Inflate.cppm
             sources/MetaImage.cppm
             sources/Dicom.cppm
+            sources/Png.cppm
             sources/Simulated.cppm
             models/Models.cppm
             models/Learned.cppm

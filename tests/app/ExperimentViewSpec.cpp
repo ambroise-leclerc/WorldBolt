@@ -338,7 +338,7 @@ const speclab::Register offersOtherFormats{"The volumes and images of a folder a
                     std::filesystem::remove_all(path, ignored);
                 }
             } const removed{folder};
-            for (const std::string name : {"a.wbrec", "b.nii", "c.mha", "d.DCM", "e.nii.gz", "f.png"}) {
+            for (const std::string name : {"a.wbrec", "b.nii", "c.mha", "d.DCM", "e.nii.gz", "f.jpg", "g.png"}) {
                 std::ofstream{folder / name} << "x";
             }
             const auto choiceOf = [](const Options& options, std::string_view id) {
@@ -354,10 +354,10 @@ const speclab::Register offersOtherFormats{"The volumes and images of a folder a
             options.recordings = folder;
             using Answers = std::vector<std::pair<std::string, std::string>>;
             const auto offered = choiceOf(options, "recording");
-            Assertions::require(offered && offered->answers == Answers{{"", "none"}, {"a.wbrec", "a.wbrec"}, {"b.nii", "b.nii"}, {"c.mha", "c.mha"}, {"d.DCM", "d.DCM"}},
-                                "the four formats are offered, whatever the case of the name, and no other");
+            Assertions::require(offered && offered->answers == Answers{{"", "none"}, {"a.wbrec", "a.wbrec"}, {"b.nii", "b.nii"}, {"c.mha", "c.mha"}, {"d.DCM", "d.DCM"}, {"g.png", "g.png"}},
+                                "the five formats are offered, whatever the case of the name, and no other");
             Assertions::assertTrue(!choiceOf(options, "modality") && !choiceOf(options, "origin"), "a source that makes its frames says what they are");
-            for (const auto& [name, kind, volume] : {std::tuple{"b.nii", SourceKind::Nifti, true}, std::tuple{"c.mha", SourceKind::MetaImage, true}, std::tuple{"d.DCM", SourceKind::Dicom, false}}) {
+            for (const auto& [name, kind, volume] : {std::tuple{"b.nii", SourceKind::Nifti, true}, std::tuple{"c.mha", SourceKind::MetaImage, true}, std::tuple{"d.DCM", SourceKind::Dicom, false}, std::tuple{"g.png", SourceKind::Png, true}}) {
                 const auto taken = chosenIn(options, "recording", name);
                 Assertions::require(taken.has_value() && taken->source == kind && taken->input == folder / name && taken->model == ModelKind::Persistence && givenBack(*taken).has_value(),
                                     "{} is read by its own source, with a predictor that needs no motion told", name);
@@ -372,7 +372,7 @@ const speclab::Register offersOtherFormats{"The volumes and images of a folder a
             Assertions::require(said.modality == Modality::MagneticResonance && said.origin == Provenance::Simulated && givenBack(said).has_value(), "both are said of the volume");
             Assertions::assertTrue(choiceOf(said, "modality")->value == "mr" && choiceOf(said, "origin")->value == "simulated", "and shown as said");
             Assertions::assertTrue(!chosenIn(said, "modality", "photograph").has_value() && !chosenIn(said, "origin", "replayed").has_value(), "an answer that is not offered is refused");
-            for (const std::string_view next : {"a.wbrec", "c.mha", "d.DCM"}) {
+            for (const std::string_view next : {"a.wbrec", "c.mha", "d.DCM", "g.png"}) {
                 const auto after = chosenIn(said, "recording", next);
                 Assertions::require(after.has_value() && after->modality == Modality::Unknown && after->origin == Provenance::Real && givenBack(*after).has_value(), "nothing of it is said of {}", next);
             }
@@ -383,7 +383,7 @@ const speclab::Register offersOtherFormats{"The volumes and images of a folder a
             opened.source = SourceKind::Nifti;
             opened.probeSweep.reset();
             opened.model = ModelKind::Persistence;
-            opened.input = folder / "f.png";
+            opened.input = folder / "f.jpg";
             opened.modality = Modality::Ultrasound;
             opened.origin = Provenance::Simulated;
             opened.window = std::pair{0.0, 255.0};
@@ -410,10 +410,10 @@ const speclab::Register offersOtherFormats{"The volumes and images of a folder a
 
 const speclab::Register offersASeries{"A folder of images is offered as one series beside the files", "app,unit", [] {
     return speclab::Test("APP-EXPVIEW-004")
-        .Then("the folders that hold DICOM images are among the answers, with a mark no file name has; one is chosen, left and come back to as a file is; a folder that holds none is not offered, and what a folder holds is looked at within bounds", [] {
+        .Then("the folders that hold DICOM or PNG images are among the answers, with a mark no file name has; one is chosen, left and come back to as a file is; a folder that holds none is not offered, and what a folder holds is looked at within bounds", [] {
             const TempFile kept{"series"};
             const std::filesystem::path& folder = kept.path();
-            for (const std::string name : {"head", "unnamed", "notes", "x.dcm"}) {
+            for (const std::string name : {"head", "unnamed", "notes", "x.dcm", "stills"}) {
                 std::filesystem::create_directories(folder / name);
             }
             const auto touch = [](const std::filesystem::path& file) { std::ofstream{file} << "x"; };
@@ -421,6 +421,8 @@ const speclab::Register offersASeries{"A folder of images is offered as one seri
             touch(folder / "head" / "1.dcm");
             touch(folder / "x.dcm" / "1.DCM");
             touch(folder / "notes" / "1.txt");
+            touch(folder / "stills" / "1.PNG");
+            touch(folder / "x.dcm" / "0.png"); // a picture beside a series of DICOM
             touch(folder / "notes" / "README"); // no extension, and not an image either
             std::ofstream{folder / "unnamed" / "IM0001"} << std::string(128, '\0') << "DICM";
             const auto choiceOf = [](const Options& options, std::string_view id) {
@@ -433,13 +435,14 @@ const speclab::Register offersASeries{"A folder of images is offered as one seri
             options.source = SourceKind::Simulated;
             options.recordings = folder;
             using Answers = std::vector<std::pair<std::string, std::string>>;
-            Assertions::require(choiceOf(options, "recording")->answers == Answers{{"", "none"}, {"a.wbrec", "a.wbrec"}, {"head/", "head/ (a series of images)"}, {"unnamed/", "unnamed/ (a series of images)"}, {"x.dcm/", "x.dcm/ (a series of images)"}},
+            Assertions::require(choiceOf(options, "recording")->answers == Answers{{"", "none"}, {"a.wbrec", "a.wbrec"}, {"head/", "head/ (a series of images)"}, {"stills/", "stills/ (a series of images)"}, {"unnamed/", "unnamed/ (a series of images)"}, {"x.dcm/", "x.dcm/ (a series of images)"}},
                                 "the files, then the folders that hold images, whether their names say it or their first bytes");
-            for (const std::string name : {"head", "unnamed", "x.dcm"}) {
+            for (const std::string name : {"head", "unnamed", "x.dcm", "stills"}) {
+                const bool stills = name == "stills";
                 const auto taken = chosenIn(options, "recording", name + "/");
-                Assertions::require(taken.has_value() && taken->source == SourceKind::Dicom && taken->input == folder / name && taken->input.has_filename() && givenBack(*taken).has_value(), "{} is read by the source of its images", name);
-                Assertions::assertTrue(choiceOf(*taken, "recording")->value == name + "/" && choiceOf(*taken, "recording")->answers.size() == 4 && choiceOf(*taken, "origin")->value == "real" && !choiceOf(*taken, "modality"),
-                                       "it is the one in force, and whether its data is real is a choice");
+                Assertions::require(taken.has_value() && taken->source == (stills ? SourceKind::Png : SourceKind::Dicom) && taken->input == folder / name && taken->input.has_filename() && givenBack(*taken).has_value(), "{} is read by the source of its images", name);
+                Assertions::assertTrue(choiceOf(*taken, "recording")->value == name + "/" && choiceOf(*taken, "recording")->answers.size() == 5 && choiceOf(*taken, "origin")->value == "real" && choiceOf(*taken, "modality").has_value() == stills,
+                                       "it is the one in force, whether its data is real is a choice, and what produced it too when its images do not say it");
             }
             for (const std::string_view wrong : {"head", "notes/", "../", "head/1.dcm"}) {
                 Assertions::assertTrue(!chosenIn(options, "recording", wrong).has_value(), std::format("'{}' is not offered", wrong));
@@ -460,7 +463,7 @@ const speclab::Register offersASeries{"A folder of images is offered as one seri
             for (std::size_t number = 0; number < mostFilesLookedInto + 4; ++number) {
                 touch(folder / "many" / std::format("NOTE{}", number));
             }
-            Assertions::assertTrue(!looksLikeASeries(folder / "many") && !looksLikeASeries(folder / "nothing"), "neither one of notes, nor one that is not there");
+            Assertions::assertTrue(!seriesIn(folder / "many") && !seriesIn(folder / "nothing"), "neither one of notes, nor one that is not there");
             // Files that would fill the choice leave places to the folders, and the one in force keeps its own.
             for (std::size_t number = 0; number < mostFilesOffered + 6; ++number) {
                 touch(folder / std::format("f{:03}.wbrec", number));
@@ -472,7 +475,7 @@ const speclab::Register offersASeries{"A folder of images is offered as one seri
                 const auto offered = *choiceOf(on, "recording");
                 const auto has = [&](std::string_view name) { return std::ranges::contains(offered.answers, name, [](const auto& answer) { return std::string_view{answer.first}; }); };
                 Assertions::assertTrue(offered.answers.size() == mostFilesOffered && has("head/") && has("unnamed/") && has("x.dcm/") && has(inForce) && offered.value == inForce &&
-                                           offered.label == std::format("File ({} of the {} of the folder)", mostFilesOffered, mostFilesOffered + 7 + 3),
+                                           offered.label == std::format("File ({} of the {} of the folder)", mostFilesOffered, mostFilesOffered + 7 + 4),
                                        std::format("{}: {} answers, {}", inForce, offered.answers.size(), offered.label));
             }
             for (std::size_t number = 0; number < mostFilesOffered; ++number) {

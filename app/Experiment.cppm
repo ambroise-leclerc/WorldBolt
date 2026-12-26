@@ -89,6 +89,7 @@ struct Experiment {
                     : options.source == SourceKind::Replay    ? "replay"
                     : options.source == SourceKind::Nifti     ? "nifti"
                     : options.source == SourceKind::Dicom     ? "dicom"
+                    : options.source == SourceKind::Png       ? "png"
                                                               : "mha");
     if (!options.input.empty()) {
         add("--input", whole(options.input));
@@ -96,8 +97,7 @@ struct Experiment {
     if (options.modality != Modality::Unknown) {
         add("--modality", options.modality == Modality::Ultrasound ? "ultrasound" : options.modality == Modality::Radiograph ? "radiograph" : options.modality == Modality::ComputedTomography ? "ct" : "mr");
     }
-    const bool clinical = options.source == SourceKind::Nifti || options.source == SourceKind::Dicom || options.source == SourceKind::MetaImage;
-    if (clinical && options.origin != Provenance::Real) {
+    if (readsImages(options.source) && options.origin != Provenance::Real) {
         add("--origin", options.origin == Provenance::Synthetic ? "synthetic" : "simulated");
     }
     if (options.window) {
