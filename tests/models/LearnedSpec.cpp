@@ -14,6 +14,7 @@ import worldbolt.compute.watched;
 import worldbolt.sources;
 import worldbolt.sources.simulated;
 import worldbolt.models;
+import worldbolt.models.filter;
 import worldbolt.models.learned;
 import worldbolt.sinks;
 import worldbolt.session;
@@ -313,6 +314,79 @@ const speclab::Register seesAroundThePatch{"A patch predictor of the third forma
                                    "a margin that is not said, or that no patch of 8 has, is refused");
             Assertions::assertTrue(refused([](auto& metadata) { metadata["margin"] = "2"; }), "so is one that is not that of the encoder");
             Assertions::assertTrue(refused([](auto& metadata) { metadata["format"] = std::string{PatchPredictor::formatWithActions}; }), "and a margin said by weights of a format that has none");
+        })
+        .Execute();
+}};
+
+const speclab::Register startsFromAFilter{"A patch predictor of the fourth format starts from what a filter predicts", "models,unit", [] {
+    return speclab::Test("MOD-LEARNED-028")
+        .Then("with bricks that decode one known change, what is predicted is the frame of the filter, of the two frames displaced as the probe moved, plus that change, on every backend and with the bricks on two; and weights without their filter, or with one that is not of its size or not finite, are refused", [] {
+            // The bricks of weights made by hand, with a decoder that gives 0.1 whatever it is given.
+            const auto made = [] {
+                compute::WeightsFile file = besideWeights();
+                file.metadata["format"] = std::string{PatchPredictor::formatWithFilter};
+                file.tensors.at("decoder.2.weight") = *compute::Tensor::fromFloats({64, 1}, std::vector<float>(64, 0.0F));
+                file.tensors.at("decoder.2.bias") = *compute::Tensor::fromFloats({64}, std::vector<float>(64, 0.1F));
+                // Half of the pixel below in the last frame and a quarter of the one before, in place of the last frame.
+                std::vector<float> filter(PixelFilter::numbers, 0.0F);
+                const std::size_t centre = PixelFilter::reach * PixelFilter::side + PixelFilter::reach;
+                filter[centre] = -1.0F;
+                filter[centre + PixelFilter::side] = 0.5F;
+                filter[PixelFilter::side * PixelFilter::side + centre] = 0.25F;
+                file.tensors.emplace("filter", *compute::Tensor::fromFloats({filter.size()}, filter));
+                return file;
+            };
+            const compute::WeightsFile weights = made();
+            const Frame previous = synthetic(7, 0, {32, 24});
+            const Frame last = synthetic(7, 1, {32, 24});
+            const auto reference = std::make_shared<const compute::ReferenceBackend>();
+            std::vector<PatchPredictor::Backends> shared{{reference, reference, reference}};
+            const auto add = [&](const std::shared_ptr<const compute::Backend>& backend) {
+                shared.push_back({backend, backend, backend});
+                shared.push_back({backend, reference, reference});
+            };
+            if (const auto avx2 = compute::Avx2Backend::create(compute::probeProcessor().vectorUnits); avx2) {
+                add(*avx2);
+            }
+            if (const auto adapters = compute::enumerateVulkanAdapters(); adapters) {
+                for (std::size_t adapter = 0; adapter < adapters->size(); ++adapter) {
+                    if (const auto backend = compute::VulkanBackend::create(adapter, compute::hostDomain); backend) {
+                        add(*backend);
+                    }
+                }
+            }
+            for (const PatchPredictor::Backends& backends : shared) {
+                const auto model = PatchPredictor::create(weights, backends);
+                Assertions::require(model.has_value(), "the weights must give a model: {}", model ? "" : model.error().message);
+                for (const ImageMotion motion : {ImageMotion{}, ImageMotion{.toLast = 1.0, .toNext = 3.0}}) {
+                    const auto predicted = (*model)->step(previous, last, motion);
+                    Assertions::require(predicted.has_value(), "a step must be computed: {}", predicted ? "" : predicted.error().message);
+                    const Frame now = shiftedAcross(last, motion.toNext);
+                    const Frame before = shiftedAcross(previous, motion.toLast + motion.toNext);
+                    float largest = 0.0F;
+                    for (std::uint32_t y = 0; y < 24; ++y) {
+                        for (std::uint32_t x = 0; x < 32; ++x) {
+                            const float expected = 0.5F * now.at(x, std::min(y + 1, 23U)) + 0.25F * before.at(x, y) + 0.1F;
+                            largest = widened(largest, std::abs(predicted->at(x, y) - std::clamp(expected, 0.0F, 1.0F)));
+                        }
+                    }
+                    Assertions::require(largest <= 1e-5F, "on {}, the decoder on {}: the largest difference is {}", backends[0]->name(), backends[2]->name(), largest);
+                }
+            }
+            const auto model = PatchPredictor::create(weights, reference);
+            Assertions::assertTrue((*model)->bricks().fromFilter && (*model)->bricks().margin == 1 && (*model)->usesActions(), "it says what it starts from");
+            const auto refused = [&](auto&& change) {
+                compute::WeightsFile other = made();
+                change(other);
+                const auto assembled = PatchPredictor::create(other, reference);
+                return !assembled.has_value() && assembled.error().code == ErrorCode::Format;
+            };
+            Assertions::assertTrue(refused([](compute::WeightsFile& file) { file.tensors.erase("filter"); }) &&
+                                       refused([](compute::WeightsFile& file) { file.tensors.at("filter") = *compute::Tensor::fromFloats({3}, std::vector<float>(3, 0.0F)); }) &&
+                                       refused([](compute::WeightsFile& file) { file.tensors.at("filter") = *compute::Tensor::fromFloats({PixelFilter::numbers}, std::vector<float>(PixelFilter::numbers, std::numeric_limits<float>::infinity())); }),
+                                   "a filter that is not there, not of its size or not finite is refused");
+            // The margin is there or not: without one the encoder sees its patch alone, and is not that of these weights.
+            Assertions::assertTrue(refused([](compute::WeightsFile& file) { file.metadata.erase("margin"); }) && refused([](compute::WeightsFile& file) { file.metadata["margin"] = "0"; }), "nor is a margin that is not the encoder's");
         })
         .Execute();
 }};

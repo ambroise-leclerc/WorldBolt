@@ -25,6 +25,7 @@ export module worldbolt.training;
 import std;
 import worldbolt.core;
 import worldbolt.models;
+import worldbolt.models.filter;
 import worldbolt.models.learned;
 import worldbolt.compute.tensor;
 
@@ -56,6 +57,7 @@ struct Shape {
     std::size_t decoderHidden{128};
     bool actions{false}; ///< The model is told the motion of the probe.
     std::size_t margin{0}; ///< The pixels the encoder sees on each side of a patch. 0: the patch alone.
+    bool filter{false};    ///< The change is added to the frame a filter predicts, not to the last one. Of a model told the motion.
 
     [[nodiscard]] constexpr std::size_t pixels() const noexcept { return patch * patch; }
     /// What the encoder is given for a patch: its pixels and those of its margin.
@@ -97,13 +99,17 @@ struct Weights {
     Perceptron<Real> encoder;
     Perceptron<Real> predictor;
     Perceptron<Real> decoder;
+    /// Those of the filter the model starts from, empty when it starts from the last frame. They are fitted on the streams
+    /// before the training and do not move in it: no gradient has them.
+    std::vector<float> filter;
 
-    /// Weights of that shape, all zero.
+    /// Weights of that shape, all zero: a filter of zeros gives the last frame.
     [[nodiscard]] static Weights sized(const Shape& shape) {
         return {.shape = shape,
                 .encoder = Perceptron<Real>::sized(shape.seen(), shape.encoderHidden, shape.latent),
                 .predictor = Perceptron<Real>::sized(shape.joined(), shape.predictorHidden, shape.latent),
-                .decoder = Perceptron<Real>::sized(shape.latent, shape.decoderHidden, shape.pixels())};
+                .decoder = Perceptron<Real>::sized(shape.latent, shape.decoderHidden, shape.pixels()),
+                .filter = std::vector<float>(shape.filter ? PixelFilter::numbers : 0)};
     }
 };
 
@@ -125,6 +131,7 @@ template <std::floating_point To, std::floating_point From>
     for (std::size_t i = 0; i < source.size(); ++i) {
         std::ranges::transform(*source[i], target[i]->begin(), [](From value) { return static_cast<To>(value); });
     }
+    to.filter = from.filter;
     return to;
 }
 
@@ -145,6 +152,13 @@ template <std::floating_point To, std::floating_point From>
             tensors.emplace(std::format("{}.{}.bias", name, index), std::move(*bias));
         }
     }
+    if (!weights.filter.empty()) {
+        auto filter = compute::Tensor::fromFloats({weights.filter.size()}, weights.filter);
+        if (!filter) {
+            return std::unexpected(filter.error());
+        }
+        tensors.emplace("filter", std::move(*filter));
+    }
     return tensors;
 }
 
@@ -159,6 +173,7 @@ struct Batch {
     std::vector<Real> previous;  ///< [samples * patches][seen]
     std::vector<Real> last;      ///< The same.
     std::vector<Real> following; ///< The same.
+    std::vector<Real> start;     ///< [samples * patches][pixels]: what the change is added to, for a model that starts from a filter. Empty: `last`.
     std::vector<Real> told;      ///< [samples][PatchPredictor::motionFeatures]; empty for a model told nothing.
 
     /// The frames after `following` that each sample holds: the steps a prediction is carried
@@ -184,6 +199,18 @@ template <std::floating_point Real>
         }
     }
     return patches;
+}
+
+/// What the change of the sample `sample` of a batch is added to: the patches of its last frame, or of the frame the filter gives.
+template <std::floating_point Real>
+[[nodiscard]] std::vector<Real> startOf(const Shape& shape, const Batch<Real>& batch, std::size_t sample) {
+    if (!batch.start.empty()) {
+        const std::size_t each = batch.patches * shape.pixels();
+        const auto from = batch.start.begin() + static_cast<std::ptrdiff_t>(sample * each);
+        return {from, from + static_cast<std::ptrdiff_t>(each)};
+    }
+    const std::size_t each = batch.patches * shape.seen();
+    return alone(shape, std::span<const Real>{batch.last.data() + sample * each, each});
 }
 
 /// The parts of the loss of a batch.
@@ -520,7 +547,7 @@ template <std::floating_point Real>
         const std::span<const Real> previousSeen{batch.previous.data() + sample * seen, seen};
         const std::span<const Real> lastSeen{batch.last.data() + sample * seen, seen};
         const std::span<const Real> followingSeen{batch.following.data() + sample * seen, seen};
-        const std::vector<Real> last = alone(shape, lastSeen);
+        const std::vector<Real> last = startOf(shape, batch, sample);
         const std::vector<Real> following = alone(shape, followingSeen);
         const SamplePass<Real> pass = forward(ready, batch, sample);
         const Pass<Real> aim = aimed.apply(followingSeen, rows);
@@ -651,13 +678,13 @@ template <std::floating_point Real>
 template <std::floating_point Real>
 [[nodiscard]] std::vector<Real> predictedPatches(const Weights<Real>& weights, const Batch<Real>& batch, unsigned workers = 1) {
     const std::size_t each = batch.patches * weights.shape.pixels();
-    const std::vector<Real> last = alone<Real>(weights.shape, batch.last);
     const ReadyWeights<Real> ready{weights};
     std::vector<Real> result(batch.samples * each);
     forEach(batch.samples, workers, [&](std::size_t sample) {
         const SamplePass<Real> pass = forward(ready, batch, sample);
+        const std::vector<Real> start = startOf(weights.shape, batch, sample);
         for (std::size_t i = 0; i < each; ++i) {
-            result[sample * each + i] = std::clamp(last[sample * each + i] + pass.decoded.output[i], static_cast<Real>(0), static_cast<Real>(1));
+            result[sample * each + i] = std::clamp(start[i] + pass.decoded.output[i], static_cast<Real>(0), static_cast<Real>(1));
         }
     });
     return result;
@@ -771,9 +798,10 @@ struct Stream {
 /// Adds to a batch the sample made of three frames that follow each other. `later` is the frames
 /// after them, as many for every sample of a batch; the prediction of the sample is carried over
 /// them in the latent space when `carried` says so, which asks that the probe did not move
-/// between `following` and the last of them: a latent cannot be displaced as a frame is.
+/// between `following` and the last of them: a latent cannot be displaced as a frame is. `filter` is the weights of the
+/// filter a model starts from, when it does (`Weights::filter`).
 template <std::floating_point Real>
-void addSample(Batch<Real>& batch, const Shape& shape, const Frame& previous, const Frame& last, const Frame& following, ImageMotion motion,
+void addSample(Batch<Real>& batch, const Shape& shape, std::span<const float> filter, const Frame& previous, const Frame& last, const Frame& following, ImageMotion motion,
                std::span<const Frame> later = {}, bool carried = false) {
     const std::size_t width = last.geometry().width;
     const std::size_t across = width / shape.patch;
@@ -781,23 +809,29 @@ void addSample(Batch<Real>& batch, const Shape& shape, const Frame& previous, co
     const std::size_t down = height / shape.patch;
     batch.patches = across * down;
     // A pixel of a margin outside the frame is the nearest of its edge.
-    const auto within = [margin = shape.margin](std::size_t at, std::size_t size) { return at < margin ? 0 : std::min(at - margin, size - 1); };
-    const auto rowsOf = [&](const Frame& frame, std::vector<Real>& into) {
+    const auto rowsWith = [&](const Frame& frame, std::size_t margin, std::vector<Real>& into) {
+        const auto within = [margin](std::size_t at, std::size_t size) { return at < margin ? 0 : std::min(at - margin, size - 1); };
         const auto pixels = frame.pixels();
         for (std::size_t py = 0; py < down; ++py) {
             for (std::size_t px = 0; px < across; ++px) {
-                for (std::size_t y = 0; y < shape.patch + 2 * shape.margin; ++y) {
-                    for (std::size_t x = 0; x < shape.patch + 2 * shape.margin; ++x) {
+                for (std::size_t y = 0; y < shape.patch + 2 * margin; ++y) {
+                    for (std::size_t x = 0; x < shape.patch + 2 * margin; ++x) {
                         into.push_back(static_cast<Real>(pixels[within(py * shape.patch + y, height) * width + within(px * shape.patch + x, width)]));
                     }
                 }
             }
         }
     };
+    const auto rowsOf = [&](const Frame& frame, std::vector<Real>& into) { rowsWith(frame, shape.margin, into); };
     if (shape.actions) {
         // The frames as the model displaces them, and the row it is given.
-        rowsOf(shiftedAcross(previous, motion.toLast + motion.toNext), batch.previous);
-        rowsOf(shiftedAcross(last, motion.toNext), batch.last);
+        const Frame before = shiftedAcross(previous, motion.toLast + motion.toNext);
+        const Frame current = shiftedAcross(last, motion.toNext);
+        rowsOf(before, batch.previous);
+        rowsOf(current, batch.last);
+        if (shape.filter) {
+            rowsWith(filtered<float>(current, before, filter), 0, batch.start);
+        }
         for (const float told : PatchPredictor::featuresOf(motion)) {
             batch.told.push_back(static_cast<Real>(told));
         }
@@ -833,7 +867,7 @@ template <std::floating_point Real>
     }
     Batch<Real> batch;
     const std::vector<Frame> later(steps - 1, last);
-    addSample(batch, weights.shape, previous, last, last, motion, later, true);
+    addSample(batch, weights.shape, weights.filter, previous, last, last, motion, later, true);
     const ReadyWeights<Real> ready{weights};
     const SamplePass<Real> pass = forward(ready, batch, 0);
     const std::vector<FurtherStep<Real>> further =
@@ -843,7 +877,7 @@ template <std::floating_point Real>
     const std::size_t width = last.geometry().width;
     const std::size_t across = width / patch;
     const std::size_t down = last.geometry().height / patch;
-    std::vector<Real> changed = alone<Real>(weights.shape, batch.last); // the last frame as the model displaced it, and every change so far
+    std::vector<Real> changed = startOf(weights.shape, batch, 0); // what the first change is added to, and every change so far
     std::vector<Frame> frames;
     frames.reserve(steps);
     for (std::size_t step = 0; step < steps; ++step) {
@@ -871,7 +905,7 @@ template <std::floating_point Real>
 template <std::floating_point Real>
 [[nodiscard]] Frame predictedFrame(const Weights<Real>& weights, const Frame& previous, const Frame& last, ImageMotion motion = {}) {
     Batch<Real> batch;
-    addSample(batch, weights.shape, previous, last, last, motion);
+    addSample(batch, weights.shape, weights.filter, previous, last, last, motion);
     const std::vector<Real> rows = predictedPatches(weights, batch);
     Frame result = last;
     const std::size_t patch = weights.shape.patch;
@@ -903,7 +937,7 @@ struct StepLatents {
 template <std::floating_point Real>
 [[nodiscard]] StepLatents<Real> stepLatents(const Weights<Real>& weights, const Frame& previous, const Frame& last, ImageMotion motion = {}) {
     Batch<Real> batch;
-    addSample(batch, weights.shape, previous, last, last, motion);
+    addSample(batch, weights.shape, weights.filter, previous, last, last, motion);
     SamplePass<Real> pass = forward(ReadyWeights<Real>{weights}, batch, 0);
     return {.before = std::move(pass.before.output), .ofLast = std::move(pass.current.output), .predicted = std::move(pass.predicted.output)};
 }
@@ -975,6 +1009,9 @@ template <std::floating_point Real>
 /// all of one geometry whose sides are multiples of the patch, and a displacement for each frame
 /// or for none. Fails with InvalidArgument and the reason.
 [[nodiscard]] Result<void> fits(const Shape& shape, const Stream& stream) {
+    if (shape.filter && !shape.actions) {
+        return fail(ErrorCode::InvalidArgument, "a model that starts from a filter is told the motion of the probe");
+    }
     if (shape.margin > shape.patch || (shape.margin != 0 && !shape.actions)) {
         return fail(ErrorCode::InvalidArgument, "a margin is at most the side of a patch, and is of a model that is told the motion of the probe");
     }
@@ -993,6 +1030,31 @@ template <std::floating_point Real>
         return fail(ErrorCode::InvalidArgument, "a stream that tells how the probe moved tells it for each of its frames");
     }
     return {};
+}
+
+/// The weights of the filter that does best on streams, by least squares: each next frame from the two before it as a model
+/// told the motion displaces them. A number of pixels of every frame are looked at, the same for the same streams, and the
+/// streams are added in their order: the result does not depend on `workers`.
+[[nodiscard]] Result<std::vector<float>> fittedFilter(std::span<const Stream> streams, unsigned workers = 1) {
+    constexpr std::size_t pixelsOfAFrame = 1024;
+    std::vector<FilterFit> each(streams.size());
+    forEach(streams.size(), workers, [&](std::size_t index) {
+        const Stream& stream = streams[index];
+        for (std::size_t last = 1; last + 1 < stream.frames.size(); ++last) {
+            const ImageMotion motion = stream.motionAt(last);
+            each[index].learnFrom(shiftedAcross(stream.frames[last - 1], motion.toLast + motion.toNext), shiftedAcross(stream.frames[last], motion.toNext),
+                                  stream.frames[last + 1], pixelsOfAFrame);
+        }
+    });
+    FilterFit all;
+    for (const FilterFit& fit : each) {
+        all.add(fit);
+    }
+    const auto solved = all.solved();
+    if (!solved) {
+        return fail(ErrorCode::InvalidArgument, "no filter can be fitted on these streams");
+    }
+    return std::vector<float>{std::from_range, *solved | std::views::transform([](double weight) { return static_cast<float>(weight); })};
 }
 
 /// A training in progress: `step` after `step`, the same for a seed on any machine and any number
@@ -1024,7 +1086,15 @@ public:
                                                                     stream.frames.front().geometry().width, stream.frames.front().geometry().height));
             }
         }
-        return Training{config, streams};
+        Training training{config, streams};
+        if (config.shape.filter) {
+            auto filter = fittedFilter(streams, config.workers);
+            if (!filter) {
+                return std::unexpected(filter.error());
+            }
+            training.weights_.filter = std::move(*filter);
+        }
+        return training;
     }
 
     /// One step: a batch is drawn, the weights follow its gradient, and the slow copy of the
@@ -1039,7 +1109,7 @@ public:
             const std::span<const Frame> later{stream.frames.data() + last + 2, further};
             const bool carried = further != 0 && (stream.columns.empty() ||
                                                   std::ranges::all_of(std::span{stream.columns}.subspan(last + 2, further), [](double moved) { return moved == 0.0; }));
-            addSample(batch, config_.shape, stream.frames[last - 1], stream.frames[last], stream.frames[last + 1], stream.motionAt(last), later, carried);
+            addSample(batch, config_.shape, weights_.filter, stream.frames[last - 1], stream.frames[last], stream.frames[last + 1], stream.motionAt(last), later, carried);
             if (sample == 0) {
                 drawn_ = Drawn{.stream = &stream, .last = last};
             }

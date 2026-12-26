@@ -575,6 +575,23 @@ const speclab::Register trainsOtherSizes{"The trainer is asked for a model of an
                 arguments.insert(arguments.end(), more);
                 return parseTrainOptions(arguments);
             };
+            // From a filter: it is fitted on the recordings before the first step, said, and written with the weights.
+            const TempFile fromFilter{"sizes-filter.safetensors"};
+            TrainOptions filtered = *parsed;
+            filtered.fromFilter = true;
+            filtered.margin = 0;
+            filtered.output = fromFilter.path();
+            std::ostringstream told;
+            const auto second = runTraining(filtered, told);
+            Assertions::require(second.has_value() && told.str().contains("that starts from a filter fitted on them"), "it must train from a filter: {}", second ? told.str() : second.error().message);
+            const auto withFilter = compute::readSafetensors(fromFilter.path());
+            Assertions::require(withFilter.has_value() && withFilter->find("filter") != nullptr, "the file holds the filter");
+            const auto itsModel = PatchPredictor::create(*withFilter, std::make_shared<const compute::ReferenceBackend>());
+            Assertions::assertTrue(itsModel.has_value() && withFilter->metadata.at("format") == PatchPredictor::formatWithFilter && !withFilter->metadata.contains("margin") && (*itsModel)->bricks().fromFilter,
+                                   "the file says its format, and the engine takes it");
+            Assertions::assertTrue(parse({"--actions", "--from-filter"})->fromFilter && !parse({"--from-filter"}).has_value() &&
+                                       !parseTrainOptions(std::vector<std::string_view>{"--score", "a.safetensors", "--on", "x.wbrec", "--actions", "--from-filter"}).has_value(),
+                                   "a filter is asked of a training told the motion, and of nothing else");
             Assertions::assertTrue(shapeOf(*parse({"--actions"})) == training::Shape{.actions = true} && shapeOf(*parse({})) == training::Shape{}, "asked for nothing, a model has the sizes it had");
             Assertions::assertTrue(!parse({"--margin", "2"}).has_value() && !parse({"--actions", "--margin", "9"}).has_value() && !parse({"--actions", "--margin", "0"}).has_value() &&
                                        !parse({"--latent", "48"}).has_value() && !parse({"--latent", "544"}).has_value() && !parse({"--latent", "0"}).has_value(),

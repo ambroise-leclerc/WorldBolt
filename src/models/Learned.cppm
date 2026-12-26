@@ -23,6 +23,11 @@
 //       pixel at the edge of a patch is predicted with what is around it. The decoder still gives
 //       the change of the patch alone.
 //
+//       A fourth starts from a filter instead of the last frame: the weights hold those of a
+//       weighted sum of the pixels around each pixel in the two frames (worldbolt.models.filter),
+//       and the decoded change is added to the frame that sum predicts. What the model learns is
+//       then what such a sum misses.
+//
 //       Weights are trained by the workshop's own trainer (worldbolt.training); those of the
 //       first three versions were trained by tools/train/train_patch_predictor.py.
 
@@ -33,6 +38,7 @@ import worldbolt.core;
 import worldbolt.events;
 import worldbolt.terms;
 import worldbolt.models;
+import worldbolt.models.filter;
 import worldbolt.compute.tensor;
 import worldbolt.compute.backend;
 import worldbolt.compute.bricks;
@@ -57,6 +63,9 @@ public:
     /// The format of a model that is told how the probe moves and whose encoder sees around each patch: its metadata
     /// also state its `margin`, the pixels seen on each side. Outside a frame, the pixels of its edge are seen again.
     static constexpr std::string_view formatWithMargin = "worldbolt.patch-predictor.v3";
+    /// The format of a model that is told how the probe moves and adds its change to the frame a filter predicts from the two
+    /// it is given, not to the last one: the weights hold those of the filter, `filter` (`PixelFilter`). It may have a margin.
+    static constexpr std::string_view formatWithFilter = "worldbolt.patch-predictor.v4";
     /// What a model told the motion gives its predictor beside the latents: how far the last
     /// frame and the one before were displaced, in columns, and for each the part of a column
     /// left over, which is how much its columns were mixed.
@@ -95,12 +104,13 @@ public:
             return fail(ErrorCode::InvalidArgument, "a learned model needs a backend to compute with");
         }
         const auto declared = weights.metadata.find("format");
-        if (declared == weights.metadata.end() || (declared->second != format && declared->second != formatWithActions && declared->second != formatWithMargin)) {
-            return fail(ErrorCode::Format, std::format("the weights are not those of a patch predictor ('{}', '{}' or '{}' is expected as their format)",
-                                                       format, formatWithActions, formatWithMargin));
+        if (declared == weights.metadata.end() || !std::ranges::contains(std::array{format, formatWithActions, formatWithMargin, formatWithFilter}, declared->second)) {
+            return fail(ErrorCode::Format, std::format("the weights are not those of a patch predictor ('{}', '{}', '{}' or '{}' is expected as their format)",
+                                                       format, formatWithActions, formatWithMargin, formatWithFilter));
         }
         const bool withMargin = declared->second == formatWithMargin;
-        const bool withActions = declared->second == formatWithActions || withMargin;
+        const bool withFilter = declared->second == formatWithFilter;
+        const bool withActions = declared->second != format;
         if (!std::isfinite(metresPerColumn) || metresPerColumn < 0.0) {
             return fail(ErrorCode::InvalidArgument, "what a column covers is a finite number of metres, or 0 when it is not known");
         }
@@ -121,8 +131,17 @@ public:
             return fail(ErrorCode::Format, "the weights do not state a usable patch size");
         }
         const std::size_t margin = stated("margin");
-        if (withMargin != (margin != 0) || margin > patch) {
+        if ((withFilter ? weights.metadata.contains("margin") : withMargin) != (margin != 0) || margin > patch) {
             return fail(ErrorCode::Format, "the weights do not state a usable margin around a patch");
+        }
+        std::vector<float> filter;
+        if (withFilter) {
+            const compute::Tensor* const held = weights.find("filter");
+            const auto numbers = held != nullptr ? held->floats() : Result<std::span<const float>>{std::span<const float>{}};
+            if (!numbers || numbers->size() != PixelFilter::numbers || !std::ranges::all_of(*numbers, [](float number) { return std::isfinite(number); })) {
+                return fail(ErrorCode::Format, std::format("the weights do not hold the {} finite numbers of the filter they start from", PixelFilter::numbers));
+            }
+            filter.assign(numbers->begin(), numbers->end());
         }
         auto terms = termsOf(weights.metadata);
         if (!terms) {
@@ -151,6 +170,7 @@ public:
         std::unique_ptr<PatchPredictor> model{new PatchPredictor{std::move(*placedEncoder), std::move(*placedPredictor), std::move(*placedDecoder), patch, margin,
                                                                  weights.sha256, std::move(backends), withActions, metresPerColumn}};
         model->terms_ = std::move(*terms);
+        model->filter_ = std::move(filter);
         return model;
     }
 
@@ -543,6 +563,7 @@ public:
         std::size_t patch{0};            ///< The side of a patch, in pixels.
         std::size_t pixels{0};           ///< Of a patch: what the decoder gives.
         std::size_t margin{0};           ///< The pixels the encoder sees on each side of a patch. 0 when it sees the patch alone.
+        bool fromFilter{false};          ///< The change is added to the frame a filter predicts, not to the last one.
         std::size_t seen{0};             ///< What the encoder takes: the pixels of a patch and of its margin.
         std::size_t latent{0};           ///< What the encoder gives of a patch, and the predictor for the frame to come.
         std::size_t encoderHidden{0};
@@ -556,6 +577,7 @@ public:
         return {.patch = patch_,
                 .pixels = decoder_.outputs(),
                 .margin = margin_,
+                .fromFilter = !filter_.empty(),
                 .seen = encoder_.inputs(),
                 .latent = encoder_.outputs(),
                 .encoderHidden = encoder_.first.outputs(),
@@ -576,7 +598,7 @@ private:
     /// what the decoder is given where the decoder does.
     struct Ahead {
         FrameGeometry geometry{};
-        compute::Tensor current;       ///< The last frame, displaced when the model is told a motion: what the change is added to.
+        compute::Tensor current;       ///< What the change is added to: the last frame, displaced when the model is told a motion, or what the filter makes of it.
         compute::Tensor latentBefore;
         compute::Tensor latentCurrent;
         compute::Tensor latentNext;
@@ -596,9 +618,14 @@ private:
         if (withActions_) {
             alignedLast = shiftedAcross(last, motion.toNext);
         }
-        const Frame& from = alignedLast ? *alignedLast : last; // what the change is added to
+        const Frame& from = alignedLast ? *alignedLast : last;
         const FrameGeometry geometry = from.geometry();
-        auto patchesBefore = withActions_ ? patches(shiftedAcross(previous, motion.toLast + motion.toNext), margin_) : patches(previous, margin_);
+        std::optional<Frame> alignedBefore;
+        if (withActions_) {
+            alignedBefore = shiftedAcross(previous, motion.toLast + motion.toNext);
+        }
+        const Frame& before = alignedBefore ? *alignedBefore : previous;
+        auto patchesBefore = patches(before, margin_);
         auto patchesCurrent = patches(from, margin_);
         if (!patchesBefore || !patchesCurrent) {
             return std::unexpected(!patchesBefore ? patchesBefore.error() : patchesCurrent.error());
@@ -607,11 +634,14 @@ private:
         const auto cutAt = told ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
         // The two frames go where the encoder computes, and the last one where the decoder does too, for the change is
         // added to it there; only the predicted frame comes back. An encoder that sees a margin is not given the rows the
-        // change is added to: those are placed too, even where one backend computes both.
+        // change is added to, nor is one whose model starts from a filter: those are placed too, even where one backend
+        // computes both. The filter is computed by the program, as the displacement of the frames is.
         const compute::Backend& compute = *backends_[0];
         std::optional<compute::Tensor> forTheDecoder;
-        if (backends_[2] != backends_[0] || margin_ != 0) {
-            auto alone = margin_ != 0 ? patches(from, 0) : Result<compute::Tensor>{compute::Tensor{*patchesCurrent}};
+        if (backends_[2] != backends_[0] || margin_ != 0 || !filter_.empty()) {
+            auto alone = !filter_.empty() ? patches(filtered<float>(from, before, filter_), 0)
+                         : margin_ != 0   ? patches(from, 0)
+                                          : Result<compute::Tensor>{compute::Tensor{*patchesCurrent}};
             if (!alone) {
                 return std::unexpected(alone.error());
             }
@@ -621,17 +651,17 @@ private:
             }
             forTheDecoder = std::move(*placed);
         }
-        auto before = compute.place(std::move(*patchesBefore));
+        auto placedBefore = compute.place(std::move(*patchesBefore));
         auto current = compute.place(std::move(*patchesCurrent));
-        if (!before || !current) {
-            return std::unexpected(!before ? before.error() : current.error());
+        if (!placedBefore || !current) {
+            return std::unexpected(!placedBefore ? placedBefore.error() : current.error());
         }
         const auto placedAt = told ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
         const std::size_t count = current->shape()[0];
         // Both frames go through the one encoder: its part is the two together.
         Result<compute::Tensor> latentBefore = fail(ErrorCode::NotReady, "not encoded");
         auto latentCurrent = timed(0, ofAPrediction, [&] {
-            latentBefore = encoder_.apply(compute, *before);
+            latentBefore = encoder_.apply(compute, *placedBefore);
             return encoder_.apply(compute, *current);
         });
         if (!latentBefore || !latentCurrent) {
@@ -826,6 +856,7 @@ private:
     compute::Mlp decoder_;
     std::size_t patch_;
     std::size_t margin_; ///< The pixels the encoder sees on each side of a patch.
+    std::vector<float> filter_; ///< Of the frame the change is added to. Empty: the change is added to the last frame.
     std::string digest_;
     std::optional<Terms> terms_{};
     std::shared_ptr<EventStream> bricksTo_;           ///< Where the bricks say what they took. Nothing: nowhere.

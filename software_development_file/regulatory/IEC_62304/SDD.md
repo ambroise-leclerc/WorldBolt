@@ -177,6 +177,14 @@ else changes, for the latent keeps its size. The rows the change is added to are
 was given: the last frame is placed once more for the decoder, even where one backend computes every brick, and the
 plan, which is traced, counts it.
 
+**Starting from a filter.** On acquired images a plain filter does better than version 8, which starts from the last
+frame and has to learn what the filter does before it learns anything else. Weights of the fourth format hold a filter,
+fitted by least squares on the recordings before the first step of the training, and the change is added to what that
+filter predicts. The filter does not move in the training, so that no derivative was added. It is computed by the
+program from the two frames once they are displaced, as the displacement itself is: the engine has no convolution, and
+99 products a pixel did not ask for one. The fitted filter offered as a model is the same code, fitted as the stream
+goes instead of before it.
+
 **The fitted filter.** A third reference learns, from the session alone. Each frame that comes says, at
 4,096 of its pixels spread over it, what a pixel became and what the 98 around it were in the two frames
 before; the products are summed over the frames and the 99 weights solved for by Cholesky, held towards

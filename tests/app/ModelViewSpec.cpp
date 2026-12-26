@@ -267,6 +267,14 @@ const speclab::Register drawsBricks{"The view of a model joins its bricks as the
                                        std::ranges::any_of(plain.captions, [](const Caption& caption) { return caption.text.contains("the last frame plus the change"); }) &&
                                        !row(plain, "Predictor").contains("displaced") && !row(plain, "Predicted frame").contains("displaced"),
                                    "a model told nothing says nothing of a motion");
+            // A model that starts from a filter says it, where the change is added, and counts its weights with the others.
+            BricksShown started = shown;
+            started.bricks.fromFilter = true;
+            const DeviceDrawing filtered = drawModel(where, started);
+            Assertions::assertTrue(std::ranges::any_of(filtered.captions, [](const Caption& caption) { return caption.text.contains("what a filter predicts from the two frames plus the change"); }) &&
+                                       row(filtered, "Filter").contains("7 x 7 pixels") && row(filtered, "Filter").contains("99 weights") && row(filtered, "Weights").starts_with("2973 in all") &&
+                                       row(filtered, "Predicted frame").starts_with("what the filter predicts plus the change") && row(drawing, "Filter").empty(),
+                                   "what the change is added to is said");
             // A predictor that is not given four latents is not this model: nothing is joined.
             BricksShown other = shown;
             other.bricks.predictorInputs = 50;
