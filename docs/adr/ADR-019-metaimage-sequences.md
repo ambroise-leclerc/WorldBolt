@@ -36,7 +36,7 @@ D6).
 4. **The pose of the probe that a tracked sequence states for each frame is not read**, and no
    action is made of it. It is the next thing this reader is for (roadmap, D3), and it needs its
    own care: a pose in the frame of a tracker is not the displacement along the surface that the
-   workshop calls an action (ADR-007).
+   workshop calls an action (ADR-007). *(Changed on 2026-12-26: point 9.)*
 5. **Nothing is stated of what a column covers.** The format gives the spacing of the elements
    and no unit for it; by convention it is millimetres, and a convention is not what the file
    says. A stream from this reader states no metres per column.
@@ -53,6 +53,17 @@ D6).
    whole when it is opened, so that a damaged one is refused there and not in the middle of a
    session; a header that declares more than the format could draw from the bytes that are there is
    refused before anything is held for it. The gzip format is refused with its name.
+9. *(added on 2026-12-26, in place of point 4)* **The poses of a tracked sequence are read when the
+   calibration of its probe is given**, and ignored otherwise. A calibration says which tool the
+   tracker follows on the probe, where a pixel of the stored image is in the frame of that tool, in
+   millimetres, and how long after a frame its pose was taken. No file says it: whoever published
+   the set does. The action of a frame is then how far the centre of the image went since the frame
+   before, *along the rows of the image*: one number, which is what the workshop calls an action. What the
+   probe went in depth and out of the plane of the image is not told to a model, and its mean is
+   given beside it, since a probe moved by hand does both. Turns are not told at all. A column
+   covers what the calibration says, and a frame has the time the file states. A frame whose pose
+   was not taken, at an end of the sequence, is not given; a sequence with a pose that is missing,
+   or that the tracker did not see, is refused whole.
 
 ## Alternatives Considered
 - **ITK, or another library that reads the format whole**: a large runtime dependency for a format
@@ -67,16 +78,27 @@ D6).
   other: the reference predictors and the learned ones are measured on it with no other step.
 - A set distributed as `.mhd` with a raw file is not read: it has to be rewritten
   by another tool first, and that tool is then part of where the data came from.
-- A model told the motion of the probe is told nothing on such a sequence, since the poses are not
-  read.
+- A model told the motion of the probe can be told it on a tracked sequence whose probe is
+  calibrated, and is told nothing on any other.
+- What is told is one direction of three, and no turn: on a probe moved by hand, the rest of what
+  changes the image is not said.
 
 ## Verification
 `sources_spec`: SRC-MHA-001 (frames, byte orders, a window, what the stream says), SRC-MHA-002
 (every element type), SRC-MHA-003 (what is refused, with the reason), SRC-MHA-004 (compressed
-files), SRC-INFLATE-001 and SRC-INFLATE-002 (the decoder: streams made by zlib, and damaged ones). Every file is built in the
+files), SRC-MHA-005 and SRC-MHA-006 (the poses of a tracked sequence: probes turned three ways that move at
+a known speed, and sequences whose poses are not whole), SRC-INFLATE-001 and SRC-INFLATE-002 (the decoder: streams made by zlib, and damaged ones). Every file is built in the
 scenarios, byte by byte: no file of real data is used or needed. `app_spec`: a run on such a file
 (APP-MHA-001). Two sequences of a published set were read with it on 2026-12-26 (ADR-020, Verification): both
-are compressed, and their header holds a pose for each frame, which is ignored.
+are compressed, and their header holds a pose for each frame, which was ignored that day.
+
+**Which way a published calibration goes was measured, not assumed.** The set of those two sequences
+(Zenodo 7740734) publishes a calibration "from image coordinate system to tracking tool coordinate
+system" and a delay of 0.2 s, and does not say which of its two image axes is a column. By hand, on
+2026-12-26, each frame was matched with the next by the shift across that aligns them best, and that shift was
+compared with the travel each axis gives, for delays from -0.3 to 0.3 s. Along its second axis the
+correlation is -0.81 and -0.88 on the two sequences, highest at 0.2 s on both; along its first
+it is never beyond -0.44. The second axis is the columns, and the pose is that of 0.2 s after.
 
 Tried once by hand, outside the scenarios, on 2026-12-26, against zlib 1.3.2: 400
 files compressed at four levels, with five strategies and two sizes of window and of memory, from
