@@ -42,6 +42,8 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
 - Version 8 of the patch predictor, the first trained on acquired images as well as simulated ones, in `models/restricted/`
   with the credit its licence asks for. On four volunteers it never saw it is below persistence, by 11 to 22 %; a linear filter
   fitted on the same images does better than it, and the document says so.
+- A prediction carried in the latent space follows a probe that goes on moving, when it is told how; `worldbolt-train
+  --ahead` measures it, beside the last frame displaced as the probe moved.
 - A session whose learned model is shared between two backends can be kept as a plan and computed by it again
   (`--bricks` with `--save-plan`, then `--model-plan`, ADR-012).
 - DINOv2 small is compared with its publisher's code on four more images, a frame of the simulated source among them:

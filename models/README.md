@@ -509,8 +509,24 @@ What these figures say and do not say:
   ahead version 7 is 37 % under the last frame, where it is 25 % under it one frame ahead. Part of
   what is left cannot be predicted: the speckle of what fills the cavity and the noise of the
   receiver are drawn anew at each frame.
-- A probe that stays in place, only: under a probe that moves after the first frame nothing is
-  carried in the latent space, since a latent cannot be displaced as a frame is. No frame ahead
+- **Under a probe that goes on moving**, the model has to be told every motion up to the frame. A
+  latent cannot be displaced as a frame is, so everything is predicted as seen from where the
+  first step left the probe, and what comes out is displaced (MOD-LEARNED-025). The same eight
+  scenes under a probe swept 5 mm in 4 s, 1,560 pairs of frames, measured on 2026-12-26:
+
+  | Frames ahead | 1 | 2 | 3 | 4 |
+  |---|---|---|---|---|
+  | The last frame | 0.004469 | 0.010114 | 0.015348 | 0.019718 |
+  | The last frame displaced as the probe moved | 0.003138 | 0.006741 | 0.010482 | 0.013942 |
+  | v6, carried in the latent space | **0.002341** | 0.004557 | 0.007016 | 0.009612 |
+  | v6, through its own images | **0.002341** | **0.004490** | 0.006742 | 0.009047 |
+  | v7, carried in the latent space | 0.002398 | 0.004506 | **0.006720** | **0.009007** |
+  | v7, through its own images | 0.002398 | 0.004519 | 0.006730 | **0.009007** |
+
+  Version 7 is no worse than where the probe stays, but the two ways to look ahead are then worth
+  the same, and version 6 through its own images is within 0.5 % of them. No version was trained ahead under a moving probe:
+  `--latent-steps` carries a sample only where the probe stays.
+- No frame ahead
   guides the simulated arm usefully: looking further ahead was tried as a way to anticipate, and
   makes every guide worse (ADR-007). A guide that anticipates does not exist.
 
@@ -598,7 +614,7 @@ build-gcc/app/worldbolt-train still[1-8].wbrec sweep[1-8].wbrec fast[1-4].wbrec 
     inplace[1-4].wbrec arm[1-4].wbrec synthetic[1-8].wbrec scene[0-9]*.wbrec scenesweep*.wbrec \
     --validation heldsweep101.wbrec --actions --latent-steps 3 --steps 24000 --report 2000 --output new-version.safetensors
 
-# Any weights several frames ahead, on recordings whose probe does not move
+# Any weights several frames ahead
 build-gcc/app/worldbolt-train --ahead models/patch-predictor-v6.safetensors models/patch-predictor-v7.safetensors \
     --on held10[1-8].wbrec
 ```

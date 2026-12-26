@@ -347,9 +347,16 @@ public:
     /// of `last`. The first is the frame `step` gives. The others are carried in the latent space:
     /// the latent the predictor gave stands for the latent of the frame it predicted, the
     /// predictor is asked again, and the changes the decoder gives are added one after the other
-    /// to the last frame; no frame is encoded after the first two. The probe is taken to stay
-    /// where the first step left it: a latent cannot be displaced as a frame is.
-    [[nodiscard]] Result<std::vector<Frame>> ahead(const Frame& previous, const Frame& last, std::size_t steps, Motion motion = {}) const {
+    /// to the last frame; no frame is encoded after the first two.
+    ///
+    /// `after` is how the probe moves after the first of them, in columns: its first value is the
+    /// motion between the first frame ahead and the second. Nothing is said to stay in place.
+    /// A latent cannot be displaced as a frame is, so everything is predicted as seen from where
+    /// the first step left the probe, and only what comes out is displaced: a frame is the last
+    /// one displaced by the whole motion, once, with the changes displaced by what came after
+    /// the first step. A model told no motion ignores it.
+    [[nodiscard]] Result<std::vector<Frame>> ahead(const Frame& previous, const Frame& last, std::size_t steps, Motion motion = {},
+                                                   std::span<const double> after = {}) const {
         std::vector<Frame> frames;
         if (steps == 0) {
             return frames;
@@ -367,6 +374,7 @@ public:
         compute::Tensor toDecode = std::move(first->toDecode);
         compute::Tensor changed = std::move(first->current); // the last frame and every change so far, not clamped
         frames.reserve(steps);
+        double movedAfter = 0.0; // how far the probe is from where the first step left it, in columns
         for (std::size_t step = 0; step < steps; ++step) {
             const auto change = decoder_.apply(compute, toDecode);
             if (!change) {
@@ -377,23 +385,34 @@ public:
                 return std::unexpected(sum.error());
             }
             changed = std::move(*sum);
-            auto bounded = compute.clamp(changed, 0.0F, 1.0F);
-            if (!bounded) {
-                return std::unexpected(bounded.error());
+            if (withActions_ && step != 0 && step <= after.size() && std::isfinite(after[step - 1])) {
+                movedAfter += after[step - 1];
             }
-            const auto readable = compute.fetch(std::move(*bounded));
-            if (!readable) {
-                return std::unexpected(readable.error());
+            if (movedAfter != 0.0) {
+                auto seen = seenFurther(changed, last, motion.toNext, movedAfter);
+                if (!seen) {
+                    return std::unexpected(seen.error());
+                }
+                frames.push_back(std::move(*seen));
+            } else {
+                auto bounded = compute.clamp(changed, 0.0F, 1.0F);
+                if (!bounded) {
+                    return std::unexpected(bounded.error());
+                }
+                const auto readable = compute.fetch(std::move(*bounded));
+                if (!readable) {
+                    return std::unexpected(readable.error());
+                }
+                auto predicted = frame(*readable, last);
+                if (!predicted) {
+                    return std::unexpected(predicted.error());
+                }
+                frames.push_back(std::move(*predicted));
             }
-            auto predicted = frame(*readable, last);
-            if (!predicted) {
-                return std::unexpected(predicted.error());
-            }
-            frames.push_back(std::move(*predicted));
             if (step + 1 == steps) {
                 break;
             }
-            // At the second step the frame before is the last one, displaced as it was; nothing moves after.
+            // At the second step the frame before is the last one, displaced as it was; seen from there, nothing moves after.
             auto next = predictedFrom(latentBefore, latentCurrent, count, step == 0 ? Motion{.toLast = motion.toNext, .toNext = 0.0} : Motion{});
             if (!next) {
                 return std::unexpected(next.error());
@@ -683,6 +702,25 @@ private:
     /// column covers: a motion in metres then moves nothing.
     [[nodiscard]] double columnsOf(const Action& action) const noexcept {
         return metresPerColumn_ > 0.0 ? action.probeLateralMetres / metresPerColumn_ : 0.0;
+    }
+
+    /// A frame ahead for a probe that went `movedAfter` columns further than the first step left it.
+    /// `changed` is the last frame displaced by `toNext`, with every change so far added to it.
+    [[nodiscard]] Result<Frame> seenFurther(const compute::Tensor& changed, const Frame& last, double toNext, double movedAfter) const {
+        const auto readable = backends_[2]->fetch(compute::Tensor{changed});
+        if (!readable) {
+            return std::unexpected(readable.error());
+        }
+        auto changes = frame(*readable, last);
+        if (!changes) {
+            return changes;
+        }
+        const Frame firstSeen = shiftedAcross(last, toNext);
+        std::ranges::transform(changes->pixels(), firstSeen.pixels(), changes->pixels().begin(), std::minus{});
+        const Frame moved = shiftedAcross(*changes, movedAfter);
+        Frame seen = shiftedAcross(last, toNext + movedAfter);
+        std::ranges::transform(seen.pixels(), moved.pixels(), seen.pixels().begin(), [](float pixel, float change) { return std::clamp(pixel + change, 0.0F, 1.0F); });
+        return seen;
     }
 
     /// The frame as one row per patch: patches in row-major order, and the pixels of a patch too.

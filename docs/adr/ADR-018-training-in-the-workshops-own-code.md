@@ -78,7 +78,8 @@ training. Extending the script would have kept what was already uncomfortable:
    that frame; together the further frames weigh as much as the first. The derivative goes back
    through every step, and is compared with finite differences as point 4 asks. A sample is
    carried only where the probe did not move after the next frame: a latent cannot be displaced as
-   a frame is. One frame ahead is the training of before, bit for bit: the same recordings,
+   a frame is. *(added on 2026-12-26)* The model itself follows a probe that goes on moving, by
+   displacing what comes out (MOD-LEARNED-025); a training does not do it yet. One frame ahead is the training of before, bit for bit: the same recordings,
    options and seed give the file they gave.
 
 9. *(added on 2026-12-24)* **A training can be followed, and following changes nothing.** It

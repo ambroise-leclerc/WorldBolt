@@ -836,6 +836,75 @@ const speclab::Register looksSeveralFramesAhead{"The patch predictor predicts se
         .Execute();
 }};
 
+const speclab::Register carriedUnderAMovingProbe{"A prediction carried in the latent space follows a probe that goes on moving", "models,integration", [] {
+    return speclab::Test("MOD-LEARNED-025")
+        .Then("a motion of whole columns after the first frame ahead gives the frames of a probe that stays, displaced; no motion gives them bit for bit; a model told nothing ignores it; on three swept scenes no training used, three frames ahead, version 7 is below the last frame displaced as the probe moved, and nearer than when the motion after the first frame is not told", [] {
+            const auto seventh = loadVersion("v7");
+            const Frame previous = synthetic(100, 3);
+            const Frame last = synthetic(100, 4);
+            const PatchPredictor::Motion motion{.toLast = 0.4, .toNext = -1.3};
+            const auto stays = seventh->ahead(previous, last, 3, motion);
+            const auto saidToStay = seventh->ahead(previous, last, 3, motion, std::array{0.0, 0.0});
+            const auto goesOn = seventh->ahead(previous, last, 3, motion, std::array{2.0, 3.0});
+            Assertions::require(stays.has_value() && saidToStay.has_value() && goesOn.has_value(), "the model must compute ahead");
+            Assertions::assertTrue(std::ranges::equal((*stays)[2].pixels(), (*saidToStay)[2].pixels()) && std::ranges::equal((*stays)[0].pixels(), (*goesOn)[0].pixels()),
+                                   "no motion after the first frame changes nothing, and none changes the first");
+            // Two columns, then three more: what was at column x + 5 is at column x. Away from the edge no column is made up.
+            float apart = 0.0F;
+            for (const auto& [step, columns] : {std::pair{1U, 2U}, std::pair{2U, 5U}}) {
+                for (std::uint32_t y = 0; y < last.geometry().height; ++y) {
+                    for (std::uint32_t x = 8; x + 16 < last.geometry().width; ++x) {
+                        apart = std::max(apart, std::abs((*goesOn)[step].at(x, y) - (*stays)[step].at(x + columns, y)));
+                    }
+                }
+            }
+            Assertions::assertTrue(apart <= 1e-6F, std::format("the frames ahead are those of a probe that stays, displaced: {} apart", apart));
+            const auto third = loadVersion("v3");
+            const auto untold = third->ahead(previous, last, 3);
+            const auto told = third->ahead(previous, last, 3, motion, std::array{2.0, 3.0});
+            Assertions::require(untold.has_value() && told.has_value() && std::ranges::equal(untold->back().pixels(), told->back().pixels()), "a model told nothing ignores a motion");
+
+            double displacedInAll = 0.0;
+            double leftInAll = 0.0;
+            double carriedInAll = 0.0;
+            for (const std::uint64_t scene : {304U, 305U, 306U}) {
+                const auto config = sceneOf(scene, {.frameCount = 40, .seed = scene});
+                const auto sweep = std::make_shared<SweepingProbe>(5e-3, 4.0);
+                auto source = SimulatedUltrasoundSource::create(config, sweep);
+                Assertions::require(source.has_value(), "scene {} must be a source", scene);
+                ScriptedActions actions{sweep, config.framesPerSecond};
+                std::vector<Frame> frames;
+                std::vector<double> columns;
+                for (auto frame = (*source)->next(); frame; frame = (*source)->next()) {
+                    columns.push_back(actions.actionBefore(frames.size()).probeLateralMetres / (*source)->description().metresPerColumn);
+                    frames.push_back(std::move(*frame));
+                }
+                double displaced = 0.0;
+                double left = 0.0;
+                double carried = 0.0;
+                double starts = 0.0;
+                for (std::size_t from = 1; from + 3 < frames.size(); ++from, ++starts) {
+                    const PatchPredictor::Motion moved{.toLast = columns[from], .toNext = columns[from + 1]};
+                    const auto whereItGoes = seventh->ahead(frames[from - 1], frames[from], 3, moved, std::span{columns}.subspan(from + 2, 2));
+                    const auto whereItWas = seventh->ahead(frames[from - 1], frames[from], 3, moved);
+                    Assertions::require(whereItGoes.has_value() && whereItWas.has_value(), "three frames ahead must be computed");
+                    const Frame shifted = shiftedAcross(frames[from], columns[from + 1] + columns[from + 2] + columns[from + 3]);
+                    displaced += meanSquaredError(shifted, frames[from + 3]).value();
+                    left += meanSquaredError(whereItWas->back(), frames[from + 3]).value();
+                    carried += meanSquaredError(whereItGoes->back(), frames[from + 3]).value();
+                }
+                std::println("scene {}, swept, three frames ahead: the last frame displaced {:.6f}, v7 left where the first step was {:.6f}, v7 carried {:.6f}", scene,
+                             displaced / starts, left / starts, carried / starts);
+                Assertions::assertTrue(carried < displaced && carried < left, std::format("on scene {} version 7 follows the probe", scene));
+                displacedInAll += displaced / starts;
+                leftInAll += left / starts;
+                carriedInAll += carried / starts;
+            }
+            std::println("over the three: {:.6f}, {:.6f} and {:.6f}", displacedInAll / 3, leftInAll / 3, carriedInAll / 3);
+        })
+        .Execute();
+}};
+
 const speclab::Register trainedAheadSeesFurther{"Trained three frames ahead, the patch predictor is nearer to the frame that comes three frames later", "models,integration", [] {
     return speclab::Test("MOD-LEARNED-016")
         .Then("on three scenes no training used, with the probe still, version 7 carried in the latent space is, three frames ahead, below the last frame on each scene, below version 6 carried the same way, and below itself carried through its own images", [] {
