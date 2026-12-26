@@ -222,6 +222,24 @@ it gives is less the time than the certainty of what computed. An experiment sav
 session holds the plan itself: run again elsewhere, it says what differs instead of choosing anew.
 One whose session was left to choose keeps naming a backend, and can be run on another machine.
 
+*(added on 2026-12-25)* **A brick can be put elsewhere to see what it costs.** `--bricks
+ENC:PRED:DEC` computes the encoder, the predictor and the decoder of the learned predictor each by
+the backend it names. It is not a plan and is not called one: it was asked for, and what the
+session prints says that nothing measured that it is worth what crosses. On the development
+machine, frames of 128 x 128, 400 frames, two runs each, the mean time of a prediction:
+
+| Encoder, predictor, decoder | ms |
+|---|---|
+| the card for the three | 1.42, 1.51 |
+| card, AVX2, card | 4.64, 4.85 |
+| AVX2, card, AVX2 | 5.12, 5.17 |
+| card, AVX2, AVX2 | 5.14, 5.55 |
+| AVX2, AVX2, card | 5.88, 6.38 |
+| AVX2 for the three | 6.49, 6.64 |
+
+No way of sharing this model is worth it here: all are slower than the card alone, and the error of
+the predictions is the same to the six digits printed. What it is for is to show it.
+
 *(added on 2026-12-25)* **Weights can go to a card without resting in host memory.** The image
 encoder takes its weights one block at a time, and gives each back once it is placed
 (`worldbolt --encoder-info FILE --by-parts`). The file is read twice, since its digest names the

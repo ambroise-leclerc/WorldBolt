@@ -548,6 +548,59 @@ struct PreparedModel {
     std::string choice{}; ///< "by the command line", "by the plan ...", or "by measuring a step: ..." with every candidate's time.
 };
 
+/// A learned model whose bricks are each computed by a backend that was named.
+struct SharedOutModel {
+    std::unique_ptr<PatchPredictor> model;
+    std::shared_ptr<const compute::WeightsFile> weights;
+    std::string weightsRead{};
+    std::optional<std::size_t> accelerator{}; ///< The card, when one computes a brick.
+};
+
+/// The learned model of the weights the options name, its bricks on the backends `--bricks` names. It has no plan: it was
+/// asked for, and nothing measured that it is worth what crosses from one backend to another.
+[[nodiscard]] Result<SharedOutModel> prepareSharedOut(const Options& options, std::shared_ptr<EventStream> events = nullptr) {
+    if (!options.bricks) {
+        return fail(ErrorCode::InvalidArgument, "no backend is named for the bricks of the model");
+    }
+    auto read = readWeights(options, events);
+    if (!read) {
+        return std::unexpected(read.error());
+    }
+    SharedOutModel shared{.model = nullptr, .weights = std::make_shared<const compute::WeightsFile>(std::move(read->weights))};
+    shared.weightsRead = std::format("{} through the {} lane in {}", compute::planBytes(shared.weights->bytes), read->lane, milliseconds(read->seconds));
+    PatchPredictor::Backends backends;
+    for (std::size_t brick = 0; brick < backends.size(); ++brick) {
+        const BackendKind kind = (*options.bricks)[brick];
+        // Two bricks of one kind are on one backend: nothing crosses between them.
+        const auto same = std::ranges::find(*options.bricks, kind);
+        if (const auto before = static_cast<std::size_t>(same - options.bricks->begin()); before < brick) {
+            backends[brick] = backends[before];
+            continue;
+        }
+        auto made = makeBackend(kind, options.adapter, events);
+        if (!made) {
+            return std::unexpected(made.error());
+        }
+        backends[brick] = std::move(*made);
+        if (computesOnACard(kind) && !shared.accelerator) {
+            shared.accelerator = options.adapter;
+            if (!shared.accelerator) {
+                const auto machine = compute::surveyMachine();
+                if (!machine) {
+                    return std::unexpected(machine.error());
+                }
+                shared.accelerator = machine->firstVulkanAccelerator();
+            }
+        }
+    }
+    auto model = PatchPredictor::create(*shared.weights, std::move(backends));
+    if (!model) {
+        return std::unexpected(model.error());
+    }
+    shared.model = std::move(*model);
+    shared.model->tellBricks(events);
+    return shared;
+}
 
 /// The learned model of the weights the command line names, for frames of `geometry`, with its
 /// plan (ADR-012).

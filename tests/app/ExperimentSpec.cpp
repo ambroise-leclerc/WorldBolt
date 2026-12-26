@@ -10,6 +10,8 @@ import std;
 import speclab;
 import worldbolt.core;
 import worldbolt.sinks;
+import worldbolt.models.learned;
+import worldbolt.compute.backend;
 import worldbolt.compute.sha256;
 import worldbolt.app.options;
 import worldbolt.app.engine;
@@ -317,6 +319,53 @@ const speclab::Register holdsItsPlan{"An experiment whose session was computed b
             Assertions::assertTrue(!others.has_value() && others.error().message.contains("not one for the weights"), "nor one for other weights");
             const auto twice = changed([](Experiment& other) { other.options.emplace_back("--backend", "avx2"); });
             Assertions::assertTrue(!twice.has_value() && twice.error().message.contains("beside its plan"), "nor who computes said twice");
+        })
+        .Execute();
+}};
+
+const speclab::Register holdsWhoComputesEachBrick{"A session whose bricks are shared between backends is saved and run again as it was shared", "app,integration", [] {
+    return speclab::Test("APP-EXPER-006")
+        .Then("the session says who computes each brick and that it is no plan; it measures what one backend measures; its experiment names the three backends, no other and no plan, and measures the same again", [] {
+            Options options;
+            options.source = SourceKind::Simulated;
+            options.geometry = {64, 64};
+            options.model = ModelKind::Learned;
+            options.weights = third;
+            options.backend = BackendKind::Reference;
+            options.frames = 12;
+            const ExperimentMeasured whole = ran(options);
+            options.backend = BackendKind::Fastest;
+            options.bricks = std::array{BackendKind::Reference, BackendKind::Half, BackendKind::Reference};
+            auto run = prepareRun(options, nullptr);
+            Assertions::require(run.has_value(), "the bricks must be shared out: {}", run ? "" : run.error().message);
+            const std::string& engine = (*run)->chosen.engine;
+            Assertions::assertTrue(engine.contains("\nengine      encoder on the reference backend") && engine.contains("\nengine      predictor on the half-precision backend") &&
+                                       engine.contains("\nengine      decoder on the reference backend") && engine.contains("it is no plan") && !engine.contains("\nplan "),
+                                   engine);
+            const PatchPredictor& learned = *(*run)->chosen.learned;
+            Assertions::assertTrue(!learned.computedByOne() && learned.backends()[0] == learned.backends()[2], "two bricks of one kind are on one backend");
+            const Options computed = asComputed(options, **run);
+            const ExperimentMeasured measured = ran(options);
+            Assertions::require(measured.scored == whole.scored && std::abs(measured.meanSquaredError - whole.meanSquaredError) < 1e-4 && measured.plan.empty(),
+                                "the figures are those of the reference, near what half precision keeps: {} and {}", measured.meanSquaredError, whole.meanSquaredError);
+            const auto experiment = experimentOf(computed, measured);
+            Assertions::require(experiment.has_value(), "it can be saved: {}", experiment ? "" : experiment.error().message);
+            Assertions::assertTrue(std::ranges::contains(experiment->options, std::pair<std::string, std::string>{"--bricks", "reference:half:reference"}) && experiment->plan.empty() &&
+                                       std::ranges::none_of(experiment->options, [](const auto& option) { return option.first == "--backend" || option.first == "--adapter"; }),
+                                   "the experiment names the backend of each brick, and no other");
+            // A window that goes to a model that learned nothing keeps who computed the learned one: the session can still be saved.
+            Options persistence = options;
+            persistence.model = ModelKind::Persistence;
+            Assertions::assertTrue(givenBack(persistence).has_value(), "bricks that are not used do not prevent a saving");
+            persistence.bricks.reset();
+            persistence.backend = BackendKind::Half;
+            Assertions::assertTrue(givenBack(persistence).has_value(), "nor does a backend");
+            const TempFile file{"shared.wbexp"};
+            Assertions::require(saveExperiment(file.path(), *experiment).has_value(), "the experiment must be saved");
+            const std::string name = file.path().string();
+            const auto read = optionsFromExperiment(std::vector<std::string_view>{"--experiment", name});
+            Assertions::require(read.has_value() && read->has_value() && (*read)->options.bricks == options.bricks, "the experiment must be read");
+            Assertions::assertTrue(ran((*read)->options) == measured, "run again it measures the same");
         })
         .Execute();
 }};

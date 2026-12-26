@@ -57,6 +57,11 @@ public:
 
     using Motion = ImageMotion;
 
+    /// Who computes each brick, in the order they are computed: the encoder, the predictor, the decoder. Several may be one
+    /// backend. What passes from a brick to the next is fetched from the one and placed on the other where they differ:
+    /// a transfer that is asked for, and that each backend says (ADR-012).
+    using Backends = std::array<std::shared_ptr<const compute::Backend>, 3>;
+
     /// The row a model told the motion gives its predictor for a step, the same for every patch.
     [[nodiscard]] static std::array<float, motionFeatures> featuresOf(Motion motion) noexcept {
         const double last = std::isfinite(motion.toNext) ? motion.toNext : 0.0;
@@ -73,7 +78,13 @@ public:
     [[nodiscard]] static Result<std::unique_ptr<PatchPredictor>> create(const compute::WeightsFile& weights,
                                                                         std::shared_ptr<const compute::Backend> backend,
                                                                         double metresPerColumn = 0.0) {
-        if (backend == nullptr) {
+        return create(weights, Backends{backend, backend, backend}, metresPerColumn);
+    }
+
+    /// The same, each brick on a backend of its own.
+    [[nodiscard]] static Result<std::unique_ptr<PatchPredictor>> create(const compute::WeightsFile& weights, Backends backends,
+                                                                        double metresPerColumn = 0.0) {
+        if (std::ranges::contains(backends, nullptr)) {
             return fail(ErrorCode::InvalidArgument, "a learned model needs a backend to compute with");
         }
         const auto declared = weights.metadata.find("format");
@@ -113,16 +124,16 @@ public:
             predictor->outputs() != decoder->inputs() || decoder->outputs() != pixels) {
             return fail(ErrorCode::Format, "the layers of the weights do not fit a patch predictor");
         }
-        // The weights go where the backend computes, once.
-        auto placedEncoder = std::move(*encoder).placedOn(*backend);
-        auto placedPredictor = std::move(*predictor).placedOn(*backend);
-        auto placedDecoder = std::move(*decoder).placedOn(*backend);
+        // The weights of a brick go where its backend computes, once.
+        auto placedEncoder = std::move(*encoder).placedOn(*backends[0]);
+        auto placedPredictor = std::move(*predictor).placedOn(*backends[1]);
+        auto placedDecoder = std::move(*decoder).placedOn(*backends[2]);
         if (!placedEncoder || !placedPredictor || !placedDecoder) {
             return std::unexpected(!placedEncoder ? placedEncoder.error()
                                    : !placedPredictor ? placedPredictor.error() : placedDecoder.error());
         }
         std::unique_ptr<PatchPredictor> model{new PatchPredictor{std::move(*placedEncoder), std::move(*placedPredictor), std::move(*placedDecoder), patch,
-                                                                 weights.sha256, std::move(backend), withActions, metresPerColumn}};
+                                                                 weights.sha256, std::move(backends), withActions, metresPerColumn}};
         model->terms_ = std::move(*terms);
         return model;
     }
@@ -154,7 +165,12 @@ public:
     [[nodiscard]] const std::string& weightsDigest() const noexcept { return digest_; }
     /// The terms the weights file states for its use, or nothing when it states none (ADR-022).
     [[nodiscard]] const std::optional<Terms>& terms() const noexcept { return terms_; }
-    [[nodiscard]] const compute::Backend& backend() const noexcept { return *backend_; }
+    /// What gives the prediction: the backend of the decoder, and of every brick when they are not told apart.
+    [[nodiscard]] const compute::Backend& backend() const noexcept { return *backends_[2]; }
+    /// Who computes each brick.
+    [[nodiscard]] const Backends& backends() const noexcept { return backends_; }
+    /// Whether one backend computes every brick.
+    [[nodiscard]] bool computedByOne() const noexcept { return backends_[0] == backends_[1] && backends_[1] == backends_[2]; }
     [[nodiscard]] std::size_t patch() const noexcept { return patch_; }
 
     [[nodiscard]] Result<void> observe(const Frame& frame) override {
@@ -240,7 +256,8 @@ public:
     /// other without a gap, from when the prediction is asked to when it is a frame, so that they
     /// add up to it. The frames are displaced and cut into patches; the patches are placed where
     /// the backend computes; its operations are asked, which on a backend that computes at once is
-    /// computing them, and on one that records them is only writing them down. Then, where there
+    /// computing them, and on one that records them is only writing them down; what passes between
+    /// two bricks on different backends is waited for and placed there too. Then, where there
     /// is something to bring back (`compute::FetchTook`), the batch is handed over, waited for and
     /// brought back; and the rows of patches are put back as an image.
     static constexpr std::array<std::string_view, 7> stageNames{"prediction cut",  "prediction place",      "prediction ask",     "prediction hand over",
@@ -266,9 +283,9 @@ public:
         }
     }
 
-    /// What computes the model, for whoever must keep it: a held prediction is drawn by the
+    /// What gives the prediction, for whoever must keep it: a held prediction is drawn by the
     /// backend that holds it and by no other.
-    [[nodiscard]] const std::shared_ptr<const compute::Backend>& sharedBackend() const noexcept { return backend_; }
+    [[nodiscard]] const std::shared_ptr<const compute::Backend>& sharedBackend() const noexcept { return backends_[2]; }
 
     /// The frame that follows `previous` and `last`, with the sequence number and time of `last`.
     /// A model told the motion of the probe first displaces both frames by `motion`, as seen from
@@ -281,8 +298,8 @@ public:
         if (!ahead) {
             return std::unexpected(ahead.error());
         }
-        const compute::Backend& compute = *backend_;
-        const auto change = timed(2, true, [&] { return decoder_.apply(compute, ahead->latentNext); });
+        const compute::Backend& compute = *backends_[2];
+        const auto change = timed(2, true, [&] { return decoder_.apply(compute, ahead->toDecode); });
         if (!change) {
             return std::unexpected(change.error());
         }
@@ -343,14 +360,15 @@ public:
         if (!first) {
             return std::unexpected(first.error());
         }
-        const compute::Backend& compute = *backend_;
+        const compute::Backend& compute = *backends_[2];
         const std::size_t count = first->current.shape()[0];
         compute::Tensor latentBefore = std::move(first->latentCurrent);
         compute::Tensor latentCurrent = std::move(first->latentNext);
+        compute::Tensor toDecode = std::move(first->toDecode);
         compute::Tensor changed = std::move(first->current); // the last frame and every change so far, not clamped
         frames.reserve(steps);
         for (std::size_t step = 0; step < steps; ++step) {
-            const auto change = decoder_.apply(compute, latentCurrent);
+            const auto change = decoder_.apply(compute, toDecode);
             if (!change) {
                 return std::unexpected(change.error());
             }
@@ -382,6 +400,11 @@ public:
             }
             latentBefore = std::move(latentCurrent);
             latentCurrent = std::move(*next);
+            auto carried = carry(latentCurrent, 1, 2);
+            if (!carried) {
+                return std::unexpected(carried.error());
+            }
+            toDecode = std::move(*carried);
         }
         return frames;
     }
@@ -403,7 +426,7 @@ public:
         if (!ahead) {
             return std::unexpected(ahead.error());
         }
-        const compute::Backend& compute = *backend_;
+        const compute::Backend& compute = *backends_[1]; // the latents are where the predictor computes
         auto before = compute.fetch(std::move(ahead->latentBefore));
         auto ofLast = compute.fetch(std::move(ahead->latentCurrent));
         auto predicted = compute.fetch(std::move(ahead->latentNext));
@@ -441,15 +464,15 @@ public:
         if (!ahead) {
             return std::unexpected(ahead.error());
         }
-        const compute::Backend& compute = *backend_;
-        auto decoded = decoder_.apply(compute, ahead->latentNext);
+        const compute::Backend& compute = *backends_[1];
+        auto decoded = decoder_.apply(*backends_[2], ahead->toDecode);
         if (!decoded) {
             return std::unexpected(decoded.error());
         }
         auto before = compute.fetch(std::move(ahead->latentBefore));
         auto ofLast = compute.fetch(std::move(ahead->latentCurrent));
         auto predicted = compute.fetch(std::move(ahead->latentNext));
-        auto change = compute.fetch(std::move(*decoded));
+        auto change = backends_[2]->fetch(std::move(*decoded));
         for (const auto* fetched : {&before, &ofLast, &predicted, &change}) {
             if (!*fetched) {
                 return std::unexpected(fetched->error());
@@ -488,17 +511,19 @@ public:
 
 private:
     PatchPredictor(compute::Mlp encoder, compute::Mlp predictor, compute::Mlp decoder, std::size_t patch, std::string digest,
-                   std::shared_ptr<const compute::Backend> backend, bool withActions, double metresPerColumn)
+                   Backends backends, bool withActions, double metresPerColumn)
         : encoder_{std::move(encoder)}, predictor_{std::move(predictor)}, decoder_{std::move(decoder)}, patch_{patch},
-          digest_{std::move(digest)}, backend_{std::move(backend)}, withActions_{withActions}, metresPerColumn_{metresPerColumn} {}
+          digest_{std::move(digest)}, backends_{std::move(backends)}, withActions_{withActions}, metresPerColumn_{metresPerColumn} {}
 
-    /// A step up to the latent of the frame to come, where the backend computes.
+    /// A step up to the latent of the frame to come. The latents are where the predictor computes, and the last frame and
+    /// what the decoder is given where the decoder does.
     struct Ahead {
         FrameGeometry geometry{};
         compute::Tensor current;       ///< The last frame, displaced when the model is told a motion: what the change is added to.
         compute::Tensor latentBefore;
         compute::Tensor latentCurrent;
         compute::Tensor latentNext;
+        compute::Tensor toDecode;      ///< The same, where the decoder computes.
         std::chrono::steady_clock::time_point cutAt{};    ///< When the frames were rows of patches. Read only when the prediction is told.
         std::chrono::steady_clock::time_point placedAt{}; ///< When they were where the backend computes. The same.
     };
@@ -523,8 +548,17 @@ private:
         }
         const bool told = ofAPrediction && bricksTo_ != nullptr;
         const auto cutAt = told ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
-        // The two frames go where the backend computes; only the predicted frame comes back.
-        const compute::Backend& compute = *backend_;
+        // The two frames go where the encoder computes, and the last one where the decoder does too, for the change is
+        // added to it there; only the predicted frame comes back.
+        const compute::Backend& compute = *backends_[0];
+        std::optional<compute::Tensor> forTheDecoder;
+        if (backends_[2] != backends_[0]) {
+            auto placed = backends_[2]->place(compute::Tensor{*patchesCurrent});
+            if (!placed) {
+                return std::unexpected(placed.error());
+            }
+            forTheDecoder = std::move(*placed);
+        }
         auto before = compute.place(std::move(*patchesBefore));
         auto current = compute.place(std::move(*patchesCurrent));
         if (!before || !current) {
@@ -541,17 +575,39 @@ private:
         if (!latentBefore || !latentCurrent) {
             return std::unexpected(!latentBefore ? latentBefore.error() : latentCurrent.error());
         }
+        latentBefore = carry(std::move(*latentBefore), 0, 1);
+        latentCurrent = carry(std::move(*latentCurrent), 0, 1);
+        if (!latentBefore || !latentCurrent) {
+            return std::unexpected(!latentBefore ? latentBefore.error() : latentCurrent.error());
+        }
         auto latentNext = timed(1, ofAPrediction, [&] { return predictedFrom(*latentBefore, *latentCurrent, count, motion); });
         if (!latentNext) {
             return std::unexpected(latentNext.error());
         }
+        auto toDecode = carry(*latentNext, 1, 2);
+        if (!toDecode) {
+            return std::unexpected(toDecode.error());
+        }
         return Ahead{.geometry = geometry,
-                     .current = std::move(*current),
+                     .current = forTheDecoder ? std::move(*forTheDecoder) : std::move(*current),
                      .latentBefore = std::move(*latentBefore),
                      .latentCurrent = std::move(*latentCurrent),
                      .latentNext = std::move(*latentNext),
+                     .toDecode = std::move(*toDecode),
                      .cutAt = cutAt,
                      .placedAt = placedAt};
+    }
+
+    /// What a brick gave, where the next one computes: the same tensor when one backend computes both.
+    [[nodiscard]] Result<compute::Tensor> carry(compute::Tensor tensor, std::size_t from, std::size_t to) const {
+        if (backends_[from] == backends_[to]) {
+            return tensor;
+        }
+        auto fetched = backends_[from]->fetch(std::move(tensor));
+        if (!fetched) {
+            return fetched;
+        }
+        return backends_[to]->place(std::move(*fetched));
     }
 
     /// Computes a brick, and says what it took when it is of a prediction, the model was given a
@@ -561,14 +617,14 @@ private:
         if (!ofAPrediction || !bricksTo_) {
             return std::forward<Brick>(compute)();
         }
-        if (!backend_->computesAtOnce()) {
+        if (!backends_[brick]->computesAtOnce()) {
             // The adapter times it, if it can, and its backend says it.
-            backend_->startPart(brickNames[brick]);
+            backends_[brick]->startPart(brickNames[brick]);
             Result<compute::Tensor> recorded = std::forward<Brick>(compute)();
             if (recorded) {
-                backend_->endPart();
+                backends_[brick]->endPart();
             } else {
-                backend_->dropPart();
+                backends_[brick]->dropPart();
             }
             return recorded;
         }
@@ -586,7 +642,7 @@ private:
     /// for each of `count` patches: the latent of the frame to come.
     [[nodiscard]] Result<compute::Tensor> predictedFrom(const compute::Tensor& latentBefore, const compute::Tensor& latentCurrent, std::size_t count,
                                                         Motion motion) const {
-        const compute::Backend& compute = *backend_;
+        const compute::Backend& compute = *backends_[1];
         const auto meanBefore = compute.meanOfRows(latentBefore);
         const auto meanCurrent = compute.meanOfRows(latentCurrent);
         if (!meanBefore || !meanCurrent) {
@@ -689,7 +745,7 @@ private:
     std::shared_ptr<EventStream> bricksTo_;           ///< Where the bricks say what they took. Nothing: nowhere.
     std::array<std::uint32_t, 3> brickNumbers_{};     ///< The numbers of their names there.
     std::array<std::uint32_t, stageNames.size()> stageNumbers_{}; ///< And those of the stages of a prediction.
-    std::shared_ptr<const compute::Backend> backend_;
+    Backends backends_; ///< Of the encoder, of the predictor and of the decoder.
     bool withActions_;
     double metresPerColumn_;
     Action told_{};      ///< What was done since the last frame observed: told before the next is predicted.

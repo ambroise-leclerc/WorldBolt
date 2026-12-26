@@ -127,6 +127,8 @@ struct Options {
     bool encoderByParts{false}; ///< With --encoder-info: its weights are read part by part, through the lane, and never held whole.
     std::filesystem::path savePlan;    ///< With --encoder-within, or a session of the learned model: write the plan that is taken to this new file.
     std::filesystem::path modelPlan;   ///< Compute the learned model as this plan says, and choose nothing.
+    /// The learned model shared out: who computes its encoder, its predictor and its decoder.
+    std::optional<std::array<BackendKind, 3>> bricks;
     /// The same, for the plan an experiment holds: the text of its file. It is no option of the command line.
     std::string modelPlanText;
 
@@ -207,6 +209,9 @@ constexpr std::string_view usage =
     "                              (default: the first one a Vulkan driver shows that is a card)\n"
     "  --lane mapping|direct       how the weights are read: through the mapping of the file, or by\n"
     "                              direct reads past the page cache (default: mapping)\n"
+    "  --bricks ENC:PRED:DEC       with a learned predictor, compute its encoder, its predictor and its\n"
+    "                              decoder each on the backend named: vulkan:avx2:vulkan. It is no plan:\n"
+    "                              nothing measured that it is worth what crosses between them\n"
     "  --save-plan FILE            with a learned predictor and no window, write the plan it is computed with\n"
     "                              to FILE, which must not exist\n"
     "  --model-plan FILE           with a learned predictor, compute it as the plan of FILE says, and choose\n"
@@ -682,6 +687,24 @@ template <typename Integer>
             } else {
                 return fail(ErrorCode::InvalidArgument, std::format("unknown backend '{}'", *text));
             }
+        } else if (argument == "--bricks") {
+            const auto text = value();
+            if (!text) { return std::unexpected(text.error()); }
+            std::array<BackendKind, 3> bricks{};
+            std::size_t brick = 0;
+            std::size_t at = 0;
+            bool named = true;
+            while (named && brick < bricks.size()) {
+                const std::size_t end = std::min(text->find(':', at), text->size());
+                const auto backend = backendNamed(text->substr(at, end - at));
+                named = backend.has_value() && (end == text->size()) == (brick + 1 == bricks.size());
+                bricks[brick++] = backend.value_or(BackendKind::Reference);
+                at = std::min(end + 1, text->size());
+            }
+            if (!named) {
+                return fail(ErrorCode::InvalidArgument, std::format("'{}' is not three backends among reference, avx2, vulkan, half and vulkan-half, separated by colons: of the encoder, the predictor and the decoder", *text));
+            }
+            options.bricks = bricks;
         } else if (argument == "--lane") {
             const auto text = value();
             if (!text) { return std::unexpected(text.error()); }
@@ -915,8 +938,18 @@ template <typename Integer>
     if (options.plan && (options.model != ModelKind::Learned || options.ui)) {
         return fail(ErrorCode::InvalidArgument, "--plan is only used with --model learned, without --ui");
     }
-    if (options.adapter && !computesOnACard(options.backend)) {
-        return fail(ErrorCode::InvalidArgument, "--adapter is only used with --backend vulkan or vulkan-half");
+    if (options.bricks) {
+        if (options.model != ModelKind::Learned || options.ui) {
+            return fail(ErrorCode::InvalidArgument, "--bricks is used with --model learned, and not with --ui");
+        }
+        for (const std::string_view argument : arguments) {
+            if (argument == "--backend" || argument == "--model-plan" || argument == "--save-plan" || argument == "--plan") {
+                return fail(ErrorCode::InvalidArgument, std::format("--bricks says who computes each brick, which is no plan, and is not used with {}", argument));
+            }
+        }
+    }
+    if (options.adapter && !computesOnACard(options.backend) && !(options.bricks && std::ranges::any_of(*options.bricks, computesOnACard))) {
+        return fail(ErrorCode::InvalidArgument, "--adapter is only used with --backend vulkan or vulkan-half, or with one of them in --bricks");
     }
     if (!options.weightsInfo.empty() && arguments.size() != 2) {
         return fail(ErrorCode::InvalidArgument, "--weights-info FILE is used alone");

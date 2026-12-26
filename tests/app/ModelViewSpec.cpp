@@ -17,6 +17,7 @@ import worldbolt.sinks;
 import worldbolt.compute.inventory;
 import worldbolt.compute.tensor;
 import worldbolt.compute.backend;
+import worldbolt.compute.half;
 import worldbolt.compute.safetensors;
 import worldbolt.compute.vulkan.backend;
 import worldbolt.app.shown;
@@ -275,6 +276,66 @@ const speclab::Register drawsBricks{"The view of a model joins its bricks as the
             const DeviceDrawing small = drawModel({0.0F, 0.0F, 300.0F, 200.0F}, shown);
             Assertions::assertTrue(small.shapes.size() == 1 && small.captions[0].text.contains("too small") && !small.rows.empty(), "a view too small says so, and keeps its lines");
             Assertions::assertTrue(drawModel({0.0F, 0.0F, 0.0F, 0.0F}, shown).shapes.empty(), "no area, nothing drawn");
+        })
+        .Execute();
+}};
+
+const speclab::Register saysWhoComputesEachBrick{"The view of a model says who computes each brick, and what crosses between them", "app,integration", [] {
+    return speclab::Test("APP-MODELVIEW-005")
+        .Then("of a model with one backend no box names it and nothing crosses; with its predictor on another, each brick names its own, the links on both sides of the predictor are those that cross, and the lines count what does; a brick whose time cannot be told leaves none told", [] {
+            const std::shared_ptr<const compute::Backend> reference = std::make_shared<const compute::ReferenceBackend>();
+            const std::shared_ptr<const compute::Backend> half = std::make_shared<const compute::HalfBackend>();
+            const std::filesystem::path sixth = std::filesystem::path{WORLDBOLT_MODELS_DIR} / "patch-predictor-v6.safetensors";
+            const auto weights = compute::readSafetensors(sixth);
+            Assertions::require(weights.has_value(), "version 6 must be readable");
+            const auto shownBy = [&](PatchPredictor::Backends backends) {
+                const auto model = PatchPredictor::create(*weights, std::move(backends));
+                Assertions::require(model.has_value(), "the model must be assembled");
+                return bricksShownOf(**model, {128, 128});
+            };
+            const Area where{0.0F, 0.0F, 900.0F, 360.0F};
+            const auto row = [](const DeviceDrawing& drawn, std::string_view label) {
+                const auto found = std::ranges::find_if(drawn.rows, [&](const auto& each) { return each.first == label; });
+                return found != drawn.rows.end() ? found->second : std::string{};
+            };
+            const auto crossing = [](const DeviceDrawing& drawn) {
+                return std::ranges::count_if(drawn.shapes, [](const Shape& shape) { return shape.kind == Shape::Kind::Line && shape.y0 == shape.y1 && shape.colour == ModelColours::crossing; });
+            };
+            const auto says = [](const DeviceDrawing& drawn, std::string_view words) {
+                return std::ranges::count_if(drawn.captions, [&](const Caption& caption) { return caption.text.contains(words); });
+            };
+            const BricksShown one = shownBy({reference, reference, reference});
+            const DeviceDrawing whole = drawModel(where, one);
+            Assertions::assertTrue(!one.sharedOut && crossing(whole) == 0 && says(whole, "crosses") == 0 && says(whole, "\non ") == 0 && row(whole, "What crosses").empty() &&
+                                       row(whole, "Computed by") == "the reference backend, on the processor",
+                                   "one backend: it is said once");
+
+            const BricksShown shared = shownBy({reference, half, reference});
+            const DeviceDrawing drawn = drawModel(where, shared);
+            Assertions::assertTrue(shared.crosses(0, 1) && shared.crosses(1, 2) && !shared.crosses(0, 2), "the predictor alone is elsewhere");
+            Assertions::assertTrue(crossing(drawn) == 3 && says(drawn, std::format("256 x {}, crosses", shared.bricks.latent)) == 3, "the latents of two frames go to it, and those it predicts come from it");
+            Assertions::assertTrue(says(drawn, "\non reference") == 2 && says(drawn, "\non half-precision") == 1, "each brick names who computes it");
+            const std::size_t latents = 256 * shared.bricks.latent;
+            Assertions::assertTrue(row(drawn, "What crosses").starts_with(std::format("the latents of the two frames, {} numbers each, from the encoder to the predictor; the latents predicted, {} numbers, "
+                                                                                     "from the predictor to the decoder. What goes", latents, latents)) &&
+                                       row(drawn, "Computed by").contains("the predictor by the half-precision backend"),
+                                   row(drawn, "What crosses"));
+
+            const DeviceDrawing decoder = drawModel(where, shownBy({reference, reference, half}));
+            Assertions::assertTrue(crossing(decoder) == 1 && row(decoder, "What crosses").contains("the last frame is placed twice, 16384 numbers each time"), row(decoder, "What crosses"));
+            // Two backends of one kind are two backends.
+            Assertions::assertTrue(shownBy({reference, reference, std::make_shared<const compute::ReferenceBackend>()}).crosses(1, 2), "what is told apart is the backend, not its name");
+
+            // The words of a time say whose clock it is of; and one brick that cannot be timed leaves no mean.
+            const BrickTimes times{.seconds = {20e-6, 30e-6, 10e-6}, .runs = 4, .predictions = 4, .wholeSeconds = 400e-6, .stages = std::array{1e-5, 1e-5, 3e-4, 1e-5, 1e-5, 1e-5, 5e-5}};
+            const DeviceDrawing timed = drawModel(where, shared, &times);
+            Assertions::assertTrue(row(timed, "Time of each brick").contains("where its backend computes at once, and written by the card") &&
+                                       row(timed, "Where the time goes").contains("0.300 ms to ask its operations, which is computing those of a backend that computes at once") &&
+                                       says(timed, "asked, brick after brick 0.300") == 1,
+                                   row(timed, "Where the time goes"));
+            BricksShown untimed = shared;
+            (*untimed.sharedOut)[1].atOnce = false;
+            Assertions::assertTrue(row(drawModel(where, untimed), "Time of each brick").starts_with("not measured: one of the backends records its kernels"), "a brick nobody times is said");
         })
         .Execute();
 }};
