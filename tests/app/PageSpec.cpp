@@ -216,6 +216,13 @@ const speclab::Register findsItsLinkAgain{"The page of the window makes its link
             }
             Assertions::assertEqual(1U, sent);
             Assertions::assertTrue(!page.contains("answered(\"window.act\"") && page.contains("Whether this was done is not known"), "a control is sent once, and what is not known is said");
+
+            // The page of the browser asks for its link in the same way, and waits instead of going on by itself.
+            std::ifstream other{std::filesystem::path{WORLDBOLT_APP_DIR} / "ui" / "workshop.js"};
+            const std::string workshop{std::istreambuf_iterator<char>{other}, std::istreambuf_iterator<char>{}};
+            Assertions::assertTrue(workshop.find("if (globalThis.worldboltPage) return;") < workshop.find("webFront.reconnect = {") &&
+                                       workshop.find("webFront.reconnect = {") < workshop.find("webFront.cppFunction(") && workshop.contains("webFront.onReconnect("),
+                                   "the page of the browser makes its link again too");
         })
         .Execute();
 }};

@@ -6,6 +6,10 @@
 // predicted for it and their difference, with the error over time. The page computes nothing
 // about the experiment: every figure comes from the C++ workbench (app/Interface.cpp).
 (async () => {
+    // Given again each time the page is linked: once is enough. A lost link is made again, as in the window.
+    if (globalThis.worldboltPage) return;
+    globalThis.worldboltPage = true;
+    webFront.reconnect = { delay: 250, maxDelay: 2000 };
     const call = (name, ...args) => webFront.cppFunction(name)(...args);
     const element = (tag, properties = {}, ...children) => {
         const node = Object.assign(document.createElement(tag), properties);
@@ -171,6 +175,14 @@
         stepButton.disabled = running || ended;
     };
 
+    // A call that failed: the session waits, and nothing is sent again, since what the program did of it is not known.
+    const linkLost = "The link with the program was lost, and is being made again.";
+    const stopped = (error) => {
+        running = false;
+        say(error?.code === "webfront.disconnected" ? linkLost : String(error?.message || error), true);
+        refreshControls();
+    };
+
     const step = async () => {
         if (busy || ended) return false;
         busy = true;
@@ -205,6 +217,9 @@
             }
             if (hasPrediction && status.textContent.startsWith("The model needs")) say("");
             return true;
+        } catch (error) {
+            stopped(error);
+            return false;
         } finally {
             busy = false;
             refreshControls();
@@ -226,7 +241,9 @@
         const wasRunning = running;
         running = false;
         while (busy) await new Promise(resolve => setTimeout(resolve, 5));
-        const [ok, error] = await call("workshop.restart", modelSelect.value);
+        let answer;
+        try { answer = await call("workshop.restart", modelSelect.value); } catch (error) { stopped(error); return; }
+        const [ok, error] = answer;
         if (!ok) {
             say(error, true);
             return;
@@ -251,6 +268,10 @@
     restartButton.addEventListener("click", () => restart());
     modelSelect.addEventListener("change", () => restart());
     window.addEventListener("resize", drawChart);
+
+    webFront.onReconnect(() => {
+        if (status.textContent === linkLost) say("The link with the program was lost, then made again. Run goes on; a step made meanwhile was not shown.");
+    });
 
     drawChart();
     running = true;
