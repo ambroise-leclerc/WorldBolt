@@ -27,7 +27,7 @@ judged by whether it brings that application closer, or gives it something true 
 | Engine | Its own: reference, AVX2, Vulkan and half-precision backends; the inventory of the machine, measured links, a plan of one executor, read lanes, a stream of events | A view of the machine in the window; a file of events |
 | Outputs | Measures, recordings, a simulated arm guided by the frames, an experiment as a file | A view of the arm in the window, and a window of its own |
 | Training | The workshop's own trainer, `worldbolt-train`, on the processor; a Python script for the first three versions | Started and followed from the window |
-| Weights from elsewhere | Found, fetched and described; one image encoder, DINOv2 small, is computed by the engine | Text |
+| Weights from elsewhere | Found, fetched and described; two image encoders, DINOv2 small and USFM, and a video model, V-JEPA 2 ViT-L, are computed by the engine | Text |
 
 The distance to the objective is now in what the window cannot do yet: assemble an experiment,
 show a model across several memories, and be followed by someone who never saw it.
@@ -109,8 +109,9 @@ licences as stated on the day. None was downloaded.
 ## Track W. Weights from elsewhere
 
 The tool, the catalogue and what the engine reads are in [`tools/weights`](../tools/weights/README.md).
-Eighteen of the bibliography's 48 documents have public weights. **None can be run**: the engine
-has the seven operations of the patch predictor.
+Eighteen of the bibliography's 48 documents have public weights. **Three models of the
+catalogue can be run**: two image encoders, DINOv2 small and USFM, and one video world model,
+V-JEPA 2 ViT-L.
 
 | Epic | Goal | Done when |
 |---|---|---|
@@ -118,7 +119,7 @@ has the seven operations of the patch predictor.
 | **W2. The operations of a transformer** (done: normalisation of rows and attention with several heads, on the reference, AVX2 and Vulkan backends, with the image encoder that needs them, which is given a plan and a backend chosen by measuring one encoding) | Normalisation of a layer, attention with several heads, a product of matrices, a softmax, the embedding of patches and of positions. Each enters the engine as ADR-006 asks: with the model that needs it, on the reference backend first, then on the others within a stated tolerance | Each operation has its scenario against values computed independently, on the reference, AVX2 and Vulkan backends |
 | **W3. A published model reproduced** (done for DINOv2 small, on one image: the engine is within 7e-5 of its publisher's code on every backend, among numbers up to 13; compared only where the weights were fetched) | DINOv2 small: 22 million weights, 84 MiB, Apache-2.0, in safetensors, already fetched once. An image encoder, not a world model: it is the smallest honest test that the engine computes what someone else trained | On an example computed by the framework that published it, the engine gives the same output within a stated tolerance, as it does for the workshop's own weights |
 | **W4. A video world model** (begun: the encoder of V-JEPA 2 ViT-L and its predictor are computed by the engine as their publisher's code computes them, within 9e-5 and 2e-5 on a card, on 8 and 4 frames of one pattern; its tokens of the last frames of a session, and those it predicts, are shown in a window beside it, where a block pressed on an image is followed among them, and the predictions are scored beside two references when it is asked; it is given a plan and a backend chosen by measuring one encoding; its predictions are scored in its latent space, where on the workshop's own sources it beats the last tokens seen given again and not the mean of those seen; the phase of the simulated cavity is told from its tokens of the frames seen, to about 5 degrees, and only half told from those it predicts) | A V-JEPA 2 encoder (1.3 GB at the smallest): frames in time, another embedding of positions, and weights that no longer fit a small card whole. This is where plans across memories and weights read straight to a card become necessary (track E) | Its latents are computed by the engine and shown; a plan says where its weights are |
-| **W5. A model for ultrasound** (the decisions are written, one for each of eleven models: [the catalogue](../tools/weights/README.md); no model was run) | No world model and no general encoder is both permissively licensed and in a format the engine reads. The first candidate is an image encoder, USFM, by its port in safetensors, under cc-by-nc-4.0: it needs a bias of attention by relative position. The nearest to the subject, EchoJEPA, waits for a licence stated by its authors | A written decision per candidate, in the catalogue: **done**. Then the first candidate reproduced as DINOv2 small was |
+| **W5. A model for ultrasound** (the decisions are written, one for each of eleven models: [the catalogue](../tools/weights/README.md); the first candidate, USFM, is computed by the engine as the library of its port computes it, within 3e-6 on a card, on one pattern) | No world model and no general encoder is both permissively licensed and in a format the engine reads. The first candidate is an image encoder, USFM, by its port in safetensors, under cc-by-nc-4.0: it needed a bias of attention by relative position. The nearest to the subject, EchoJEPA, waits for a licence stated by its authors | A written decision per candidate, in the catalogue: **done**. Then the first candidate reproduced as DINOv2 small was: **done** |
 
 ## Track E. Engine
 

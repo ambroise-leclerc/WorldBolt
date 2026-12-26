@@ -901,13 +901,21 @@ class EncoderWeights {
 public:
     [[nodiscard]] static Result<EncoderWeights> read(const std::filesystem::path& file, std::optional<LaneKind> byParts) {
         EncoderWeights weights;
+        const auto recorded = [&]() -> Result<EncoderWeights> {
+            auto record = compute::fetchRecordOf(file, weights.sha256());
+            if (!record) {
+                return std::unexpected(record.error());
+            }
+            weights.fetched_ = std::move(*record);
+            return std::move(weights);
+        };
         if (!byParts) {
             auto whole = compute::readSafetensors(file);
             if (!whole) {
                 return std::unexpected(whole.error());
             }
             weights.whole_ = std::make_unique<compute::WeightsFile>(std::move(*whole));
-            return weights;
+            return recorded();
         }
         auto lane = openLane(file, *byParts);
         if (!lane) {
@@ -918,12 +926,44 @@ public:
             return fail(parts.error().code, std::format("'{}': {}", file.string(), parts.error().message));
         }
         weights.parts_ = std::make_unique<compute::WeightsByParts>(std::move(*parts));
-        return weights;
+        return recorded();
     }
 
     [[nodiscard]] compute::WeightsSource source() const { return whole_ ? compute::WeightsSource{*whole_} : compute::WeightsSource{*parts_}; }
     [[nodiscard]] const std::string& sha256() const { return whole_ ? whole_->sha256 : parts_->sha256(); }
     [[nodiscard]] const std::map<std::string, std::string, std::less<>>& metadata() const { return whole_ ? whole_->metadata : parts_->metadata(); }
+
+    /// The terms of their use: those the file states; and when it states none, the licence its repository stated when it was
+    /// fetched, as the record beside it says, whose limits are then to be read there. Nothing when neither says any.
+    [[nodiscard]] Result<std::optional<Terms>> terms() const {
+        auto stated = termsOf(metadata());
+        if (!stated || *stated || !fetched_ || fetched_->licence.empty()) {
+            return stated;
+        }
+        std::map<std::string, std::string, std::less<>> entries{{"licence", fetched_->licence}};
+        if (!fetched_->repository.empty()) {
+            entries.emplace("licence_from", std::format("the repository {}", fetched_->repository));
+        }
+        if (!fetched_->fetchedOn.empty()) {
+            entries.emplace("licence_read", fetched_->fetchedOn);
+        }
+        return termsOf(entries);
+    }
+
+    /// The same, as the lines of a report, which say who states them.
+    [[nodiscard]] Result<std::string> describeTheirTerms() const {
+        const auto stated = termsOf(metadata());
+        const auto known = terms();
+        if (!stated || !known) {
+            return std::unexpected(!stated ? stated.error() : known.error());
+        }
+        if (*stated || !*known) {
+            return describeTerms(*stated);
+        }
+        return std::format("licence     {}, as {} stated it{}; the file itself states none\nlimits      not said there: read the licence", (*known)->licence,
+                           (*known)->from.empty() ? std::string{"its repository"} : (*known)->from,
+                           (*known)->read.empty() ? std::string{" when it was fetched"} : std::format(" when it was fetched, on {}", (*known)->read));
+    }
 
     /// How they were read, when it was part by part, as the lines a report ends with.
     [[nodiscard]] std::string describeReading() const {
@@ -939,6 +979,7 @@ public:
 private:
     std::unique_ptr<compute::WeightsFile> whole_;
     std::unique_ptr<compute::WeightsByParts> parts_;
+    std::optional<compute::FetchRecord> fetched_{}; ///< What the record beside the file says, when there is one.
 };
 
 /// What running a plan says: the plan, the time of one image, and beside each transfer what its
@@ -952,7 +993,7 @@ private:
     if (!weights) {
         return std::unexpected(weights.error());
     }
-    const auto terms = termsOf(weights->metadata());
+    const auto terms = weights->describeTheirTerms();
     if (!terms) {
         return std::unexpected(terms.error());
     }
@@ -960,7 +1001,7 @@ private:
     if (!ran) {
         return std::unexpected(ran.error());
     }
-    std::string text = std::format("encoder     {}\nweights sha256 {}\n{}\n", file.string(), weights->sha256(), describeTerms(*terms));
+    std::string text = std::format("encoder     {}\nweights sha256 {}\n{}\n", file.string(), weights->sha256(), *terms);
     text += compute::describe(*plan);
     text += std::format("            read from {}: it holds, and nothing was chosen again\n", planFile.string());
     text += std::format("one image   {:.3f} s, after one that was not timed{}\n", *ran->seconds,
@@ -1034,7 +1075,7 @@ private:
     if (!weights) {
         return std::unexpected(weights.error());
     }
-    const auto terms = termsOf(weights->metadata());
+    const auto terms = weights->describeTheirTerms();
     if (!terms) {
         return std::unexpected(terms.error());
     }
@@ -1043,7 +1084,7 @@ private:
     }
     std::string text;
     if (const auto prepared = prepareVideoEncoder(weights->source(), {.heads = heads}, shape, kind, adapter); prepared) {
-        text = describeEncoder(*prepared, file.string(), weights->sha256()) + describeTerms(*terms) + "\n";
+        text = describeEncoder(*prepared, file.string(), weights->sha256()) + *terms + "\n";
     } else {
         return std::unexpected(prepared.error());
     } // what it placed is given back before the split places its own
@@ -1073,7 +1114,7 @@ private:
         return std::unexpected(weights.error());
     }
     // What the file states of its use, before anything is computed with it.
-    const auto terms = termsOf(weights->metadata());
+    const auto terms = weights->describeTheirTerms();
     if (!terms) {
         return std::unexpected(terms.error());
     }
@@ -1095,7 +1136,7 @@ private:
         }
         text = describeEncoder(*prepared, file.string(), weights->sha256());
     } // what it placed is given back before the split places its own
-    text += describeTerms(*terms) + "\n";
+    text += *terms + "\n";
     if (split) {
         const auto measured = measureSplitEncoder(weights->source(), {.heads = heads}, kind, split->second, split->first, adapter);
         if (!measured) {

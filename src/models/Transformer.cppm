@@ -8,7 +8,8 @@
 //       added to what came in.
 //
 // Nothing here says which model it is of: the names of the layers are given, and so are the turns
-// that tell an attention where its tokens are, when a model has them.
+// that tell an attention where its tokens are, or the table of what it adds for two places apart,
+// when a model has them.
 
 export module worldbolt.models.transformer;
 
@@ -21,12 +22,26 @@ import worldbolt.compute.safetensors;
 
 export namespace worldbolt {
 
-/// The names a publisher gives the layers of an attention, after the name of their block.
+/// The names a publisher gives the layers of a block, after the name of the block.
 struct BlockNames {
     std::string_view query;
     std::string_view key;
     std::string_view value;
     std::string_view afterAttention;
+    std::string_view beforeAttention{"norm1"};
+    std::string_view beforePerceptron{"norm2"};
+    std::string_view first{"mlp.fc1"};
+    std::string_view second{"mlp.fc2"};
+    std::string_view scaleOfAttention{"layer_scale1.lambda1"}; ///< What multiplies what an attention gives, when the weights hold it.
+    std::string_view scaleOfPerceptron{"layer_scale2.lambda1"};
+    bool keysWithoutBias{false};   ///< The layer of the keys has no bias, by the design of the model: it is taken as zeros.
+    std::string_view placesApart{}; ///< The table of what an attention adds for two places apart. Empty: the model has none.
+};
+
+/// The patches of the images a model whose attentions have such a table is for.
+struct PatchGrid {
+    std::size_t across{0};
+    std::size_t down{0};
 };
 
 /// The blocks a file of weights holds under `prefix`: as many as the highest number a tensor bears
@@ -86,6 +101,7 @@ struct TransformerBlock {
     Normalisation beforePerceptron;
     compute::Linear first;
     compute::Linear second; ///< The same.
+    std::optional<compute::Tensor> placesApart{}; ///< What its attention adds for each head and each pair of tokens, when the model has a table of it.
 
     /// A layer whose result is multiplied, column by column, by `<scale>`, when the weights
     /// hold it: the scale is folded into the layer, which computes the same thing.
@@ -121,15 +137,30 @@ struct TransformerBlock {
         return compute::Linear{std::move(*newWeight), std::move(*newBias)};
     }
 
-    [[nodiscard]] static Result<TransformerBlock> load(const compute::WeightsFile& weights, std::string_view prefix, const BlockNames& names, std::size_t width) {
-        auto beforeAttention = Normalisation::load(weights, std::format("{}.norm1", prefix), width);
+    /// A layer its publisher gave no bias, taken with a bias of zeros. One that has a bias is not the model the names are of.
+    [[nodiscard]] static Result<compute::Linear> withoutBias(const compute::WeightsFile& weights, std::string_view layer) {
+        const compute::Tensor* weight = weights.find(std::format("{}.weight", layer));
+        if (weight == nullptr || weight->rank() != 2 || weights.find(std::format("{}.bias", layer)) != nullptr) {
+            return fail(ErrorCode::Format, std::format("the weights have no layer without a bias named '{}'", layer));
+        }
+        auto zeros = compute::Tensor::create({weight->shape()[0]});
+        if (!zeros) {
+            return std::unexpected(zeros.error());
+        }
+        return compute::Linear{*weight, std::move(*zeros)};
+    }
+
+    /// `grid` is that of the patches of an image, for a model whose names have a table of the places apart.
+    [[nodiscard]] static Result<TransformerBlock> load(const compute::WeightsFile& weights, std::string_view prefix, const BlockNames& names, std::size_t width, PatchGrid grid = {}) {
+        auto beforeAttention = Normalisation::load(weights, std::format("{}.{}", prefix, names.beforeAttention), width);
         auto query = compute::Linear::load(weights, std::format("{}.{}", prefix, names.query));
-        auto key = compute::Linear::load(weights, std::format("{}.{}", prefix, names.key));
+        const std::string keyName = std::format("{}.{}", prefix, names.key);
+        auto key = names.keysWithoutBias ? withoutBias(weights, keyName) : compute::Linear::load(weights, keyName);
         auto value = compute::Linear::load(weights, std::format("{}.{}", prefix, names.value));
-        auto afterAttention = scaled(weights, std::format("{}.{}", prefix, names.afterAttention), std::format("{}.layer_scale1.lambda1", prefix));
-        auto beforePerceptron = Normalisation::load(weights, std::format("{}.norm2", prefix), width);
-        auto first = compute::Linear::load(weights, std::format("{}.mlp.fc1", prefix));
-        auto second = scaled(weights, std::format("{}.mlp.fc2", prefix), std::format("{}.layer_scale2.lambda1", prefix));
+        auto afterAttention = scaled(weights, std::format("{}.{}", prefix, names.afterAttention), std::format("{}.{}", prefix, names.scaleOfAttention));
+        auto beforePerceptron = Normalisation::load(weights, std::format("{}.{}", prefix, names.beforePerceptron), width);
+        auto first = compute::Linear::load(weights, std::format("{}.{}", prefix, names.first));
+        auto second = scaled(weights, std::format("{}.{}", prefix, names.second), std::format("{}.{}", prefix, names.scaleOfPerceptron));
         if (!beforeAttention || !beforePerceptron) {
             return std::unexpected(!beforeAttention ? beforeAttention.error() : beforePerceptron.error());
         }
@@ -143,8 +174,20 @@ struct TransformerBlock {
             second->inputs() != first->outputs() || second->outputs() != width) {
             return fail(ErrorCode::Format, std::format("the layers of the block '{}' do not fit tokens of {} numbers", prefix, width));
         }
-        return TransformerBlock{std::move(*beforeAttention), std::move(*query),  std::move(*key),   std::move(*value),
-                     std::move(*afterAttention),  std::move(*beforePerceptron), std::move(*first), std::move(*second)};
+        std::optional<compute::Tensor> placesApart;
+        if (!names.placesApart.empty()) {
+            const compute::Tensor* table = weights.find(std::format("{}.{}", prefix, names.placesApart));
+            if (table == nullptr) {
+                return fail(ErrorCode::Format, std::format("the block '{}' has no table of what its attention adds for two places apart", prefix));
+            }
+            auto bias = compute::PlacesApart::bias(*table, grid.across, grid.down);
+            if (!bias) {
+                return fail(ErrorCode::Format, std::format("the block '{}': {}", prefix, bias.error().message));
+            }
+            placesApart = std::move(*bias);
+        }
+        return TransformerBlock{std::move(*beforeAttention),  std::move(*query), std::move(*key),    std::move(*value),     std::move(*afterAttention),
+                                std::move(*beforePerceptron), std::move(*first), std::move(*second), std::move(placesApart)};
     }
 
     [[nodiscard]] Result<TransformerBlock> placedOn(const compute::Backend& backend) && {
@@ -164,7 +207,15 @@ struct TransformerBlock {
                 return std::unexpected(layer->error());
             }
         }
-        return TransformerBlock{std::move(*a), std::move(*q), std::move(*k), std::move(*v), std::move(*o), std::move(*p), std::move(*f), std::move(*s)};
+        std::optional<compute::Tensor> apart;
+        if (placesApart) {
+            auto placed = backend.place(std::move(*placesApart));
+            if (!placed) {
+                return std::unexpected(placed.error());
+            }
+            apart = std::move(*placed);
+        }
+        return TransformerBlock{std::move(*a), std::move(*q), std::move(*k), std::move(*v), std::move(*o), std::move(*p), std::move(*f), std::move(*s), std::move(apart)};
     }
 
     /// With `turns`, the queries and the keys are turned by the places of their tokens.
@@ -187,7 +238,10 @@ struct TransformerBlock {
                 return std::unexpected(!queries ? queries.error() : keys.error());
             }
         }
-        const auto attended = backend.attention(*queries, *keys, *values, heads);
+        if (placesApart && placesApart->shape()[0] != heads) {
+            return fail(ErrorCode::InvalidArgument, std::format("the weights add to their attentions for {} heads, not {}", placesApart->shape()[0], heads));
+        }
+        const auto attended = placesApart ? backend.biasedAttention(*queries, *keys, *values, *placesApart) : backend.attention(*queries, *keys, *values, heads);
         if (!attended) {
             return attended;
         }
@@ -224,7 +278,8 @@ struct TransformerBlock {
     const auto of = [](const auto&... tensors) { return (std::uint64_t{0} + ... + (static_cast<std::uint64_t>(tensors.elementCount()) * sizeof(float))); };
     return of(block.beforeAttention.weight, block.beforeAttention.bias, block.query.weight, block.query.bias, block.key.weight, block.key.bias, block.value.weight, block.value.bias,
               block.afterAttention.weight, block.afterAttention.bias, block.beforePerceptron.weight, block.beforePerceptron.bias, block.first.weight, block.first.bias, block.second.weight,
-              block.second.bias);
+              block.second.bias) +
+           (block.placesApart ? of(*block.placesApart) : 0);
 }
 
 /// The blocks from `from` on are placed on another backend than those before them.
@@ -238,7 +293,7 @@ struct LaterBlocks {
 /// fails with InvalidArgument when one of the two would compute none. Fails with Format when there is none, or when one is missing or does
 /// not fit tokens of `width` numbers.
 [[nodiscard]] Result<std::vector<TransformerBlock>> placedBlocks(const compute::WeightsSource& weights, std::string_view prefix, const BlockNames& names, std::size_t width,
-                                                                 const compute::Backend& backend, std::optional<LaterBlocks> later = std::nullopt) {
+                                                                 const compute::Backend& backend, std::optional<LaterBlocks> later = std::nullopt, PatchGrid grid = {}) {
     const auto count = countBlocks(weights.names(), prefix);
     if (!count) {
         return std::unexpected(count.error());
@@ -258,7 +313,7 @@ struct LaterBlocks {
         if (!part) {
             return std::unexpected(part.error());
         }
-        auto block = TransformerBlock::load(**part, name, names, width);
+        auto block = TransformerBlock::load(**part, name, names, width, grid);
         if (!block) {
             return std::unexpected(block.error());
         }

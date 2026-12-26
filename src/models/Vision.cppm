@@ -10,12 +10,15 @@
 //
 // It is the model the operations of a transformer enter the engine for. It is not a world model:
 // it predicts nothing. Its weights are read under the names their publisher gave them, those of
-// the vision transformers published with the `transformers` library under the name DINOv2:
-// nothing here is specific to one set of weights but those names.
+// the vision transformers published with the `transformers` library under the names DINOv2 and
+// BEiT, told apart by what the file holds: the first tells a token its position by adding to it,
+// the second by a table of what an attention adds for two places apart. Nothing here is specific
+// to one set of weights but those names.
 //
 // What it does not do, and refuses: an image whose patches are not as many as the positions the
 // weights hold. A publisher's code stretches its positions to another size of image; this does
-// not, and says so.
+// not, and says so. With a table of places apart, the images are square: the table does not say
+// of which grid it is, and a square is what its publishers train on.
 
 export module worldbolt.models.vision;
 
@@ -105,7 +108,20 @@ public:
         const auto projection = named("embeddings.patch_embeddings.projection.weight", 4);
         const auto projectionBias = named("embeddings.patch_embeddings.projection.bias", 1);
         const auto ofTheImage = named("embeddings.cls_token", 3);
-        const auto positions = named("embeddings.position_embeddings", 3);
+        // A file with a table for its first block and no positions is of the second kind; any other is of the first, so that
+        // what a file of the first kind lacks is told by its name.
+        const std::vector<std::string> held = weights.names();
+        const std::string firstTable = std::format("encoder.layer.0.{}", beitNames.placesApart);
+        const bool apart = !std::ranges::contains(held, "embeddings.position_embeddings") && std::ranges::contains(held, firstTable);
+        PatchGrid grid{};
+        if (apart) {
+            auto sized = gridOf(weights, firstTable);
+            if (!sized) {
+                return std::unexpected(sized.error());
+            }
+            grid = *sized;
+        }
+        const auto positions = apart ? Result<const compute::Tensor*>{nullptr} : named("embeddings.position_embeddings", 3);
         for (const auto* found : {&projection, &projectionBias, &ofTheImage, &positions}) {
             if (!*found) {
                 return std::unexpected(found->error());
@@ -114,14 +130,14 @@ public:
         const std::size_t width = (*projection)->shape()[0];
         const std::size_t patch = (*projection)->shape()[2];
         if ((*projection)->shape()[1] != channels || (*projection)->shape()[3] != patch || patch == 0 || width == 0 ||
-            (*projectionBias)->shape()[0] != width || (*ofTheImage)->elementCount() != width || (*positions)->shape()[0] != 1 ||
-            (*positions)->shape()[2] != width || (*positions)->shape()[1] < 2) {
+            (*projectionBias)->shape()[0] != width || (*ofTheImage)->elementCount() != width ||
+            (!apart && ((*positions)->shape()[0] != 1 || (*positions)->shape()[2] != width || (*positions)->shape()[1] < 2))) {
             return fail(ErrorCode::Format, "the tensors that turn an image into tokens do not fit each other");
         }
         if (config.heads == 0 || width % config.heads != 0) {
             return fail(ErrorCode::InvalidArgument, std::format("tokens of {} numbers cannot be shared out to {} heads", width, config.heads));
         }
-        const std::size_t positionCount = (*positions)->shape()[1];
+        const std::size_t positionCount = apart ? 1 + grid.across * grid.down : (*positions)->shape()[1];
         const compute::Backend& compute = *backend;
 
         // A patch as a row of its numbers, channel after channel, is turned into a token by one layer.
@@ -137,10 +153,12 @@ public:
         // zeros and that came out as its bias, what makes of it the token of the image.
         const auto bias = *(*projectionBias)->floats();
         const auto image = *(*ofTheImage)->floats();
-        const auto places = *(*positions)->floats();
-        std::vector<float> added(places.begin(), places.end());
+        std::vector<float> added(positionCount * width, 0.0F); // no position is added where a table tells the places
+        if (!apart) {
+            std::ranges::copy(*(*positions)->floats(), added.begin());
+        }
         for (std::size_t i = 0; i < width; ++i) {
-            added[i] = static_cast<float>(static_cast<double>(places[i]) + static_cast<double>(image[i]) - static_cast<double>(bias[i]));
+            added[i] = static_cast<float>(static_cast<double>(added[i]) + static_cast<double>(image[i]) - static_cast<double>(bias[i]));
         }
         auto addedTensor = compute::Tensor::fromFloats({positionCount, width}, added);
         if (!addedTensor) {
@@ -154,9 +172,8 @@ public:
         // Each block is placed where it is computed: the weights of the second backend never go to the first. A file with
         // a tensor missing is refused, not read as a shorter encoder.
         const compute::Backend& later = split ? *split->backend : compute;
-        constexpr BlockNames names{.query = "attention.attention.query", .key = "attention.attention.key", .value = "attention.attention.value",
-                                   .afterAttention = "attention.output.dense"};
-        auto blocks = placedBlocks(weights, "encoder.layer.", names, width, compute, split ? std::optional{LaterBlocks{.from = split->from, .backend = &later}} : std::nullopt);
+        auto blocks = placedBlocks(weights, "encoder.layer.", apart ? beitNames : dinoNames, width, compute,
+                                   split ? std::optional{LaterBlocks{.from = split->from, .backend = &later}} : std::nullopt, grid);
         if (!blocks) {
             return std::unexpected(blocks.error());
         }
@@ -174,6 +191,7 @@ public:
         }
         std::unique_ptr<VisionEncoder> encoder{new VisionEncoder{config, width, patch, positionCount, std::move(*embedding), std::move(*placedAdded),
                                                                  std::move(*blocks), std::move(*placedLast), std::move(backend)}};
+        encoder->grid_ = grid;
         if (split) {
             encoder->splitFrom_ = split->from;
             encoder->second_ = std::move(split->backend);
@@ -227,6 +245,11 @@ public:
         }
         const std::size_t across = width / patch_;
         const std::size_t down = height / patch_;
+        if (grid_.across != 0 && (across != grid_.across || down != grid_.down)) {
+            return fail(ErrorCode::ShapeMismatch, std::format("an image of {}x{} has {}x{} patches and the weights say what an attention adds for the places of {}x{}: they are not "
+                                                              "stretched to another image",
+                                                              width, height, across, down, grid_.across, grid_.down));
+        }
         if (across * down != patches()) {
             return fail(ErrorCode::ShapeMismatch,
                         std::format("an image of {}x{} has {} patches and the weights hold positions for {}: positions are not stretched to another size of image",
@@ -300,6 +323,39 @@ public:
     }
 
 private:
+    static constexpr BlockNames dinoNames{.query = "attention.attention.query", .key = "attention.attention.key", .value = "attention.attention.value",
+                                          .afterAttention = "attention.output.dense"};
+    static constexpr BlockNames beitNames{.query = "attention.attention.query",
+                                          .key = "attention.attention.key",
+                                          .value = "attention.attention.value",
+                                          .afterAttention = "attention.output.dense",
+                                          .beforeAttention = "layernorm_before",
+                                          .beforePerceptron = "layernorm_after",
+                                          .first = "intermediate.dense",
+                                          .second = "output.dense",
+                                          .scaleOfAttention = "lambda_1",
+                                          .scaleOfPerceptron = "lambda_2",
+                                          .keysWithoutBias = true,
+                                          .placesApart = "attention.attention.relative_position_bias.relative_position_bias_table"};
+
+    /// The square of patches a table of places apart is for: it has a row for each way two of them can be apart, and three more.
+    [[nodiscard]] static Result<PatchGrid> gridOf(const compute::WeightsSource& weights, std::string_view name) {
+        const auto part = weights.part(name);
+        if (!part) {
+            return std::unexpected(part.error());
+        }
+        const compute::Tensor* table = (*part)->find(name);
+        const std::size_t rows = table != nullptr && table->rank() == 2 ? table->shape()[0] : 0;
+        std::size_t side = 1;
+        while ((2 * side - 1) * (2 * side - 1) + 3 < rows) {
+            ++side;
+        }
+        if ((2 * side - 1) * (2 * side - 1) + 3 != rows) {
+            return fail(ErrorCode::Format, std::format("the table '{}' is not that of the places of a square of patches", name));
+        }
+        return PatchGrid{.across = side, .down = side};
+    }
+
     VisionEncoder(VisionEncoderConfig config, std::size_t width, std::size_t patch, std::size_t positions, compute::Linear embedding, compute::Tensor added,
                   std::vector<TransformerBlock> blocks, Normalisation last, std::shared_ptr<const compute::Backend> backend)
         : config_{config}, width_{width}, patch_{patch}, positions_{positions}, embedding_{std::move(embedding)}, added_{std::move(added)},
@@ -311,6 +367,7 @@ private:
     std::size_t positions_;
     compute::Linear embedding_;
     compute::Tensor added_;
+    PatchGrid grid_{}; ///< Of the images it is for, when its attentions add for two places apart. Nothing: any with as many patches.
     std::vector<TransformerBlock> blocks_;
     Normalisation last_;
     std::shared_ptr<const compute::Backend> backend_;

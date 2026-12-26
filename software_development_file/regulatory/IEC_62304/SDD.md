@@ -39,7 +39,7 @@
 | `worldbolt.sources.simulated` | `src/sources/Simulated.cppm` | `sources_spec`, `cli.simulated` |
 | `worldbolt.models` | `src/models/Models.cppm` | `models_spec` |
 | `worldbolt.models.learned` | `src/models/Learned.cppm` | `models_spec`, `cli.learned` |
-| `worldbolt.models.vision` | `src/models/Vision.cppm` | `models_spec` (MOD-VISION-001 to MOD-VISION-006) |
+| `worldbolt.models.vision` | `src/models/Vision.cppm` | `models_spec` (MOD-VISION-001 to MOD-VISION-008) |
 | `worldbolt.models.video` | `src/models/Video.cppm` | `models_spec` (MOD-VIDEO-001 to MOD-VIDEO-008) |
 | `worldbolt.models.transformer` | `src/models/Transformer.cppm` | `models_spec`, by the two encoders made of it (MOD-VISION-001, MOD-VIDEO-001) |
 | `worldbolt.sources.metaimage` | `src/sources/MetaImage.cppm` | `sources_spec` (SRC-MHA-001 to SRC-MHA-007) |

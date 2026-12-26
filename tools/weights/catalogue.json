@@ -2435,7 +2435,7 @@
     "taken_on": "2026-12-26",
     "what": "first candidate",
     "why": "The only general encoder of ultrasound images found in a format the engine reads. It is an image encoder, not a world model, and a port made by a third party. Both its card and the authors' repository state cc-by-nc-4.0.",
-    "would_take": "A bias of attention that depends on the relative position of two patches, which the engine does not have; an example computed by the code its publisher names, to compare the engine with, and the port compared with the authors' file by whoever makes that example. The weights are fetched, never committed, and their terms are said wherever they are used."
+    "would_take": "Done on 2026-12-26: the engine computes it as the library the port was made for does (models/published). Left: the port compared with the authors' file, a .pth, outside the workshop. The weights are fetched, never committed, and their terms are said wherever they are used."
    }
   },
   {

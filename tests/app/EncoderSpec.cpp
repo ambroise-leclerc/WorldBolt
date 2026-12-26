@@ -8,6 +8,7 @@
 import std;
 import speclab;
 import worldbolt.core;
+import worldbolt.terms;
 import worldbolt.models.vision;
 import worldbolt.models.video;
 import worldbolt.compute.tensor;
@@ -33,6 +34,52 @@ using worldbolt::test::Sizes;
 using worldbolt::test::smallEncoder;
 using worldbolt::test::TempFile;
 using worldbolt::test::Tensors;
+
+const speclab::Register saysTheLicenceItWasFetchedUnder{"Fetched weights that state no terms are used under the licence their repository stated", "app,integration", [] {
+    return speclab::Test("APP-ENCODER-010")
+        .Then("read whole or by parts, the report quotes the licence of the record beside the file, says who stated it and when, and that its limits are to be read; terms the file states itself come first; a record of other bytes, or that is no record, is refused; without one, nothing is said to be known", [] {
+            const TempFile weights{"fetched.safetensors"};
+            const std::filesystem::path record = weights.path().string() + ".PROVENANCE.json";
+            const auto write = [](const std::filesystem::path& path, std::span<const char> bytes) {
+                std::ofstream{path, std::ios::binary}.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+            };
+            const auto store = [&](const std::map<std::string, std::string, std::less<>>& metadata) {
+                const auto bytes = compute::encodeSafetensors(smallEncoder(Sizes{}), metadata);
+                Assertions::require(bytes.has_value(), "the weights must be written");
+                write(weights.path(), std::span{reinterpret_cast<const char*>(bytes->data()), bytes->size()});
+                return compute::readSafetensors(weights.path())->sha256;
+            };
+            const auto recorded = [&](std::string_view sha256) {
+                write(record, std::format("{{\n  \"source\": \"huggingface\",\n  \"repository\": \"someone/encoder\",\n  \"bytes\": 12,\n  \"sha256\": \"{}\",\n"
+                                          "  \"licence_stated_by_the_repository\": \"cc-by-nc-4.0\",\n  \"gated\": false,\n  \"fetched_on\": \"2026-12-26\"\n}}\n", sha256));
+            };
+            const auto said = [&](std::optional<LaneKind> byParts = std::nullopt) {
+                const auto read = EncoderWeights::read(weights.path(), byParts);
+                Assertions::require(read.has_value(), "the weights must be read: {}", read ? "" : read.error().message);
+                const auto text = read->describeTheirTerms();
+                Assertions::require(text.has_value(), "and say their terms");
+                return *text;
+            };
+            const std::string digest = store({});
+            Assertions::assertTrue(said().contains("not stated"), "no record: nothing is known");
+            recorded(digest);
+            for (const auto& lane : {std::optional<LaneKind>{}, std::optional{LaneKind::Mapping}}) {
+                const std::string text = said(lane);
+                Assertions::require(text.contains("cc-by-nc-4.0, as the repository someone/encoder stated it") && text.contains("2026-12-26") && text.contains("read the licence"), "it is quoted: {}", text);
+            }
+            const auto terms = EncoderWeights::read(weights.path(), std::nullopt)->terms();
+            Assertions::assertTrue(terms.has_value() && *terms && (*terms)->restricted() && statementOf(*terms).contains("cc-by-nc-4.0"), "and a window states it beside the data");
+            recorded(store({{"licence", "MIT"}, {"licence_limits", "none"}}));
+            Assertions::assertTrue(said().contains("MIT, as the weights file states it") && !said().contains("cc-by-nc"), "what the file states comes first");
+            recorded(digest); // of the bytes before
+            const auto other = EncoderWeights::read(weights.path(), std::nullopt);
+            Assertions::assertTrue(!other.has_value() && other.error().code == ErrorCode::Format && other.error().message.contains("another file"), "a record of other bytes is refused");
+            write(record, std::string_view{"licence: free"});
+            Assertions::assertTrue(!EncoderWeights::read(weights.path(), std::nullopt).has_value(), "and what is no record");
+            std::filesystem::remove(record);
+        })
+        .Execute();
+}};
 
 const speclab::Register asksWhatItsSizesSay{"An image encoder asks of a backend what its sizes say", "app,integration", [] {
     return speclab::Test("APP-ENCODER-001")

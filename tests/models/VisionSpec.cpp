@@ -17,6 +17,7 @@ import worldbolt.compute.avx2;
 import worldbolt.compute.host;
 import worldbolt.compute.vulkan;
 import worldbolt.compute.vulkan.backend;
+import worldbolt.compute.plan;
 import worldbolt.compute.safetensors;
 import worldbolt.compute.sha256;
 import worldbolt.compute.lanes;
@@ -33,6 +34,8 @@ using worldbolt::test::patterned;
 using worldbolt::test::put;
 using worldbolt::test::Sizes;
 using worldbolt::test::smallEncoder;
+using worldbolt::test::smallEncoderOfPlacesApart;
+using worldbolt::test::underBeitNames;
 using worldbolt::test::Tensors;
 
 /// The larger of a largest difference so far and one more, which has to be a number: a maximum
@@ -57,8 +60,8 @@ std::vector<double> byDefinition(const Tensors& tensors, const Sizes& sizes, std
     // A layer: for each row, each output is its bias plus the sum of its weights times the inputs.
     const auto layer = [&](const Rows& rows, const std::string& name) {
         const std::vector<double> weight = of(name + ".weight");
-        const std::vector<double> bias = of(name + ".bias");
         const std::size_t inputs = rows.front().size();
+        const std::vector<double> bias = tensors.contains(name + ".bias") ? of(name + ".bias") : std::vector<double>(weight.size() / inputs, 0.0);
         Rows result(rows.size(), std::vector<double>(bias.size()));
         for (std::size_t r = 0; r < rows.size(); ++r) {
             for (std::size_t out = 0; out < bias.size(); ++out) {
@@ -92,7 +95,8 @@ std::vector<double> byDefinition(const Tensors& tensors, const Sizes& sizes, std
     const std::vector<double> kernel = of("embeddings.patch_embeddings.projection.weight");
     const std::vector<double> kernelBias = of("embeddings.patch_embeddings.projection.bias");
     const std::vector<double> ofTheImage = of("embeddings.cls_token");
-    const std::vector<double> positions = of("embeddings.position_embeddings");
+    const std::vector<double> positions =
+        tensors.contains("embeddings.position_embeddings") ? of("embeddings.position_embeddings") : std::vector<double>((1 + sizes.across * sizes.down) * width, 0.0);
     Rows tokens;
     tokens.push_back(ofTheImage);
     for (std::size_t py = 0; py < sizes.down; ++py) {
@@ -125,6 +129,21 @@ std::vector<double> byDefinition(const Tensors& tensors, const Sizes& sizes, std
         const Rows queries = layer(before, prefix + ".attention.attention.query");
         const Rows keys = layer(before, prefix + ".attention.attention.key");
         const Rows values = layer(before, prefix + ".attention.attention.value");
+        const std::vector<double> table = tensors.contains(prefix + ".places_apart") ? of(prefix + ".places_apart") : std::vector<double>{};
+        // What is added for a token t looking at a token s: the row of the table their distance says, or one of its last three.
+        const auto added = [&](std::size_t t, std::size_t s, std::size_t head) {
+            if (table.empty()) {
+                return 0.0;
+            }
+            const std::size_t ways = (2 * sizes.down - 1) * (2 * sizes.across - 1);
+            std::size_t row = t == 0 && s == 0 ? ways + 2 : t == 0 ? ways : ways + 1;
+            if (t != 0 && s != 0) {
+                const std::size_t below = (t - 1) / sizes.across + sizes.down - 1 - (s - 1) / sizes.across;
+                const std::size_t right = (t - 1) % sizes.across + sizes.across - 1 - (s - 1) % sizes.across;
+                row = below * (2 * sizes.across - 1) + right;
+            }
+            return table[row * sizes.heads + head];
+        };
         Rows attended(tokens.size(), std::vector<double>(width));
         for (std::size_t head = 0; head < sizes.heads; ++head) {
             for (std::size_t t = 0; t < tokens.size(); ++t) {
@@ -136,7 +155,7 @@ std::vector<double> byDefinition(const Tensors& tensors, const Sizes& sizes, std
                     for (std::size_t c = 0; c < each; ++c) {
                         product += queries[t][head * each + c] * keys[s][head * each + c];
                     }
-                    weights[s] = std::exp(product / std::sqrt(static_cast<double>(each)));
+                    weights[s] = std::exp(product / std::sqrt(static_cast<double>(each)) + added(t, s, head));
                     total += weights[s];
                 }
                 for (std::size_t s = 0; s < tokens.size(); ++s) {
@@ -428,6 +447,88 @@ const speclab::Register encodesAsDefined{"The image encoder gives what its defin
         .Execute();
 }};
 
+const speclab::Register encodesWithPlacesApart{"An image encoder told its places by what its attentions add gives what its definition gives", "models,integration", [] {
+    return speclab::Test("MOD-VISION-007")
+        .Then("on a small encoder of two blocks for a square of nine patches, read under the names of its publisher, whole or by parts, every number is the one of the definition on the reference, and within the tolerance on every other backend, whole or split; a table missing, of another grid or of other heads, keys with a bias and an image that is not that square are refused", [] {
+            const Sizes sizes{.width = 48, .heads = 3, .patch = 2, .across = 3, .down = 3, .hidden = 64, .blocks = 2};
+            const Tensors defined = smallEncoderOfPlacesApart(sizes);
+            const Tensors tensors = underBeitNames(defined);
+            const VisionEncoderConfig config{.heads = sizes.heads, .epsilon = 1e-6F};
+            const auto reference = std::make_shared<const compute::ReferenceBackend>();
+            std::vector<float> pixels(3 * 6 * 6);
+            for (std::size_t i = 0; i < pixels.size(); ++i) {
+                pixels[i] = static_cast<float>(1.5 * patterned(i, 99));
+            }
+            const std::vector<double> expected = byDefinition(defined, sizes, pixels, config.epsilon);
+            Tensors silent = defined;
+            silent.erase("encoder.layer.1.places_apart");
+            const auto apartFrom = [&](const VisionEncoder& encoder, std::span<const double> wanted) {
+                const auto encoded = encoder.encode(pixels, 6, 6);
+                Assertions::require(encoded.has_value() && encoded->tokens.elementCount() == wanted.size(), "the image must be encoded: {}", encoded ? "" : encoded.error().message);
+                double largest = 0.0;
+                for (std::size_t i = 0; i < wanted.size(); ++i) {
+                    largest = widened(largest, std::abs(wanted[i] - static_cast<double>((*encoded->tokens.floats())[i])));
+                }
+                return largest;
+            };
+            auto encoder = VisionEncoder::create(asFile(tensors), config, reference);
+            Assertions::require(encoder.has_value(), "the encoder must be assembled: {}", encoder ? "" : encoder.error().message);
+            Assertions::assertTrue((*encoder)->patches() == 9 && (*encoder)->blocks() == 2 && (*encoder)->patch() == 2, "the table says how many patches an image has");
+            const double onReference = apartFrom(**encoder, expected);
+            Assertions::require(onReference <= 1e-5, "the largest difference from the definition is {}", onReference);
+            Assertions::assertTrue(apartFrom(**encoder, byDefinition(silent, sizes, pixels, config.epsilon)) > 1e-3, "what an attention adds counts: the comparison is of something");
+
+            std::vector<std::shared_ptr<const compute::Backend>> others;
+            if (const auto avx2 = compute::Avx2Backend::create(compute::probeProcessor().vectorUnits); avx2) {
+                others.push_back(*avx2);
+            }
+            if (const auto adapters = compute::enumerateVulkanAdapters(); adapters) {
+                for (std::size_t adapter = 0; adapter < adapters->size(); ++adapter) {
+                    if (const auto backend = compute::VulkanBackend::create(adapter, compute::hostDomain); backend) {
+                        others.push_back(*backend);
+                    }
+                }
+            }
+            for (const auto& backend : others) {
+                auto whole = VisionEncoder::create(asFile(tensors), config, backend);
+                auto split = VisionEncoder::create(asFile(tensors), config, reference, VisionEncoder::Split{.from = 1, .backend = backend});
+                Assertions::require(whole.has_value() && split.has_value(), "{} takes the encoder, and its second block", backend->name());
+                Assertions::assertTrue(apartFrom(**whole, expected) <= encoderTolerance && apartFrom(**split, expected) <= encoderTolerance, "the same tokens, whole or split");
+            }
+            // The bytes it says its weights take are those of the tensors it places, what its attentions add among them.
+            const auto tracing = std::make_shared<const compute::TracingBackend>();
+            auto traced = VisionEncoder::create(asFile(tensors), config, tracing);
+            Assertions::require(traced.has_value(), "the encoder is assembled on a tracing backend");
+            tracing->beginStep();
+            Assertions::require((*traced)->encode(pixels, 6, 6).has_value(), "and asked for an image");
+            Assertions::assertEqual(tracing->program().weightBytes, (*traced)->weightBytes(1).first + (*traced)->weightBytes(1).second);
+
+            const auto refused = [&](const Tensors& changed, ErrorCode code) {
+                const auto made = VisionEncoder::create(asFile(changed), config, reference);
+                return !made.has_value() && made.error().code == code;
+            };
+            const std::string table = "encoder.layer.1.attention.attention.relative_position_bias.relative_position_bias_table";
+            Tensors missing = tensors;
+            missing.erase(table);
+            Tensors other = missing;
+            put(other, table, {15 + 3, 3}, 5, 1.0);
+            Tensors unsquare = tensors;
+            unsquare.erase("encoder.layer.0.attention.attention.relative_position_bias.relative_position_bias_table");
+            put(unsquare, "encoder.layer.0.attention.attention.relative_position_bias.relative_position_bias_table", {15 + 3, 3}, 5, 1.0);
+            Tensors biasedKeys = tensors;
+            put(biasedKeys, "encoder.layer.1.attention.attention.key.bias", {48}, 6, 0.1);
+            Assertions::assertTrue(refused(missing, ErrorCode::Format) && refused(other, ErrorCode::Format) && refused(unsquare, ErrorCode::Format) && refused(biasedKeys, ErrorCode::Format),
+                                   "a table missing in a block, one of another grid, one of no square, and keys that have a bias");
+            const auto wide = (*encoder)->encode(std::vector<float>(3 * 2 * 18, 0.0F), 18, 2);
+            Assertions::assertTrue(!wide.has_value() && wide.error().code == ErrorCode::ShapeMismatch, "nine patches in a row are not the square of nine");
+            const auto heads = VisionEncoder::create(asFile(tensors), {.heads = 4, .epsilon = 1e-6F}, reference);
+            Assertions::require(heads.has_value(), "48 numbers are shared out to 4 heads");
+            const auto asked = (*heads)->encode(pixels, 6, 6);
+            Assertions::assertTrue(!asked.has_value() && asked.error().message.contains("for 3 heads, not 4"), "but its table is for 3");
+        })
+        .Execute();
+}};
+
 const speclab::Register refusesWhatDoesNotFit{"The image encoder refuses what it cannot encode", "models,unit", [] {
     return speclab::Test("MOD-VISION-002")
         .Then("an image with other patches than the weights hold positions for, weights with a tensor missing or misshapen, heads that do not divide a token, and a backend that computes none of the operations of a transformer are each refused with the reason", [] {
@@ -499,8 +600,7 @@ const speclab::Register refusesWhatDoesNotFit{"The image encoder refuses what it
 /// The image of the example of a published encoder: three channels of 518 x 518 numbers between
 /// -2 and 2, each a formula of whole numbers, so that the code of the publisher and the workshop
 /// are given the same numbers.
-std::vector<float> imageOfTheExample() {
-    constexpr std::size_t side = 518;
+std::vector<float> imageOfTheExample(std::size_t side) {
     std::vector<float> pixels(3 * side * side);
     for (std::size_t c = 0; c < 3; ++c) {
         for (std::size_t y = 0; y < side; ++y) {
@@ -519,111 +619,136 @@ std::vector<float> imageOfTheExample() {
 /// blocks.
 constexpr double publishedTolerance = 5e-4;
 
+/// An encoder others published, and the example kept of what its publisher's code gives.
+struct PublishedEncoder {
+    std::string_view example;
+    std::string_view repository;
+    std::string_view licence; ///< As its repository states it.
+    std::size_t width;
+    std::size_t heads;
+    std::size_t patch;
+    std::size_t side; ///< Of its image, in pixels.
+};
+
+/// Compares what the engine gives with the example; where the weights were not fetched, the example alone is checked.
+void compareWithItsPublisher(const PublishedEncoder& published) {
+    const auto example = compute::readSafetensors(std::filesystem::path{WORLDBOLT_MODELS_DIR} / "published" / published.example);
+    Assertions::require(example.has_value(), "the example must be readable: {}", example ? "" : example.error().message);
+    const auto said = [&](std::string_view key) {
+        const auto found = example->metadata.find(key);
+        Assertions::require(found != example->metadata.end(), "the example says its '{}'", key);
+        return found->second;
+    };
+    Assertions::assertEqual(std::string{"worldbolt.published-example.v1"}, said("format"));
+    Assertions::assertTrue(said("model").contains(published.repository) && said("licence_stated_by_the_repository") == published.licence &&
+                               said("computed_with").contains("transformers") && said("computed_with").contains("PyTorch") && !said("computed_on").empty(),
+                           "the example says what it is of, under what licence its repository states, and what computed it");
+    const compute::Tensor* ofTheImage = example->find("example.of_the_image");
+    const compute::Tensor* ofPatches = example->find("example.of_patches");
+    const compute::Tensor* meanOfPatches = example->find("example.mean_of_patches");
+    Assertions::require(ofTheImage != nullptr && ofPatches != nullptr && meanOfPatches != nullptr && ofTheImage->elementCount() == published.width &&
+                            ofPatches->rank() == 2 && ofPatches->shape()[1] == published.width && meanOfPatches->elementCount() == published.width,
+                        "the example holds the token of the image, the tokens of some patches and the mean of all");
+    // The patches the example kept, as "column,row;column,row".
+    std::vector<std::pair<std::size_t, std::size_t>> kept;
+    for (const auto part : std::views::split(said("patches"), ';')) {
+        const std::string_view text{part.begin(), part.end()};
+        const std::size_t comma = text.find(',');
+        std::size_t column = 0;
+        std::size_t row = 0;
+        Assertions::require(comma != std::string_view::npos && std::from_chars(text.data(), text.data() + comma, column).ec == std::errc{} &&
+                                std::from_chars(text.data() + comma + 1, text.data() + text.size(), row).ec == std::errc{},
+                            "a patch of the example is a column and a row: '{}'", text);
+        kept.emplace_back(column, row);
+    }
+    Assertions::require(kept.size() == ofPatches->shape()[0] && kept.size() == 5, "five patches were kept");
+    // The image the workshop makes is the image the publisher's code was given: the same bytes.
+    const std::vector<float> pixels = imageOfTheExample(published.side);
+    const std::string digest = compute::sha256(std::span{reinterpret_cast<const std::uint8_t*>(pixels.data()), pixels.size() * sizeof(float)});
+    Assertions::assertEqual(said("image_sha256"), digest);
+
+    // The weights are never committed: where they were not fetched, nothing more is checked, and that is said.
+    const auto fetched = std::filesystem::path{WORLDBOLT_FETCHED_WEIGHTS_DIR} / "huggingface" / published.repository / said("revision") / "model.safetensors";
+    std::error_code ignored;
+    if (!std::filesystem::exists(fetched, ignored)) {
+        std::println("the weights of {} were not fetched ({}): the engine is not compared with the example here", said("model"), fetched.string());
+        return;
+    }
+    const auto weights = compute::readSafetensors(fetched);
+    Assertions::require(weights.has_value(), "the fetched weights must be readable: {}", weights ? "" : weights.error().message);
+    Assertions::assertEqual(said("weights_sha256"), weights->sha256);
+    const std::size_t across = published.side / published.patch;
+    const VisionEncoderConfig config{.heads = published.heads, .epsilon = 1e-6F};
+    Assertions::assertTrue(said("heads") == std::to_string(published.heads) && said("epsilon") == "1e-6", "the example says the heads and what is added to a variance");
+
+    std::vector<std::shared_ptr<const compute::Backend>> backends;
+    if (const auto avx2 = compute::Avx2Backend::create(compute::probeProcessor().vectorUnits); avx2) {
+        backends.push_back(*avx2);
+    }
+    if (const auto adapters = compute::enumerateVulkanAdapters(); adapters) {
+        for (std::size_t adapter = 0; adapter < adapters->size(); ++adapter) {
+            if (const auto backend = compute::VulkanBackend::create(adapter, compute::hostDomain); backend) {
+                backends.push_back(*backend);
+            }
+        }
+    }
+    // The reference backend computes it too, in about a minute: it is used here only where nothing faster is.
+    if (backends.empty()) {
+        backends.push_back(std::make_shared<const compute::ReferenceBackend>());
+    }
+    const auto wantedOfTheImage = *ofTheImage->floats();
+    const auto wantedOfPatches = *ofPatches->floats();
+    const auto wantedMean = *meanOfPatches->floats();
+    for (const auto& backend : backends) {
+        auto encoder = VisionEncoder::create(*weights, config, backend);
+        Assertions::require(encoder.has_value(), "the published weights must give an encoder on {}: {}", backend->name(), encoder ? "" : encoder.error().message);
+        Assertions::assertTrue((*encoder)->blocks() == 12 && (*encoder)->width() == published.width && (*encoder)->patch() == published.patch && (*encoder)->patches() == across * across,
+                               "twelve blocks, and the tokens and the patches its publisher states");
+        const auto began = std::chrono::steady_clock::now();
+        const auto encoded = (*encoder)->encode(pixels, published.side, published.side);
+        const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+        Assertions::require(encoded.has_value(), "{} must encode the image: {}", backend->name(), encoded ? "" : encoded.error().message);
+        double largest = 0.0;
+        double spread = 0.0;
+        const auto apart = [&](std::span<const float> computed, std::span<const float> wanted) {
+            for (std::size_t i = 0; i < wanted.size(); ++i) {
+                largest = widened(largest, std::abs(static_cast<double>(computed[i]) - static_cast<double>(wanted[i])));
+                spread = std::max(spread, std::abs(static_cast<double>(wanted[i])));
+            }
+        };
+        apart(encoded->ofTheImage(), wantedOfTheImage);
+        for (std::size_t index = 0; index < kept.size(); ++index) {
+            apart(encoded->ofPatch(kept[index].first, kept[index].second), wantedOfPatches.subspan(index * published.width, published.width));
+        }
+        std::vector<float> mean(published.width);
+        for (std::size_t i = 0; i < published.width; ++i) {
+            double sum = 0.0;
+            for (std::size_t row = 0; row < across; ++row) {
+                for (std::size_t column = 0; column < across; ++column) {
+                    sum += static_cast<double>(encoded->ofPatch(column, row)[i]);
+                }
+            }
+            mean[i] = static_cast<float>(sum / static_cast<double>(across * across));
+        }
+        apart(mean, wantedMean);
+        std::println("{} on {}{}: the largest difference from what its publisher's code gives is {:.2e}, among numbers up to {:.2f}; encoded in {:.2f} s", said("model"),
+                     backend->name(), backend->device().empty() ? std::string{} : std::format(" ({})", backend->device()), largest, spread, seconds);
+        Assertions::require(largest <= publishedTolerance, "{}: the largest difference is {}, above the tolerance of {}", backend->name(), largest, publishedTolerance);
+    }
+}
+
 const speclab::Register reproducesAPublishedModel{"The engine gives what the code of its publisher gives of a published image encoder", "models,integration", [] {
     return speclab::Test("MOD-VISION-004")
         .Then("the example kept with the workshop is of the image its formula gives; and where the published weights were fetched, on every backend the engine can use, the token of the image, the tokens of five patches and the mean of the tokens of all the patches are those of the example within the tolerance", [] {
-            const auto example = compute::readSafetensors(std::filesystem::path{WORLDBOLT_MODELS_DIR} / "published" / "dinov2-small.example.safetensors");
-            Assertions::require(example.has_value(), "the example must be readable: {}", example ? "" : example.error().message);
-            const auto said = [&](std::string_view key) {
-                const auto found = example->metadata.find(key);
-                Assertions::require(found != example->metadata.end(), "the example says its '{}'", key);
-                return found->second;
-            };
-            Assertions::assertEqual(std::string{"worldbolt.published-example.v1"}, said("format"));
-            Assertions::assertTrue(said("model").contains("facebook/dinov2-small") && said("licence_stated_by_the_repository") == "apache-2.0" &&
-                                       said("computed_with").contains("transformers") && said("computed_with").contains("PyTorch") && !said("computed_on").empty(),
-                                   "the example says what it is of, under what licence its repository states, and what computed it");
-            const compute::Tensor* ofTheImage = example->find("example.of_the_image");
-            const compute::Tensor* ofPatches = example->find("example.of_patches");
-            const compute::Tensor* meanOfPatches = example->find("example.mean_of_patches");
-            Assertions::require(ofTheImage != nullptr && ofPatches != nullptr && meanOfPatches != nullptr && ofTheImage->elementCount() == 384 &&
-                                    ofPatches->rank() == 2 && ofPatches->shape()[1] == 384 && meanOfPatches->elementCount() == 384,
-                                "the example holds the token of the image, the tokens of some patches and the mean of all");
-            // The patches the example kept, as "column,row;column,row".
-            std::vector<std::pair<std::size_t, std::size_t>> kept;
-            for (const auto part : std::views::split(said("patches"), ';')) {
-                const std::string_view text{part.begin(), part.end()};
-                const std::size_t comma = text.find(',');
-                std::size_t column = 0;
-                std::size_t row = 0;
-                Assertions::require(comma != std::string_view::npos && std::from_chars(text.data(), text.data() + comma, column).ec == std::errc{} &&
-                                        std::from_chars(text.data() + comma + 1, text.data() + text.size(), row).ec == std::errc{},
-                                    "a patch of the example is a column and a row: '{}'", text);
-                kept.emplace_back(column, row);
-            }
-            Assertions::require(kept.size() == ofPatches->shape()[0] && kept.size() == 5, "five patches were kept");
-            // The image the workshop makes is the image the publisher's code was given: the same bytes.
-            const std::vector<float> pixels = imageOfTheExample();
-            const std::string digest = compute::sha256(std::span{reinterpret_cast<const std::uint8_t*>(pixels.data()), pixels.size() * sizeof(float)});
-            Assertions::assertEqual(said("image_sha256"), digest);
+            compareWithItsPublisher({.example = "dinov2-small.example.safetensors", .repository = "facebook/dinov2-small", .licence = "apache-2.0", .width = 384, .heads = 6, .patch = 14, .side = 518});
+        })
+        .Execute();
+}};
 
-            // The weights are never committed: where they were not fetched, nothing more is checked, and that is said.
-            const auto fetched = std::filesystem::path{WORLDBOLT_FETCHED_WEIGHTS_DIR} / "huggingface" / "facebook" / "dinov2-small" / said("revision") / "model.safetensors";
-            std::error_code ignored;
-            if (!std::filesystem::exists(fetched, ignored)) {
-                std::println("the weights of {} were not fetched ({}): the engine is not compared with the example here", said("model"), fetched.string());
-                return;
-            }
-            const auto weights = compute::readSafetensors(fetched);
-            Assertions::require(weights.has_value(), "the fetched weights must be readable: {}", weights ? "" : weights.error().message);
-            Assertions::assertEqual(said("weights_sha256"), weights->sha256);
-            const VisionEncoderConfig config{.heads = 6, .epsilon = 1e-6F};
-            Assertions::assertTrue(said("heads") == "6" && said("epsilon") == "1e-6", "the example says the heads and what is added to a variance");
-
-            std::vector<std::shared_ptr<const compute::Backend>> backends;
-            if (const auto avx2 = compute::Avx2Backend::create(compute::probeProcessor().vectorUnits); avx2) {
-                backends.push_back(*avx2);
-            }
-            if (const auto adapters = compute::enumerateVulkanAdapters(); adapters) {
-                for (std::size_t adapter = 0; adapter < adapters->size(); ++adapter) {
-                    if (const auto backend = compute::VulkanBackend::create(adapter, compute::hostDomain); backend) {
-                        backends.push_back(*backend);
-                    }
-                }
-            }
-            // The reference backend computes it too, in about a minute: it is used here only where nothing faster is.
-            if (backends.empty()) {
-                backends.push_back(std::make_shared<const compute::ReferenceBackend>());
-            }
-            const auto wantedOfTheImage = *ofTheImage->floats();
-            const auto wantedOfPatches = *ofPatches->floats();
-            const auto wantedMean = *meanOfPatches->floats();
-            for (const auto& backend : backends) {
-                auto encoder = VisionEncoder::create(*weights, config, backend);
-                Assertions::require(encoder.has_value(), "the published weights must give an encoder on {}: {}", backend->name(), encoder ? "" : encoder.error().message);
-                Assertions::assertTrue((*encoder)->blocks() == 12 && (*encoder)->width() == 384 && (*encoder)->patch() == 14 && (*encoder)->patches() == 37 * 37,
-                                       "twelve blocks, tokens of 384 numbers, patches of 14 pixels, 37 x 37 of them");
-                const auto began = std::chrono::steady_clock::now();
-                const auto encoded = (*encoder)->encode(pixels, 518, 518);
-                const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
-                Assertions::require(encoded.has_value(), "{} must encode the image: {}", backend->name(), encoded ? "" : encoded.error().message);
-                double largest = 0.0;
-                double spread = 0.0;
-                const auto apart = [&](std::span<const float> computed, std::span<const float> wanted) {
-                    for (std::size_t i = 0; i < wanted.size(); ++i) {
-                        largest = widened(largest, std::abs(static_cast<double>(computed[i]) - static_cast<double>(wanted[i])));
-                        spread = std::max(spread, std::abs(static_cast<double>(wanted[i])));
-                    }
-                };
-                apart(encoded->ofTheImage(), wantedOfTheImage);
-                for (std::size_t index = 0; index < kept.size(); ++index) {
-                    apart(encoded->ofPatch(kept[index].first, kept[index].second), wantedOfPatches.subspan(index * 384, 384));
-                }
-                std::vector<float> mean(384);
-                for (std::size_t i = 0; i < 384; ++i) {
-                    double sum = 0.0;
-                    for (std::size_t row = 0; row < 37; ++row) {
-                        for (std::size_t column = 0; column < 37; ++column) {
-                            sum += static_cast<double>(encoded->ofPatch(column, row)[i]);
-                        }
-                    }
-                    mean[i] = static_cast<float>(sum / (37.0 * 37.0));
-                }
-                apart(mean, wantedMean);
-                std::println("{} on {}{}: the largest difference from what its publisher's code gives is {:.2e}, among numbers up to {:.2f}; encoded in {:.2f} s", said("model"),
-                             backend->name(), backend->device().empty() ? std::string{} : std::format(" ({})", backend->device()), largest, spread, seconds);
-                Assertions::require(largest <= publishedTolerance, "{}: the largest difference is {}, above the tolerance of {}", backend->name(), largest, publishedTolerance);
-            }
+const speclab::Register reproducesAnEncoderOfUltrasound{"The engine gives what the code of its publisher gives of a published encoder of ultrasound images", "models,integration", [] {
+    return speclab::Test("MOD-VISION-008")
+        .Then("the same for USFM, whose attentions add for the places of two patches, and whose repository states a licence that forbids commercial use", [] {
+            compareWithItsPublisher({.example = "usfm.example.safetensors", .repository = "Larxel/USFM", .licence = "cc-by-nc-4.0", .width = 768, .heads = 12, .patch = 16, .side = 224});
         })
         .Execute();
 }};

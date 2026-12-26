@@ -42,6 +42,10 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
 - Version 8 of the patch predictor, the first trained on acquired images as well as simulated ones, in `models/restricted/`
   with the credit its licence asks for. On four volunteers it never saw it is below persistence, by 11 to 22 %; a linear filter
   fitted on the same images does better than it, and the document says so.
+- An encoder of ultrasound images, USFM, is computed by the engine as the library of its port computes it, within 3e-6 on a
+  card, on one pattern; its weights are fetched, never committed (`models/published`).
+- Fetched weights that state no terms are used under the licence their repository stated, which every command that uses
+  them quotes.
 - The Vulkan backend computes an attention with a bias, at both precisions, within the tolerances of its attention.
 - The engine computes an attention with a bias for each head, query and key, on the processor, and the bias of the places of
   the patches of an image, which the ultrasound encoder USFM needs (ADR-006, point 12).
