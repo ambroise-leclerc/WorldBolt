@@ -10,6 +10,7 @@ import std;
 import speclab;
 import worldbolt.core;
 import worldbolt.events;
+import worldbolt.models.filter;
 import worldbolt.models.learned;
 import worldbolt.sources;
 import worldbolt.session;
@@ -275,6 +276,33 @@ const speclab::Register drawsBricks{"The view of a model joins its bricks as the
                                        row(filtered, "Filter").contains("7 x 7 pixels") && row(filtered, "Filter").contains("99 weights") && row(filtered, "Weights").starts_with("2973 in all") &&
                                        row(filtered, "Predicted frame").starts_with("what the filter predicts plus the change") && row(drawing, "Filter").empty(),
                                    "what the change is added to is said");
+            // Its weights are drawn where there is room, a square each, by their sign and size, and summed in a line; without them nothing is.
+            started.filter.assign(PixelFilter::numbers, 0.0F);
+            started.filter[24] = -0.5F;      // the pixel itself, in the last frame
+            started.filter[49 + 24] = 0.25F; // and in the frame before
+            const DeviceDrawing weighed = drawModel(where, started);
+            const auto squares = [](const DeviceDrawing& of, std::uint32_t colour) {
+                return std::ranges::count_if(of.shapes, [&](const auto& shape) { return shape.outline == 0.0F && shape.colour == colour && shape.x1 - shape.x0 < 12.0F; });
+            };
+            Assertions::require(weighed.shapes.size() == filtered.shapes.size() + 98 && squares(weighed, ModelColours::nothing) == 96 && squares(weighed, ModelColours::darker) == 1,
+                                "98 squares: {} more, {} of nothing, {} of the largest", weighed.shapes.size() - filtered.shapes.size(), squares(weighed, ModelColours::nothing), squares(weighed, ModelColours::darker));
+            const auto taken = std::ranges::find_if(weighed.shapes, [](const auto& shape) { return shape.colour == ModelColours::darker; });
+            const auto added = std::ranges::find_if(weighed.shapes, [](const auto& shape) { return shape.colour == between(ModelColours::nothing, ModelColours::lighter, 0.5F); });
+            Assertions::assertTrue(added != weighed.shapes.end() && added->x0 < taken->x0 && added->y0 == taken->y0, "the frame before is on the left of the last, half as bright");
+            Assertions::assertTrue(row(weighed, "Its weights").contains("weigh -0.500 together, and those in the frame before +0.250") && row(weighed, "Its weights").ends_with("the brightest is 0.500") &&
+                                       row(filtered, "Its weights").empty(),
+                                   row(weighed, "Its weights"));
+            Assertions::assertTrue(row(weighed, "What this is").contains("The maps of the filter are of none: they are weights of the file") && !row(filtered, "What this is").contains("The maps of the filter"), "the weights are not said to be of a prediction");
+            const DeviceDrawing low = drawModel({where.x, where.y, where.width, 224.0F}, started);
+            Assertions::assertTrue(squares(low, ModelColours::nothing) == 0 && !row(low, "Its weights").empty(), "with no room for them they are not drawn over the words");
+            const DeviceDrawing narrow = drawModel({where.x, where.y, 600.0F, 250.0F}, started);
+            Assertions::assertTrue(squares(narrow, ModelColours::nothing) == 0 && narrow.captions.size() == drawModel({where.x, where.y, 600.0F, 250.0F}, shown).captions.size(), "nor in a box too narrow for its words and them");
+            // Where they are drawn the words of the box end above them.
+            const auto words = std::ranges::find_if(weighed.captions, [](const Caption& caption) { return caption.text.starts_with("the frame predicted"); });
+            const auto named = std::ranges::find_if(weighed.captions, [](const Caption& caption) { return caption.text.starts_with("the filter, on"); });
+            // A caption is placed in parts of the area, a shape in pixels.
+            const float topOfTheMaps = taken->y0 - static_cast<float>(PixelFilter::reach) * (taken->y1 - taken->y0);
+            Assertions::assertTrue(words != weighed.captions.end() && named != weighed.captions.end() && words->y + words->height <= named->y + 1e-6 && static_cast<double>(where.y) + (named->y + named->height) * static_cast<double>(where.height) <= static_cast<double>(topOfTheMaps), "the words of the box, those of the maps, the maps");
             // A predictor that is not given four latents is not this model: nothing is joined.
             BricksShown other = shown;
             other.bricks.predictorInputs = 50;

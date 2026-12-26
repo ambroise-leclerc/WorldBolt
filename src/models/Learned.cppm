@@ -565,6 +565,9 @@ public:
         return StepPasses{.latents = {.before = std::move(*before), .ofLast = std::move(*ofLast), .predicted = std::move(*predicted)}, .change = std::move(*change)};
     }
 
+    /// The weights of the filter whose frame the change is added to, as `PixelFilter` orders them. Empty when it is added to the last frame.
+    [[nodiscard]] std::span<const float> filter() const noexcept { return filter_; }
+
     /// The size of a latent: what the encoder gives of one patch.
     [[nodiscard]] std::size_t latentSize() const noexcept { return encoder_.outputs(); }
 
