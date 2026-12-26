@@ -465,8 +465,8 @@ struct Run {
     }
     text += std::format("frames      {} observed, {} scored\n", statistics.frames, statistics.scoredFrames);
     if (const auto* const camera = dynamic_cast<const CameraSource*>(run.scene.source.get())) {
-        text += std::format("camera      {} images it took between these frames were not read; it states {:.0f} a second, and gives fewer when there is little light\n", camera->missed(),
-                            stream.framesPerSecond);
+        text += std::format("camera      {} images it took between these frames were not read; {}\n", camera->missed(),
+                            stream.framesPerSecond > 0.0 ? std::format("it states {:g} a second, and can give fewer", stream.framesPerSecond) : std::string{"it does not state how many it takes a second"});
     }
     if (statistics.scoredFrames > 0) {
         text += std::format("mean MSE    {:.6f}\n", statistics.meanSquaredError);

@@ -23,14 +23,14 @@ struct CameraFormat {
     std::string name;            ///< As the camera names itself.
     FrameGeometry geometry;
     std::size_t bytesPerRow{0};  ///< Two bytes a pixel at least: a grey, then a colour that is not read.
-    double framesPerSecond{0.0}; ///< What it states. It gives fewer when there is little light.
+    double framesPerSecond{0.0}; ///< What it states, or 0 when it states nothing. It can give fewer.
 };
 
 /// An image as the camera gave it: rows of pixels of two bytes, the first of which is the grey.
 struct CameraImage {
     std::vector<std::uint8_t> bytes;
     std::uint64_t sequence{0}; ///< The camera's own count: it counts those nobody took.
-    Timestamp time{0};         ///< When it was taken, on a clock that only goes forward.
+    Timestamp time{0};         ///< When it was taken, as the driver says, or came, when it does not: on a clock that only goes forward.
 };
 
 class CameraDevice {
@@ -85,12 +85,13 @@ public:
         }
         if (!first_) {
             first_ = {image->sequence, image->time};
-        } else if (image->sequence <= last_) {
+        } else if (image->sequence <= last_ || image->time < lastTime_) {
             return fail(ErrorCode::Format, "the camera gave an image that is not after the one before it");
         } else {
             missed_ += image->sequence - last_ - 1;
         }
         last_ = image->sequence;
+        lastTime_ = image->time;
         auto frame = Frame::create(description_.geometry, image->sequence - first_->first, image->time - first_->second);
         if (!frame) {
             return std::unexpected(frame.error());
@@ -159,6 +160,7 @@ private:
     StreamDescription description_;
     std::optional<std::pair<std::uint64_t, Timestamp>> first_; ///< The number and the time of the first image given.
     std::uint64_t last_{0};
+    Timestamp lastTime_{0};
     std::uint64_t missed_{0};
 };
 

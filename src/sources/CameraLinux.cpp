@@ -86,7 +86,7 @@ public:
         v4l2_streamparm rate{};
         rate.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
         const v4l2_fract& each = rate.parm.capture.timeperframe;
-        format_.framesPerSecond = asked(file_, VIDIOC_G_PARM, &rate) == 0 && each.numerator != 0 && each.denominator != 0 ? static_cast<double>(each.denominator) / each.numerator : 30.0;
+        format_.framesPerSecond = asked(file_, VIDIOC_G_PARM, &rate) == 0 && each.numerator != 0 && each.denominator != 0 ? static_cast<double>(each.denominator) / each.numerator : 0.0;
 
         v4l2_requestbuffers wanted{};
         wanted.count = buffersAsked;
@@ -152,7 +152,10 @@ public:
                     const auto* const start = static_cast<const std::uint8_t*>(buffers_[kept->index].start);
                     image.bytes.assign(start, start + kept->bytesused);
                     image.sequence = count(kept->sequence);
-                    image.time = std::chrono::seconds{kept->timestamp.tv_sec} + std::chrono::microseconds{kept->timestamp.tv_usec};
+                    // A driver that does not say on what clock its times are is not believed: the image is of when it came.
+                    image.time = (kept->flags & V4L2_BUF_FLAG_TIMESTAMP_MASK) == V4L2_BUF_FLAG_TIMESTAMP_MONOTONIC
+                                     ? Timestamp{std::chrono::seconds{kept->timestamp.tv_sec} + std::chrono::microseconds{kept->timestamp.tv_usec}}
+                                     : std::chrono::duration_cast<Timestamp>(std::chrono::steady_clock::now().time_since_epoch());
                 }
                 if (const auto back = giveBack(*kept); !back) {
                     return std::unexpected(back.error());

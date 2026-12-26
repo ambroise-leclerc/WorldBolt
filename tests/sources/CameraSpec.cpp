@@ -106,6 +106,8 @@ const speclab::Register cameraTimes{"The frames of a camera bear its own numbers
 
             auto twice = CameraSource::create(std::make_shared<ScriptedCamera>(format, std::vector{at(7, 0), at(7, 0)}), {2, 2});
             Assertions::assertTrue((*twice)->next().has_value() && !(*twice)->next().has_value(), "the same image twice is refused");
+            auto back = CameraSource::create(std::make_shared<ScriptedCamera>(format, std::vector{at(7, 40), at(8, 39)}), {2, 2});
+            Assertions::assertTrue((*back)->next().has_value() && !(*back)->next().has_value(), "and so is one from before the last");
             CameraImage cut = at(0, 0);
             cut.bytes.pop_back();
             auto shorter = CameraSource::create(std::make_shared<ScriptedCamera>(format, std::vector{cut}), {2, 2});

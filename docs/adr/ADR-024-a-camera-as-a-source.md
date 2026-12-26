@@ -30,7 +30,7 @@ buffers was old.
 3. **A frame is made of the middle of the image**: the largest part with the proportions asked, each pixel the mean of what
    it covers. A frame larger than what the camera sees is refused.
 4. **The newest image is given, never one that waited.** The camera goes on whether it is read or not. A frame bears the number and
-   the time the driver gave its image, from the first one taken; an image nobody took is a gap in the numbers, and a run says how many.
+   the time the driver gave its image, from the first one taken, or the time it came when the driver does not say on what clock its times are; an image nobody took is a gap in the numbers, and a run says how many.
 5. **Its data is `Real`, of the new modality `Camera`** (5 in a recording; a workshop older than this record refuses such a file, as
    it does any modality it does not know).
 6. **A camera is opened only when its device is named** (`--source camera --input /dev/video0`). Nothing looks for one, and nothing is kept
