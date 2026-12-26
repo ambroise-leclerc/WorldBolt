@@ -295,6 +295,7 @@
     modelSelect.addEventListener("change", () => restart());
     window.addEventListener("resize", drawChart);
 
+    // Between two steps nothing was asked and nothing is lost: the session goes on.
     webFront.onReconnect(() => {
         if (status.textContent === linkLost) say("The link with the program was lost, then made again. The session is paused: Run goes on with it. A step made meanwhile was not shown.");
     });
