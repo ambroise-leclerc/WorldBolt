@@ -130,7 +130,7 @@ int main(int argc, char** argv) {
         const auto byParts = options->encoderByParts ? std::optional{options->lane} : std::nullopt;
         const auto report =
             options->encoderVideo ? worldbolt::app::videoEncoderReport(options->encoderInfo, options->encoderHeads,
-                                                                       {.frames = options->encoderVideo->first, .width = options->encoderVideo->second, .height = options->encoderVideo->second}, byParts)
+                                                                       {.frames = options->encoderVideo->first, .width = options->encoderVideo->second, .height = options->encoderVideo->second}, options->backend, options->adapter, byParts)
             : !options->encoderPlan.empty() ? worldbolt::app::planReport(options->encoderInfo, options->encoderPlan, byParts)
                                            : worldbolt::app::encoderReport(options->encoderInfo, options->encoderHeads, options->backend, options->adapter, options->encoderSplit, options->encoderWithin,
                                                                            options->savePlan, byParts);

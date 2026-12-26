@@ -229,6 +229,52 @@ const speclab::Register countsHalves{"A plan counts two bytes for each element a
         .Execute();
 }};
 
+const speclab::Register countsTheTables{"A plan counts what an attention keeps between its kernels on an adapter", "compute,unit", [] {
+    return speclab::Test("CMP-PLAN-010")
+        .Then("the tracing backend counts the table of each attention; an adapter keeps its products in 32-bit floats and its weights in its own precision, a processor neither; products larger than a tensor may be are refused before anything computes", [] {
+            const TracingBackend tracing;
+            const Tensor tokens = placed(tracing, {10, 12});
+            const Tensor few = placed(tracing, {4, 12});
+            tracing.beginStep();
+            Assertions::require(tracing.attention(few, tokens, tokens, 3).has_value() && tracing.attention(tokens, tokens, tokens, 2).has_value() && !tracing.attention(tokens, tokens, tokens, 5).has_value(),
+                                "two attentions are recorded, and one that does not fit is not");
+            const Program asked = tracing.program();
+            Assertions::assertTrue(asked.attentions.size() == 2 && asked.attentions[0].numbers == 3 * 4 * 10 && asked.attentions[0].multiplications == 3 * 4 * 10 * 4 && asked.attentions[1].numbers == 2 * 10 * 10 &&
+                                       asked.attentions[1].multiplications == 2 * 10 * 10 * 6,
+                                   "one number for each head, query and key, each the sum of as many products as a head has columns");
+
+            Program program = recordedProgram();
+            const auto without = planOn(program, onCard, recordedMachine(), recordedLinks());
+            program.attentions = {{.numbers = 256 * kibibyte, .multiplications = 1000}};
+            const auto with = planOn(program, onCard, recordedMachine(), recordedLinks());
+            Assertions::require(without && with, "both plans hold");
+            Assertions::assertEqual(without->domains[1].bytes + 2 * mebibyte, with->domains[1].bytes);
+            Assertions::assertTrue(with->programDigest == without->programDigest && describe(*with).contains("2 MiB between the kernels of attentions, at most together"), "the same program; what is kept is said");
+            Executor half = onCard;
+            half.precision = ElementType::Float16;
+            Assertions::assertEqual(without->domains[1].bytes / 2 + mebibyte + mebibyte / 2, planOn(program, half, recordedMachine(), recordedLinks())->domains[1].bytes);
+            Assertions::assertEqual(planOn(recordedProgram(), onProcessor, recordedMachine(), {})->domains[0].bytes, planOn(program, onProcessor, recordedMachine(), {})->domains[0].bytes);
+
+            // Small attentions wait for one that is computed at once: what they keep is together until then.
+            Program several = program;
+            several.attentions = {{.numbers = 100, .multiplications = 10}, {.numbers = 200, .multiplications = 20}, {.numbers = 250, .multiplications = 10}, {.numbers = 60, .multiplications = 10}};
+            Executor atOnce = onCard;
+            Assertions::assertEqual(610, tablesTogether(several, atOnce));
+            atOnce.attentionAtOnce = 20;
+            Assertions::assertEqual(310, tablesTogether(several, atOnce));
+            atOnce.attentionAtOnce = 10;
+            Assertions::assertEqual(250, tablesTogether(several, atOnce));
+
+            Executor narrow = onCard;
+            narrow.largestTensorBytes = mebibyte;
+            Assertions::assertTrue(planOn(program, narrow, recordedMachine(), recordedLinks()).has_value(), "products that just fit in one tensor");
+            program.attentions[0].numbers += 1;
+            const auto refused = planOn(program, narrow, recordedMachine(), recordedLinks());
+            Assertions::assertTrue(!refused && refused.error().code == ErrorCode::Unsupported && refused.error().message.contains("an attention whose products take"), "one number more, and there is no plan");
+        })
+        .Execute();
+}};
+
 const speclab::Register countsTheReading{"A plan counts what reading the weights takes of host memory", "compute,unit", [] {
     return speclab::Test("CMP-PLAN-008")
         .Then("read whole, the weights are kept there beside those placed, and were taken before the plan was made; read by parts, what they take at most is still to be found; either can refuse a plan, and tells two plans apart", [] {

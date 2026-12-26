@@ -180,7 +180,10 @@ public:
     /// each `height` rows of `width` numbers, already brought to the scale its publisher trained
     /// on. Fails with ShapeMismatch when the numbers are not those of a video of the shape the
     /// encoder was made for.
-    [[nodiscard]] Result<Encoded> encode(std::span<const float> pixels) const {
+    ///
+    /// With `stop`, an encoding is given up when a block ends and `stop` is set, with NotReady and
+    /// how far it went, as that of an image is.
+    [[nodiscard]] Result<Encoded> encode(std::span<const float> pixels, const std::atomic<bool>* stop = nullptr) const {
         const std::size_t plane = shape_.width * shape_.height;
         if (pixels.size() != shape_.frames * channels * plane) {
             return fail(ErrorCode::ShapeMismatch, std::format("{} numbers are not a video of {} frames of {}x{} in three channels", pixels.size(), shape_.frames, shape_.width,
@@ -218,12 +221,15 @@ public:
         if (!encoded) {
             return std::unexpected(encoded.error());
         }
-        for (const TransformerBlock& block : blocks_) {
-            auto next = block.apply(compute, *encoded, config_.heads, config_.epsilon, &turns_);
+        for (std::size_t index = 0; index < blocks_.size(); ++index) {
+            auto next = blocks_[index].apply(compute, *encoded, config_.heads, config_.epsilon, &turns_);
             if (!next) {
                 return std::unexpected(next.error());
             }
             encoded = std::move(next);
+            if (stop != nullptr && index + 1 < blocks_.size() && stop->load()) {
+                return fail(ErrorCode::NotReady, std::format("given up after {} of {} blocks", index + 1, blocks_.size()));
+            }
         }
         auto normalised = last_.apply(compute, *encoded, config_.epsilon);
         if (!normalised) {

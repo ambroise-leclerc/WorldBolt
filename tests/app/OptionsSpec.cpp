@@ -89,8 +89,9 @@ const speclab::Register everyOption{"Every option is read", "app,unit", [] {
                                 "a video encoder is described for a number of frames and a side, with sixteen heads unless told otherwise");
             Assertions::assertTrue(!parse({"--encoder-video", "16:256"}).has_value() && !parse({"--encoder-info", "e.safetensors", "--encoder-video", "16"}).has_value() &&
                                        !parse({"--encoder-info", "e.safetensors", "--encoder-video", "0:256"}).has_value() &&
-                                       !parse({"--encoder-info", "e.safetensors", "--encoder-video", "16:256", "--backend", "avx2"}).has_value(),
-                                   "it is said with an encoder, in full, and computes nothing");
+                                       parse({"--encoder-info", "e.safetensors", "--encoder-video", "16:256", "--backend", "avx2"}).has_value() &&
+                                       !parse({"--encoder-info", "e.safetensors", "--encoder-video", "16:256", "--backend", "vulkan", "--encoder-split", "6:avx2"}).has_value(),
+                                   "it is said with an encoder, in full, and the encoder is computed by one backend");
             const auto half = parse({"--model", "learned", "--weights", "w.safetensors", "--backend", "half"});
             Assertions::require(half.has_value() && half->backend == BackendKind::Half, "half is the reference with every tensor kept in 16-bit floats");
             const auto onCard = parse({"--model", "learned", "--weights", "w.safetensors", "--backend", "vulkan-half", "--adapter", "1"});

@@ -140,13 +140,23 @@ inline constexpr std::uint64_t mostVideoBytes = std::uint64_t{512} << 20;
                           .together = (*encoder)->framesTogether()};
 }
 
-/// An image whose every number is a formula, between -1 and 1: what an encoding is timed on.
-[[nodiscard]] std::vector<float> patternedImage(std::size_t side) {
-    std::vector<float> pixels(VisionEncoder::channels * side * side);
+/// As many numbers, each a formula, between -1 and 1: what an encoding is timed on.
+[[nodiscard]] std::vector<float> patternedPixels(std::size_t count) {
+    std::vector<float> pixels(count);
     for (std::size_t i = 0; i < pixels.size(); ++i) {
         pixels[i] = static_cast<float>(static_cast<double>((i * 2654435761ULL) % 2001) / 1000.0 - 1.0);
     }
     return pixels;
+}
+
+/// An image of such numbers, in three channels.
+[[nodiscard]] std::vector<float> patternedImage(std::size_t side) {
+    return patternedPixels(VisionEncoder::channels * side * side);
+}
+
+/// And a video of them.
+[[nodiscard]] std::vector<float> patternedVideo(VideoShape shape) {
+    return patternedPixels(shape.frames * VideoEncoder::channels * shape.width * shape.height);
 }
 
 /// One encoding, waited for up to a bound.
@@ -155,9 +165,12 @@ struct TimedEncoding {
     Result<void> encoded{};  ///< NotReady when it was given up.
 };
 
-/// Encodes an image on a thread of its own, and gives it up when its block ends once `bound`
-/// seconds have passed. Without a bound it is waited for.
-[[nodiscard]] TimedEncoding encodeWithin(const VisionEncoder& encoder, std::span<const float> image, std::size_t side, std::optional<double> bound) {
+/// One encoding by an encoder that is ready, given up when a block ends once the flag is set.
+using Encoding = std::function<Result<void>(const std::atomic<bool>* stop)>;
+
+/// Encodes on a thread of its own, and gives it up when its block ends once `bound` seconds have
+/// passed. Without a bound it is waited for.
+[[nodiscard]] TimedEncoding encodeWithin(const Encoding& encode, std::optional<double> bound) {
     std::atomic<bool> stop{false};
     std::mutex mutex;
     std::condition_variable ended;
@@ -166,12 +179,10 @@ struct TimedEncoding {
     const auto began = std::chrono::steady_clock::now();
     {
         const std::jthread encoding{[&] {
-            auto tokens = encoder.encode(image, side, side, &stop);
+            auto encoded = encode(&stop);
             const std::lock_guard lock{mutex};
             timed.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
-            if (!tokens) {
-                timed.encoded = std::unexpected(tokens.error());
-            }
+            timed.encoded = std::move(encoded);
             done = true;
             ended.notify_all();
         }};
@@ -184,26 +195,53 @@ struct TimedEncoding {
     return timed;
 }
 
+/// The same for an image encoder and a square image.
+[[nodiscard]] TimedEncoding encodeWithin(const VisionEncoder& encoder, std::span<const float> image, std::size_t side, std::optional<double> bound) {
+    return encodeWithin(
+        [&](const std::atomic<bool>* stop) -> Result<void> {
+            if (const auto encoded = encoder.encode(image, side, side, stop); !encoded) {
+                return std::unexpected(encoded.error());
+            }
+            return {};
+        },
+        bound);
+}
+
 /// A backend the encoder was offered, with its plan or the reason it has none, and the time of one
 /// encoding when it was measured.
 struct EncoderOffer {
     compute::Candidate candidate;
     bool givenUp{false}; ///< Its encoding was given up part of the way: its time is that of what it did.
     std::string device;  ///< The adapter and its driver. Empty for the processor.
+    /// The most the backend said it held in its memory, its weights among them, until the encoding that was measured
+    /// ended. Empty when it was not measured, and for a backend that does not say.
+    std::optional<std::uint64_t> held{};
 };
 
-/// An image encoder ready to compute, on the backend that was chosen for it.
-struct EncoderPrepared {
-    std::unique_ptr<VisionEncoder> encoder;
+/// An encoder ready to compute, on the backend that was chosen for it.
+template <typename Encoder>
+struct Prepared {
+    std::unique_ptr<Encoder> encoder;
     std::shared_ptr<const compute::Backend> backend;
     EncoderProgram asked;
     compute::ExecutionPlan plan;
     std::vector<EncoderOffer> offers; ///< Every backend it was offered, the chosen one first.
     std::string choice;               ///< How the backend was chosen, in words.
 };
+using EncoderPrepared = Prepared<VisionEncoder>;
+using VideoEncoderPrepared = Prepared<VideoEncoder>;
 
-/// The encoder of a weights file on the backend the options ask for; left to choose, on the
-/// backend where one whole encoding of an image is measured to be the fastest.
+/// How an encoder is made on a backend, and what one encoding of it is.
+template <typename Encoder>
+struct EncoderMade {
+    std::function<Result<std::unique_ptr<Encoder>>(std::shared_ptr<const compute::Backend>)> on;
+    std::function<Result<void>(const Encoder&, const std::atomic<bool>* stop)> encode;
+    /// An encoding is waited for up to this many times the shortest so far, a number and how it is written.
+    std::pair<double, std::string_view> patience{20.0, "twenty"};
+};
+
+/// An encoder on the backend the options ask for; left to choose, on the backend where one whole
+/// encoding is measured to be the fastest.
 ///
 /// Each backend is measured alone: its encoder is made, timed, and given back with what it
 /// placed before the next is made, so that the weights are never held once for each backend,
@@ -213,19 +251,15 @@ struct EncoderPrepared {
 /// up when its block ends: until then it did the work of any encoding, so what is known of it is
 /// that its whole encoding takes longer than that, and it cannot be chosen. Fails with the
 /// reason when no backend holds a plan.
-[[nodiscard]] Result<EncoderPrepared> prepareEncoder(compute::WeightsSource weights, VisionEncoderConfig config, BackendKind kind = BackendKind::Fastest,
-                                                     std::optional<std::size_t> adapter = std::nullopt, std::shared_ptr<EventStream> events = nullptr) {
+template <typename Encoder>
+[[nodiscard]] Result<Prepared<Encoder>> prepareFrom(EncoderProgram asked, const EncoderMade<Encoder>& make, BackendKind kind, std::optional<std::size_t> adapter,
+                                                    std::shared_ptr<EventStream> events) {
     using namespace compute;
-    auto asked = traceEncoder(weights, config);
-    if (!asked) {
-        return std::unexpected(asked.error());
-    }
     const auto machine = surveyMachine();
     if (!machine) {
         return std::unexpected(machine.error());
     }
-    const std::vector<float> image = patternedImage(asked->side);
-    using Maker = std::function<Result<std::shared_ptr<const Backend>>()>;
+    using Maker = std::function<Result<std::shared_ptr<const Backend>>(std::shared_ptr<EventStream>)>;
     struct Made {
         EncoderOffer offer;
         Maker backend; ///< Makes the backend again: nothing of it is kept while the others are measured.
@@ -241,21 +275,24 @@ struct EncoderPrepared {
             one.error = error;
             made.push_back(std::move(one));
         };
-        const auto backend = one.backend();
+        // What it holds while it is measured is told to a stream of its own.
+        const auto said = std::make_shared<EventStream>();
+        const auto backend = one.backend(said);
         if (!backend) {
             refuse(backend.error());
             return;
         }
         one.offer.device = (*backend)->device();
         const auto vulkan = std::dynamic_pointer_cast<const VulkanBackend>(*backend);
-        const Executor executor = executorOf(**backend, accelerator, vulkan ? std::optional{vulkan->largestTensorBytes()} : std::nullopt);
-        auto plan = planOn(asked->program, executor, machine->inventory, measureLinksFor(asked->program, executor, *machine), asked->reading);
+        const Executor executor = executorOf(**backend, accelerator, vulkan ? std::optional{vulkan->largestTensorBytes()} : std::nullopt,
+                                             vulkan ? std::optional{VulkanBackend::largeAttention} : std::nullopt);
+        auto plan = planOn(asked.program, executor, machine->inventory, measureLinksFor(asked.program, executor, *machine), asked.reading);
         if (!plan) {
             refuse(plan.error());
             return;
         }
         one.offer.candidate.plan = std::move(*plan);
-        const auto encoder = VisionEncoder::create(weights, config, *backend);
+        const auto encoder = make.on(*backend);
         if (!encoder) {
             refuse(encoder.error());
             return;
@@ -265,19 +302,23 @@ struct EncoderPrepared {
             std::optional<double> bound;
             for (const Made& other : made) {
                 if (other.offer.candidate.step && !other.offer.givenUp) {
-                    bound = std::min(bound.value_or(std::numeric_limits<double>::infinity()), 20.0 * other.offer.candidate.step->medianSeconds);
+                    bound = std::min(bound.value_or(std::numeric_limits<double>::infinity()), make.patience.first * other.offer.candidate.step->medianSeconds);
                 }
             }
-            const TimedEncoding timed = encodeWithin(**encoder, image, asked->side, bound);
+            const TimedEncoding timed = encodeWithin([&](const std::atomic<bool>* stop) { return make.encode(**encoder, stop); }, bound);
             const Result<void>& encoded = timed.encoded;
             const double seconds = timed.seconds;
+            const Totals totals = said->totals();
+            if (const auto most = totals.mostHeld.find((*backend)->domain().value); most != totals.mostHeld.end() && most->second > 0) {
+                one.offer.held = static_cast<std::uint64_t>(most->second);
+            }
             if (!encoded && encoded.error().code != ErrorCode::NotReady) {
                 one.offer.candidate.reason = encoded.error().message;
             } else {
                 one.offer.givenUp = !encoded;
-                one.offer.candidate.step = LinkMeasure{.transferBytes = asked->program.placedBytesPerStep, .passes = 1, .medianSeconds = seconds, .percentile95Seconds = seconds};
+                one.offer.candidate.step = LinkMeasure{.transferBytes = asked.program.placedBytesPerStep, .passes = 1, .medianSeconds = seconds, .percentile95Seconds = seconds};
                 if (one.offer.givenUp) {
-                    one.offer.candidate.reason = std::format("{}: not ended after twenty times the shortest so far", encoded.error().message);
+                    one.offer.candidate.reason = std::format("{}: not ended after {} times the shortest so far", encoded.error().message, make.patience.second);
                 }
             }
         }
@@ -287,19 +328,19 @@ struct EncoderPrepared {
 
     if (computesOnACard(kind)) {
         const auto accelerator = adapter ? adapter : machine->firstVulkanAccelerator();
-        offer(kind == BackendKind::VulkanHalf ? "Vulkan in 16-bit floats" : "Vulkan", [&] { return makeVulkanBackend(*machine, adapter, events, precisionOf(kind)); }, accelerator);
+        offer(kind == BackendKind::VulkanHalf ? "Vulkan in 16-bit floats" : "Vulkan", [&](std::shared_ptr<EventStream> to) { return makeVulkanBackend(*machine, adapter, std::move(to), precisionOf(kind)); }, accelerator);
     } else if (kind != BackendKind::Fastest) {
-        offer(kind == BackendKind::Avx2 ? "AVX2" : kind == BackendKind::Half ? "half-precision" : "reference", [&] { return makeBackend(kind, {}, events); }, std::nullopt);
+        offer(kind == BackendKind::Avx2 ? "AVX2" : kind == BackendKind::Half ? "half-precision" : "reference", [&](std::shared_ptr<EventStream> to) { return makeBackend(kind, {}, std::move(to)); }, std::nullopt);
     } else {
         for (std::size_t accelerator = 0; accelerator < machine->inventory.accelerators.size(); ++accelerator) {
             if (machine->vulkanAdapterOf(accelerator)) {
-                offer(std::format("Vulkan on accelerator {}", accelerator), [&, accelerator] { return makeVulkanBackend(*machine, accelerator, events); }, accelerator);
+                offer(std::format("Vulkan on accelerator {}", accelerator), [&, accelerator](std::shared_ptr<EventStream> to) { return makeVulkanBackend(*machine, accelerator, std::move(to)); }, accelerator);
             }
         }
         if (makeBackend(BackendKind::Avx2, {}, nullptr)) {
-            offer("AVX2", [&] { return makeBackend(BackendKind::Avx2, {}, events); }, std::nullopt);
+            offer("AVX2", [](std::shared_ptr<EventStream> to) { return makeBackend(BackendKind::Avx2, {}, std::move(to)); }, std::nullopt);
         }
-        offer("reference", [&] { return makeBackend(BackendKind::Reference, {}, events); }, std::nullopt);
+        offer("reference", [](std::shared_ptr<EventStream> to) { return makeBackend(BackendKind::Reference, {}, std::move(to)); }, std::nullopt);
     }
 
     std::size_t chosen = 0;
@@ -324,17 +365,17 @@ struct EncoderPrepared {
         return std::unexpected(*made.front().error);
     }
     // The one chosen is made again, alone.
-    auto backend = made[chosen].backend();
+    auto backend = made[chosen].backend(std::move(events));
     if (!backend) {
         return std::unexpected(backend.error());
     }
-    auto encoder = VisionEncoder::create(weights, config, *backend);
+    auto encoder = make.on(*backend);
     if (!encoder) {
         return std::unexpected(encoder.error());
     }
-    EncoderPrepared prepared{.encoder = std::move(*encoder),
+    Prepared<Encoder> prepared{.encoder = std::move(*encoder),
                              .backend = std::move(*backend),
-                             .asked = std::move(*asked),
+                             .asked = std::move(asked),
                              .plan = *made[chosen].offer.candidate.plan,
                              .offers = {},
                              .choice = std::move(choice)};
@@ -345,6 +386,42 @@ struct EncoderPrepared {
         }
     }
     return prepared;
+}
+
+/// The image encoder of a weights file, prepared for the square image its positions are for.
+[[nodiscard]] Result<EncoderPrepared> prepareEncoder(compute::WeightsSource weights, VisionEncoderConfig config, BackendKind kind = BackendKind::Fastest,
+                                                     std::optional<std::size_t> adapter = std::nullopt, std::shared_ptr<EventStream> events = nullptr) {
+    auto asked = traceEncoder(weights, config);
+    if (!asked) {
+        return std::unexpected(asked.error());
+    }
+    const std::size_t side = asked->side;
+    const EncoderMade<VisionEncoder> make{.on = [=](std::shared_ptr<const compute::Backend> backend) { return VisionEncoder::create(weights, config, std::move(backend)); },
+                                          .encode = [side, image = patternedImage(side)](const VisionEncoder& encoder, const std::atomic<bool>* stop) -> Result<void> {
+                                              if (const auto encoded = encoder.encode(image, side, side, stop); !encoded) {
+                                                  return std::unexpected(encoded.error());
+                                              }
+                                              return {};
+                                          }};
+    return prepareFrom<VisionEncoder>(std::move(*asked), make, kind, adapter, std::move(events));
+}
+
+/// The video encoder of a weights file, prepared for videos of `shape`, whose frames are squares.
+[[nodiscard]] Result<VideoEncoderPrepared> prepareVideoEncoder(compute::WeightsSource weights, VideoEncoderConfig config, VideoShape shape, BackendKind kind = BackendKind::Fastest,
+                                                               std::optional<std::size_t> adapter = std::nullopt, std::shared_ptr<EventStream> events = nullptr) {
+    auto asked = traceVideoEncoder(weights, config, shape);
+    if (!asked) {
+        return std::unexpected(asked.error());
+    }
+    const EncoderMade<VideoEncoder> make{.on = [=](std::shared_ptr<const compute::Backend> backend) { return VideoEncoder::create(weights, config, shape, std::move(backend)); },
+                                         .encode = [video = patternedVideo(shape)](const VideoEncoder& encoder, const std::atomic<bool>* stop) -> Result<void> {
+                                             if (const auto encoded = encoder.encode(video, stop); !encoded) {
+                                                 return std::unexpected(encoded.error());
+                                             }
+                                             return {};
+                                         },
+                                         .patience = {3.0, "three"}}; // an encoding of a video takes seconds where that of an image takes a tenth of one
+    return prepareFrom<VideoEncoder>(std::move(*asked), make, kind, adapter, std::move(events));
 }
 
 /// What an encoder is made of and asks of a backend: what is known of it before any computes it.
@@ -385,7 +462,8 @@ struct EncoderPrepared {
 
 /// What `worldbolt --encoder-info` prints: what the encoder is, what it asks of a backend, the
 /// backends it was offered with the time of an encoding on each, and the plan it is given.
-[[nodiscard]] std::string describeEncoder(const EncoderPrepared& prepared, std::string_view file, std::string_view digest) {
+template <typename Encoder>
+[[nodiscard]] std::string describeEncoder(const Prepared<Encoder>& prepared, std::string_view file, std::string_view digest) {
     std::string text = describeAsked(prepared.asked, file, digest);
     text += std::format("chosen      {}\n", prepared.choice);
     for (std::size_t i = 0; i < prepared.offers.size(); ++i) {
@@ -398,7 +476,8 @@ struct EncoderPrepared {
         } else if (offer.givenUp) {
             said = std::format("over {:.2f} s, {}", candidate.step ? candidate.step->medianSeconds : 0.0, candidate.reason);
         } else if (candidate.step) {
-            said = std::format("{:.3f} s for one image", candidate.step->medianSeconds);
+            said = std::format("{:.3f} s for one {}{}", candidate.step->medianSeconds, prepared.asked.video ? "video" : "image",
+                               offer.held ? std::format("; it held {} at most", compute::planBytes(*offer.held)) : std::string{});
         } else if (!candidate.reason.empty()) {
             said = std::format("not measured: {}", candidate.reason);
         } else {
@@ -900,9 +979,9 @@ private:
     return text;
 }
 
-/// Reads a weights file and says what its video encoder is and asks of a backend for a video of `shape`. Nothing is
-/// computed: no plan is made for it.
-[[nodiscard]] Result<std::string> videoEncoderReport(const std::filesystem::path& file, std::size_t heads, VideoShape shape, std::optional<LaneKind> byParts = std::nullopt) {
+/// Reads a weights file, prepares its video encoder for videos of `shape` and describes it.
+[[nodiscard]] Result<std::string> videoEncoderReport(const std::filesystem::path& file, std::size_t heads, VideoShape shape, BackendKind kind, std::optional<std::size_t> adapter,
+                                                     std::optional<LaneKind> byParts = std::nullopt) {
     const auto weights = EncoderWeights::read(file, byParts);
     if (!weights) {
         return std::unexpected(weights.error());
@@ -914,12 +993,11 @@ private:
     if (!encodesVideos(weights->source())) {
         return fail(ErrorCode::Unsupported, std::format("'{}' holds no video encoder: --encoder-video is for one", file.string()));
     }
-    const auto asked = traceVideoEncoder(weights->source(), {.heads = heads}, shape);
-    if (!asked) {
-        return std::unexpected(asked.error());
+    const auto prepared = prepareVideoEncoder(weights->source(), {.heads = heads}, shape, kind, adapter);
+    if (!prepared) {
+        return std::unexpected(prepared.error());
     }
-    return describeAsked(*asked, file.string(), weights->sha256()) + "plan        none is made for a video encoder yet: what it asks was counted, and nothing was computed\n" +
-           describeTerms(*terms) + "\n" + weights->describeReading();
+    return describeEncoder(*prepared, file.string(), weights->sha256()) + describeTerms(*terms) + "\n" + weights->describeReading();
 }
 
 /// Reads a weights file, prepares its encoder and describes it. With `split`, the encoder is also

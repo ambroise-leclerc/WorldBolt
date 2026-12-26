@@ -33,6 +33,13 @@ struct OperationRecord {
     bool operator==(const OperationRecord&) const = default;
 };
 
+/// What an attention makes on its way: a table of one number for each head, each query and each key, and the
+/// multiplications that give it.
+struct AttentionTable {
+    std::uint64_t numbers{0};
+    std::uint64_t multiplications{0};
+};
+
 /// What a model asks of a backend: once when it is assembled, then at every step.
 struct Program {
     std::uint64_t weightBytes{0};         ///< Placed when the model is assembled, and kept.
@@ -41,6 +48,9 @@ struct Program {
     std::uint64_t resultBytesPerStep{0};  ///< The results of the operations of a step, all together.
     std::uint64_t largestTensorBytes{0};  ///< The largest tensor placed or produced.
     std::vector<OperationRecord> operations{}; ///< The operations of a step, in the order they are asked.
+    /// The table of each attention of a step, in their order: an executor that computes an attention in several kernels
+    /// keeps such tables between them. They follow from the operations, and are no part of the digest.
+    std::vector<AttentionTable> attentions{};
 };
 
 /// The digest of a program: two programs with the same digest ask the same of a backend.
@@ -212,7 +222,13 @@ public:
             return fail(ErrorCode::ShapeMismatch, "the operands of an attention do not fit each other");
         }
         // The heads are part of what is asked: two attentions of the same operands and other heads are not the same operation.
-        return record(std::format("attention of {} heads", heads), {&queries, &keys, &values}, {queries.shape()[0], queries.shape()[1]});
+        auto attended = record(std::format("attention of {} heads", heads), {&queries, &keys, &values}, {queries.shape()[0], queries.shape()[1]});
+        if (attended) {
+            const std::lock_guard lock{mutex_};
+            const std::uint64_t numbers = std::uint64_t{heads} * queries.shape()[0] * keys.shape()[0];
+            program_.attentions.push_back({.numbers = numbers, .multiplications = numbers * (queries.shape()[1] / heads)});
+        }
+        return attended;
     }
 
 private:
@@ -282,18 +298,37 @@ struct Executor {
     /// takes transfers. False when it computes on what the program reads.
     bool holdsItsTensors{false};
     std::optional<std::uint64_t> largestTensorBytes{}; ///< Absent: no limit of its own.
+    /// The multiplications of an attention from which it is computed at once, with what was asked before it, and what is
+    /// kept between kernels given back. Absent: it may all be kept until the step is fetched.
+    std::optional<std::uint64_t> attentionAtOnce{};
 };
 
 /// The executor a backend is, on the accelerator the inventory numbers `accelerator`.
 [[nodiscard]] Executor executorOf(const Backend& backend, std::optional<std::size_t> accelerator = {},
-                                  std::optional<std::uint64_t> largestTensorBytes = {}) {
+                                  std::optional<std::uint64_t> largestTensorBytes = {}, std::optional<std::uint64_t> attentionAtOnce = {}) {
     return {.name = std::string{backend.name()},
             .device = backend.device(),
             .accelerator = accelerator,
             .domain = backend.domain(),
             .precision = backend.precision(),
             .holdsItsTensors = accelerator.has_value(),
-            .largestTensorBytes = largestTensorBytes};
+            .largestTensorBytes = largestTensorBytes,
+            .attentionAtOnce = attentionAtOnce};
+}
+
+/// The most numbers of the tables of attentions that `executor` keeps together: those of the attentions that wait for
+/// one that is computed at once, and that one.
+[[nodiscard]] std::uint64_t tablesTogether(const Program& program, const Executor& executor) {
+    std::uint64_t together = 0;
+    std::uint64_t most = 0;
+    for (const AttentionTable& table : program.attentions) {
+        together += table.numbers;
+        most = std::max(most, together);
+        if (executor.attentionAtOnce && table.multiplications >= *executor.attentionAtOnce) {
+            together = 0;
+        }
+    }
+    return most;
 }
 
 /// The links measured on a machine that a plan may rely on. A link that is absent, or has no
@@ -460,7 +495,7 @@ struct WeightsInHost {
 /// transfers, each on a link that must have been measured.
 ///
 /// Fails with Unsupported, and the reason, when the plan would keep more in a memory domain than
-/// the domain has available, when a tensor is larger than the executor accepts, or when a
+/// the domain has available, when a tensor or the table of an attention is larger than the executor accepts, or when a
 /// transfer relies on a link that was not measured; and with InvalidArgument when the executor
 /// names an accelerator or a domain the inventory does not have.
 [[nodiscard]] Result<ExecutionPlan> planOn(const Program& program, const Executor& executor, const Inventory& inventory,
@@ -487,6 +522,19 @@ struct WeightsInHost {
                                 planBytes(held(program.largestTensorBytes)), executor.name, planBytes(*executor.largestTensorBytes)));
     }
 
+    // An executor that holds its tensors computes an attention in kernels, and keeps two tables between them: the products,
+    // in 32-bit floats at any precision, and the weights they become.
+    std::uint64_t largest = 0;
+    for (const AttentionTable& table : program.attentions) {
+        largest = std::max(largest, table.numbers);
+    }
+    const std::uint64_t products = executor.holdsItsTensors ? largest * sizeof(float) : 0;
+    if (executor.largestTensorBytes && products > *executor.largestTensorBytes) {
+        return fail(ErrorCode::Unsupported,
+                    std::format("the program has an attention whose products take {}, and the {} backend holds at most {} in one tensor", planBytes(products), executor.name,
+                                planBytes(*executor.largestTensorBytes)));
+    }
+
     ExecutionPlan plan{.executor = executor,
                        .programDigest = digestOf(program),
                        .operations = program.operations.size(),
@@ -502,6 +550,8 @@ struct WeightsInHost {
         hold(executor.domain, "of weights, placed once", held(program.weightBytes));
         hold(executor.domain, "placed at each step", held(program.placedBytesPerStep));
         hold(executor.domain, "of results of a step, kept until the step is fetched", held(program.resultBytesPerStep));
+        const std::uint64_t together = tablesTogether(program, executor) * sizeof(float);
+        hold(executor.domain, "between the kernels of attentions, at most together", together + held(together));
         hold(hostDomain, "on its way to the executor at each step", held(program.placedBytesPerStep));
         hold(hostDomain, "on its way back at each step", held(program.fetchedBytesPerStep));
         hold(hostDomain, "fetched at each step", program.fetchedBytesPerStep);
