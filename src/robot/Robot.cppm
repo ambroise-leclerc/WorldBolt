@@ -91,11 +91,11 @@ struct TissueDrift {
     /// `amplitudeMetres` it goes, as a part of them.
     static constexpr double unevenness = 0.3;
 
-    /// The shortest cycle a drift has: the cycles of an uneven one are gone through one by one, and a time that is no
+    /// The shortest period a drift is given, a cycle of an uneven one lasting as much less as `unevenness` says: the cycles of an uneven one are gone through one by one, and a time that is no
     /// part of what it is taken from would never end them.
     static constexpr double shortestPeriodSeconds = 0.1;
 
-    /// Where the tissue is, from where it is at 0 seconds. It stays there with a cycle shorter than the shortest.
+    /// Where the tissue is, from where it is at 0 seconds. It stays there with a period shorter than that.
     [[nodiscard]] double at(double seconds) const noexcept {
         if (!(periodSeconds >= shortestPeriodSeconds)) {
             return 0.0;
@@ -177,12 +177,19 @@ private:
 
 /// A drift in words, after "the tissue".
 [[nodiscard]] std::string describe(const TissueDrift& drift) {
-    // With all the digits it was asked with, for two drifts are told apart by these words: "4.0", "2.54".
-    const auto said = [](double number) {
-        std::string digits = std::format("{:.12g}", number);
-        return digits.find_first_of(".e") == std::string::npos ? digits + ".0" : digits;
+    // With the fewest decimals that give the number back, for two drifts are told apart by these words: "4.0", "2.54".
+    const auto said = [](double number, double parts) {
+        std::string digits;
+        for (int decimals = 1; decimals <= 24; ++decimals) {
+            digits = std::format("{:.{}f}", number * parts, decimals);
+            double read = 0.0;
+            if (std::from_chars(digits.data(), digits.data() + digits.size(), read).ec == std::errc{} && read / parts == number) {
+                break;
+            }
+        }
+        return digits;
     };
-    return std::format("drifts {} mm to each side in {} s{}", said(drift.amplitudeMetres * 1e3), said(drift.periodSeconds),
+    return std::format("drifts {} mm to each side in {} s{}", said(drift.amplitudeMetres, 1000.0), said(drift.periodSeconds, 1.0),
                        drift.pace == DriftPace::Regular   ? ""
                        : drift.pace == DriftPace::Resting ? ", resting on one side"
                                                           : ", resting on one side, each cycle lasting and going as far as that by 30 % more or less at most");
