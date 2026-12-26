@@ -48,7 +48,7 @@ worldbolt_add_spec(compute_spec
     compute/LanesSpec.cpp
     compute/EngineSpec.cpp)
 worldbolt_add_spec(recording_spec recording/RecordingSpec.cpp)
-worldbolt_add_spec(sources_spec sources/SourcesSpec.cpp sources/NiftiSpec.cpp sources/MetaImageSpec.cpp sources/DicomSpec.cpp
+worldbolt_add_spec(sources_spec sources/SourcesSpec.cpp sources/NiftiSpec.cpp sources/MetaImageSpec.cpp sources/InflateSpec.cpp sources/DicomSpec.cpp
     sources/SimulatedSpec.cpp)
 worldbolt_add_spec(models_spec models/ModelsSpec.cpp models/LearnedSpec.cpp models/VisionSpec.cpp models/VideoSpec.cpp models/TermsSpec.cpp)
 target_compile_definitions(models_spec PRIVATE WORLDBOLT_MODELS_DIR="${PROJECT_SOURCE_DIR}/models"

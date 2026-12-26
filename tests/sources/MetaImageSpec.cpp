@@ -106,6 +106,56 @@ const speclab::Register readsFrames{"A MetaImage file is read frame by frame, it
         .Execute();
 }};
 
+const speclab::Register readsCompressed{"A compressed MetaImage file gives the frames of the same file that is not", "sources,unit", [] {
+    return speclab::Test("SRC-MHA-004")
+        .Then("with its size declared or not, and with a window or without, its frames and its range are those of the file it was made from; damaged, longer or shorter than it declares, it is refused when it is opened", [] {
+            const std::initializer_list<std::int64_t> values{100, 200, 300, 400, 500, 600, 700, 800, 900, 1000, 1100, 1200, 1300, 1400, 1500, 1600, 1700, 1800, 1900, 2000, 2100, 2200, 2300, 2400};
+            // The same 48 bytes, compressed by zlib 1.3.2.
+            const std::vector<std::uint8_t> stream{0x78, 0xDA, 0x4B, 0x61, 0x38, 0xC1, 0xA0, 0xC3, 0x38, 0x81, 0xF1, 0x0B, 0x63, 0x04, 0xD3, 0x1E, 0x26, 0x05, 0xE6, 0x16, 0xE6, 0x17, 0xCC, 0x3E, 0x2C, 0x1B, 0x58, 0x44, 0x58, 0x2B, 0x58, 0xEF, 0xB0, 0x3A, 0xB0, 0x2D, 0x61, 0xE3, 0x60, 0xCF, 0x61, 0xBF, 0xC0, 0x6E, 0xC2, 0x31, 0x83, 0xE3, 0x0F, 0x47, 0x02, 0x27, 0x00, 0x37, 0xD4, 0x0C, 0x9A};
+            const TempFile plain{"plain.mha"};
+            write(plain.path(), sequenceHeader, integers(values, 2));
+            const auto headerOf = [](std::string_view frames, std::string_view more) {
+                return std::format("ObjectType = Image\nNDims = 3\nDimSize = 4 2 {}\nElementType = MET_USHORT\nBinaryData = True\nCompressedData = True\n{}ElementDataFile = LOCAL\n", frames, more);
+            };
+            for (const bool sized : {true, false}) {
+                for (const bool windowed : {true, false}) {
+                    const TempFile file{"compressed.mha"};
+                    std::vector<std::uint8_t> stored = stream;
+                    if (sized) {
+                        stored.insert(stored.end(), {1, 2, 3}); // what follows the size that is declared is not of the elements
+                    }
+                    write(file.path(), headerOf("3", sized ? std::format("CompressedDataSize = {}\n", stream.size()) : ""), stored);
+                    const MetaImageOptions options{.window = windowed ? std::optional{std::pair{0.0, 3000.0}} : std::nullopt};
+                    auto expected = MetaImageSource::open(plain.path(), options);
+                    auto source = MetaImageSource::open(file.path(), options);
+                    Assertions::require(expected.has_value() && source.has_value(), "both files must open: {}", source ? "" : source.error().message);
+                    Assertions::assertTrue((*source)->window() == (*expected)->window() && (*source)->frameCount() == 3U, "the range and the frames are the same");
+                    for (int frame = 0; frame < 3; ++frame) {
+                        Assertions::assertTrue(pixelsOf(**source) == pixelsOf(**expected), "and so are its pixels");
+                    }
+                    const auto ended = (*source)->next();
+                    Assertions::require(!ended.has_value() && ended.error().code == ErrorCode::EndOfStream, "after its last frame the stream ends");
+                }
+            }
+            const auto refused = [&](std::string_view frames, const std::vector<std::uint8_t>& stored, std::string_view said) {
+                for (const bool windowed : {true, false}) {
+                    const TempFile file{"damaged.mha"};
+                    write(file.path(), headerOf(frames, ""), stored);
+                    const auto source = MetaImageSource::open(file.path(), {.window = windowed ? std::optional{std::pair{0.0, 3000.0}} : std::nullopt});
+                    Assertions::require(!source.has_value() && source.error().code == ErrorCode::Format && source.error().message.contains(said) && source.error().message.contains("damaged.mha"),
+                                        "it is refused with '{}': {}", said, source ? "opened" : source.error().message);
+                }
+            };
+            refused("2", stream, "holds more than what was declared");
+            refused("4", stream, "ends before what was declared");
+            std::vector<std::uint8_t> wrongSum = stream;
+            wrongSum.back() ^= 1U;
+            refused("3", wrongSum, "its sum is not that of what it holds");
+            refused("3", {stream.begin(), stream.end() - 6}, "ends");
+        })
+        .Execute();
+}};
+
 const speclab::Register readsEveryType{"A MetaImage file is read in each of the element types the reader accepts", "sources,unit", [] {
     return speclab::Test("SRC-MHA-002")
         .Then("signed and unsigned integers of 8, 16 and 32 bits and floats of 32 and 64 bits give their values; what is not a number is shown black; a file of one value is shown black", [] {
@@ -210,7 +260,12 @@ const speclab::Register refusesWhatItDoesNotRead{"A MetaImage file the reader do
             };
             const std::vector<std::uint8_t> eight(8, 0);
             const std::string sound = "NDims = 2\nDimSize = 4 2\nElementType = MET_UCHAR\n";
-            refused(sound + "CompressedData = True\nElementDataFile = LOCAL\n", ErrorCode::Unsupported, "compressed", eight);
+            refused(sound + "CompressedData = True\nElementDataFile = LOCAL\n", ErrorCode::Format, "compressed stream is damaged", eight);
+            refused(sound + "CompressedData = True\nElementDataFile = LOCAL\n", ErrorCode::Unsupported, "gzip", std::vector<std::uint8_t>{0x1F, 0x8B, 8, 0});
+            refused(sound + "CompressedData = True\nCompressedDataSize = 9\nElementDataFile = LOCAL\n", ErrorCode::Format, "shorter than the compressed elements it declares", eight);
+            refused(sound + "CompressedData = True\nCompressedDataSize = nine\nElementDataFile = LOCAL\n", ErrorCode::Format, "'nine' bytes", eight);
+            // Eight bytes cannot stand for four thousand million: refused before a byte is held for them.
+            refused("NDims = 3\nDimSize = 4096 4096 256\nElementType = MET_UCHAR\nCompressedData = True\nElementDataFile = LOCAL\n", ErrorCode::Format, "shorter than the frames it declares", eight);
             refused(sound + "ElementDataFile = sequence.raw\n", ErrorCode::Unsupported, "another file");
             refused(sound + "ElementNumberOfChannels = 3\nElementDataFile = LOCAL\n", ErrorCode::Unsupported, "3 channels", eight);
             refused(sound + "BinaryData = False\nElementDataFile = LOCAL\n", ErrorCode::Unsupported, "as text", eight);

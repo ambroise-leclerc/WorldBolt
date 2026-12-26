@@ -30,7 +30,7 @@
 // A manifest is treated as untrusted: every line is bounded, a path may not leave the folder, and
 // the count of the last line must hold, so that a manifest cut short is not a shorter set.
 //
-// What is read is what the workshop reads: MetaImage sequences, uncompressed (ADR-019). The
+// What is read is what the workshop reads: MetaImage sequences, compressed or not (ADR-019). The
 // reader keeps no element about a patient; whoever imports a set of acquired images answers for
 // the right to hold it, and no recording is ever committed.
 

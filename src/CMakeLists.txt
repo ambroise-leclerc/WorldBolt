@@ -38,6 +38,7 @@ target_sources(worldbolt
             recording/Recording.cppm
             sources/Sources.cppm
             sources/Nifti.cppm
+            sources/Inflate.cppm
             sources/MetaImage.cppm
             sources/Dicom.cppm
             sources/Simulated.cppm

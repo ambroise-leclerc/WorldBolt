@@ -25,14 +25,12 @@ reading a set says nothing of what may be done with it: its licence is read by a
 D6).
 
 ## Decision
-1. **The workshop reads MetaImage with its own reader**, in C++, with no library: uncompressed
-   elements that follow the header in the same file, of one channel, as integers of 8, 16 or 32
+1. **The workshop reads MetaImage with its own reader**, in C++, with no library: elements that
+   follow the header in the same file, of one channel, as integers of 8, 16 or 32
    bits or floats of 32 or 64 bits, in either byte order. Two dimensions are one frame; three, one
    frame for each plane along the last, in the order they are stored.
-2. **What it does not read, it refuses with the reason**: compressed elements, elements in another
-   file, several channels, elements as text, other dimensions, other element types. No zlib is
-   linked for it: a runtime dependency is weighed against what it reads, and nothing was
-   downloaded yet that needs it.
+2. **What it does not read, it refuses with the reason**: elements in another file, several
+   channels, elements as text, other dimensions, other element types.
 3. **It keeps the lines it needs to show pixels, and ignores every other line of the header.**
    Nothing of them is shown, recorded or logged.
 4. **The pose of the probe that a tracked sequence states for each frame is not read**, and no
@@ -47,25 +45,41 @@ D6).
 7. **Values are shown between the smallest and the largest of the file**, or in a window the user
    gives, as for a NIfTI volume. The file does not say when its frames were taken: no rate is
    stated, and a frame has the time of its rank.
+8. *(added on 2026-12-26)* **Compressed elements are read, by a decoder of the workshop's own.** They
+   are one stream in the zlib format (RFC 1950 and 1951) for all the frames. Until this day they were
+   refused, and zlib was to be linked once a set needed it: the decoder is a few hundred lines that
+   can be read, and spares a runtime dependency its place in the SOUP list. It only reads. It holds
+   the last 32 KiB that came out and a part of the file, never the whole. The file is read once
+   whole when it is opened, so that a damaged one is refused there and not in the middle of a
+   session; a header that declares more than the format could draw from the bytes that are there is
+   refused before anything is held for it. The gzip format is refused with its name.
 
 ## Alternatives Considered
 - **ITK, or another library that reads the format whole**: a large runtime dependency for a format
   whose uncompressed form is a few lines of text and an array.
-- **Linking zlib to read compressed files**: postponed until a set that is wanted needs it; then a
-  pinned dependency with its own entry in the SOUP list.
+- **Linking zlib to read compressed files**: a runtime dependency to identify, follow and answer
+  for, where reading alone is a few hundred lines (point 8).
 - **A converter outside the workshop, in Python**: the workshop avoids Python dependencies, and a
   converter would be one more thing between a set and what is measured on it.
 
 ## Consequences
-- A sequence of acquired images distributed as an uncompressed `.mha` file is a source like any
+- A sequence of acquired images distributed as a `.mha` file, compressed or not, is a source like any
   other: the reference predictors and the learned ones are measured on it with no other step.
-- A set distributed compressed, or as `.mhd` with a raw file, is not read: it has to be rewritten
+- A set distributed as `.mhd` with a raw file is not read: it has to be rewritten
   by another tool first, and that tool is then part of where the data came from.
 - A model told the motion of the probe is told nothing on such a sequence, since the poses are not
   read.
 
 ## Verification
 `sources_spec`: SRC-MHA-001 (frames, byte orders, a window, what the stream says), SRC-MHA-002
-(every element type), SRC-MHA-003 (what is refused, with the reason). Every file is built in the
+(every element type), SRC-MHA-003 (what is refused, with the reason), SRC-MHA-004 (compressed
+files), SRC-INFLATE-001 and SRC-INFLATE-002 (the decoder: streams made by zlib, and damaged ones). Every file is built in the
 scenarios, byte by byte: no file of real data is used or needed. `app_spec`: a run on such a file
 (APP-MHA-001). No public set was read with it: that is epic D2.
+
+Tried once by hand, outside the scenarios, on 2026-12-26, against zlib 1.3.2: 400
+files compressed at four levels, with five strategies and two sizes of window and of memory, from
+five kinds of content, each gave the same recording as the same file uncompressed; of 1,500 files
+damaged at random, one was unharmed and the others were refused. A file of 105 MB of elements in
+70 MB took 1.2 s to open and give its first frame, for 0.3 s uncompressed, on the development
+machine.
