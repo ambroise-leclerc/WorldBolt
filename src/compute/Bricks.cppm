@@ -159,4 +159,48 @@ struct PlaceTurns {
     [[nodiscard]] Result<Tensor> apply(const Backend& backend, const Tensor& rows) const { return backend.turnPairs(rows, cosines, sines); }
 };
 
+/// The numbers an attention adds to its products to say how one place of an image looks at another, which depend on how far
+/// apart the two are and on nothing else, as BEiT does (roadmap, W5).
+///
+/// The tokens are one for the whole image, then the patches of a grid, row after row. `table` has a row for each way two
+/// patches can be apart, and a column for each head: (2 down - 1) (2 across - 1) rows, for a patch that asks i rows below
+/// and j columns right of the one it looks at the row (i + down - 1) (2 across - 1) + j + across - 1; then three more, for
+/// the image looking at a patch, a patch looking at the image, and the image looking at itself.
+struct PlacesApart {
+    /// The bias of an attention, [heads, tokens, tokens]: the token that asks, then the one it looks at.
+    [[nodiscard]] static Result<Tensor> bias(const Tensor& table, std::size_t across, std::size_t down) {
+        const auto numbers = table.floats();
+        if (!numbers) {
+            return std::unexpected(numbers.error());
+        }
+        if (across == 0 || down == 0 || table.rank() != 2 || table.shape()[1] == 0 || table.shape()[0] != (2 * down - 1) * (2 * across - 1) + 3) {
+            return fail(ErrorCode::ShapeMismatch, std::format("a table {} is not that of the places of {}x{} patches apart from each other", table.shape(), across, down));
+        }
+        const std::size_t heads = table.shape()[1];
+        const std::size_t tokens = 1 + across * down;
+        const std::size_t apart = table.shape()[0] - 3;
+        auto bias = Tensor::create({heads, tokens, tokens});
+        if (!bias) {
+            return bias;
+        }
+        const auto into = *bias->floats();
+        for (std::size_t asking = 0; asking < tokens; ++asking) {
+            for (std::size_t asked = 0; asked < tokens; ++asked) {
+                std::size_t row = 0;
+                if (asking == 0 || asked == 0) {
+                    row = asking != 0 ? apart + 1 : asked != 0 ? apart : apart + 2;
+                } else {
+                    const std::size_t from = asking - 1;
+                    const std::size_t to = asked - 1;
+                    row = (from / across + down - 1 - to / across) * (2 * across - 1) + from % across + across - 1 - to % across;
+                }
+                for (std::size_t head = 0; head < heads; ++head) {
+                    into[(head * tokens + asking) * tokens + asked] = (*numbers)[row * heads + head];
+                }
+            }
+        }
+        return bias;
+    }
+};
+
 } // namespace worldbolt::compute

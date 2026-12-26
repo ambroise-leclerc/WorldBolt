@@ -114,6 +114,13 @@ tolerates.
     row and the column of a token. The operation does not take one angle for each pair, as a
     rotation would: the published model it is for has two, and with one the engine would compute
     another model.
+12. *(added on 2026-12-26)* **A place told by a bias is an operation too, and its table a brick.** The
+    encoder USFM (roadmap, W5) tells no token its position and turns none: it adds to the product of
+    two tokens a number that depends on how far apart they are. `biasedAttention` takes that number for
+    each head, each query and each key, and knows nothing of an image; the brick `PlacesApart` makes
+    them from the table of the weights. It is an operation of its own and not an attention with an
+    operand that may be missing, so that a backend that does not compute it says so. The processor's
+    backends compute it.
 
 ## Alternatives Considered
 - **ONNX Runtime** (the first text of this record). A model is an opaque graph; two vendor stacks

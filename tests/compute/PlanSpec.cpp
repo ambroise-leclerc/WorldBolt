@@ -481,9 +481,17 @@ const speclab::Register tracesATransformer{"The tracing backend records the oper
                                        refused(tracing.normaliseRows(rows, weight, bias, -1.0F), ErrorCode::InvalidArgument),
                                    "a weight of another size, and something negative added to a variance");
             Assertions::assertTrue(refused(tracing.turnPairs(rows, placed({5, 6}), placed({5, 6})), ErrorCode::ShapeMismatch), "cosines that do not fit the rows");
+            // With a bias, another operation, which names it among its operands and keeps the same table.
+            const auto before = tracing.program();
+            Assertions::require(tracing.biasedAttention(rows, keys, keys, placed({4, 5, 7})).has_value(), "an attention with a bias is recorded");
+            const Program biased = tracing.program();
+            Assertions::assertTrue(biased.operations.back() == OperationRecord{.name = "biased attention of 4 heads", .operands = {{5, 8}, {7, 8}, {7, 8}, {4, 5, 7}}, .result = {5, 8}} &&
+                                       biased.attentions.size() == before.attentions.size() + 1 && biased.attentions.back().numbers == 4 * 5 * 7,
+                                   "by its name, with its bias and its table");
+            Assertions::assertTrue(refused(tracing.biasedAttention(rows, keys, keys, placed({4, 7, 5})), ErrorCode::ShapeMismatch), "a bias that does not fit");
             const auto unplaced = Tensor::create({5, 8});
             Assertions::assertTrue(refused(tracing.normaliseRows(*unplaced, weight, bias, 0.0F), ErrorCode::InvalidArgument), "an operand that was not placed");
-            Assertions::assertEqual(std::size_t{2}, tracing.program().operations.size());
+            Assertions::assertEqual(std::size_t{3}, tracing.program().operations.size());
             Assertions::require(tracing.turnPairs(rows, placed({5, 4}), placed({5, 4})).has_value(), "pairs turned by groups of four columns");
             Assertions::assertTrue(tracing.program().operations.back() == OperationRecord{.name = "turn_pairs", .operands = {{5, 8}, {5, 4}, {5, 4}}, .result = {5, 8}}, "are recorded with their shapes");
         })

@@ -209,6 +209,21 @@ public:
         return record("turn_pairs", {&input, &cosines, &sines}, {input.shape().begin(), input.shape().end()});
     }
     [[nodiscard]] Result<Tensor> attention(const Tensor& queries, const Tensor& keys, const Tensor& values, std::size_t heads) const override {
+        return attended(queries, keys, values, heads, nullptr);
+    }
+    [[nodiscard]] Result<Tensor> biasedAttention(const Tensor& queries, const Tensor& keys, const Tensor& values, const Tensor& bias) const override {
+        if (const auto mine = own(bias); !mine) {
+            return std::unexpected(mine.error());
+        }
+        if (const auto fits = biasFits(queries, keys, bias); !fits) {
+            return std::unexpected(fits.error());
+        }
+        return attended(queries, keys, values, bias.shape()[0], &bias);
+    }
+
+private:
+    /// Records an attention, with a bias or with none.
+    [[nodiscard]] Result<Tensor> attended(const Tensor& queries, const Tensor& keys, const Tensor& values, std::size_t heads, const Tensor* bias) const {
         if (const auto mine = own(queries, keys, values); !mine) {
             return std::unexpected(mine.error());
         }
@@ -222,16 +237,17 @@ public:
             return fail(ErrorCode::ShapeMismatch, "the operands of an attention do not fit each other");
         }
         // The heads are part of what is asked: two attentions of the same operands and other heads are not the same operation.
-        auto attended = record(std::format("attention of {} heads", heads), {&queries, &keys, &values}, {queries.shape()[0], queries.shape()[1]});
-        if (attended) {
+        const std::vector<std::size_t> shape{queries.shape()[0], queries.shape()[1]};
+        auto result = bias != nullptr ? record(std::format("biased attention of {} heads", heads), {&queries, &keys, &values, bias}, shape)
+                                      : record(std::format("attention of {} heads", heads), {&queries, &keys, &values}, shape);
+        if (result) {
             const std::lock_guard lock{mutex_};
             const std::uint64_t numbers = std::uint64_t{heads} * queries.shape()[0] * keys.shape()[0];
             program_.attentions.push_back({.numbers = numbers, .multiplications = numbers * (queries.shape()[1] / heads)});
         }
-        return attended;
+        return result;
     }
 
-private:
     /// What a traced tensor holds: nothing, in the name of this backend.
     class Nothing final : public HeldElements {
     public:

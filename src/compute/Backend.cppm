@@ -134,6 +134,13 @@ public:
         return fail(ErrorCode::Unsupported, std::format("the {} backend does not compute attention", name()));
     }
 
+    /// The same attention with a number added to each product before its softmax, once it is divided: `bias` [h, t, s]
+    /// has one for each of its h heads, each row of the queries and each row of the keys. It is how a model says that a
+    /// token looks more at one place than at another, whatever the two hold (roadmap, W5).
+    [[nodiscard]] virtual Result<Tensor> biasedAttention(const Tensor& /*queries*/, const Tensor& /*keys*/, const Tensor& /*values*/, const Tensor& /*bias*/) const {
+        return fail(ErrorCode::Unsupported, std::format("the {} backend does not compute an attention with a bias", name()));
+    }
+
     /// The elements of each row of `input` [rows, n] turned two by two, by the `cosines` and the
     /// `sines` of the row, [rows, d] both, d even and n a multiple of it: every d columns of a row
     /// take the same ones. Of a pair a, b at columns j and j + 1, the first becomes
@@ -154,6 +161,19 @@ public:
     if (d % 2 != 0 || input.shape()[1] % d != 0 || cosines.shape()[0] != input.shape()[0] || !std::ranges::equal(cosines.shape(), sines.shape())) {
         return fail(ErrorCode::ShapeMismatch, std::format("rows {}x{} cannot be turned by cosines {}x{} and sines {}x{}", input.shape()[0], input.shape()[1], cosines.shape()[0], d,
                                                           sines.shape()[0], sines.shape()[1]));
+    }
+    return {};
+}
+
+/// Whether these numbers can be added to the products of an attention of these queries and keys, which every backend asks
+/// before it computes. That the operands of the attention fit each other is asked apart.
+[[nodiscard]] Result<void> biasFits(const Tensor& queries, const Tensor& keys, const Tensor& bias) {
+    if (queries.rank() != 2 || keys.rank() != 2 || bias.rank() != 3) {
+        return fail(ErrorCode::ShapeMismatch, "a bias of an attention has a number for each head, each query and each key");
+    }
+    if (bias.shape()[1] != queries.shape()[0] || bias.shape()[2] != keys.shape()[0]) {
+        return fail(ErrorCode::ShapeMismatch, std::format("a bias {}x{}x{} is not that of an attention of {} queries and {} keys", bias.shape()[0], bias.shape()[1], bias.shape()[2],
+                                                          queries.shape()[0], keys.shape()[0]));
     }
     return {};
 }
@@ -380,6 +400,23 @@ public:
     }
 
     [[nodiscard]] Result<Tensor> attention(const Tensor& queries, const Tensor& keys, const Tensor& values, std::size_t heads) const override {
+        return attended(queries, keys, values, heads, {});
+    }
+
+    [[nodiscard]] Result<Tensor> biasedAttention(const Tensor& queries, const Tensor& keys, const Tensor& values, const Tensor& bias) const override {
+        if (const auto fits = biasFits(queries, keys, bias); !fits) {
+            return std::unexpected(fits.error());
+        }
+        const auto b = bias.floats();
+        if (!b) {
+            return std::unexpected(b.error());
+        }
+        return attended(queries, keys, values, bias.shape()[0], *b);
+    }
+
+private:
+    /// Attention with several heads; `bias` is empty, or holds a number for each head, each query and each key.
+    [[nodiscard]] static Result<Tensor> attended(const Tensor& queries, const Tensor& keys, const Tensor& values, std::size_t heads, std::span<const float> bias) {
         const auto q = operand(queries, 2, "the queries of an attention");
         const auto k = operand(keys, 2, "the keys of an attention");
         const auto v = operand(values, 2, "the values of an attention");
@@ -414,7 +451,7 @@ public:
                     for (std::size_t c = 0; c < width; ++c) {
                         product += static_cast<double>((*q)[t * n + first + c]) * static_cast<double>((*k)[s * n + first + c]);
                     }
-                    weights[s] = product * scale;
+                    weights[s] = product * scale + (bias.empty() ? 0.0 : static_cast<double>(bias[(head * asking + t) * asked + s]));
                     largest = std::max(largest, weights[s]);
                 }
                 double sum = 0.0;
@@ -434,7 +471,6 @@ public:
         return result;
     }
 
-private:
     template <typename Function>
     [[nodiscard]] static Result<Tensor> elementwise(const Tensor& input, Function function) {
         const auto x = input.floats();

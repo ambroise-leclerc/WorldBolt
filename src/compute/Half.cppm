@@ -117,6 +117,9 @@ public:
     [[nodiscard]] Result<Tensor> attention(const Tensor& queries, const Tensor& keys, const Tensor& values, std::size_t heads) const override {
         return kept(reference_.attention(queries, keys, values, heads));
     }
+    [[nodiscard]] Result<Tensor> biasedAttention(const Tensor& queries, const Tensor& keys, const Tensor& values, const Tensor& bias) const override {
+        return kept(reference_.biasedAttention(queries, keys, values, bias));
+    }
 
 private:
     /// The same tensor, each value rounded to a 16-bit float.
