@@ -545,16 +545,16 @@ private:
     /// How far the cavity is expected to go in the frames the guidance looks further, from where it
     /// was seen: `at` now, in the frame of the arm, where the motion of the arm is not in it.
     [[nodiscard]] double expectedDrift(std::uint64_t frame, double at) {
+        // The last places are kept whatever foresees: a line goes through them whenever what was learned cannot say.
+        seen_.emplace_back(static_cast<double>(frame), at);
+        if (seen_.size() > trackedFrames) {
+            seen_.erase(seen_.begin());
+        }
         if (by_ == Anticipation::Learns) {
             followed_.see(frame, at);
             if (const auto learned = followed_.expected(ahead_)) {
                 return *learned;
             }
-            // Until enough was seen, along a line.
-        }
-        seen_.emplace_back(static_cast<double>(frame), at);
-        if (seen_.size() > trackedFrames) {
-            seen_.erase(seen_.begin());
         }
         if (seen_.size() < trackedFrames) {
             return 0.0;

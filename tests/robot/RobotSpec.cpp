@@ -164,6 +164,105 @@ const speclab::Register learnsHowItMoves{"Where a number goes is foreseen by how
         .Execute();
 }};
 
+/// Persistence whose prediction of one frame is blank: nothing dark is in it to be found.
+class Blinks final : public WorldModel {
+public:
+    explicit Blinks(std::uint64_t at) : at_{at} {}
+    [[nodiscard]] std::string_view name() const noexcept override { return "blinks"; }
+    [[nodiscard]] Result<void> observe(const Frame& frame) override { return inner_.observe(frame); }
+    [[nodiscard]] Result<Frame> predict(std::uint32_t horizon) const override {
+        auto frame = inner_.predict(horizon);
+        if (frame && frame->sequence() == at_) {
+            std::ranges::fill(frame->pixels(), 1.0F);
+        }
+        return frame;
+    }
+    void reset() noexcept override { inner_.reset(); }
+
+private:
+    std::uint64_t at_;
+    PersistenceModel inner_;
+};
+
+/// Keeps, after each frame, what the guidance estimated and how far beyond it the arm was asked to go.
+class WatchesGuidance final : public Sink {
+public:
+    WatchesGuidance(const GuidanceSink& guiding, const HeldProbe& probe) : guiding_{&guiding}, probe_{&probe} {}
+    [[nodiscard]] Result<void> consume(const Step&) override {
+        if (const auto& last = guiding_->last(); last && last->estimateMetres) {
+            const double place = last->tipMetres + *last->estimateMetres;
+            looks.push_back({.frame = last->frame, .place = place, .further = probe_->holder().commandedMetres() - place});
+        }
+        return {};
+    }
+    [[nodiscard]] Result<void> finish() override { return {}; }
+
+    struct Look {
+        std::uint64_t frame{0};
+        double place{0.0};
+        double further{0.0};
+    };
+    std::vector<Look> looks;
+
+private:
+    const GuidanceSink* guiding_;
+    const HeldProbe* probe_;
+};
+
+const speclab::Register fallsBackOnTheLastPlaces{"A guidance that learns goes along the last places when the cavity was lost", "robot,integration", [] {
+    return speclab::Test("ROB-GUIDE-003")
+        .Then("the cavity is lost at one frame, long after enough was learned: over the 12 frames after it, the arm is asked to go along the straight line through the last 8 places where it was found, and then by what was learned again", [] {
+            if (!ProbeHolder::create().has_value()) {
+                return; // this build has no arm: ROB-ARM-001 covers the refusal
+            }
+            auto arm = ProbeHolder::create();
+            SimulatedUltrasoundConfig config;
+            config.frameCount = 130;
+            constexpr std::uint64_t lost = 100;
+            const double column = config.widthMetres / config.geometry.width;
+            const auto probe = std::make_shared<HeldProbe>(*arm, TissueDrift{.amplitudeMetres = 0.004, .periodSeconds = 4.0}, config.framesPerSecond);
+            auto source = SimulatedUltrasoundSource::create(config, probe);
+            Assertions::require(source.has_value(), "the source must be creatable");
+            Blinks model{lost};
+            Session session{**source, model};
+            session.setActions(*probe);
+            GuidanceSink guiding{probe, GuidanceFrame::Predicted, column, 1.0};
+            guiding.lookAhead(model, 2, Anticipation::Learns);
+            WatchesGuidance watching{guiding, *probe};
+            session.attach(guiding);
+            session.attach(watching);
+            Assertions::require(session.run().has_value(), "the session must run");
+
+            const auto& looks = watching.looks;
+            const auto after = std::ranges::find(looks, lost + 1, &WatchesGuidance::Look::frame);
+            Assertions::require(after != looks.end() && after - looks.begin() > 60 && std::prev(after)->frame == lost - 1, "the cavity was found all along but at the frame {}", lost);
+            // How far the line through the last 8 places goes in two frames, computed here on its own.
+            const auto along = [&](std::size_t now) {
+                double frames = 0.0;
+                double places = 0.0;
+                for (std::size_t i = now - 7; i <= now; ++i) {
+                    frames += static_cast<double>(looks[i].frame) / 8.0;
+                    places += looks[i].place / 8.0;
+                }
+                double product = 0.0;
+                double square = 0.0;
+                for (std::size_t i = now - 7; i <= now; ++i) {
+                    const double from = static_cast<double>(looks[i].frame) - frames;
+                    product += from * (looks[i].place - places);
+                    square += from * from;
+                }
+                return 2.0 * product / square;
+            };
+            const auto first = static_cast<std::size_t>(after - looks.begin());
+            for (std::size_t i = first; i < first + StepsFollowed::order; ++i) {
+                Assertions::assertNear(along(i), looks[i].further, 1e-9, std::format("along the last places at the frame {}", looks[i].frame));
+            }
+            const std::size_t again = first + StepsFollowed::order;
+            Assertions::require(std::abs(looks[again].further - along(again)) > 1e-7 && std::abs(looks[first - 1].further - along(first - 1)) > 1e-7, "before it, and once 12 steps follow each other again, by what was learned");
+        })
+        .Execute();
+}};
+
 const speclab::Register findsTheCavity{"The cavity is found in a frame, or said not to be there", "robot,unit", [] {
     return speclab::Test("ROB-CAVITY-001")
         .Then("a dark block is found at its centre, the cavity of a simulated frame where the pose of the probe puts it, and a frame without one gives nothing", [] {
