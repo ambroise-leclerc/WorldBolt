@@ -75,6 +75,40 @@ inline Tensors smallEncoder(const Sizes& sizes) {
     return tensors;
 }
 
+/// The same encoder with its places told by a table of what each attention adds, in place of a position added to each token,
+/// and with keys without a bias. The image is square. The names are still those of `smallEncoder`, for the definition.
+inline Tensors smallEncoderOfPlacesApart(const Sizes& sizes) {
+    Tensors tensors = smallEncoder(sizes);
+    tensors.erase("embeddings.position_embeddings");
+    for (std::size_t block = 0; block < sizes.blocks; ++block) {
+        tensors.erase(std::format("encoder.layer.{}.attention.attention.key.bias", block));
+        put(tensors, std::format("encoder.layer.{}.places_apart", block), {(2 * sizes.down - 1) * (2 * sizes.across - 1) + 3, sizes.heads}, 700 + block, 1.2);
+    }
+    return tensors;
+}
+
+/// The same tensors under the names a publisher gives them who tells places by such a table (BEiT).
+inline Tensors underBeitNames(const Tensors& tensors) {
+    constexpr std::array<std::pair<std::string_view, std::string_view>, 7> names{{{".norm1.", ".layernorm_before."},
+                                                                                  {".norm2.", ".layernorm_after."},
+                                                                                  {".mlp.fc1.", ".intermediate.dense."},
+                                                                                  {".mlp.fc2.", ".output.dense."},
+                                                                                  {".layer_scale1.lambda1", ".lambda_1"},
+                                                                                  {".layer_scale2.lambda1", ".lambda_2"},
+                                                                                  {".places_apart", ".attention.attention.relative_position_bias.relative_position_bias_table"}}};
+    Tensors renamed;
+    for (const auto& [name, tensor] : tensors) {
+        std::string other = name;
+        for (const auto& [from, to] : names) {
+            if (const std::size_t at = other.find(from); at != std::string::npos) {
+                other.replace(at, from.size(), to);
+            }
+        }
+        renamed.emplace(std::move(other), tensor);
+    }
+    return renamed;
+}
+
 inline compute::WeightsFile asFile(const Tensors& tensors) {
     const auto bytes = compute::encodeSafetensors(tensors, {});
     speclab::core::Assertions::require(bytes.has_value(), "the weights must be written");

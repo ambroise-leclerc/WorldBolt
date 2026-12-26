@@ -237,7 +237,7 @@ void normaliseRow(std::span<const float> row, std::vector<double>& into) {
     if (!weights) {
         return std::unexpected(weights.error());
     }
-    const auto terms = termsOf(weights->metadata());
+    const auto terms = weights->describeTheirTerms();
     if (!terms) {
         return std::unexpected(terms.error());
     }
@@ -266,7 +266,7 @@ void normaliseRow(std::span<const float> row, std::vector<double>& into) {
     if (!measured) {
         return std::unexpected(measured.error());
     }
-    std::string text = std::format("model       {}\nweights sha256 {}\n{}\n", options.videoAhead.string(), weights->sha256(), describeTerms(*terms));
+    std::string text = std::format("model       {}\nweights sha256 {}\n{}\n", options.videoAhead.string(), weights->sha256(), *terms);
     text += "it is       a video model of the latent space: what it predicts is no image\n";
     text += std::format("computed    by {}\n", namedInAReport(**backend));
     text += std::format("source      {} ({}x{}, {})\n", stream.name, stream.geometry.width, stream.geometry.height, toString(stream.modality));

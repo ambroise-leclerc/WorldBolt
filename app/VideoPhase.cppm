@@ -200,7 +200,7 @@ struct VideoPhaseMeasured {
     if (!weights) {
         return std::unexpected(weights.error());
     }
-    const auto terms = termsOf(weights->metadata());
+    const auto terms = weights->describeTheirTerms();
     const auto config = simulatedConfig(options);
     const auto backend = makeBackend(options.backend, options.adapter);
     if (!terms || !config || !backend) {
@@ -216,7 +216,7 @@ struct VideoPhaseMeasured {
         return std::unexpected(measured.error());
     }
     return std::format("model       {}\nweights sha256 {}\n{}\nit is       a video model of the latent space: what it predicts is no image\ncomputed    by {}\ndata        simulated: {}\n",
-                       options.videoAhead.string(), weights->sha256(), describeTerms(*terms), namedInAReport(**backend), describeScene(*config)) +
+                       options.videoAhead.string(), weights->sha256(), *terms, namedInAReport(**backend), describeScene(*config)) +
            describeVideoPhase(*measured, shape, conditions, config->framesPerSecond) + weights->describeReading();
 }
 

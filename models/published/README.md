@@ -10,6 +10,7 @@ on an image or a video whose every number is a formula, so that the engine can b
 | `dinov2-small.example.safetensors` | DINOv2 ViT-S/14, an image encoder: 12 blocks, tokens of 384 numbers, 6 heads, patches of 14 pixels | `facebook/dinov2-small` at revision `ed25f3a31f01632728cabb09d1542f84ab7b0056`, `model.safetensors`, SHA-256 `ae1e99fcefd534ed978cdeb8326f08030c96e28b7a81ffcbc98a857c84d14be1` | `apache-2.0`, as its repository said on 2026-12-24: quoted, not interpreted |
 | `vjepa2-vitl.example.safetensors` | V-JEPA 2 ViT-L/16, its video encoder: 24 blocks, tokens of 1,024 numbers, 16 heads, tokens of 2 frames of 16 x 16 pixels | `facebook/vjepa2-vitl-fpc64-256` at revision `b3c1679b7c34d3255ef3547f27c7b226aefab26f`, `model.safetensors`, SHA-256 `25466aef85727d16546c6cf8c99f12fcfad9cbca8225d45f23685e2e025b786b` | `mit`, as its repository said on 2026-12-25: quoted, not interpreted |
 | `vjepa2-vitl-predictor.example.safetensors` | The same, its encoder then its predictor: 12 blocks, tokens of 384 numbers inside, 12 heads | The same file | The same |
+| `usfm.example.safetensors` | USFM, an encoder of ultrasound images, ViT-B/16: 12 blocks, tokens of 768 numbers, 12 heads, patches of 16 pixels | `Larxel/USFM` at revision `0a70731bcf51c73594f7151bf0a480ea13447451`, `model.safetensors`, SHA-256 `13c60f7d05ac946d53616d846be6db70c66d72289b070d290dce789c296064a0`: a port, which its authors did not publish | `cc-by-nc-4.0`, as that repository said on 2026-12-26: quoted, not interpreted |
 
 An encoder alone is not a world model: it predicts nothing. DINOv2 is here as the smallest honest
 test that the engine computes what someone else trained (roadmap, W3).
@@ -82,6 +83,39 @@ ctest --preset gcc -R "publisher"   # compares where the weights were fetched, a
   size of image; the engine does not, and refuses another size.
 - What such an encoder is good for in the workshop, on an ultrasound image or as a part of a world
   model, is not measured here.
+
+## USFM: an encoder of ultrasound images
+
+USFM is by Jing Jiao and others, "USFM: A universal ultrasound foundation model generalized to
+tasks and organs towards label efficient image analysis", Medical Image Analysis 96, 103202, 2024
+([doi](https://doi.org/10.1016/j.media.2024.103202)). Its authors publish a `.pth` file, which
+nothing in the workshop loads; the weights used here are a port to safetensors by someone else.
+**The port was not compared with the authors' file.** Its licence is `cc-by-nc-4.0` by its card and
+by the authors' repository: every command that uses the fetched file quotes it.
+
+The example is made as that of DINOv2, of the same formula for an image of 224 x 224, on
+2026-12-26, with `transformers` 5.16.1 (`BeitModel`, which said that it found every tensor and none
+it did not know) and PyTorch 2.13 on the processor, in 32-bit floats: the token of the image, the
+tokens of five patches and the mean of all 196, 5,376 numbers.
+
+This encoder tells no token its position: each of its attentions adds to the product of two tokens
+a number that depends on how far apart they are, read in a table of its weights.
+`VisionEncoder` on the development machine on 2026-12-26, another training running beside
+(MOD-VISION-008), among numbers up to 4.0:
+
+| Backend | Largest difference from the example | Time to encode the image, once |
+|---|---|---|
+| AVX2 | 2.62e-06 | 1.51 s |
+| Vulkan, the card of the machine | 2.98e-06 | 0.07 s |
+| Vulkan, the software rasteriser its drivers also show | 5.60e-06 | 3.57 s |
+
+```bash
+python3 tools/weights/worldbolt_weights.py fetch --revision 0a70731bcf51c73594f7151bf0a480ea13447451 Larxel/USFM model.safetensors
+build-gcc/app/worldbolt --encoder-info .cache/weights/huggingface/Larxel/USFM/0a70731bcf51c73594f7151bf0a480ea13447451/model.safetensors --encoder-heads 12
+```
+
+- **One pattern, not an ultrasound image**, though it was trained on them.
+- What is compared is the engine with the library the port was made for, not with the authors' code.
 
 ## V-JEPA 2: the encoder and the predictor of a video world model
 

@@ -521,7 +521,7 @@ private:
         if (!weights) {
             return std::unexpected(weights.error());
         }
-        const auto terms = termsOf(weights->metadata());
+        const auto terms = weights->terms();
         if (!terms) {
             return std::unexpected(terms.error());
         }

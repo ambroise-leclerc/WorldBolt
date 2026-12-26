@@ -24,7 +24,8 @@ import worldbolt.compute.lanes;
 
 namespace worldbolt::compute {
 
-/// The JSON a safetensors header is made of: objects, arrays, strings and non-negative integers.
+/// The JSON a safetensors header is made of: objects, arrays, strings and non-negative integers. A record of a download
+/// has besides what is true, false or null, which its reader takes as nothing.
 struct JsonValue {
     std::variant<std::monostate, std::uint64_t, std::string, std::vector<JsonValue>,
                  std::vector<std::pair<std::string, JsonValue>>>
@@ -33,7 +34,7 @@ struct JsonValue {
 
 class JsonReader {
 public:
-    explicit JsonReader(std::string_view text) : text_{text} {}
+    explicit JsonReader(std::string_view text, bool takesLiterals = false) : text_{text}, takesLiterals_{takesLiterals} {}
 
     [[nodiscard]] Result<JsonValue> document() {
         auto value = this->value(0);
@@ -208,11 +209,20 @@ private:
                 }
             }
         }
+        if (takesLiterals_) {
+            for (const std::string_view literal : {"true", "false", "null"}) {
+                if (text_.substr(position_).starts_with(literal)) {
+                    position_ += literal.size();
+                    return JsonValue{};
+                }
+            }
+        }
         return error("a value this reader does not accept");
     }
 
     std::string_view text_;
     std::size_t position_{0};
+    bool takesLiterals_;
 };
 
 using JsonObject = std::vector<std::pair<std::string, JsonValue>>;
@@ -531,6 +541,46 @@ struct WeightsDescription {
         return fail(weights.error().code, std::format("'{}': {}", path.string(), weights.error().message));
     }
     return weights;
+}
+
+/// What the record beside a fetched file says of it (`tools/weights`): where it came from, and the licence its repository
+/// stated on the day it was fetched, quoted.
+struct FetchRecord {
+    std::string repository{};
+    std::string licence{}; ///< Empty: the repository stated none.
+    std::string fetchedOn{};
+};
+
+/// The record beside `file`, which has the digest `sha256`, or nothing when there is none. Fails with Format when it cannot
+/// be read, or is of other bytes: what it says is then not of this file.
+[[nodiscard]] Result<std::optional<FetchRecord>> fetchRecordOf(const std::filesystem::path& file, std::string_view sha256) {
+    constexpr std::uintmax_t largest = 64 * 1024;
+    std::filesystem::path beside = file;
+    beside += ".PROVENANCE.json";
+    std::error_code error;
+    if (!std::filesystem::exists(beside, error)) {
+        return std::optional<FetchRecord>{};
+    }
+    const auto size = std::filesystem::file_size(beside, error);
+    std::ifstream stream{beside, std::ios::binary};
+    if (error || size > largest || !stream) {
+        return fail(ErrorCode::Format, std::format("'{}': the record of the download cannot be read", beside.string()));
+    }
+    const std::string text{std::istreambuf_iterator<char>{stream}, std::istreambuf_iterator<char>{}};
+    const auto read = JsonReader{text, true}.document();
+    const JsonObject* const said = read ? std::get_if<JsonObject>(&read->value) : nullptr;
+    if (said == nullptr) {
+        return fail(ErrorCode::Format, std::format("'{}': this is not the record of a download", beside.string()));
+    }
+    const auto textOf = [&](std::string_view name) {
+        const JsonValue* const found = member(*said, name);
+        const std::string* const words = found != nullptr ? std::get_if<std::string>(&found->value) : nullptr;
+        return words != nullptr ? *words : std::string{};
+    };
+    if (textOf("sha256") != sha256) {
+        return fail(ErrorCode::Format, std::format("'{}' is the record of another file: its digest is not that of the weights beside it", beside.string()));
+    }
+    return std::optional{FetchRecord{.repository = textOf("repository"), .licence = textOf("licence_stated_by_the_repository"), .fetchedOn = textOf("fetched_on")}};
 }
 
 /// The bytes of a safetensors file that holds these tensors, as 32-bit floats in the order of
