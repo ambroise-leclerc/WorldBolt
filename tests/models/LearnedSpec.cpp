@@ -375,6 +375,22 @@ const speclab::Register startsFromAFilter{"A patch predictor of the fourth forma
             }
             const auto model = PatchPredictor::create(weights, reference);
             Assertions::assertTrue((*model)->bricks().fromFilter && (*model)->bricks().margin == 1 && (*model)->usesActions(), "it says what it starts from");
+            // Kept in 16 bits, the weights of the filter are too: one that 16 bits do not hold gives the frame of the nearest they do, and one too large for them is refused.
+            const auto inHalf = [&](float centre) {
+                compute::WeightsFile other = made();
+                std::vector<float> filter(PixelFilter::numbers, 0.0F);
+                filter[PixelFilter::reach * PixelFilter::side + PixelFilter::reach] = centre;
+                other.tensors.at("filter") = *compute::Tensor::fromFloats({filter.size()}, filter);
+                return PatchPredictor::create(other, std::make_shared<const compute::HalfBackend>());
+            };
+            const auto fine = inHalf(-0.5F - 0x1.0p-13F);
+            const auto nearest = inHalf(-0.5F);
+            Assertions::require(fine.has_value() && nearest.has_value(), "the weights must give models in 16 bits");
+            const auto fromFine = (*fine)->step(previous, last, {});
+            const auto fromNearest = (*nearest)->step(previous, last, {});
+            Assertions::require(fromFine.has_value() && fromNearest.has_value(), "both must compute a step");
+            Assertions::assertTrue(std::ranges::equal(fromFine->pixels(), fromNearest->pixels()), "the filter is kept in 16 bits with the rest");
+            Assertions::assertTrue(!inHalf(1e6F).has_value(), "a weight that 16 bits do not hold is refused");
             const auto refused = [&](auto&& change) {
                 compute::WeightsFile other = made();
                 change(other);

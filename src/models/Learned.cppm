@@ -137,7 +137,18 @@ public:
         std::vector<float> filter;
         if (withFilter) {
             const compute::Tensor* const held = weights.find("filter");
-            const auto numbers = held != nullptr ? held->floats() : Result<std::span<const float>>{std::span<const float>{}};
+            if (held == nullptr) {
+                return fail(ErrorCode::Format, "the weights do not hold the filter they start from");
+            }
+            // The program computes with them, as the backend of the decoder keeps a number: in 16 bits where every tensor is.
+            auto kept = backends[2]->place(compute::Tensor{*held});
+            if (kept) {
+                kept = backends[2]->fetch(std::move(*kept));
+            }
+            if (!kept) {
+                return std::unexpected(kept.error());
+            }
+            const auto numbers = kept->floats();
             if (!numbers || numbers->size() != PixelFilter::numbers || !std::ranges::all_of(*numbers, [](float number) { return std::isfinite(number); })) {
                 return fail(ErrorCode::Format, std::format("the weights do not hold the {} finite numbers of the filter they start from", PixelFilter::numbers));
             }
@@ -630,14 +641,11 @@ private:
         if (!patchesBefore || !patchesCurrent) {
             return std::unexpected(!patchesBefore ? patchesBefore.error() : patchesCurrent.error());
         }
-        const bool told = ofAPrediction && bricksTo_ != nullptr;
-        const auto cutAt = told ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
-        // The two frames go where the encoder computes, and the last one where the decoder does too, for the change is
-        // added to it there; only the predicted frame comes back. An encoder that sees a margin is not given the rows the
-        // change is added to, nor is one whose model starts from a filter: those are placed too, even where one backend
-        // computes both. The filter is computed by the program, as the displacement of the frames is.
         const compute::Backend& compute = *backends_[0];
-        std::optional<compute::Tensor> forTheDecoder;
+        // An encoder that sees a margin is not given the rows the change is added to, nor is one whose model starts from a
+        // filter: those are cut too, even where one backend computes both. The filter is computed by the program, as the
+        // displacement of the frames is, and both are of the stage that cuts the frames.
+        std::optional<compute::Tensor> addedTo;
         if (backends_[2] != backends_[0] || margin_ != 0 || !filter_.empty()) {
             auto alone = !filter_.empty() ? patches(filtered<float>(from, before, filter_), 0)
                          : margin_ != 0   ? patches(from, 0)
@@ -645,7 +653,15 @@ private:
             if (!alone) {
                 return std::unexpected(alone.error());
             }
-            auto placed = backends_[2]->place(std::move(*alone));
+            addedTo = std::move(*alone);
+        }
+        const bool told = ofAPrediction && bricksTo_ != nullptr;
+        const auto cutAt = told ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+        // The two frames go where the encoder computes, and the last one where the decoder does too, for the change is
+        // added to it there; only the predicted frame comes back.
+        std::optional<compute::Tensor> forTheDecoder;
+        if (addedTo) {
+            auto placed = backends_[2]->place(std::move(*addedTo));
             if (!placed) {
                 return std::unexpected(placed.error());
             }
