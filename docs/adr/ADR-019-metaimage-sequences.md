@@ -62,9 +62,10 @@ D6).
    probe went in depth and out of the plane of the image is not told to a model, and its mean is
    given beside it, since a probe moved by hand does both. Turns are not told at all. A column
    covers what the calibration says, and a frame has the time the file states. A frame whose pose
-   was not taken, at an end of the sequence, is not given; a sequence with a pose that is missing,
-   that the tracker did not see, or that is turned by 60 degrees or more from the one before, is
-   refused whole.
+   was not taken, at an end of the sequence, is not given. A tracker loses its tool now and then
+   (four frames of 219, on one of fourteen published sequences): what the probe did meanwhile is
+   not made up between two poses, and the longest stretch that was followed is given alone. A
+   sequence with none, or with a pose turned by 60 degrees or more from the one before, is refused.
 
 ## Alternatives Considered
 - **ITK, or another library that reads the format whole**: a large runtime dependency for a format
@@ -87,8 +88,8 @@ D6).
 ## Verification
 `sources_spec`: SRC-MHA-001 (frames, byte orders, a window, what the stream says), SRC-MHA-002
 (every element type), SRC-MHA-003 (what is refused, with the reason), SRC-MHA-004 (compressed
-files), SRC-MHA-005 and SRC-MHA-006 (the poses of a tracked sequence: probes turned three ways that move at
-a known speed, and sequences whose poses are not whole), SRC-INFLATE-001 and SRC-INFLATE-002 (the decoder: streams made by zlib, and damaged ones). Every file is built in the
+files), SRC-MHA-005 and SRC-MHA-006 (the poses of a tracked sequence: probes turned three ways that
+move at a known speed, and a tracker that lost them or is not to be believed), SRC-INFLATE-001 and SRC-INFLATE-002 (the decoder: streams made by zlib, and damaged ones). Every file is built in the
 scenarios, byte by byte: no file of real data is used or needed. `app_spec`: a run on such a file
 (APP-MHA-001). Two sequences of a published set were read with it on 2026-12-26 (ADR-020, Verification): both
 are compressed, and their header holds a pose for each frame, which was ignored that day.

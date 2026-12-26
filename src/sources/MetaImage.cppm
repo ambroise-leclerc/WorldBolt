@@ -314,7 +314,8 @@ public:
     [[nodiscard]] const StreamDescription& description() const noexcept override { return description_; }
     /// The frames the source gives: those of the file, less those whose pose was not taken.
     [[nodiscard]] std::uint64_t frameCount() const noexcept { return end_ - first_; }
-    /// The frames of the file that are not given: their pose would have been taken before the first or after the last.
+    /// The frames of the file that are not given: the tracker did not see the tool, or did elsewhere in the file for
+    /// longer, or their pose would have been taken before the first or after the last.
     [[nodiscard]] std::uint64_t framesWithoutPose() const noexcept { return frames_ - frameCount(); }
     /// Whether each frame comes with the motion of the probe that led to it.
     [[nodiscard]] bool carriesActions() const noexcept { return !tracked_.empty(); }
@@ -436,7 +437,7 @@ private:
     /// Makes the motion of the probe of its poses: from one frame to the next, how far the centre
     /// of the image went along the rows of the image it left. The pose of a frame is that of
     /// `delaySeconds` after its time, between the two poses that were taken around it; a frame for
-    /// which none was, at an end of the sequence, is not given.
+    /// which none was is not given, nor is any but those of the longest stretch the tracker followed.
     [[nodiscard]] Result<void> follow(const std::map<std::uint64_t, TrackedPose>& poses, const ProbeCalibration& calibration, FrameGeometry geometry) {
         struct Placed {
             double seconds;
@@ -456,13 +457,32 @@ private:
         for (std::size_t i = 0; i < 3; ++i) {
             centre[i] = column[i] * middleColumn + row[i] * middleRow + calibration.pixelToTool[4 * i + 3];
         }
-        std::vector<Placed> taken;
-        for (std::uint64_t frame = 0; frame < frames_; ++frame) {
+        // A tracker loses its tool now and then. What the probe did meanwhile is not known, and is not made up: the longest
+        // stretch of frames that all have their pose is given, and no other.
+        const auto isFollowed = [&](std::uint64_t frame) {
             const auto found = poses.find(frame);
-            const auto states = [&](std::string_view what) { return fail(ErrorCode::Format, std::format("is not a tracked sequence whole: its frame {} {}", frame, what)); };
-            if (found == poses.end() || !found->second.toTracker || found->second.followed == false) {
-                return states(std::format("states no pose of the tool '{}', or says that the tracker did not see it", calibration.tool));
+            return found != poses.end() && found->second.toTracker && found->second.followed != false;
+        };
+        std::uint64_t start = 0;
+        std::uint64_t stop = 0;
+        for (std::uint64_t at = 0, from = 0; at <= frames_; ++at) {
+            if (at == frames_ || !isFollowed(at)) {
+                if (at - from > stop - start) {
+                    start = from;
+                    stop = at;
+                }
+                from = at + 1;
             }
+        }
+        first_ = start;
+        end_ = stop;
+        if (end_ - first_ < 2) {
+            return fail(ErrorCode::Format, std::format("states no pose of the tool '{}' for two frames that follow each other, or says that the tracker did not see it", calibration.tool));
+        }
+        std::vector<Placed> taken;
+        for (std::uint64_t frame = first_; frame < end_; ++frame) {
+            const auto found = poses.find(frame);
+            const auto states = [&](std::string_view what) { return fail(ErrorCode::Format, std::format("is not a tracked sequence that can be followed: its frame {} {}", frame, what)); };
             const auto& pose = *found->second.toTracker;
             // A pose turns and carries: the three columns of its turn are of length one and square to each other.
             for (std::size_t a = 0; a < 3; ++a) {
@@ -482,10 +502,9 @@ private:
             }
             const std::array<Vector, 3> axes{unit(turned(pose, column)), unit(turned(pose, row)), unit(turned(pose, normal))};
             // Between two poses the image is placed on the way from one to the other, which is known only while it turns by little.
-            for (std::size_t axis = 0; !taken.empty() && axis < 3; ++axis) {
-                if (!(dot(axes[axis], taken.back().axes[axis]) > 0.5)) {
-                    return states("is turned by 60 degrees or more from the one before: its probe cannot be followed");
-                }
+            // The products of the axes with themselves add up to 1 + 2 cos(angle) for a turn by that angle: 2 at 60 degrees.
+            if (!taken.empty() && !(dot(axes[0], taken.back().axes[0]) + dot(axes[1], taken.back().axes[1]) + dot(axes[2], taken.back().axes[2]) > 2.0)) {
+                return states("is turned by 60 degrees or more from the one before: its probe cannot be followed");
             }
             taken.push_back({.seconds = *found->second.seconds, .centre = place, .axes = axes});
         }
@@ -507,7 +526,7 @@ private:
             return placed;
         };
         const auto posed = [&](std::uint64_t frame) {
-            const double seconds = taken[static_cast<std::size_t>(frame)].seconds + calibration.delaySeconds;
+            const double seconds = taken[static_cast<std::size_t>(frame - start)].seconds + calibration.delaySeconds;
             return seconds >= taken.front().seconds && seconds <= taken.back().seconds;
         };
         while (first_ < end_ && !posed(first_)) {
@@ -521,11 +540,11 @@ private:
         }
         index_ = first_;
         std::optional<Placed> before;
-        const double start = taken[static_cast<std::size_t>(first_)].seconds;
+        const double began = taken[static_cast<std::size_t>(first_ - start)].seconds;
         for (std::uint64_t frame = first_; frame < end_; ++frame) {
-            const double seconds = taken[static_cast<std::size_t>(frame)].seconds;
+            const double seconds = taken[static_cast<std::size_t>(frame - start)].seconds;
             const Placed now = placedAt(seconds + calibration.delaySeconds);
-            TrackedFrame tracked{.time = Timestamp{std::llround((seconds - start) * 1e9)}};
+            TrackedFrame tracked{.time = Timestamp{std::llround((seconds - began) * 1e9)}};
             if (before) {
                 const Vector moved{now.centre[0] - before->centre[0], now.centre[1] - before->centre[1], now.centre[2] - before->centre[2]};
                 tracked.action.probeLateralMetres = dot(moved, before->axes[0]) / 1000.0;

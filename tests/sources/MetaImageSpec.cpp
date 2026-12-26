@@ -406,9 +406,9 @@ const speclab::Register followsTheProbe{"A tracked sequence tells how far its pr
         .Execute();
 }};
 
-const speclab::Register refusesABrokenTrack{"A tracked sequence whose poses are not whole is refused when its probe is to be followed", "sources,unit", [] {
+const speclab::Register refusesABrokenTrack{"A tracked sequence is given where its tracker followed the probe, and refused where that cannot be told", "sources,unit", [] {
     return speclab::Test("SRC-MHA-006")
-        .Then("a pose that is missing, not seen by the tracker or not a turn and a move, a time that does not advance, a tool the file does not follow, a delay no pose answers and a calibration that places no image are each refused, with the reason; and the file opens still with no calibration", [] {
+        .Then("a stretch the tracker followed is given alone when it lost the probe elsewhere; a pose that is not a turn and a move, or half a turn from the one before, a time that does not advance, a tool the file does not follow, a delay no pose answers and a calibration that places no image are each refused, with the reason; and the file opens still with no calibration", [] {
             const TempFile file{"tracked.mha"};
             const std::array<double, 9> probe = turn(0.3, 0.2, 0.1);
             const Tracked good = trackedAt({12.0, 0.0, 0.0}, 0.1, probe);
@@ -422,22 +422,60 @@ const speclab::Register refusesABrokenTrack{"A tracked sequence whose poses are 
                 Assertions::require(!source.has_value() && source.error().message.contains(reason), "'{}' is refused for '{}': {}", to, reason, source ? "it opened" : source.error().message);
                 Assertions::assertTrue(MetaImageSource::open(file.path(), {}).has_value(), "it opens when its poses are not asked");
             };
-            refused("Seq_Frame0005_ProbeToTrackerTransform =", "Seq_Frame0005_Other =", "frame 5 states no pose");
-            refused("Seq_Frame0003_ProbeToTrackerTransformStatus = OK", "Seq_Frame0003_ProbeToTrackerTransformStatus = MISSING", "frame 3 states no pose");
-            refused(std::format("Seq_Frame0004_ProbeToTrackerTransform = {}", probe[0]), "Seq_Frame0004_ProbeToTrackerTransform = -nan(ind)", "frame 4 states no pose");
+            // The tracker lost the probe: the longest stretch it followed is given, whichever way the file says it, and wherever it is.
+            const auto keeps = [&](std::string_view from, std::string_view to, std::size_t first, std::size_t end) {
+                // Of the stretch, the frames whose pose was taken before its last one.
+                std::size_t count = 0;
+                while (first + count < end && good.seconds[first + count] + good.calibration.delaySeconds <= good.seconds[end - 1]) {
+                    ++count;
+                }
+                std::string header = good.header;
+                const std::size_t at = header.find(from);
+                Assertions::require(at != std::string::npos && count > 1, "the header holds '{}'", from);
+                header.replace(at, from.size(), to);
+                write(file.path(), header, trackedElements());
+                auto source = MetaImageSource::open(file.path(), {.calibration = good.calibration});
+                Assertions::require(source.has_value(), "a sequence whose tracker lost the probe for a while opens: {}", source ? "" : source.error().message);
+                Assertions::assertEqual(count, static_cast<std::size_t>((*source)->frameCount()));
+                Assertions::assertEqual(trackedFrames - count, static_cast<std::size_t>((*source)->framesWithoutPose()));
+                for (std::size_t i = 0; i < count; ++i) {
+                    const auto frame = (*source)->next();
+                    Assertions::require(frame.has_value() && (*source)->actionOfLast().has_value(), "frame {} is given with its motion", i);
+                    Assertions::assertNear(static_cast<float>((first + i) * 8) / 95.0F, frame->pixels()[0], 1e-6F, "it is a frame of the longest stretch");
+                    Assertions::assertNear(i == 0 ? 0.0 : 0.012 * (good.seconds[first + i] - good.seconds[first + i - 1]), (*source)->actionOfLast()->probeLateralMetres, 1e-9, "with the motion that led to it");
+                }
+                Assertions::assertTrue(!(*source)->next().has_value(), "and none after");
+            };
+            keeps("Seq_Frame0005_ProbeToTrackerTransform =", "Seq_Frame0005_Other =", 6, trackedFrames);
+            keeps("Seq_Frame0003_ProbeToTrackerTransformStatus = OK", "Seq_Frame0003_ProbeToTrackerTransformStatus = MISSING", 4, trackedFrames);
+            keeps(std::format("Seq_Frame0008_ProbeToTrackerTransform = {}", probe[0]), "Seq_Frame0008_ProbeToTrackerTransform = -nan(ind)", 0, 8);
+            keeps("Seq_Frame0000_ProbeToTrackerTransformStatus = OK", "Seq_Frame0000_ProbeToTrackerTransformStatus = MISSING", 1, trackedFrames);
             refused(std::format("Seq_Frame0004_ProbeToTrackerTransform = {}", probe[0]), "Seq_Frame0004_ProbeToTrackerTransform = 1.5", "not a turn and a move");
             refused(std::format("Seq_Frame0006_Timestamp = {}", good.seconds[6]), "Seq_Frame0006_Timestamp = 100", "frame 6 does not state a time after");
             refused("Seq_Frame0002_Timestamp", "Seq_Frame0002_Stamp", "frame 2 does not state a time after");
-            {
-                // A pose that is a turn and a move, half a turn from the one before it: what is between them cannot be said.
+            // A pose that is a turn and a move, but turned by much from the one before it: what is between them cannot be said. Half a
+            // turn, and 70 degrees about a diagonal, which turns no axis by as much as 60; 50 degrees about it is followed.
+            for (const auto& [degrees, axis, opens] : {std::tuple{180.0, std::array{0.0, 0.0, 1.0}, false}, std::tuple{70.0, std::array{1.0, 1.0, 1.0}, false}, std::tuple{50.0, std::array{1.0, 1.0, 1.0}, true}}) {
+                const double angle = degrees * std::numbers::pi / 180.0;
+                const double length = std::sqrt(axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]);
+                const double x = axis[0] / length, y = axis[1] / length, z = axis[2] / length, c = std::cos(angle), s = std::sin(angle), k = 1.0 - c;
+                const std::array<double, 9> by{c + x * x * k, x * y * k - z * s, x * z * k + y * s, y * x * k + z * s, c + y * y * k, y * z * k - x * s, z * x * k - y * s, z * y * k + x * s, c + z * z * k};
                 std::string header = good.header;
-                const std::size_t at = header.find("Seq_Frame0007_ProbeToTrackerTransform = ");
-                const std::size_t end = header.find('\n', at);
-                header.replace(at, end - at, std::format("Seq_Frame0007_ProbeToTrackerTransform = {} {} {} 0 {} {} {} 0 {} {} {} 0 0 0 0 1", -probe[0], -probe[1], probe[2], -probe[3], -probe[4], probe[5], -probe[6],
-                                                         -probe[7], probe[8]));
+                for (int frame = 7; frame < trackedFrames; ++frame) {
+                    const std::size_t at = header.find(std::format("Seq_Frame{:04}_ProbeToTrackerTransform = ", frame));
+                    std::string pose;
+                    for (std::size_t r = 0; r < 3; ++r) {
+                        for (std::size_t q = 0; q < 3; ++q) {
+                            pose += std::format("{} ", by[3 * r] * probe[q] + by[3 * r + 1] * probe[3 + q] + by[3 * r + 2] * probe[6 + q]);
+                        }
+                        pose += "0 ";
+                    }
+                    header.replace(at, header.find('\n', at) - at, std::format("Seq_Frame{:04}_ProbeToTrackerTransform = {}0 0 0 1", frame, pose));
+                }
                 write(file.path(), header, trackedElements());
                 const auto source = MetaImageSource::open(file.path(), {.calibration = good.calibration});
-                Assertions::require(!source.has_value() && source.error().message.contains("frame 7 is turned by 60 degrees or more"), "a probe that jumps half a turn is refused: {}", source ? "it opened" : source.error().message);
+                Assertions::require(opens ? source.has_value() : !source.has_value() && source.error().message.contains("frame 7 is turned by 60 degrees or more"), "a probe turned by {} degrees at once {}: {}", degrees,
+                                    opens ? "is followed" : "is refused", source ? "it opened" : source.error().message);
             }
             write(file.path(), good.header, trackedElements());
             const auto with = [&](auto&& change, std::string_view reason) {
