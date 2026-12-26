@@ -193,6 +193,53 @@ const speclab::Register choicesAreCommandLines{"What a window offers of an exper
         .Execute();
 }};
 
+const speclab::Register placesABrick{"Putting a brick of a learned model on another backend gives options that are a command line", "app,unit", [] {
+    return speclab::Test("APP-EXPVIEW-005")
+        .Then("the other bricks stay on what computed them, whether it was named, measured or read in a plan, and on the same card; three bricks on one backend are a model it computes; a card that computes no brick any more is not named; a brick or a backend that is not offered is refused, and so is a model that learned nothing", [] {
+            Options options;
+            options.source = SourceKind::Simulated;
+            options.model = ModelKind::Learned;
+            options.weights = std::filesystem::path{WORLDBOLT_MODELS_DIR} / "patch-predictor-v6.safetensors";
+            const auto all = [](BackendKind kind, std::optional<std::size_t> accelerator = {}) { return BricksPlaced{.on = {kind, kind, kind}, .accelerator = accelerator}; };
+            const auto placed = [](const Options& from, const BricksPlaced& now, std::string_view brick, std::string_view value) {
+                auto chosen = placedIn(from, now, brick, value);
+                Assertions::require(chosen.has_value(), "'{}' on '{}' is taken: {}", brick, value, chosen ? "" : chosen.error().message);
+                const auto back = givenBack(*chosen);
+                Assertions::require(back.has_value(), "and is a command line: {}", back ? "" : back.error().message);
+                return *std::move(chosen);
+            };
+            const std::vector<ExperimentChoice> offered = brickChoices({.on = {BackendKind::Vulkan, BackendKind::Avx2, BackendKind::Half}, .accelerator = 0});
+            Assertions::assertTrue(offered.size() == 3 && offered[0].id == "encoder" && offered[0].value == "vulkan" && offered[1].id == "predictor" && offered[1].value == "avx2" &&
+                                       offered[2].id == "decoder" && offered[2].value == "half" && offered[0].answers.size() == 5,
+                                   "a choice for each brick, with who computes it");
+            // Measured: the card that was taken keeps the two that stay.
+            const Options one = placed(options, all(BackendKind::Vulkan, 1), "predictor", "avx2");
+            Assertions::assertTrue(one.bricks == std::array{BackendKind::Vulkan, BackendKind::Avx2, BackendKind::Vulkan} && one.adapter == std::optional<std::size_t>{1} && one.backend == BackendKind::Fastest,
+                                   "the predictor alone moves");
+            // Read in a plan: it does not hold any more.
+            Options planned = options;
+            planned.modelPlanText = "WBPLAN 1\n";
+            const Options left = placed(planned, all(BackendKind::Avx2), "decoder", "reference");
+            Assertions::assertTrue(!left.planned() && left.bricks == std::array{BackendKind::Avx2, BackendKind::Avx2, BackendKind::Reference} && !left.adapter, "the plan is let go");
+            // Named, and brought back to one: the model is computed by it, and a card that computes nothing is not named.
+            const Options back = placed(one, {.on = *one.bricks, .accelerator = 1}, "predictor", "vulkan");
+            Assertions::assertTrue(!back.bricks && back.backend == BackendKind::Vulkan && back.adapter == std::optional<std::size_t>{1}, "three bricks on the card are a model the card computes");
+            Options half = options;
+            half.bricks = std::array{BackendKind::Vulkan, BackendKind::Avx2, BackendKind::Avx2};
+            half.adapter = 0;
+            const Options without = placed(half, {.on = *half.bricks, .accelerator = 0}, "encoder", "avx2");
+            Assertions::assertTrue(!without.bricks && without.backend == BackendKind::Avx2 && !without.adapter, "no brick on the card, no card");
+
+            for (const auto& [brick, value] : {std::pair{"encoder", "abacus"}, std::pair{"encoder", "fastest"}, std::pair{"encoder", ""}, std::pair{"attention", "avx2"}}) {
+                Assertions::assertTrue(!placedIn(options, all(BackendKind::Avx2), brick, value).has_value(), std::format("'{}' on '{}' is refused", brick, value));
+            }
+            Options plain = options;
+            plain.model = ModelKind::Persistence;
+            Assertions::assertTrue(!placedIn(plain, all(BackendKind::Avx2), "encoder", "avx2").has_value(), "a model that learned nothing has no brick");
+        })
+        .Execute();
+}};
+
 const speclab::Register offersRecordings{"The recordings of a folder are offered by the names of their files, and one that is chosen is what the command line would replay", "app,unit", [] {
     return speclab::Test("APP-EXPVIEW-002")
         .Then("without a folder none is offered; with one, its recordings are, and no other file; one that is chosen replaces what only the simulated source has; the session comes back to a source that makes its frames; a folder with too many says how many it does not offer; a session on a file of another folder says so", [] {

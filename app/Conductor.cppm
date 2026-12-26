@@ -80,6 +80,13 @@ struct Conducted {
     bool hasLatents{false};
 };
 
+/// Who computes each brick of a learned model now, its encoder, its predictor and its decoder, whether it was asked for,
+/// measured or read in a plan.
+struct BricksPlaced {
+    std::array<BackendKind, 3> on{};
+    std::optional<std::size_t> accelerator{}; ///< The card, when one computes a brick.
+};
+
 /// What a conducted session is made of, in words.
 struct ConductedWith {
     StreamDescription stream;
@@ -371,6 +378,17 @@ public:
     [[nodiscard]] Options assembled() const {
         const std::lock_guard session{session_};
         return options_;
+    }
+
+    /// Who computes each brick of the learned model of the session. Nothing when its model is not one.
+    [[nodiscard]] std::optional<BricksPlaced> bricksPlaced() const {
+        const std::lock_guard session{session_};
+        const std::lock_guard lock{mutex_};
+        if (run_ == nullptr || run_->chosen.learned == nullptr || !run_->chosen.kept) {
+            return std::nullopt;
+        }
+        const BackendKind one = run_->chosen.kept->computedOn;
+        return BricksPlaced{.on = options_.bricks.value_or(std::array{one, one, one}), .accelerator = run_->chosen.kept->accelerator};
     }
 
     /// Makes of the session the experiment of `options`, and starts it from its first frame: another
