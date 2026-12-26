@@ -141,9 +141,10 @@ constexpr std::string_view trainUsage =
     "\n"
     "       worldbolt-train --ahead WEIGHTS... --on RECORDING... [--horizon N]\n"
     "\n"
-    "Measures weights several frames ahead, up to N (default: 4), on recordings whose probe does not\n"
-    "move: the mean squared error of the frame each predicts 1 to N frames ahead, carried in the\n"
-    "latent space, and carried through its own predicted images, beside that of the last frame.\n"
+    "Measures weights several frames ahead, up to N (default: 4), on recordings: the mean\n"
+    "squared error of the frame each predicts 1 to N frames ahead, carried in the latent space, and\n"
+    "carried through its own predicted images, beside that of the last frame. Where the probe moves,\n"
+    "weights that can be told are told how, and the last frame displaced as it moved is beside too.\n"
     "\n"
     "       worldbolt-train --latents WEIGHTS... [--probe-sweep MM:SECONDS]\n"
     "\n"
@@ -892,17 +893,18 @@ struct Scored {
 struct AheadMeasured {
     std::uint64_t starts{0};                        ///< Pairs of frames a prediction was started from.
     std::vector<double> persistence;                ///< [frames ahead - 1]: the last frame, for the frame so many ahead.
+    bool moves{false};                              ///< Whether the probe moves in one recording at least.
+    std::vector<double> displaced;                  ///< The last frame displaced as the probe moved: persistence where it does not.
     std::vector<std::vector<double>> inLatents;     ///< [weights][frames ahead - 1]: carried in the latent space.
     std::vector<std::vector<double>> throughImages; ///< The same, carried through the images the model predicts.
 };
 
-/// Measures weights files up to `horizon` frames ahead on recordings whose probe does not move:
+/// Measures weights files up to `horizon` frames ahead on recordings, the motion of the probe told as they hold it:
 /// from every two frames that follow each other and have `horizon` frames after them, each model
 /// predicts those frames, once carried in the latent space (`PatchPredictor::ahead`) and once by
 /// being given its own predicted images as if they were frames; the mean squared error against
 /// the frames that came, by how far ahead. Computed by the reference backend; the result does not
-/// depend on `workers`. A recording whose probe moves is refused: a prediction is carried in the
-/// latent space only where the probe stays in place.
+/// depend on `workers`. Every motion up to the frame predicted is told: it is what the probe was asked to do.
 [[nodiscard]] Result<AheadMeasured> measureAhead(std::span<const std::filesystem::path> weights, std::span<const std::filesystem::path> recordings,
                                                  std::size_t horizon, unsigned workers) {
     if (weights.empty() || recordings.empty() || horizon == 0) {
@@ -914,10 +916,6 @@ struct AheadMeasured {
         if (!loaded) {
             return fail(loaded.error().code, std::format("'{}': {}", path.string(), loaded.error().message));
         }
-        if (std::ranges::any_of(loaded->stream.columns, [](double moved) { return moved != 0.0; })) {
-            return fail(ErrorCode::InvalidArgument,
-                        std::format("'{}': its probe moves, and a prediction is carried in the latent space only where the probe stays in place", path.string()));
-        }
         if (loaded->stream.frames.size() < horizon + 2) {
             return fail(ErrorCode::InvalidArgument, std::format("'{}': {} frames ahead need a recording of {} frames at least, not {}", path.string(), horizon,
                                                                 horizon + 2, loaded->stream.frames.size()));
@@ -927,6 +925,7 @@ struct AheadMeasured {
     // One part of the work is one recording for one model: its sums by how far ahead, in the order of its starts.
     struct Part {
         std::vector<double> persistence;
+        std::vector<double> displaced;
         std::vector<double> inLatents;
         std::vector<double> throughImages;
         std::optional<Error> error;
@@ -951,24 +950,30 @@ struct AheadMeasured {
             return;
         }
         part.persistence.assign(horizon, 0.0);
+        part.displaced.assign(horizon, 0.0);
         part.inLatents.assign(horizon, 0.0);
         part.throughImages.assign(horizon, 0.0);
         for (std::size_t last = 1; last + horizon < stream.frames.size(); ++last) {
-            const auto carried = (*model)->ahead(stream.frames[last - 1], stream.frames[last], horizon);
+            const std::span<const double> after = stream.columns.empty() ? std::span<const double>{} : std::span{stream.columns}.subspan(last + 2, horizon - 1);
+            const auto carried = (*model)->ahead(stream.frames[last - 1], stream.frames[last], horizon, stream.motionAt(last), after);
             if (!carried) {
                 part.error = carried.error();
                 return;
             }
             Frame before = stream.frames[last - 1];
             Frame current = stream.frames[last];
+            double moved = 0.0;
             for (std::size_t step = 0; step < horizon; ++step) {
                 const Frame& came = stream.frames[last + 1 + step];
-                auto next = (*model)->step(before, current);
+                const ImageMotion motion = stream.motionAt(last + step);
+                moved += motion.toNext;
+                auto next = (*model)->step(before, current, motion);
                 if (!next) {
                     part.error = next.error();
                     return;
                 }
                 part.persistence[step] += between(stream.frames[last], came);
+                part.displaced[step] += between(shiftedAcross(stream.frames[last], moved), came);
                 part.inLatents[step] += between((*carried)[step], came);
                 part.throughImages[step] += between(*next, came);
                 before = std::move(current);
@@ -991,8 +996,10 @@ struct AheadMeasured {
     AheadMeasured measured;
     for (const training::Stream& stream : streams) {
         measured.starts += stream.frames.size() - 1 - horizon;
+        measured.moves = measured.moves || std::ranges::any_of(stream.columns, [](double columns) { return columns != 0.0; });
     }
     measured.persistence.assign(horizon, 0.0);
+    measured.displaced.assign(horizon, 0.0);
     measured.inLatents.assign(weights.size(), std::vector<double>(horizon, 0.0));
     measured.throughImages.assign(weights.size(), std::vector<double>(horizon, 0.0));
     for (std::size_t index = 0; index < parts.size(); ++index) {
@@ -1003,6 +1010,7 @@ struct AheadMeasured {
         for (std::size_t step = 0; step < horizon; ++step) {
             if (file == 0) {
                 measured.persistence[step] += parts[index].persistence[step] / static_cast<double>(measured.starts);
+                measured.displaced[step] += parts[index].displaced[step] / static_cast<double>(measured.starts);
             }
             measured.inLatents[file][step] += parts[index].inLatents[step] / static_cast<double>(measured.starts);
             measured.throughImages[file][step] += parts[index].throughImages[step] / static_cast<double>(measured.starts);
@@ -1021,9 +1029,9 @@ struct AheadMeasured {
     if (!measured) {
         return std::unexpected(measured.error());
     }
-    out << std::format("ahead       on {} recordings whose probe does not move, from {} pairs of frames; mean squared error against the frame that came, "
+    out << std::format("ahead       on {} recordings{}, from {} pairs of frames; mean squared error against the frame that came, "
                        "the reference backend\n",
-                       options.aheadOn.size(), measured->starts);
+                       options.aheadOn.size(), measured->moves ? ", each model told how the probe moves up to each frame" : " whose probe does not move", measured->starts);
     const auto line = [&](std::string_view name, const std::vector<double>& errors) {
         std::string text = std::format("  {:<62}", name);
         for (const double error : errors) {
@@ -1037,6 +1045,9 @@ struct AheadMeasured {
     }
     out << heading << '\n';
     line("the last frame", measured->persistence);
+    if (measured->moves) {
+        line("the last frame displaced as the probe moved", measured->displaced);
+    }
     for (std::size_t file = 0; file < options.ahead.size(); ++file) {
         const std::string name = options.ahead[file].filename().string();
         line(std::format("{}, carried in the latent space", name), measured->inLatents[file]);

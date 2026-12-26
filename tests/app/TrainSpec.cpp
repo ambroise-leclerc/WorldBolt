@@ -474,10 +474,28 @@ const speclab::Register measuresAhead{"Weights are measured several frames ahead
             Assertions::assertTrue(again->inLatents == measured->inLatents && again->throughImages == measured->throughImages && again->persistence == measured->persistence,
                                    "the figures do not depend on the threads");
 
-            const std::vector<std::filesystem::path> moved{still.path(), moving.path()};
-            const auto refused = measureAhead(weights, moved, 3, 1);
-            Assertions::require(!refused.has_value() && refused.error().message.contains("moving.wbrec") && refused.error().message.contains("its probe moves"),
-                                "a recording whose probe moves is refused, by its name");
+            Assertions::assertTrue(!measured->moves && measured->displaced == measured->persistence, "a last frame displaced by nothing is the last frame");
+
+            // Where the probe moves, every way is told how: one frame ahead both are still the figure of a step.
+            const std::vector<std::filesystem::path> moved{moving.path()};
+            const auto swept = measureAhead(weights, moved, 3, 2);
+            Assertions::require(swept.has_value() && swept->moves && swept->displaced.size() == 3, "weights are measured ahead under a probe that moves: {}", swept ? "" : swept.error().message);
+            Assertions::assertTrue(swept->displaced != swept->persistence, "the last frame displaced is another reference than the last frame");
+            Assertions::assertEqual(swept->inLatents[1][0], swept->throughImages[1][0]);
+            const auto loaded = loadStream(moving.path());
+            const auto sixth = PatchPredictor::load(weights[1], std::make_shared<compute::ReferenceBackend>());
+            Assertions::require(loaded.has_value() && sixth.has_value(), "the recording and the weights must be read");
+            const training::Stream& stream = loaded->stream;
+            double byHand = 0.0;
+            double displacedByHand = 0.0;
+            for (std::size_t last = 1; last + 3 < stream.frames.size(); ++last) {
+                const auto ahead = (*sixth)->ahead(stream.frames[last - 1], stream.frames[last], 3, stream.motionAt(last), std::array{stream.columns[last + 2], stream.columns[last + 3]});
+                Assertions::require(ahead.has_value(), "three frames ahead must be computed");
+                byHand += meanSquaredError(ahead->back(), stream.frames[last + 3]).value();
+                displacedByHand += meanSquaredError(shiftedAcross(stream.frames[last], stream.columns[last + 1] + stream.columns[last + 2] + stream.columns[last + 3]), stream.frames[last + 3]).value();
+            }
+            Assertions::assertNear(byHand / 12.0, swept->inLatents[1][2], 1e-9, "the figure is that of the model told every motion");
+            Assertions::assertNear(displacedByHand / 12.0, swept->displaced[2], 1e-9, "and that of the last frame displaced by all of them");
             const auto tooFar = measureAhead(weights, recordings, 15, 1);
             Assertions::require(!tooFar.has_value() && tooFar.error().message.contains("17 frames at least"), "fifteen frames ahead need more than sixteen frames");
 
