@@ -92,7 +92,8 @@ struct LearnedKept {
     /// command line or by measuring, and the accelerator when it is a card.
     BackendKind computedOn{BackendKind::Reference};
     std::optional<std::size_t> accelerator{};
-    compute::SplitPlan plan{}; ///< The plan as a file keeps it. Of a model whose bricks were shared out, none.
+    compute::SplitPlan plan{}; ///< The plan as a file keeps it. Of a model whose bricks were shared out, only when it was asked for.
+    std::optional<std::array<BackendKind, bricksOfTheModel>> bricks{}; ///< Who computes each, when they were shared out.
 };
 
 /// The model, and for a learned one the lines that say what it was computed with.
@@ -128,24 +129,54 @@ struct ChosenModel {
         learned->tellBricks(events);
         return ChosenModel{std::move(*again), kept->engine, learned, *kept};
     }
-    if (options.model == ModelKind::Learned && options.bricks) {
-        auto shared = prepareSharedOut(options, events);
+    // Two ways to be told who computes the bricks of the model: one by one, or by a plan that shares them out.
+    bool byBricks = options.model == ModelKind::Learned && options.bricks.has_value();
+    std::string planName;
+    if (options.model == ModelKind::Learned && options.planned()) {
+        const auto asked = planAsked(options);
+        if (!asked) {
+            return std::unexpected(asked.error());
+        }
+        byBricks = (*asked)->blocks == bricksOfTheModel;
+        planName = compute::identityOf(**asked);
+    }
+    if (std::error_code ignored; options.model == ModelKind::Learned && !options.savePlan.empty() && std::filesystem::exists(std::filesystem::symlink_status(options.savePlan, ignored))) {
+        return fail(ErrorCode::Io, std::format("cannot create '{}': a file that exists is not written over", options.savePlan.string())); // said before the choice, not after
+    }
+    if (byBricks) {
+        auto shared = prepareSharedOut(options, geometry, events);
         if (!shared) {
             return std::unexpected(shared.error());
         }
         PatchPredictor* const learned = shared->model.get();
         const PatchPredictor::Backends& backends = learned->backends();
-        std::string engine = std::format("weights sha256 {}\n{}\nread        {}\nengine      encoder on the {}\nengine      predictor on the {}\nengine      decoder on the {}\nchosen      brick by brick, as asked: it is no plan, "
-                                         "and nothing measured that it is worth what crosses",
+        std::string engine = std::format("weights sha256 {}\n{}\nread        {}\nengine      encoder on the {}\nengine      predictor on the {}\nengine      decoder on the {}\n",
                                          learned->weightsDigest(), describeTerms(learned->terms()), shared->weightsRead, describeEngine(*backends[0]), describeEngine(*backends[1]), describeEngine(*backends[2]));
+        if (shared->kept) {
+            const compute::SplitPlan& plan = *shared->kept;
+            engine += std::format("plan        {}: the encoder, the predictor and the decoder are its blocks 1 to 3; {}", compute::identityOf(plan), compute::segmentsInWords(plan));
+            for (const compute::StepTransfer& transfer : plan.transfers) {
+                engine += std::format("\n            at each step, {} from {} to {}", compute::planBytes(transfer.bytes), transfer.from, transfer.to);
+            }
+            engine += "\n";
+        }
+        engine += options.planned() ? std::format("chosen      by the plan {} of {}: nothing measured that it is worth what crosses", planName, whereThePlanIs(options))
+                  : shared->kept    ? std::string{"chosen      brick by brick, as asked: nothing measured that it is worth what crosses"}
+                                    : std::string{"chosen      brick by brick, as asked: it is no plan, and nothing measured that it is worth what crosses"};
+        if (!options.savePlan.empty()) {
+            if (const auto written = compute::writePlan(options.savePlan, *shared->kept); !written) {
+                return std::unexpected(written.error());
+            }
+            engine += std::format("\nkept        the plan {} is written to {}: --model-plan runs it again, and chooses nothing", compute::identityOf(*shared->kept), options.savePlan.string());
+        }
         learned->seesColumnsOf(metresPerColumn);
-        LearnedKept keep{.backends = backends, .weights = shared->weights, .geometry = geometry, .engine = engine, .accelerator = shared->accelerator};
+        LearnedKept keep{.backends = backends, .weights = shared->weights, .geometry = geometry, .engine = engine, .accelerator = shared->accelerator, .bricks = shared->on};
+        if (shared->kept) {
+            keep.plan = *shared->kept;
+        }
         return ChosenModel{std::move(shared->model), std::move(engine), learned, std::move(keep)};
     }
     if (options.model == ModelKind::Learned) {
-        if (std::error_code ignored; !options.savePlan.empty() && std::filesystem::exists(std::filesystem::symlink_status(options.savePlan, ignored))) {
-            return fail(ErrorCode::Io, std::format("cannot create '{}': a file that exists is not written over", options.savePlan.string())); // said before the choice, not after
-        }
         auto prepared = prepareLearnedModel(options, geometry, events);
         if (!prepared) {
             return std::unexpected(prepared.error());

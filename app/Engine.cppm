@@ -558,18 +558,108 @@ struct PreparedModel {
     std::string choice{}; ///< "by the command line", "by the plan ...", or "by measuring a step: ..." with every candidate's time.
 };
 
-/// A learned model whose bricks are each computed by a backend that was named.
+/// The bricks of the learned model, in the order they are computed: the blocks of a plan that shares it out.
+constexpr std::size_t bricksOfTheModel = 3;
+
+/// What names where the plan the options ask for is from.
+[[nodiscard]] std::string whereThePlanIs(const Options& options) { return options.modelPlanText.empty() ? std::format("'{}'", options.modelPlan.string()) : std::string{"the experiment"}; }
+
+/// The plan the options ask the learned model to be computed by, or nothing when they ask for none.
+[[nodiscard]] Result<std::optional<compute::SplitPlan>> planAsked(const Options& options) {
+    if (!options.planned()) {
+        return std::optional<compute::SplitPlan>{};
+    }
+    auto kept = options.modelPlanText.empty() ? compute::readPlan(options.modelPlan) : compute::parsePlan(options.modelPlanText, whereThePlanIs(options));
+    if (!kept) {
+        return std::unexpected(kept.error());
+    }
+    return std::optional{std::move(*kept)};
+}
+
+[[nodiscard]] std::unexpected<Error> planDoesNotHold(const compute::SplitPlan& asked, const Options& options, std::string_view why) {
+    return fail(ErrorCode::Unsupported, std::format("the plan {} of {} does not hold here: {}", compute::identityOf(asked), whereThePlanIs(options), why));
+}
+
+/// A learned model whose bricks are each computed by a backend that was named, on the command line or by a plan.
 struct SharedOutModel {
     std::unique_ptr<PatchPredictor> model;
     std::shared_ptr<const compute::WeightsFile> weights;
     std::string weightsRead{};
+    std::array<BackendKind, bricksOfTheModel> on{}; ///< Who computes each brick.
     std::optional<std::size_t> accelerator{}; ///< The card, when one computes a brick.
+    /// The plan of it, a brick for a block: only where one was asked for, to be kept or to compute by.
+    std::optional<compute::SplitPlan> kept{};
 };
 
-/// The learned model of the weights the options name, its bricks on the backends `--bricks` names. It has no plan: it was
-/// asked for, and nothing measured that it is worth what crosses from one backend to another.
-[[nodiscard]] Result<SharedOutModel> prepareSharedOut(const Options& options, std::shared_ptr<EventStream> events = nullptr) {
-    if (!options.bricks) {
+/// The plan of the learned model whose bricks these backends compute: which bricks each has, the weights it is given and what goes to it and comes
+/// back at each step, found by assembling the model on backends that compute nothing. Refused when a memory
+/// cannot hold its part, and when a backend has bricks that do not follow each other: a plan is of one or two parts.
+[[nodiscard]] Result<compute::SplitPlan> planOfBricks(const compute::WeightsFile& weights, FrameGeometry geometry, const PatchPredictor::Backends& backends,
+                                                      const std::array<std::optional<std::size_t>, bricksOfTheModel>& accelerators, const compute::Machine& machine) {
+    using namespace worldbolt::compute;
+    const auto program = traceProgram(weights, geometry);
+    if (!program) {
+        return std::unexpected(program.error());
+    }
+    // The parts: bricks that follow each other on one backend. One traced backend stands for each.
+    std::vector<std::pair<std::size_t, std::size_t>> parts; // the first brick and the last
+    PatchPredictor::Backends traced;
+    std::vector<std::shared_ptr<const TracingBackend>> traces;
+    for (std::size_t brick = 0; brick < backends.size(); ++brick) {
+        if (brick != 0 && backends[brick] == backends[brick - 1]) {
+            parts.back().second = brick;
+        } else {
+            parts.emplace_back(brick, brick);
+            traces.push_back(std::make_shared<const TracingBackend>());
+        }
+        traced[brick] = traces.back();
+    }
+    if (parts.size() > 2) {
+        return fail(ErrorCode::Unsupported, "a plan shares a model between two backends at most, each with bricks that follow each other: the encoder, the predictor, then the decoder");
+    }
+    const auto model = PatchPredictor::create(weights, traced);
+    const auto frame = Frame::create(geometry, 0, Timestamp{});
+    if (!model || !frame) {
+        return std::unexpected(!model ? model.error() : frame.error());
+    }
+    for (const auto& trace : traces) {
+        trace->beginStep();
+    }
+    if (const auto step = (*model)->step(*frame, *frame); !step) {
+        return std::unexpected(step.error());
+    }
+    SplitPlan plan{.weights = weights.sha256, .program = digestOf(*program), .blocks = bricksOfTheModel, .heads = 1};
+    for (std::size_t part = 0; part < parts.size(); ++part) {
+        const auto [first, last] = parts[part];
+        const Backend& backend = *backends[first];
+        const auto* const vulkan = dynamic_cast<const VulkanBackend*>(&backend);
+        const Executor executor = executorOf(backend, accelerators[first], vulkan != nullptr ? std::optional{vulkan->largestTensorBytes()} : std::nullopt,
+                                             vulkan != nullptr ? std::optional{VulkanBackend::largeAttention} : std::nullopt);
+        const Program asks = traces[part]->program();
+        if (const auto held = planOn(asks, executor, machine.inventory, measureLinksFor(asks, executor, machine), WeightsInHost{.bytes = WeightsSource{weights}.hostBytes(), .byParts = false}); !held) {
+            return std::unexpected(held.error());
+        }
+        const auto kept = [&](std::uint64_t bytes) { return backend.precision() == ElementType::Float16 ? bytes / sizeof(float) * elementSize(ElementType::Float16) : bytes; };
+        plan.segments.push_back(segmentOn(backend, accelerators[first], first + 1, last + 1, kept(asks.weightBytes)));
+        if (accelerators[first]) { // a part on the processor computes where its operands are
+            const std::string there = std::format("accelerator {}", *accelerators[first]);
+            plan.transfers.push_back({.from = "host", .to = there, .bytes = kept(asks.placedBytesPerStep)});
+            plan.transfers.push_back({.from = there, .to = "host", .bytes = kept(asks.fetchedBytesPerStep)});
+        }
+    }
+    return plan;
+}
+
+/// The learned model of the weights the options name, its bricks on the backends `--bricks` names, or on those of a plan
+/// that shares them out. Nothing measured that it is worth what crosses from one backend to another. Its plan is made
+/// when one is to be kept, or when it is computed by one, which is refused with the reason where it does not hold.
+[[nodiscard]] Result<SharedOutModel> prepareSharedOut(const Options& options, FrameGeometry geometry, std::shared_ptr<EventStream> events = nullptr) {
+    const auto plan = planAsked(options);
+    if (!plan) {
+        return std::unexpected(plan.error());
+    }
+    const std::optional<compute::SplitPlan>& asked = *plan;
+    if (!options.bricks && !asked) {
         return fail(ErrorCode::InvalidArgument, "no backend is named for the bricks of the model");
     }
     auto read = readWeights(options, events);
@@ -578,30 +668,80 @@ struct SharedOutModel {
     }
     SharedOutModel shared{.model = nullptr, .weights = std::make_shared<const compute::WeightsFile>(std::move(read->weights))};
     shared.weightsRead = std::format("{} through the {} lane in {}", compute::planBytes(shared.weights->bytes), read->lane, milliseconds(read->seconds));
+    std::array<std::optional<std::size_t>, bricksOfTheModel> accelerators{};
+    if (asked) {
+        // What can be said before a backend is made is said first.
+        if (asked->blocks != bricksOfTheModel) {
+            return planDoesNotHold(*asked, options, std::format("it shares out a model of {} blocks, and this one has {} bricks", asked->blocks, bricksOfTheModel));
+        }
+        compute::SplitPlan now = *asked;
+        now.weights = shared.weights->sha256;
+        if (const auto why = compute::whyNotHeld(*asked, now)) {
+            return planDoesNotHold(*asked, options, *why);
+        }
+        const auto program = traceProgram(*shared.weights, geometry);
+        if (!program) {
+            return std::unexpected(program.error());
+        }
+        if (asked->program != compute::digestOf(*program)) {
+            return planDoesNotHold(*asked, options, std::format("it was made for frames of another size than {}x{}, or by a version that computed this model otherwise", geometry.width, geometry.height));
+        }
+        for (const compute::PlanSegment& segment : asked->segments) {
+            const auto kind = kindOf(segment);
+            if (!kind || computesOnACard(*kind) != segment.accelerator.has_value()) {
+                return planDoesNotHold(*asked, options, std::format("this version has no {} backend {}", segment.backend, segment.accelerator ? "on an accelerator" : "on the processor"));
+            }
+            for (std::size_t block = segment.firstBlock; block <= segment.lastBlock; ++block) {
+                shared.on[block - 1] = *kind;
+                accelerators[block - 1] = segment.accelerator;
+            }
+        }
+    } else {
+        shared.on = *options.bricks;
+    }
+    std::optional<compute::Machine> machine;
+    if (asked || !options.savePlan.empty() || std::ranges::any_of(shared.on, computesOnACard)) {
+        auto surveyed = compute::surveyMachine();
+        if (!surveyed) {
+            return std::unexpected(surveyed.error());
+        }
+        machine = std::move(*surveyed);
+    }
     PatchPredictor::Backends backends;
     for (std::size_t brick = 0; brick < backends.size(); ++brick) {
-        const BackendKind kind = (*options.bricks)[brick];
-        // Two bricks of one kind are on one backend: nothing crosses between them.
-        const auto same = std::ranges::find(*options.bricks, kind);
-        if (const auto before = static_cast<std::size_t>(same - options.bricks->begin()); before < brick) {
+        const BackendKind kind = shared.on[brick];
+        if (computesOnACard(kind) && !accelerators[brick]) {
+            accelerators[brick] = options.adapter ? options.adapter : machine->firstVulkanAccelerator();
+        }
+        // Two bricks of one kind, on one device, are on one backend: nothing crosses between them.
+        std::size_t before = 0;
+        while (before < brick && (shared.on[before] != kind || accelerators[before] != accelerators[brick])) {
+            ++before;
+        }
+        if (before < brick) {
             backends[brick] = backends[before];
             continue;
         }
-        auto made = makeBackend(kind, options.adapter, events);
+        auto made = computesOnACard(kind) ? makeVulkanBackend(*machine, accelerators[brick], events, precisionOf(kind)) : makeBackend(kind, {}, events);
         if (!made) {
             return std::unexpected(made.error());
         }
         backends[brick] = std::move(*made);
-        if (computesOnACard(kind) && !shared.accelerator) {
-            shared.accelerator = options.adapter;
-            if (!shared.accelerator) {
-                const auto machine = compute::surveyMachine();
-                if (!machine) {
-                    return std::unexpected(machine.error());
-                }
-                shared.accelerator = machine->firstVulkanAccelerator();
+        if (!shared.accelerator) {
+            shared.accelerator = accelerators[brick];
+        }
+    }
+    if (asked || !options.savePlan.empty()) {
+        auto kept = planOfBricks(*shared.weights, geometry, backends, accelerators, *machine);
+        if (!kept) {
+            return std::unexpected(kept.error());
+        }
+        if (asked) {
+            if (const auto why = compute::whyNotHeld(*asked, *kept)) {
+                return planDoesNotHold(*asked, options, *why);
             }
         }
+        shared.kept = std::move(*kept);
     }
     auto model = PatchPredictor::create(*shared.weights, std::move(backends));
     if (!model) {
@@ -638,15 +778,13 @@ struct SharedOutModel {
     const std::string digest = digestOf(*program);
     BackendKind kind = options.backend;
     std::optional<std::size_t> adapter = options.adapter;
-    std::optional<SplitPlan> asked;
-    const std::string planFrom = options.modelPlanText.empty() ? std::format("'{}'", options.modelPlan.string()) : std::string{"the experiment"};
-    const auto refused = [&](std::string_view why) { return fail(ErrorCode::Unsupported, std::format("the plan {} of {} does not hold here: {}", identityOf(*asked), planFrom, why)); };
-    if (options.planned()) {
-        auto kept = options.modelPlanText.empty() ? readPlan(options.modelPlan) : parsePlan(options.modelPlanText, planFrom);
-        if (!kept) {
-            return std::unexpected(kept.error());
-        }
-        asked = std::move(*kept);
+    const auto toFollow = planAsked(options);
+    if (!toFollow) {
+        return std::unexpected(toFollow.error());
+    }
+    const std::optional<SplitPlan>& asked = *toFollow;
+    const auto refused = [&](std::string_view why) { return planDoesNotHold(*asked, options, why); };
+    if (asked) {
         // What can be said before a backend is made is said first.
         if (asked->blocks != 1 || asked->segments.size() != 1) {
             return refused(std::format("it shares out a model of {} blocks, and this one is computed whole", asked->blocks));
@@ -791,7 +929,7 @@ struct SharedOutModel {
         if (const auto why = whyNotHeld(*asked, kept)) {
             return refused(*why);
         }
-        choice = std::format("by the plan {} of {}", identityOf(*asked), planFrom);
+        choice = std::format("by the plan {} of {}", identityOf(*asked), whereThePlanIs(options));
     }
     return PreparedModel{.model = std::move(taken.model),
                          .backend = std::move(taken.backend),

@@ -258,6 +258,13 @@ with a digest each time. Reading whole stays the default. The bytes still pass t
 memory, one part at a time, and the Vulkan backend keeps up to 64 MiB and a tensor more on their
 way to the card. A plan does not count any of this yet.
 
+*(added on 2026-12-26)* **A session shared between two backends can be kept as a plan.** `--bricks` with
+`--save-plan FILE` writes it: its blocks are the three bricks, and each executor has some that follow
+each other. The bytes that move are not written down by hand: the model is assembled on two backends
+that compute nothing, and what each is given and asked back is what the plan states; a scenario compares it with
+what a card counts. `--model-plan FILE` computes by it. It was asked for and not chosen, as a backend named on the
+command line is, and the session says so. Bricks that alternate, as the card, AVX2, then the card, stay without a plan: it would have three parts.
+
 ## Alternatives Considered
 - **One backend per run**, as ADR-006 first said. A model larger than a card's memory then does
   not run, and a unified-memory machine is treated as a small card.

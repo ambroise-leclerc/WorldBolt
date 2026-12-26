@@ -20,6 +20,7 @@ import worldbolt.app.run;
 import worldbolt.compute.backend;
 import worldbolt.compute.plan;
 import worldbolt.compute.splitplan;
+import worldbolt.compute.vulkan.backend;
 import worldbolt.compute.safetensors;
 import worldbolt.models;
 import worldbolt.sources;
@@ -369,6 +370,104 @@ const speclab::Register keepsThePlanOfASession{"The plan of a learned model is k
             Options absent = again;
             absent.modelPlan = folder / "absent.wbplan";
             Assertions::assertTrue(prepareLearnedModel(absent, {64, 64}).error().code == ErrorCode::Io, "a plan that cannot be read is said as it is");
+            std::filesystem::remove_all(folder);
+        })
+        .Execute();
+}};
+
+const speclab::Register keepsThePlanOfASharedSession{"The plan of a learned model shared between two backends is kept in a file and computes it again, or is refused with the reason", "app,integration", [] {
+    return speclab::Test("APP-ENGINE-011")
+        .Then("a session whose bricks are shared between two backends writes who computes which, the weights each is given and what moves; another computes by it and measures the same; the backends say they moved the bytes it states; three parts, other frames or weights and an unknown backend are refused", [] {
+            const std::filesystem::path folder = std::filesystem::temp_directory_path() / std::format("worldbolt-shared-plan-{}", std::random_device{}());
+            std::filesystem::create_directory(folder);
+            Options options;
+            options.source = SourceKind::Synthetic;
+            options.geometry = {64, 64};
+            options.frames = 12;
+            options.model = ModelKind::Learned;
+            options.weights = committedWeights;
+            const auto run = [](const Options& asked) -> Result<std::string> {
+                auto made = prepareRun(asked, nullptr);
+                if (!made) {
+                    return std::unexpected(made.error());
+                }
+                if (const auto steps = drive(**made, asked.frames); !steps) {
+                    return std::unexpected(steps.error());
+                }
+                return summary(**made, asked);
+            };
+            const auto errorOf = [](const std::string& text) { const auto at = text.find("mean MSE"); return text.substr(at, text.find('\n', at) - at); };
+            const auto machine = compute::surveyMachine();
+            Assertions::require(machine.has_value(), "the machine must be surveyed");
+            // Every way to share the model in two; with a card where a driver shows one, in 16-bit floats too.
+            using enum BackendKind;
+            std::vector<std::array<BackendKind, 3>> ways{{Reference, Half, Half}, {Half, Half, Reference}};
+            if (machine->firstVulkanAccelerator() && makeBackend(Vulkan, {})) {
+                ways.insert(ways.end(), {{Vulkan, Reference, Reference}, {Vulkan, Vulkan, Reference}, {Reference, Vulkan, Vulkan}, {Reference, Reference, Vulkan}});
+                if (makeBackend(VulkanHalf, {})) {
+                    ways.push_back({Reference, VulkanHalf, VulkanHalf});
+                }
+            }
+            std::set<std::string> names;
+            for (std::size_t way = 0; way < ways.size(); ++way) {
+                Options asked = options;
+                asked.bricks = ways[way];
+                asked.savePlan = folder / std::format("{}.wbplan", way);
+                const auto wrote = run(asked);
+                Assertions::require(wrote.has_value(), "the bricks are shared and the plan is written: {}", wrote ? "" : wrote.error().message);
+                const auto kept = compute::readPlan(asked.savePlan);
+                Assertions::require(kept.has_value() && kept->blocks == 3 && kept->segments.size() == 2 && wrote->contains(compute::identityOf(*kept)) && wrote->contains("is written to") && !wrote->contains("it is no plan"),
+                                    "it is a plan of three blocks on two executors, by the name that was said: {}", *wrote);
+                names.insert(compute::identityOf(*kept));
+                Options again = options;
+                again.modelPlan = asked.savePlan;
+                const auto second = run(again);
+                Assertions::require(second.has_value() && second->contains(std::format("by the plan {}", compute::identityOf(*kept))), "computed by it: {}", second ? *second : second.error().message);
+                Assertions::assertEqual(errorOf(*wrote), errorOf(*second));
+
+                // What moves, as the backends on a card count it, and what the plan states.
+                auto shared = prepareSharedOut(again, {64, 64});
+                Assertions::require(shared.has_value() && shared->kept == *kept && shared->on == ways[way], "the plan of the model is the one that was read");
+                const auto frame = Frame::create({64, 64}, 0, Timestamp{});
+                std::pair<std::uint64_t, std::uint64_t> moved{0, 0};
+                const auto counted = [&](auto add) {
+                    std::set<const compute::Backend*> seen;
+                    for (const auto& backend : shared->model->backends()) {
+                        if (const auto* card = dynamic_cast<const compute::VulkanBackend*>(backend.get()); card != nullptr && seen.insert(card).second) {
+                            add(card->activity());
+                        }
+                    }
+                };
+                counted([&](const auto& activity) { moved.first -= activity.bytesPlaced; moved.second -= activity.bytesFetched; });
+                Assertions::require(frame.has_value() && shared->model->step(*frame, *frame).has_value(), "a step must be computed");
+                counted([&](const auto& activity) { moved.first += activity.bytesPlaced; moved.second += activity.bytesFetched; });
+                std::println("{}: {} bytes to a card and {} back at a step", compute::segmentsInWords(*kept), moved.first, moved.second);
+                Assertions::assertTrue(moved == kept->movedPerStep(), std::format("the plan states {} and {} bytes", kept->movedPerStep().first, kept->movedPerStep().second));
+            }
+            Assertions::assertEqual(ways.size(), names.size());
+
+            Options three = options;
+            three.bricks = std::array{Reference, Half, Reference};
+            three.savePlan = folder / "three.wbplan";
+            const auto apart = run(three);
+            Assertions::require(!apart.has_value() && apart.error().message.contains("two backends at most") && !std::filesystem::exists(three.savePlan), "bricks that do not follow each other have no plan, and nothing is written");
+            const auto kept = compute::readPlan(folder / "0.wbplan");
+            Assertions::require(kept.has_value(), "the first plan is there");
+            const auto refusal = [&](std::string_view name, auto change, FrameGeometry geometry, std::string_view why) {
+                compute::SplitPlan plan = *kept;
+                change(plan);
+                Options with = options;
+                with.geometry = geometry;
+                with.modelPlan = folder / name;
+                Assertions::require(compute::writePlan(with.modelPlan, plan).has_value(), "a plan is written");
+                const auto refused = run(with);
+                Assertions::require(!refused.has_value() && refused.error().code == ErrorCode::Unsupported && refused.error().message.contains(why), "refused, for '{}': {}", why, refused ? "computed" : refused.error().message);
+            };
+            refusal("frames", [](compute::SplitPlan&) {}, {128, 128}, "frames of another size than 128x128");
+            refusal("weights", [](compute::SplitPlan& plan) { plan.weights = std::string(64, 'a'); }, {64, 64}, "it was made for the weights aaaaaaaaaaaa");
+            refusal("backend", [](compute::SplitPlan& plan) { plan.segments[1].backend = "abacus"; }, {64, 64}, "this version has no abacus backend");
+            refusal("bytes", [](compute::SplitPlan& plan) { plan.segments[1].weightBytes += 4; }, {64, 64}, "its blocks, its weights or its transfers");
+            refusal("blocks", [](compute::SplitPlan& plan) { plan.blocks = 4; plan.segments[1].lastBlock = 4; }, {64, 64}, "it shares out a model of 4 blocks");
             std::filesystem::remove_all(folder);
         })
         .Execute();

@@ -391,7 +391,7 @@ public:
             return std::nullopt;
         }
         const BackendKind one = run_->chosen.kept->computedOn;
-        return BricksPlaced{.on = options_.bricks.value_or(std::array{one, one, one}), .accelerator = run_->chosen.kept->accelerator};
+        return BricksPlaced{.on = run_->chosen.kept->bricks.value_or(std::array{one, one, one}), .accelerator = run_->chosen.kept->accelerator};
     }
 
     /// Makes of the session the experiment of `options`, and starts it from its first frame: another

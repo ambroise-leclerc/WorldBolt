@@ -229,7 +229,8 @@ constexpr std::string_view usage =
     "                              direct reads past the page cache (default: mapping)\n"
     "  --bricks ENC:PRED:DEC       with a learned predictor, compute its encoder, its predictor and its\n"
     "                              decoder each on the backend named: vulkan:avx2:vulkan. It is no plan:\n"
-    "                              nothing measured that it is worth what crosses between them\n"
+    "                              nothing measured that it is worth what crosses between them. With\n"
+    "                              --save-plan, one that shares the model between two backends is kept\n"
     "  --save-plan FILE            with a learned predictor and no window, write the plan it is computed with\n"
     "                              to FILE, which must not exist\n"
     "  --model-plan FILE           with a learned predictor, compute it as the plan of FILE says, and choose\n"
@@ -982,8 +983,8 @@ template <typename Integer>
             return fail(ErrorCode::InvalidArgument, "--bricks is used with --model learned, and not with --ui");
         }
         for (const std::string_view argument : arguments) {
-            if (argument == "--backend" || argument == "--model-plan" || argument == "--save-plan" || argument == "--plan") {
-                return fail(ErrorCode::InvalidArgument, std::format("--bricks says who computes each brick, which is no plan, and is not used with {}", argument));
+            if (argument == "--backend" || argument == "--model-plan" || argument == "--plan") {
+                return fail(ErrorCode::InvalidArgument, std::format("--bricks says who computes each brick, and is not used with {}", argument));
             }
         }
     }
