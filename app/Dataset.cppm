@@ -27,6 +27,9 @@
 //                   point 9): the tool the tracker follows, how many seconds after a frame its pose was
 //                   taken, and three rows of four, where a pixel (column, row, 0, 1) is in the frame of the
 //                   tool, in millimetres. This line may be missing: no recording then tells its probe
+//   i  <column>  <row>  <width>  <height>
+//                   the part of each image that is brought in, in pixels. This line may be missing: the
+//                   whole of each is
 //   f  <path>  <sha256>  <modality>
 //                   a file of the set, by its path under the folder the set was fetched to, the
 //                   SHA-256 it must have, and what kind of image it holds
@@ -71,6 +74,7 @@ struct Dataset {
     std::string read;    ///< The day that statement was read.
     Provenance origin{Provenance::Real};
     std::optional<ProbeCalibration> calibration{}; ///< Of the probe of a tracked set. Absent: its recordings do not tell their probe.
+    std::optional<ImageRegion> region{}; ///< The part of each image that is brought in. Absent: the whole of each.
     std::vector<DatasetFile> files;
 
     bool operator==(const Dataset&) const = default;
@@ -134,6 +138,21 @@ constexpr std::size_t longestSetWord = 40;
     return calibration;
 }
 
+/// A part of an image in four fields: its first column, its first row, its width and its height.
+[[nodiscard]] Result<ImageRegion> regionOf(std::span<const std::string_view> fields) {
+    std::array<std::uint32_t, 4> numbers{};
+    bool whole = fields.size() == numbers.size();
+    for (std::size_t i = 0; whole && i < numbers.size(); ++i) {
+        const auto [end, error] = std::from_chars(fields[i].data(), fields[i].data() + fields[i].size(), numbers[i]);
+        whole = error == std::errc{} && end == fields[i].data() + fields[i].size();
+    }
+    const ImageRegion region{.column = numbers[0], .row = numbers[1], .geometry = {numbers[2], numbers[3]}};
+    if (!whole || !region.geometry.valid()) {
+        return fail(ErrorCode::Format, "a part of an image is its first column, its first row, its width and its height, in pixels");
+    }
+    return region;
+}
+
 /// A manifest as text.
 [[nodiscard]] std::string encodeDataset(const Dataset& set) {
     std::string text = std::format("{}\nn\t{}\nv\t{}\nu\t{}\nl\t{}\n{}r\t{}\no\t{}\n", datasetSignature, set.name, set.version, set.address, set.licence,
@@ -145,10 +164,13 @@ constexpr std::size_t longestSetWord = 40;
         }
         text += '\n';
     }
+    if (set.region) {
+        text += std::format("i\t{}\t{}\t{}\t{}\n", set.region->column, set.region->row, set.region->geometry.width, set.region->geometry.height);
+    }
     for (const DatasetFile& file : set.files) {
         text += std::format("f\t{}\t{}\t{}\n", file.path, file.sha256, toString(file.modality));
     }
-    text += std::format("z\t{}\n", 7 + (set.limits.empty() ? 0U : 1U) + (set.calibration ? 1U : 0U) + set.files.size());
+    text += std::format("z\t{}\n", 7 + (set.limits.empty() ? 0U : 1U) + (set.calibration ? 1U : 0U) + (set.region ? 1U : 0U) + set.files.size());
     return text;
 }
 
@@ -226,6 +248,15 @@ constexpr std::size_t longestSetWord = 40;
                 return fail(ErrorCode::Format, std::format("line {} of the manifest gives the calibration of the probe a second time", lines + 1));
             }
             set.calibration = std::move(*calibration);
+        } else if (kind == "i") {
+            const auto region = regionOf(std::span{fields}.subspan(1));
+            if (!region) {
+                return fail(ErrorCode::Format, std::format("line {} of the manifest: {}", lines + 1, region.error().message));
+            }
+            if (!said.insert('i').second) {
+                return fail(ErrorCode::Format, std::format("line {} of the manifest gives the part of the images a second time", lines + 1));
+            }
+            set.region = *region;
         } else if (kind == "f") {
             if (fields.size() != 4) {
                 return fail(ErrorCode::Format, std::format("line {} of the manifest: a file is its path, its SHA-256 and its modality", lines + 1));
@@ -379,7 +410,7 @@ struct Described {
         }
     }
     for (const std::string& path : paths) {
-        if (const auto source = MetaImageSource::open(from / path, {.modality = modality, .origin = stated.origin, .window = std::nullopt, .calibration = stated.calibration}); !source) {
+        if (const auto source = MetaImageSource::open(from / path, {.modality = modality, .origin = stated.origin, .window = std::nullopt, .calibration = stated.calibration, .region = stated.region}); !source) {
             return fail(source.error().code, std::format("{}. No manifest is written: the import would stop there", source.error().message));
         }
         const auto digest = digestOf(from / path);
@@ -500,7 +531,7 @@ struct Imported {
             undo();
             return fail(error.code, std::format("'{}': {}. Nothing of the set is kept", (from / file.path).string(), error.message));
         };
-        auto source = MetaImageSource::open(from / file.path, {.modality = file.modality, .origin = set.origin, .window = std::nullopt, .calibration = set.calibration});
+        auto source = MetaImageSource::open(from / file.path, {.modality = file.modality, .origin = set.origin, .window = std::nullopt, .calibration = set.calibration, .region = set.region});
         if (!source) {
             return failed(source.error());
         }
@@ -563,8 +594,11 @@ struct Imported {
                                    "A recording is never committed.\n\n"
                                    "What was lost on the way, for every recording: the orientation and the spacing of the images are not applied, and what the\n"
                                    "file says of them is not kept; the values of a file are brought between 0 and 1, over its smallest and its largest value,\n"
-                                   "given below, and kept as 32-bit floats; no other element of the file is kept.\n{}\n",
+                                   "given below, and kept as 32-bit floats; no other element of the file is kept.\n{}{}\n",
                                    set.name, set.version, set.address, set.read, set.licence, set.limits.empty() ? "not stated: read the licence" : set.limits, toString(set.origin),
+                                   set.region ? std::format("Of each image, only {} x {} pixels from column {}, row {}, are kept. The smallest and the largest value are still those of the whole file.\n",
+                                                            set.region->geometry.width, set.region->geometry.height, set.region->column, set.region->row)
+                                              : std::string{},
                                    set.calibration ? std::format("Each frame carries how far the probe went along the rows of its image since the frame before, from the poses of '{}' {} s after\n"
                                                                  "each frame and the calibration of the manifest. What it went in depth and out of the plane of the image, given below as a mean\n"
                                                                  "between two frames, and how it turned are not kept.\n",
@@ -607,6 +641,7 @@ constexpr std::string_view dataUsage =
     "       worldbolt-data --describe MANIFEST --from FOLDER --name NAME --set-version VERSION\n"
     "                      --address URL --licence LICENCE --licence-read DAY --origin ORIGIN\n"
     "                      --modality MODALITY [--limits WORDS] [--probe CALIBRATION]\n"
+    "                      [--region REGION]\n"
     "\n"
     "Brings a published set of images into the workshop as recordings. The workshop fetches\n"
     "nothing: FOLDER holds the files as they were fetched, and MANIFEST says which set they are of,\n"
@@ -633,6 +668,8 @@ constexpr std::string_view dataUsage =
     "                      its tracker follows, the seconds from a frame to its pose, and twelve numbers,\n"
     "                      three rows of four, that take a pixel (column, row, 0, 1) to the frame of the\n"
     "                      tool, in millimetres; in one argument. The recordings then tell their probe\n"
+    "  --region REGION     the part of each image to bring in: its first column, its first row, its width\n"
+    "                      and its height in pixels, in one argument, such as \"256 200 128 128\"\n"
     "  --digest FILE...    print the SHA-256 of files, to write a manifest with\n"
     "  --help              print this text\n"
     "\n"

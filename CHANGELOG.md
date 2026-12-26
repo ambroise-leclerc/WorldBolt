@@ -39,6 +39,8 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- A part of each image of a set can be brought in, without the black border of a scanner (`worldbolt-data --describe --region`,
+  ADR-020, point 10).
 - Why version 5 is the nearest on acquired images: it was stopped early, and the black around the image, which no training had, is what
   the others get most wrong (`models/README.md`).
 - What telling a model the motion of a real probe changes is measured, with `worldbolt-train --score ... --untold`: versions 4 to 6 are

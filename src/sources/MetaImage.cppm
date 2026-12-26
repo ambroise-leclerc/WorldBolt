@@ -116,6 +116,20 @@ struct ProbeTravel {
     double outOfPlane{0.0};
 };
 
+/// A part of an image as it is stored, in pixels: from a column and a row, so many across and down.
+struct ImageRegion {
+    std::uint32_t column{0};
+    std::uint32_t row{0};
+    FrameGeometry geometry{};
+
+    /// Whether it is a part of an image of `whole`, with a pixel at least.
+    [[nodiscard]] constexpr bool within(FrameGeometry whole) const noexcept {
+        return geometry.valid() && geometry.width <= whole.width && column <= whole.width - geometry.width && geometry.height <= whole.height && row <= whole.height - geometry.height;
+    }
+
+    bool operator==(const ImageRegion&) const = default;
+};
+
 struct MetaImageOptions {
     /// The format does not say which modality produced an image: the user does.
     Modality modality{Modality::Unknown};
@@ -126,6 +140,9 @@ struct MetaImageOptions {
     std::optional<std::pair<double, double>> window{};
     /// What makes the motion of the probe of the poses of a tracked sequence. Absent: its poses are ignored.
     std::optional<ProbeCalibration> calibration{};
+    /// The part of each image that is given. Absent: the whole of it. Black and white, unless `window` says them, are still
+    /// the smallest and the largest value of the whole file; the motion of a tracked probe is that of the centre of the part.
+    std::optional<ImageRegion> region{};
 };
 
 class MetaImageSource final : public Source {
@@ -264,6 +281,11 @@ public:
         if (!geometry.valid()) {
             return wrong(ErrorCode::Format, std::format("declares frames of {}x{}", extents[0], extents[1]));
         }
+        const ImageRegion region = options.region.value_or(ImageRegion{.geometry = geometry});
+        if (!region.within(geometry)) {
+            return wrong(ErrorCode::InvalidArgument, std::format("holds images of {} x {}: {} x {} from column {}, row {}, is not a part of them", geometry.width, geometry.height,
+                                                                 region.geometry.width, region.geometry.height, region.column, region.row));
+        }
         const std::uint64_t frames = extents.size() == 3 ? extents[2] : 1;
         const auto dataOffset = static_cast<std::uint64_t>(read);
         std::error_code sizeError;
@@ -283,17 +305,17 @@ public:
         if (compressed ? frames * frameBytes / mostInflation > stored : stored < frames * frameBytes) {
             return wrong(ErrorCode::Format, "is shorter than the frames it declares");
         }
-        std::unique_ptr<MetaImageSource> source{new MetaImageSource{std::move(file), path, geometry, frames, dataOffset, *element, bigEndian}};
+        std::unique_ptr<MetaImageSource> source{new MetaImageSource{std::move(file), path, geometry, region, frames, dataOffset, *element, bigEndian}};
         if (compressed) {
             source->compressedBytes_ = stored;
         }
         if (options.calibration) {
-            if (auto followed = source->follow(poses, *options.calibration, geometry); !followed) {
+            if (auto followed = source->follow(poses, *options.calibration, region); !followed) {
                 return wrong(followed.error().code, followed.error().message);
             }
         }
         source->description_ = {.name = "MetaImage, frames as stored (orientation and spacing not applied)",
-                                .geometry = geometry,
+                                .geometry = region.geometry,
                                 .modality = options.modality,
                                 .provenance = options.origin,
                                 .origin = options.origin,
@@ -345,17 +367,19 @@ public:
         }
         const auto pixels = frame->pixels();
         const std::size_t size = bytesOf(element_);
+        const std::size_t width = region_.geometry.width;
         for (std::size_t i = 0; i < pixels.size(); ++i) {
-            pixels[i] = flat_ ? 0.0F : shownIn(elementOf(buffer_.data() + i * size, element_, bigEndian_), low_, high_);
+            const std::size_t stored = (region_.row + i / width) * whole_.width + region_.column + i % width;
+            pixels[i] = flat_ ? 0.0F : shownIn(elementOf(buffer_.data() + stored * size, element_, bigEndian_), low_, high_);
         }
         ++index_;
         return frame;
     }
 
 private:
-    MetaImageSource(std::ifstream file, std::filesystem::path path, FrameGeometry geometry, std::uint64_t frames, std::uint64_t dataOffset, MetaElement element,
+    MetaImageSource(std::ifstream file, std::filesystem::path path, FrameGeometry geometry, ImageRegion region, std::uint64_t frames, std::uint64_t dataOffset, MetaElement element,
                     bool bigEndian)
-        : file_{std::move(file)}, path_{std::move(path)}, frames_{frames}, dataOffset_{dataOffset}, element_{element}, bigEndian_{bigEndian},
+        : file_{std::move(file)}, path_{std::move(path)}, whole_{geometry}, region_{region}, frames_{frames}, dataOffset_{dataOffset}, element_{element}, bigEndian_{bigEndian},
           end_{frames}, buffer_(geometry.pixelCount() * bytesOf(element)) {}
 
     using Vector = std::array<double, 3>;
@@ -438,7 +462,7 @@ private:
     /// of the image went along the rows of the image it left. The pose of a frame is that of
     /// `delaySeconds` after its time, between the two poses that were taken around it; a frame for
     /// which none was is not given, nor is any but those of the longest stretch the tracker followed.
-    [[nodiscard]] Result<void> follow(const std::map<std::uint64_t, TrackedPose>& poses, const ProbeCalibration& calibration, FrameGeometry geometry) {
+    [[nodiscard]] Result<void> follow(const std::map<std::uint64_t, TrackedPose>& poses, const ProbeCalibration& calibration, const ImageRegion& region) {
         /// A pose of the tool in the frame of the tracker: where its origin is, and its three axes.
         struct Posed {
             double seconds;
@@ -457,8 +481,8 @@ private:
         const Vector column = columnOf(calibration);
         const Vector row = rowOf(calibration);
         const Vector normal = cross(column, row);
-        const double middleColumn = (static_cast<double>(geometry.width) - 1.0) / 2.0;
-        const double middleRow = (static_cast<double>(geometry.height) - 1.0) / 2.0;
+        const double middleColumn = region.column + (static_cast<double>(region.geometry.width) - 1.0) / 2.0;
+        const double middleRow = region.row + (static_cast<double>(region.geometry.height) - 1.0) / 2.0;
         Vector centre{};
         for (std::size_t i = 0; i < 3; ++i) {
             centre[i] = column[i] * middleColumn + row[i] * middleRow + calibration.pixelToTool[4 * i + 3];
@@ -662,6 +686,8 @@ private:
 
     std::ifstream file_;
     std::filesystem::path path_;
+    FrameGeometry whole_; ///< Of an image in the file.
+    ImageRegion region_;  ///< What is given of it.
     StreamDescription description_;
     std::uint64_t frames_;
     std::uint64_t dataOffset_;
