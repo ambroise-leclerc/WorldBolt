@@ -955,6 +955,62 @@ const speclab::Register sumsInHalves{"The Vulkan backend holds its tensors in 16
         .Execute();
 }};
 
+const speclab::Register attendsWithBiasOnACard{"The Vulkan backend computes an attention with a bias within the tolerance of its attention, at both precisions", "compute,integration", [] {
+    return speclab::Test("CMP-VKB-011")
+        .Then("on every adapter each output is within the tolerance of the reference, or of the half-precision backend; one kernel more than without a bias; what does not fit is refused", [] {
+            const ReferenceBackend reference;
+            const HalfBackend half;
+            const auto check = [](const VulkanBackend& vulkan, const Backend& expecting, double tolerance) {
+                const auto given = [&](const Tensor& tensor) { return *expecting.place(tensor); };
+                double largest = 0.0;
+                for (const std::size_t width : {1U, 5U, 64U}) {
+                    for (const std::size_t heads : {1U, 2U, 12U}) {
+                        for (const auto& [asking, asked] : {std::pair{1U, 1U}, std::pair{3U, 5U}, std::pair{70U, 67U}}) {
+                            const std::size_t n = width * heads;
+                            const Tensor queries = given(patternedTensor({asking, n}, 41));
+                            const Tensor keys = given(patternedTensor({asked, n}, 42));
+                            const Tensor values = given(patternedTensor({asked, n}, 43));
+                            const Tensor bias = given(patternedTensor({heads, asking, asked}, 44));
+                            const auto expected = elements(expecting.biasedAttention(queries, keys, values, bias));
+                            const auto computed = fetched(vulkan, vulkan.biasedAttention(placed(vulkan, queries), placed(vulkan, keys), placed(vulkan, values), placed(vulkan, bias)));
+                            Assertions::require(computed.size() == expected.size(), "an attention gives {} outputs", expected.size());
+                            double magnitude = 0.0;
+                            for (const float value : *values.floats()) {
+                                magnitude = std::max(magnitude, std::abs(static_cast<double>(value)));
+                            }
+                            for (std::size_t i = 0; i < expected.size(); ++i) {
+                                const double off = std::abs(static_cast<double>(computed[i]) - static_cast<double>(expected[i])) / magnitude;
+                                Assertions::require(off <= tolerance, "{}: {} heads of {} columns, {} queries and {} keys: an output differs by {}", vulkan.device(), heads, width, asking, asked, off);
+                                largest = widened(largest, off);
+                            }
+                        }
+                    }
+                }
+                std::println("{}, {}: attention with a bias within {:.2e} of the largest value (tolerance {:.0e})", vulkan.device(), toString(vulkan.precision()), largest, tolerance);
+                // The bias alone tells: products of nothing, and a bias that gives all the weight to one key, another for each head.
+                const auto of = [](std::vector<std::size_t> shape, std::vector<float> numbers) { return Tensor::fromFloats(std::move(shape), std::move(numbers)).value(); };
+                const Tensor nothing = placed(vulkan, of({2, 2}, {0.0F, 0.0F, 0.0F, 0.0F}));
+                const auto told = fetched(vulkan, vulkan.biasedAttention(nothing, nothing, placed(vulkan, of({2, 2}, {1.0F, 2.0F, 3.0F, 4.0F})),
+                                                                         placed(vulkan, of({2, 2, 2}, {500.0F, 0.0F, 0.0F, 500.0F, 0.0F, 500.0F, 500.0F, 0.0F}))));
+                Assertions::assertTrue(told == std::vector<float>{1.0F, 4.0F, 3.0F, 2.0F}, "a number for each head, then each query, then each key");
+                const std::uint64_t before = vulkan.activity().dispatches;
+                Assertions::require(vulkan.attention(nothing, nothing, nothing, 1).has_value(), "an attention without a bias");
+                const std::uint64_t without = vulkan.activity().dispatches - before;
+                Assertions::require(vulkan.biasedAttention(nothing, nothing, nothing, placed(vulkan, of({1, 2, 2}, {0.0F, 0.0F, 0.0F, 0.0F}))).has_value(), "and one with");
+                Assertions::assertEqual(2 * without + 1, vulkan.activity().dispatches - before);
+                requireError(vulkan.biasedAttention(nothing, nothing, nothing, placed(vulkan, of({1, 2, 1}, {0.0F, 0.0F}))), ErrorCode::ShapeMismatch, "a bias of other keys");
+                requireError(vulkan.biasedAttention(nothing, nothing, nothing, of({1, 2, 2}, {0.0F, 0.0F, 0.0F, 0.0F})), ErrorCode::InvalidArgument, "a bias that was not placed");
+            };
+            for (const auto& created : everyAdapter()) {
+                check(*created, reference, VulkanBackend::attentionTolerance);
+            }
+            for (const auto& created : everyAdapter(ElementType::Float16)) {
+                check(*created, half, VulkanBackend::halfAttentionTolerance);
+            }
+        })
+        .Execute();
+}};
+
 const speclab::Register turnsPairsOnACard{"The Vulkan backend turns pairs within its stated tolerance, at both precisions", "compute,integration", [] {
     return speclab::Test("CMP-VKB-009")
         .Then("on every adapter each element is within its tolerance of the reference, or of the half-precision backend, for one group of columns and for several; what does not fit is refused", [] {
@@ -1041,6 +1097,11 @@ const speclab::Register yieldsTheCard{"A Vulkan backend that yields its card com
                         return vulkan.attention(placed(vulkan, patternedTensor({640, 256}, 87)), placed(vulkan, patternedTensor({700, 256}, 88)), placed(vulkan, patternedTensor({700, 256}, 89)), 4);
                     });
                     Assertions::assertTrue(attended[1] >= attended[0] + 2, std::format("its products and its sums are cut: {} batches against {}", attended[1], attended[0]));
+                    const auto biased = both("an attention with a bias", [](const VulkanBackend& vulkan) {
+                        return vulkan.biasedAttention(placed(vulkan, patternedTensor({640, 256}, 87)), placed(vulkan, patternedTensor({700, 256}, 88)), placed(vulkan, patternedTensor({700, 256}, 89)),
+                                                      placed(vulkan, patternedTensor({4, 640, 700}, 93)));
+                    });
+                    Assertions::assertTrue(biased[1] >= biased[0] + 2, std::format("and with a bias: {} batches against {}", biased[1], biased[0]));
                     const auto brief = both("a short linear layer", [](const VulkanBackend& vulkan) {
                         return vulkan.linear(placed(vulkan, patternedTensor({7, 65}, 90)), placed(vulkan, patternedTensor({5, 65}, 91)), placed(vulkan, patternedTensor({5}, 92)));
                     });

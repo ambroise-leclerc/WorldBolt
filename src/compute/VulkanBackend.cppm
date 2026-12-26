@@ -273,6 +273,8 @@ public:
     /// `largeAttention` multiplications or more is handed to the adapter at once, with what was
     /// asked before it, and waited for: the blocks of a model are then not one batch.
     [[nodiscard]] Result<Tensor> attention(const Tensor& queries, const Tensor& keys, const Tensor& values, std::size_t heads) const override;
+    /// The same, with a kernel more between the first and the second, which adds the bias to the products where they are.
+    [[nodiscard]] Result<Tensor> biasedAttention(const Tensor& queries, const Tensor& keys, const Tensor& values, const Tensor& bias) const override;
 
     [[nodiscard]] Activity activity() const;
     /// The largest tensor, in bytes, the adapter lets this backend hold in one buffer.
@@ -283,6 +285,7 @@ public:
 
 private:
     explicit VulkanBackend(std::shared_ptr<Device> device);
+    [[nodiscard]] Result<Tensor> attended(const Tensor& queries, const Tensor& keys, const Tensor& values, std::size_t heads, const Tensor* bias) const;
 
     std::shared_ptr<Device> device_;
 };
