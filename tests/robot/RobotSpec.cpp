@@ -254,6 +254,8 @@ const speclab::Register fallsBackOnTheLastPlaces{"A guidance that learns goes al
                 return 2.0 * product / square;
             };
             const auto first = static_cast<std::size_t>(after - looks.begin());
+            Assertions::require(looks.size() > first + StepsFollowed::order && looks[first + StepsFollowed::order].frame == lost + 1 + StepsFollowed::order,
+                                "and found at each of the 13 frames after it: {} frames after the one that was lost", looks.size() - first);
             for (std::size_t i = first; i < first + StepsFollowed::order; ++i) {
                 Assertions::assertNear(along(i), looks[i].further, 1e-9, std::format("along the last places at the frame {}", looks[i].frame));
             }
