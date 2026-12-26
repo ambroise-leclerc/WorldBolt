@@ -16,6 +16,7 @@ import worldbolt.terms;
 import worldbolt.recording;
 import worldbolt.models;
 import worldbolt.models.learned;
+import worldbolt.models.filter;
 import worldbolt.compute.tensor;
 import worldbolt.compute.sha256;
 import worldbolt.compute.lanes;
@@ -176,6 +177,7 @@ constexpr std::string_view trainUsage =
     "squared error of the frame each predicts 1 to N frames ahead, carried in the latent space, and\n"
     "carried through its own predicted images, beside that of the last frame. Where the probe moves,\n"
     "weights that can be told are told how, and the last frame displaced as it moved is beside too.\n"
+    "So is a filter fitted on the last frames as they come (--model recent), told no motion.\n"
     "\n"
     "       worldbolt-train --latents WEIGHTS... [--probe-sweep MM:SECONDS]\n"
     "\n"
@@ -1068,6 +1070,7 @@ struct AheadMeasured {
     std::vector<double> persistence;                ///< [frames ahead - 1]: the last frame, for the frame so many ahead.
     bool moves{false};                              ///< Whether the probe moves in one recording at least.
     std::vector<double> displaced;                  ///< The last frame displaced as the probe moved: persistence where it does not.
+    std::vector<double> recentFilter;               ///< The recent filter, which learns nothing before the recording and is told no motion.
     std::vector<std::vector<double>> inLatents;     ///< [weights][frames ahead - 1]: carried in the latent space.
     std::vector<std::vector<double>> throughImages; ///< The same, carried through the images the model predicts.
 };
@@ -1114,7 +1117,32 @@ struct AheadMeasured {
         }
         return sum / static_cast<double>(x.size());
     };
+    // After the parts of the models, one for each recording: the filter fitted on its last frames as they come.
+    std::vector<std::vector<double>> filtered(streams.size(), std::vector<double>(horizon, 0.0));
+    std::vector<std::optional<Error>> notFiltered(streams.size());
+    const auto filter = [&](std::size_t index) {
+        const training::Stream& stream = streams[index];
+        RecentFilterModel model;
+        for (std::size_t last = 0; last + horizon < stream.frames.size(); ++last) {
+            if (const auto observed = model.observe(stream.frames[last]); !observed) {
+                notFiltered[index] = observed.error();
+                return;
+            }
+            for (std::size_t step = 0; last != 0 && step < horizon; ++step) {
+                const auto predicted = model.predict(static_cast<std::uint32_t>(step + 1));
+                if (!predicted) {
+                    notFiltered[index] = predicted.error();
+                    return;
+                }
+                filtered[index][step] += between(*predicted, stream.frames[last + 1 + step]);
+            }
+        }
+    };
     const auto one = [&](std::size_t index) {
+        if (index >= parts.size()) {
+            filter(index - parts.size());
+            return;
+        }
         Part& part = parts[index];
         const training::Stream& stream = streams[index % streams.size()];
         auto model = PatchPredictor::load(weights[index / streams.size()], std::make_shared<compute::ReferenceBackend>());
@@ -1155,12 +1183,13 @@ struct AheadMeasured {
         }
     };
     {
-        const unsigned threads = std::max(1U, std::min(workers, static_cast<unsigned>(parts.size())));
+        const std::size_t work = parts.size() + streams.size();
+        const unsigned threads = std::max(1U, std::min(workers, static_cast<unsigned>(work)));
         std::atomic<std::size_t> next{0};
         std::vector<std::jthread> running;
         for (unsigned thread = 0; thread < threads; ++thread) {
             running.emplace_back([&] {
-                for (std::size_t index = next.fetch_add(1); index < parts.size(); index = next.fetch_add(1)) {
+                for (std::size_t index = next.fetch_add(1); index < work; index = next.fetch_add(1)) {
                     one(index);
                 }
             });
@@ -1173,6 +1202,15 @@ struct AheadMeasured {
     }
     measured.persistence.assign(horizon, 0.0);
     measured.displaced.assign(horizon, 0.0);
+    measured.recentFilter.assign(horizon, 0.0);
+    for (std::size_t index = 0; index < streams.size(); ++index) {
+        if (notFiltered[index]) {
+            return std::unexpected(*notFiltered[index]);
+        }
+        for (std::size_t step = 0; step < horizon; ++step) {
+            measured.recentFilter[step] += filtered[index][step] / static_cast<double>(measured.starts);
+        }
+    }
     measured.inLatents.assign(weights.size(), std::vector<double>(horizon, 0.0));
     measured.throughImages.assign(weights.size(), std::vector<double>(horizon, 0.0));
     for (std::size_t index = 0; index < parts.size(); ++index) {
@@ -1221,6 +1259,7 @@ struct AheadMeasured {
     if (measured->moves) {
         line("the last frame displaced as the probe moved", measured->displaced);
     }
+    line(measured->moves ? "the recent filter, told no motion" : "the recent filter", measured->recentFilter);
     for (std::size_t file = 0; file < options.ahead.size(); ++file) {
         const std::string name = options.ahead[file].filename().string();
         line(std::format("{}, carried in the latent space", name), measured->inLatents[file]);

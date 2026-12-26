@@ -42,6 +42,8 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
 - Version 8 of the patch predictor, the first trained on acquired images as well as simulated ones, in `models/restricted/`
   with the credit its licence asks for. On four volunteers it never saw it is below persistence, by 11 to 22 %; a linear filter
   fitted on the same images does better than it, and the document says so.
+- The recent filter no longer goes astray several frames ahead: six frames ahead, on five volunteers it was not chosen on, its error goes from 0.0078 to
+  0.0021, where the last frame has 0.0037. `worldbolt-train --ahead` says it beside the weights it measures.
 - A model that starts from a filter applies it at each frame when it looks ahead in its latent space, and not at the first only: three frames ahead, on
   scenes no training used, version 9 goes from 14 % above version 6 to 6 % below it, with the same weights.
 - A session with an uneven drift no longer slows down as it goes on: the cycles gone through are kept.

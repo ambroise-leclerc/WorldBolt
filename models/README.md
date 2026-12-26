@@ -110,6 +110,19 @@ acquired images, not on these. The same streams and frames, measured on 2026-12-
   0.20 mm; with a guide that learns, one frame further, 0.18 mm and 0.11 mm.
 - It says nothing of a cavity, of tissue or of a probe: it is a reference to do better than.
 
+**Several frames ahead** it is given its own predicted images. On the eight unseen scenes of [Several frames ahead](#several-frames-ahead), probe still, the same
+1,560 pairs of frames (`worldbolt-train --ahead`, reference backend, 2026-12-26):
+
+| Frames ahead | 1 | 2 | 3 | 4 |
+|---|---|---|---|---|
+| The last frame | 0.003242 | 0.007009 | 0.010830 | 0.014323 |
+| Recent filter | **0.002046** | **0.004032** | **0.006630** | 0.009586 |
+| v7, carried in the latent space | 0.002437 | 0.004637 | 0.006872 | 0.009150 |
+| v9, through its own images | 0.002346 | 0.004493 | 0.006723 | **0.009053** |
+
+- **Four frames ahead the learned versions are below it**, by 5 and 6 %: the first distance at which one of them is, on average over streams.
+- That is on simulated images. On acquired ones it stays below them ([the record](restricted/README.md)).
+
 ### What the figures of the versions say
 
 What these figures say and do not say:

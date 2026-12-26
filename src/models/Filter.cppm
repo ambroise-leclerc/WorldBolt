@@ -173,7 +173,7 @@ public:
 
     /// The weights of the least squares, held towards none by a hair: where the frames do not tell two
     /// weights apart, and before they do, the prediction is nearer the last frame.
-    [[nodiscard]] std::optional<std::vector<double>> solved() const {
+    [[nodiscard]] std::optional<std::vector<double>> solved(double least = 1e-5) const {
         if (frames_ == 0) {
             return std::nullopt;
         }
@@ -181,7 +181,7 @@ public:
         for (std::size_t i = 0; i < PixelFilter::numbers; ++i) {
             diagonal += products_[i * PixelFilter::numbers + i];
         }
-        const double held = std::max(1e-5 * diagonal / static_cast<double>(PixelFilter::numbers), 1e-12);
+        const double held = std::max(least * diagonal / static_cast<double>(PixelFilter::numbers), 1e-12);
         // Cholesky: the products as a triangle times itself, then two triangles solved.
         std::vector<double> triangle = products_;
         for (std::size_t i = 0; i < PixelFilter::numbers; ++i) {
@@ -296,6 +296,10 @@ public:
     static constexpr std::size_t places = 3;
     /// What the whole frame counts for in the fit of a place, beside the place itself.
     static constexpr double held = 0.03;
+    /// How far the weights applied to what was predicted are held towards none, as a part of the mean square of a pixel: a
+    /// hundred times more than those applied to the last two frames, which a few frames leave free to go astray when they
+    /// are applied again and again.
+    static constexpr double heldFurther = 1e-3;
     static constexpr std::size_t samples = 1024; ///< Pixels of a place it is fitted on, at each frame.
 
     [[nodiscard]] std::string_view name() const noexcept override { return "recent filter"; }
@@ -323,7 +327,7 @@ public:
         Frame before = *previous_;
         Frame now = *last_;
         for (std::uint32_t step = 0; step < horizon; ++step) {
-            Frame next = filteredByPlaces(now, before);
+            Frame next = filteredByPlaces(now, before, step == 0 ? weights_ : further_);
             before = std::move(now);
             now = std::move(next);
         }
@@ -337,6 +341,7 @@ public:
         previous_.reset();
         fits_ = {};
         weights_ = {};
+        further_ = {};
     }
 
     /// What is added to the last frame in a place, counted row by row, as `FittedFilterModel::weights`. Empty until something was fitted.
@@ -363,6 +368,9 @@ private:
             if (auto solved = both.solved()) { // or the weights fitted before are kept
                 weights_[place] = std::move(*solved);
             }
+            if (auto solved = both.solved(heldFurther)) {
+                further_[place] = std::move(*solved);
+            }
         }
     }
 
@@ -380,9 +388,9 @@ private:
         return shares;
     }
 
-    [[nodiscard]] Frame filteredByPlaces(const Frame& now, const Frame& before) const {
+    [[nodiscard]] Frame filteredByPlaces(const Frame& now, const Frame& before, const std::array<std::vector<double>, places * places>& weights) const {
         Frame next = now;
-        if (weights_.front().empty()) {
+        if (weights.front().empty()) {
             return next;
         }
         const auto [width, height] = now.geometry();
@@ -395,7 +403,7 @@ private:
         const auto out = next.pixels();
         for (std::size_t y = 0; y < height; ++y) {
             std::ranges::fill(change, 0.0F);
-            for (std::size_t place = 0; place < weights_.size(); ++place) {
+            for (std::size_t place = 0; place < weights.size(); ++place) {
                 const float ofRow = down[place / places][y];
                 if (ofRow == 0.0F) {
                     continue;
@@ -407,7 +415,7 @@ private:
                 if (left >= right) {
                     continue;
                 }
-                changeOfRow(ofNow, ofBefore, std::span<const double>{weights_[place]}, left, y, std::span{sums}.first(right - left));
+                changeOfRow(ofNow, ofBefore, std::span<const double>{weights[place]}, left, y, std::span{sums}.first(right - left));
                 for (std::size_t x = left; x < right; ++x) {
                     change[x] += ofRow * share[x] * sums[x - left];
                 }
@@ -423,7 +431,8 @@ private:
     std::optional<Frame> last_;
     std::optional<Frame> previous_;
     std::array<FilterFit, places * places> fits_;
-    std::array<std::vector<double>, places * places> weights_;
+    std::array<std::vector<double>, places * places> weights_; ///< For the frame that follows the last two.
+    std::array<std::vector<double>, places * places> further_; ///< For those after it, each from two of which one at least was predicted.
 };
 
 } // namespace worldbolt

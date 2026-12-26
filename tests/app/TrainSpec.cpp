@@ -14,6 +14,7 @@ import worldbolt.terms;
 import worldbolt.sources;
 import worldbolt.models;
 import worldbolt.models.learned;
+import worldbolt.models.filter;
 import worldbolt.compute.tensor;
 import worldbolt.compute.backend;
 import worldbolt.compute.safetensors;
@@ -489,10 +490,20 @@ const speclab::Register measuresAhead{"Weights are measured several frames ahead
                     sum += squares / static_cast<double>(frames[last].pixels().size());
                 }
                 Assertions::assertNear(sum / 12.0, measured->persistence[ahead - 1], 1e-12, "the last frame's error is that of frames so many apart");
+                // The recent filter, given the recording from its first frame.
+                RecentFilterModel filter;
+                double filtered = 0.0;
+                for (std::size_t last = 0; last + 3 < frames.size(); ++last) {
+                    Assertions::require(filter.observe(frames[last]).has_value(), "the filter must observe");
+                    if (last != 0) {
+                        filtered += meanSquaredError(*filter.predict(static_cast<std::uint32_t>(ahead)), frames[last + ahead]).value();
+                    }
+                }
+                Assertions::assertNear(filtered / 12.0, measured->recentFilter[ahead - 1], 1e-9, "the recent filter's error is that of what it predicts from the frames before");
             }
             const auto again = measureAhead(weights, recordings, 3, 1);
             Assertions::require(again.has_value(), "the same must be measured on one thread");
-            Assertions::assertTrue(again->inLatents == measured->inLatents && again->throughImages == measured->throughImages && again->persistence == measured->persistence,
+            Assertions::assertTrue(again->inLatents == measured->inLatents && again->throughImages == measured->throughImages && again->persistence == measured->persistence && again->recentFilter == measured->recentFilter,
                                    "the figures do not depend on the threads");
 
             Assertions::assertTrue(!measured->moves && measured->displaced == measured->persistence, "a last frame displaced by nothing is the last frame");
@@ -528,7 +539,7 @@ const speclab::Register measuresAhead{"Weights are measured several frames ahead
             std::ostringstream said;
             Assertions::require(runLookingAhead(options, said).has_value(), "the measure must run from the options");
             const std::string text = said.str();
-            Assertions::assertTrue(text.contains("ahead       on 1 recordings whose probe does not move, from 13 pairs of frames") && text.contains("the last frame") &&
+            Assertions::assertTrue(text.contains("ahead       on 1 recordings whose probe does not move, from 13 pairs of frames") && text.contains("the last frame") && text.contains("the recent filter ") &&
                                        text.contains("patch-predictor-v6.safetensors, carried in the latent space") &&
                                        text.contains("patch-predictor-v6.safetensors, through its own images"),
                                    std::format("what was measured is said: {}", text));

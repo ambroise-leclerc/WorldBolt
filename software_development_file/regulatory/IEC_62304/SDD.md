@@ -198,6 +198,9 @@ those of each before its weights are solved for: a place that says little is hel
 is shared between the four nearest places, by how near their middles are, so that no edge is drawn between two. The four
 numbers were chosen on six sequences of acquired images; 1,024 pixels of a place are read at each frame, where 2,048 gave a
 hundredth less at most, so that a frame of 352 x 312 pixels is learned from and predicted in less than the 33 ms between two.
+Weights fitted on so few frames are free to go astray: applied again and again to what they predicted, they made an image
+that left the true one. A second set, solved from the same sums and held a hundred times more towards none, is applied from
+the second frame ahead on; the first is kept for the next frame, where holding the weights so costs up to 1.3 %.
 
 **Actions.** An action says how far the probe was moved between two frames. The session asks its
 `ActionSource` for the action that led to the frame it has just taken from the source, and tells

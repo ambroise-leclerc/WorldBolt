@@ -64,6 +64,14 @@ Measured on 2026-12-26.
   six other volunteers, has 0.000414, 0.000425, 0.000461, 0.000385 and 0.000492 on the five, in the order of the table: 5 to 12 % below the filter that forgets
   nothing, 20 to 34 % below persistence, and 10 to 18 % below version 9. On those six volunteers, by hand and outside the workshop, over 150 frames of each: a third and a fourth frame given
   to the filter change nothing (1.000 of its error); what version 9 says of a pixel, given to it beside the 98 around, takes 1.5 % off; forgetting, 7.8 %; and forgetting with version 9 beside, 8.4 %.
+- **Several frames ahead that filter is further below it.** On the five, over the 1,615 pairs of frames that have four after them, 1, 2, 3 and 4 frames ahead:
+  the last frame 0.000613, 0.001293, 0.001935, 0.002543; version 9 through its own images 0.000512, 0.001006, 0.001482, 0.001955; the filter 0.000436,
+  0.000792, 0.001118, 0.001440. Six frames ahead, over 1,605 pairs, the filter has 0.002144 and the last frame 0.003708.
+- **Trained to start from that filter, the model learned nothing that holds on other images.** Three trainings of 8,000 steps outside the workshop, on the recordings of version 9: the model as it
+  is; given what the filter predicts in place of the frame before the last; and that with a margin of 4 pixels. On the 18 parts version 9 was chosen on, as a part of the better persistence, the filter
+  alone has 0.7060; the best candidate of each 0.7074, 0.7066 and 0.7069; their last 0.7150, 0.7158 and 0.7081. No version was made of them.
+- **Little seems left to gain in how the image moves.** By hand, on the six volunteers: the image displaced by place as its motion is foreseen, then filtered, does worse than the filter alone (0.740 of the error
+  of persistence against 0.706), and displaced by the motion found with the frame to come, which nothing can know, 0.674.
 - What it still lacks beside that filter is, as for version 8, where the image changes most: in that quarter of each frame 0.001156, where the filter
   has 0.001078 and version 8 0.001202 (`--where`, over the 1,630 frames together). At the edge of its patches it has 0.000513 and in the middle 0.000505, where version 8 has 0.000533 and 0.000508.
 - Five sequences of five volunteers, one apparatus, a forearm: nothing about ultrasound images in general.
