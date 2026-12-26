@@ -39,6 +39,9 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- `worldbolt --video-ahead FILE --backend NAME`: a video model scored in its latent space on clips of a source,
+  beside two predictors that learn nothing. V-JEPA 2 ViT-L, as published, beats the last tokens seen given
+  again and not the mean of those seen, on the simulated and the synthetic source.
 - A video encoder can be computed by two backends, its first blocks on one and the others on the other
   (`--encoder-video FRAMES:SIDE --encoder-split N:BACKEND`), as an image encoder can.
 - A video encoder is given a plan and a backend chosen by measuring one encoding, as an image encoder is, and

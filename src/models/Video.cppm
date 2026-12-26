@@ -58,6 +58,59 @@ inline constexpr BlockNames videoBlockNames{.query = "attention.query", .key = "
     return places;
 }
 
+/// Frames of a stream as a video encoder is given them: each stretched to a square of `side` pixels, its grey in the three
+/// channels, brought to the scale the publisher of V-JEPA 2 states: the mean and the spread of each channel over the
+/// images it was trained on. A frame is stretched linearly between its pixels, whose centres are kept where they are; the
+/// publisher's own preparation makes an image larger than it needs and keeps its middle, which would hide the edges
+/// of these. Fails with InvalidArgument without a frame or a side, and with ShapeMismatch when the frames differ in size.
+[[nodiscard]] Result<std::vector<float>> videoOf(std::span<const Frame> frames, std::size_t side) {
+    constexpr std::array<float, 3> mean{0.485F, 0.456F, 0.406F};
+    constexpr std::array<float, 3> spread{0.229F, 0.224F, 0.225F};
+    if (frames.empty() || side == 0) {
+        return fail(ErrorCode::InvalidArgument, "a video is made of frames, of a side of one pixel at least");
+    }
+    const FrameGeometry geometry = frames.front().geometry();
+    if (std::ranges::any_of(frames, [&](const Frame& frame) { return frame.geometry() != geometry; })) {
+        return fail(ErrorCode::ShapeMismatch, "the frames of a video have one size");
+    }
+    // For each pixel of a side: the pixel before it in the frame, the one after, and how far it is between them.
+    struct Between {
+        std::size_t before;
+        std::size_t after;
+        float part;
+    };
+    const auto along = [side](std::size_t length) {
+        std::vector<Between> all(side);
+        for (std::size_t i = 0; i < side; ++i) {
+            const double at = std::clamp((static_cast<double>(i) + 0.5) * static_cast<double>(length) / static_cast<double>(side) - 0.5, 0.0, static_cast<double>(length - 1));
+            const auto before = static_cast<std::size_t>(at);
+            all[i] = {.before = before, .after = std::min(before + 1, length - 1), .part = static_cast<float>(at - static_cast<double>(before))};
+        }
+        return all;
+    };
+    const std::vector<Between> columns = along(geometry.width);
+    const std::vector<Between> rows = along(geometry.height);
+    std::vector<float> video(frames.size() * mean.size() * side * side);
+    for (std::size_t index = 0; index < frames.size(); ++index) {
+        const std::span<const float> pixels = frames[index].pixels();
+        const std::size_t first = index * mean.size() * side * side;
+        for (std::size_t y = 0; y < side; ++y) {
+            const float* const above = pixels.data() + rows[y].before * geometry.width;
+            const float* const below = pixels.data() + rows[y].after * geometry.width;
+            for (std::size_t x = 0; x < side; ++x) {
+                const Between& column = columns[x];
+                const float up = std::lerp(above[column.before], above[column.after], column.part);
+                const float down = std::lerp(below[column.before], below[column.after], column.part);
+                const float grey = std::lerp(up, down, rows[y].part);
+                for (std::size_t channel = 0; channel < mean.size(); ++channel) {
+                    video[first + (channel * side + y) * side + x] = (grey - mean[channel]) / spread[channel];
+                }
+            }
+        }
+    }
+    return video;
+}
+
 class VideoEncoder {
 public:
     /// The channels of a frame: red, green and blue.
