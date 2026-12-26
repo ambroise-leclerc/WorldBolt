@@ -11,7 +11,20 @@
 // the C++ side (app/NativeWindow.cpp and the scene it shows). The page places them, and sends back
 // which control was used.
 (async () => {
+    // The program gives this script to the page each time the page is linked to it: once is enough, a page that lost
+    // its link and found it again goes on with what it has.
+    if (globalThis.worldboltPage) return;
+    globalThis.worldboltPage = true;
+    // A link that is lost is made again. Without this WebFront leaves it lost for good: the images go on, and the page
+    // says nothing of them any more.
+    webFront.reconnect = { delay: 250, maxDelay: 2000 };
     const call = (name, ...args) => webFront.cppFunction(name)(...args);
+    // What the page cannot start without is asked until it is answered.
+    const answered = async (name, ...args) => {
+        for (;;) {
+            try { return await call(name, ...args); } catch { await new Promise((later) => setTimeout(later, 500)); }
+        }
+    };
     const element = (tag, properties = {}, ...children) => {
         const node = Object.assign(document.createElement(tag), properties);
         node.append(...children);
@@ -24,10 +37,10 @@
     const which = /^#[a-z0-9-]{1,32}$/.test(location.hash) ? location.hash.slice(1) : "main";
     const device = which === "main" ? "" : which[0].toUpperCase() + which.slice(1);
 
-    const [layout, heading, note] = await call("window.describe", which);
+    const [layout, heading, note] = await answered("window.describe", which);
     const over = layout === "over";
     let kept = {};
-    try { kept = JSON.parse(await call("window.places", which) || "{}") ?? {}; } catch { kept = {}; }
+    try { kept = JSON.parse(await answered("window.places", which) || "{}") ?? {}; } catch { kept = {}; }
 
     // The page starts as WebFront's default one: nothing of it stays.
     for (const child of [...document.body.children]) {
@@ -113,6 +126,8 @@
         .stage > .middle { text-align: center; transform: translate(-50%, -50%); }
         .stage > .told { font-size: 12.5px; line-height: 1.45; overflow-y: auto; pointer-events: auto; scrollbar-width: thin; }
         .stage > .told::first-line { font-weight: 600; }
+        /* While the program does not answer, what it last said is not shown: the images go on without it. */
+        .unanswered .stage > div, .unanswered .chart, .unanswered .explained, .unanswered .more > .rows { visibility: hidden; }
         .more { background: rgba(var(--panel), var(--veil-more)); border-top: 1px solid var(--line); max-height: 45%; overflow-y: auto; flex: none; }
         .more > summary { padding: 4px 12px; color: var(--muted); cursor: pointer; }
         .more .rows { grid-template-columns: 1fr; }
@@ -252,7 +267,7 @@
     const changing = element("dl", { className: "rows" });
     const inScene = element("dl", { className: "rows" });
     const fixed = element("dl", { className: "rows" });
-    const explained = element("dl", { className: "rows" });
+    const explained = element("dl", { className: "rows explained" });
     const controls = element("div", { className: "controls" });
     const said = element("div", { className: "said" });
 
@@ -357,12 +372,15 @@
 
     // ----- Controls: buttons and choices as the scene describes them. Using one tells the scene, and nothing else.
     let controlsShown = [];
+    const linkLost = "The link with the program was lost, and is being made again.";
     const act = async (id, value) => {
         try {
             const [done, why] = await call("window.act", id, value);
             said.textContent = done ? "" : why;
         } catch (error) {
-            said.textContent = String((error && error.message) || error);
+            // It is not sent again: whether the program did it before the link was lost is not known here.
+            said.textContent = error?.code === "webfront.disconnected" ? `${linkLost} Whether this was done is not known: look, then ask again.`
+                                                                     : String((error && error.message) || error);
         }
         if (said.textContent !== "") controlsShown = []; // refused: the controls are written again, with the answers in force
         // At once, and not at the next half second: what a control changed, the number of a frame under an image that
@@ -477,15 +495,24 @@
             showControls(controlLines);
             showCharts(chartLines);
             showInsets(insetLines);
+            document.documentElement.classList.remove("unanswered");
             clearTimeout(again);
             again = setTimeout(read, 500);
         } catch {
             if (mine !== asked) return;
             // It is asked again: an answer that was only late, or lost once, does not leave the window blind for good.
-            rows(changing, [["State", "the program no longer answers"]]);
+            // Nor does what was said of the images stay: they go on without it.
+            rows(changing, [["State", webFront.connection === "connected" ? "the program no longer answers" : linkLost]]);
+            caption("");
+            document.documentElement.classList.add("unanswered");
             clearTimeout(again);
             again = setTimeout(read, 1000);
         }
     }
+    webFront.onReconnect(() => {
+        // What is not known of a control that was used stays said.
+        said.textContent = said.textContent.replace(linkLost, "The link with the program was lost, then made again.");
+        read(true);
+    });
     read();
 })();

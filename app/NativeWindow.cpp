@@ -26,12 +26,14 @@
 #include <condition_variable>
 #include <cstdio>
 #include <deque>
+#include <functional>
 #include <future>
 #include <iostream>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <stop_token>
 #include <string>
 #include <string_view>
@@ -460,6 +462,25 @@ struct Board {
     std::map<View, const Count*> detachedCounts;
 };
 
+/// The pages that lost their link with the program, by the name each drew when it loaded, and the last error WebFront
+/// told of: it is what is known of why.
+struct LostLinks {
+    LostLinks() { webfront::log::set(webfront::log::Error, true); }
+    ~LostLinks() { webfront::log::removeSinks(sink); }
+    LostLinks(const LostLinks&) = delete;
+    LostLinks& operator=(const LostLinks&) = delete;
+
+    std::mutex mutex;
+    std::set<std::string> lost;
+    std::string cause;
+
+private:
+    decltype(webfront::log::addSinks(std::function<void(std::string_view)>{})) sink = webfront::log::addSinks(std::function<void(std::string_view)>{[this](std::string_view line) {
+        const std::scoped_lock lock{mutex};
+        cause = line;
+    }});
+};
+
 /// The word a page says it is: "main" for the first window, the word of its view for another.
 /// A word a page could not have been given is the first window's.
 View viewOf(const std::string& which) {
@@ -584,6 +605,7 @@ int run(const Scene& scene, const Options& options) {
     window->holdSurface(false);
 
     Board board;
+    LostLinks links; // outlives the server, which tells it
     App app{webfront::WebFrontConfig{.port = "0"}};
     // What a window shows, with what, and how it reaches it.
     const auto factsOf = [&](const View& view) {
@@ -665,7 +687,19 @@ int run(const Scene& scene, const Options& options) {
     app.cppFunction("window.keepPlaces", [&](App::UI ui, std::string which, std::string text) -> bool {
         return ui.isEmbeddedView() && scene.keepPlaces(windowOf(which), text);
     });
-    app.onUIStarted([](App::UI ui) { ui.addScript(windowPage); });
+    // A page that lost its link makes it again (app/ui/window.js). It is said, with what the server knew of the cause:
+    // a link of a program with itself is not expected to be lost.
+    const auto closed = app.subscribeUIClosed([&](App::UI ui) {
+        const std::scoped_lock lock{links.mutex};
+        links.lost.insert(ui.pageId());
+    });
+    app.onUIStarted([&](App::UI ui) {
+        ui.addScript(windowPage);
+        const std::scoped_lock lock{links.mutex};
+        if (links.lost.erase(ui.pageId()) != 0) {
+            std::cerr << "the page lost its link with the program, and found it again" << (links.cause.empty() ? "" : ": " + std::exchange(links.cause, {})) << std::endl;
+        }
+    });
     app.start(); // the server only: the windows are this file's
     const std::string port = ServerOnly::port();
     if (port.empty()) {

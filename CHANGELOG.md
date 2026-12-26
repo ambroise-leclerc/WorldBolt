@@ -42,6 +42,8 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
 - Version 8 of the patch predictor, the first trained on acquired images as well as simulated ones, in `models/restricted/`
   with the credit its licence asks for. On four volunteers it never saw it is below persistence, by 11 to 22 %; a linear filter
   fitted on the same images does better than it, and the document says so.
+- The page of the window makes its link with the program again when it is lost. Lost once, it left the images going on under
+  words that had stopped, and controls that did nothing.
 - A guide of the simulated arm that anticipates from where the arm is (`--anticipate-by staying|tracking`): it goes under
   what the frame just acquired gives with no delay, 0.195 mm, to 0.149 mm with version 7 and 0.122 mm with a line and no learned model.
 - A prediction carried in the latent space follows a probe that goes on moving, when it is told how; `worldbolt-train

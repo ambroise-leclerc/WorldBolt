@@ -6,6 +6,10 @@
 // predicted for it and their difference, with the error over time. The page computes nothing
 // about the experiment: every figure comes from the C++ workbench (app/Interface.cpp).
 (async () => {
+    // Given again each time the page is linked: once is enough. A lost link is made again, as in the window.
+    if (globalThis.worldboltPage) return;
+    globalThis.worldboltPage = true;
+    webFront.reconnect = { delay: 250, maxDelay: 2000 };
     const call = (name, ...args) => webFront.cppFunction(name)(...args);
     const element = (tag, properties = {}, ...children) => {
         const node = Object.assign(document.createElement(tag), properties);
@@ -52,7 +56,16 @@
         @media (max-width: 760px) { .views { grid-template-columns: 1fr; } dl { grid-template-columns: repeat(2, 1fr); } }
     ` }));
 
-    const [name, modality, origin, provenance, width, height, framesPerSecond, initialModel, learnedLabel] = await call("workshop.describe");
+    // A link lost before the program answered is made again, and the program is asked again.
+    const described = async () => {
+        for (;;) {
+            try { return await call("workshop.describe"); } catch (error) {
+                if (error?.code !== "webfront.disconnected") throw error;
+                await new Promise((later) => setTimeout(later, 250));
+            }
+        }
+    };
+    const [name, modality, origin, provenance, width, height, framesPerSecond, initialModel, learnedLabel] = await described();
 
     const notices = {
         synthetic: "Synthetic data: a procedural test pattern, not a clinical image.",
@@ -164,11 +177,20 @@
         status.classList.toggle("error", isError);
     };
 
-    let running = false, ended = false, busy = false;
+    let running = false, ended = false, busy = false, starting = false;
     const refreshControls = () => {
         runButton.textContent = running ? "Pause" : "Run";
-        runButton.disabled = ended;
-        stepButton.disabled = running || ended;
+        runButton.disabled = ended || starting;
+        stepButton.disabled = running || ended || starting;
+        restartButton.disabled = modelSelect.disabled = starting;
+    };
+
+    // A call that failed: the session waits, and nothing is sent again, since what the program did of it is not known.
+    const linkLost = "The link with the program was lost, and is being made again.";
+    const stopped = (error) => {
+        running = false;
+        say(error?.code === "webfront.disconnected" ? linkLost : String(error?.message || error), true);
+        refreshControls();
     };
 
     const step = async () => {
@@ -205,6 +227,9 @@
             }
             if (hasPrediction && status.textContent.startsWith("The model needs")) say("");
             return true;
+        } catch (error) {
+            stopped(error);
+            return false;
         } finally {
             busy = false;
             refreshControls();
@@ -226,7 +251,22 @@
         const wasRunning = running;
         running = false;
         while (busy) await new Promise(resolve => setTimeout(resolve, 5));
-        const [ok, error] = await call("workshop.restart", modelSelect.value);
+        // Asked twice, a session starts again twice and ends the same: when the link is lost before the answer, it is asked again.
+        let answer;
+        let interrupted = false;
+        busy = starting = true; // no step is asked meanwhile, and none can be
+        refreshControls();
+        while (answer === undefined) {
+            try { answer = await call("workshop.restart", modelSelect.value); } catch (error) {
+                stopped(error);
+                if (error?.code !== "webfront.disconnected") { busy = starting = false; refreshControls(); return; }
+                interrupted = true;
+                await new Promise((later) => setTimeout(later, 250));
+            }
+        }
+        busy = starting = false;
+        refreshControls();
+        const [ok, error] = answer;
         if (!ok) {
             say(error, true);
             return;
@@ -237,9 +277,15 @@
         say("");
         for (const key of Object.keys(figures)) figures[key].textContent = "-";
         for (const view of [observedView, predictedView, errorView]) paint(view, []);
-        running = wasRunning;
+        running = wasRunning && !interrupted;
         refreshControls();
-        if (running) loop(); else await step();
+        if (interrupted) {
+            say("The link with the program was lost, then made again. The session is at its first frame, and paused: Run goes on with it.");
+        } else if (running) {
+            loop();
+        } else {
+            await step();
+        }
     };
 
     runButton.addEventListener("click", () => {
@@ -251,6 +297,11 @@
     restartButton.addEventListener("click", () => restart());
     modelSelect.addEventListener("change", () => restart());
     window.addEventListener("resize", drawChart);
+
+    // Between two steps nothing was asked and nothing is lost: the session goes on.
+    webFront.onReconnect(() => {
+        if (status.textContent === linkLost) say("The link with the program was lost, then made again. The session is paused: Run goes on with it. A step made meanwhile was not shown.");
+    });
 
     drawChart();
     running = true;
