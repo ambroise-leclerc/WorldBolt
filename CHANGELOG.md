@@ -42,6 +42,7 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
 - Version 8 of the patch predictor, the first trained on acquired images as well as simulated ones, in `models/restricted/`
   with the credit its licence asks for. On four volunteers it never saw it is below persistence, by 11 to 22 %; a linear filter
   fitted on the same images does better than it, and the document says so.
+- A session with an uneven drift no longer slows down as it goes on: the cycles gone through are kept.
 - A predictor fitted on the last frames only, place by place (`--model recent`, `--compare recent`): below every learned version it was compared with, on simulated and on acquired images, one frame ahead. It is offered in the window, in its graph and in the page.
 - A training says the digest of its weights at each measure, so that where two that should be the same part is read from what they print.
 - The view of the bricks draws the filter a model starts from, as two maps of weights.

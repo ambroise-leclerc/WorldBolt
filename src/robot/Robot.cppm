@@ -91,13 +91,14 @@ struct TissueDrift {
     /// `amplitudeMetres` it goes, as a part of them.
     static constexpr double unevenness = 0.3;
 
-    /// The shortest period a drift is given, a cycle of an uneven one lasting as much less as `unevenness` says: the cycles of an uneven one are gone through one by one, and a time that is no
-    /// part of what it is taken from would never end them.
+    /// The shortest period a drift is given, a cycle of an uneven one lasting as much less as `unevenness` says: the cycles
+    /// of an uneven one are gone through one by one, and one that is no part of the time it is added to would never end them.
     static constexpr double shortestPeriodSeconds = 0.1;
 
-    /// Where the tissue is, from where it is at 0 seconds. It stays there with a period shorter than that.
+    /// Where the tissue is, from where it is at 0 seconds. It stays there with a period shorter than that. The cycles of an
+    /// uneven drift are gone through from the first: whoever asks at each frame of a session asks a `DriftFollowed`.
     [[nodiscard]] double at(double seconds) const noexcept {
-        if (!(periodSeconds >= shortestPeriodSeconds)) {
+        if (!(periodSeconds >= shortestPeriodSeconds) || !std::isfinite(seconds)) {
             return 0.0;
         }
         if (pace == DriftPace::Regular) {
@@ -106,15 +107,22 @@ struct TissueDrift {
         if (pace == DriftPace::Resting) {
             return amplitudeMetres * resting(seconds / periodSeconds);
         }
-        // A cycle starts and ends in the middle, so that two that follow each other meet whatever their sizes.
-        double left = std::max(seconds, 0.0);
-        for (std::uint64_t cycle = 0;; ++cycle) {
-            const double lasts = periodSeconds * (1.0 + unevenness * drawn(2 * cycle));
-            if (left < lasts) {
-                return amplitudeMetres * (1.0 + unevenness * drawn(2 * cycle + 1)) * resting(left / lasts);
-            }
-            left -= lasts;
+        double start = 0.0;
+        std::uint64_t cycle = 0;
+        for (double end = lasting(0); seconds >= end; end = start + lasting(cycle)) {
+            start = end;
+            ++cycle;
         }
+        return within(cycle, std::max(seconds, 0.0) - start);
+    }
+
+    /// How long a cycle of an uneven drift lasts, the first being 0.
+    [[nodiscard]] double lasting(std::uint64_t cycle) const noexcept { return periodSeconds * (1.0 + unevenness * drawn(2 * cycle)); }
+
+    /// Where the tissue is `seconds` after a cycle of an uneven drift started. A cycle starts and ends in the middle, so that
+    /// two that follow each other meet whatever their sizes.
+    [[nodiscard]] double within(std::uint64_t cycle, double seconds) const noexcept {
+        return amplitudeMetres * (1.0 + unevenness * drawn(2 * cycle + 1)) * resting(seconds / lasting(cycle));
     }
 
     bool operator==(const TissueDrift&) const = default;
@@ -136,6 +144,31 @@ private:
         mixed ^= mixed >> 31;
         return 2.0 * (static_cast<double>(mixed >> 11) * 0x1.0p-53) - 1.0;
     }
+};
+
+/// A drift that keeps when each of its uneven cycles started, so that asking late in a session costs no more than early. It
+/// gives what the drift gives, to the last bit, in any order of the times.
+class DriftFollowed {
+public:
+    explicit DriftFollowed(TissueDrift drift) : drift_{drift} {}
+
+    [[nodiscard]] const TissueDrift& drift() const noexcept { return drift_; }
+
+    [[nodiscard]] double at(double seconds) {
+        if (drift_.pace != DriftPace::Uneven || !(drift_.periodSeconds >= TissueDrift::shortestPeriodSeconds) || !std::isfinite(seconds)) {
+            return drift_.at(seconds);
+        }
+        while (seconds >= ends_.back()) {
+            ends_.push_back(ends_.back() + drift_.lasting(ends_.size() - 1));
+        }
+        const double asked = std::max(seconds, 0.0);
+        const auto after = std::ranges::upper_bound(ends_, asked); // the first that ends after it: there is one, and it is not the first of all
+        return drift_.within(static_cast<std::uint64_t>(after - ends_.begin()) - 1, asked - *std::prev(after));
+    }
+
+private:
+    TissueDrift drift_;
+    std::vector<double> ends_{0.0}; ///< When each cycle ended, after the 0 the first starts at.
 };
 
 /// Reads a drift as it is asked for: MM:SECONDS, millimetres to each side and the length of a cycle, then `:resting` or
@@ -269,7 +302,13 @@ public:
     /// The pose of the probe in the frame of the tissue: where the arm holds it, less where the
     /// tissue has drifted to.
     [[nodiscard]] ProbePose poseAt(std::uint64_t frame, double seconds) const override {
-        return {.lateralMetres = tipAt(frame) - drift_.at(seconds)};
+        return {.lateralMetres = tipAt(frame) - tissueAt(seconds)};
+    }
+
+    /// Where the tissue has drifted to.
+    [[nodiscard]] double tissueAt(double seconds) const {
+        const std::lock_guard lock{mutex_};
+        return drift_.at(seconds);
     }
 
     /// How far the arm moved the probe since the frame before, as its own joints tell it. The
@@ -298,7 +337,7 @@ public:
         return failure_;
     }
 
-    [[nodiscard]] const TissueDrift& drift() const noexcept { return drift_; }
+    [[nodiscard]] const TissueDrift& drift() const noexcept { return drift_.drift(); }
     [[nodiscard]] double framesPerSecond() const noexcept { return framesPerSecond_; }
     [[nodiscard]] ProbeHolder& holder() const noexcept { return *holder_; }
     /// The farthest the tip was from the image plane at a frame so far.
@@ -314,7 +353,7 @@ public:
 
 private:
     std::shared_ptr<ProbeHolder> holder_;
-    TissueDrift drift_;
+    mutable DriftFollowed drift_;
     double framesPerSecond_;
     mutable std::mutex mutex_;
     mutable std::vector<double> tips_;
