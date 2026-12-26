@@ -315,7 +315,7 @@ const speclab::Register pointsAtAPixel{"A point of a scene is a pixel of one of 
 
 const speclab::Register agesWhenShown{"The age of an image is kept when it is first given to a window", "app,integration", [] {
     return speclab::Test("APP-SHOWN-004")
-        .Then("once for an image, however many times it is drawn, and only by a scene that has it; no older than when the scene was given; and nothing for a frame that has no age", [] {
+        .Then("once for an image, however many times it is drawn, and only by a scene that has it, which one too small has not; no older than when the scene was given; and nothing for a frame that has no age", [] {
             using namespace std::chrono_literals;
             const auto card = firstCard();
             if (!card) {
@@ -334,6 +334,7 @@ const speclab::Register agesWhenShown{"The age of an image is kept when it is fi
             observe(1, Lateness{.taken = {.at = taken}, .received = 20ms});
             draw(View::SessionWithoutSource);
             draw(View::Nothing);
+            Assertions::require(shown.pixels(View::Session, 12, 12).has_value(), "a scene too small for its images is drawn, with none");
             Assertions::assertEqual(std::uint64_t{0}, shown.ages().count);
             draw(View::Source);
             const double most = std::chrono::duration<double>{std::chrono::steady_clock::now() - taken}.count();

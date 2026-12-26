@@ -129,7 +129,7 @@ public:
         if (!image) {
             return std::unexpected(image.error());
         }
-        given(view, shown);
+        given(view, !images.empty(), shown);
         return Drawn{.image = *image, .sequence = shown ? std::optional{shown->sequence} : std::nullopt};
     }
 
@@ -142,7 +142,7 @@ public:
         auto drawn = backend_->drawDrawingToHost({.tiles = images, .shapes = over, .background = ground}, width, height);
         if (drawn) {
             broughtBack_ += drawn->size();
-            given(view, shown);
+            given(view, !images.empty(), shown);
         }
         return drawn;
     }
@@ -289,9 +289,10 @@ private:
         return {.x = where.x + (where.width - drawnWidth) / 2, .y = where.y + (where.height - drawnHeight) / 2, .width = drawnWidth, .height = drawnHeight};
     }
 
-    /// A scene of `shown` was drawn for a window: the age of its observed image is kept, once for an image.
-    void given(View view, const std::optional<Shown>& shown) const {
-        if (!shown || !shown->taken || view == View::SessionWithoutSource || view == View::Nothing) {
+    /// A scene of `shown` was drawn for a window: the age of its observed image is kept, once for an image. A scene too small
+    /// for its images has none of them, which `hasImages` says.
+    void given(View view, bool hasImages, const std::optional<Shown>& shown) const {
+        if (!hasImages || !shown || !shown->taken || view == View::SessionWithoutSource || view == View::Nothing) {
             return;
         }
         const auto age = std::chrono::steady_clock::now() - *shown->taken;
