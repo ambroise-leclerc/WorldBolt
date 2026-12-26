@@ -157,6 +157,8 @@ constexpr std::string_view trainUsage =
     "                      how: in the frame predicted for a probe that goes on moving (default) or\n"
     "                      that stays, or along a line through where the cavity was over 8 frames,\n"
     "                      or by how it moved so far, learned as the frames come\n"
+    "  --command-delay N   each command reaches the arm N frames after it is given, 1 to 30\n"
+    "                      (default: at once)\n"
     "\n"
     "       worldbolt-train --score WEIGHTS... --on RECORDING...\n"
     "\n"
