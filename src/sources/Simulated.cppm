@@ -395,6 +395,8 @@ public:
     static constexpr std::uint32_t maxSamplesPerRow = 64;
     /// The farthest a probe is taken out of the plane of the cavities.
     static constexpr double farthestOutOfPlane = 0.1;
+    /// The thinnest slice: from the farthest place, the number of a slice stays one an integer holds.
+    static constexpr double thinnestSlice = 1e-6;
 
     /// `motion` says where the probe is at each frame; without one the probe stays over the cavity.
     [[nodiscard]] static Result<std::unique_ptr<SimulatedUltrasoundSource>> create(const SimulatedUltrasoundConfig& config,
@@ -749,8 +751,8 @@ private:
             return fail(ErrorCode::InvalidArgument, "the field of view and the frame rate of the simulated source must be positive");
         }
         if (!positive(config.centreFrequencyHertz) || !positive(config.speedOfSoundMetresPerSecond) || !positive(config.pulseCycles) ||
-            !positive(config.beamWidthMetres) || !positive(config.sliceMetres)) {
-            return fail(ErrorCode::InvalidArgument, "the frequency, the speed of sound, the pulse, the beam and the slice of the probe must be positive");
+            !positive(config.beamWidthMetres) || !positive(config.sliceMetres) || config.sliceMetres < thinnestSlice) {
+            return fail(ErrorCode::InvalidArgument, "the frequency, the speed of sound, the pulse, the beam and the slice of the probe must be positive, and the slice 1 micrometre at least");
         }
         if (!std::isfinite(config.attenuation) || config.attenuation < 0.0 || !std::isfinite(config.depthGain) || config.depthGain < 0.0 ||
             config.depthGain > 1.0 || !std::isfinite(config.noiseDecibels) || !positive(config.dynamicRangeDecibels)) {

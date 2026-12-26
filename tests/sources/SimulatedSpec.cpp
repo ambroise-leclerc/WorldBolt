@@ -1069,8 +1069,10 @@ const speclab::Register leavesThePlane{"A probe out of the plane of the cavity c
             Assertions::assertTrue(SimulatedUltrasoundSource::render(two, 0).has_value() && !SimulatedUltrasoundSource::render(two, 0, {.outOfPlaneMetres = 0.001}).has_value(), "with two cavities a probe stays in their plane");
             Assertions::assertTrue(!SimulatedUltrasoundSource::render({}, 0, {.outOfPlaneMetres = 0.2}).has_value() &&
                                        !SimulatedUltrasoundSource::render({}, 0, {.outOfPlaneMetres = std::numeric_limits<double>::quiet_NaN()}).has_value() &&
-                                       !SimulatedUltrasoundSource::render({.sliceMetres = 0.0}, 0).has_value(),
-                                   "a place too far, one that is not a number and a slice of nothing are refused");
+                                       !SimulatedUltrasoundSource::render({.sliceMetres = 0.0}, 0).has_value() &&
+                                       !SimulatedUltrasoundSource::render({.sliceMetres = 1e-300}, 0, {.outOfPlaneMetres = 0.1}).has_value() &&
+                                       SimulatedUltrasoundSource::render({.sliceMetres = SimulatedUltrasoundSource::thinnestSlice}, 0, {.outOfPlaneMetres = -0.1}).has_value(),
+                                   "a place too far, one that is not a number, a slice of nothing and one too thin to be numbered are refused");
         })
         .Execute();
 }};
