@@ -185,7 +185,7 @@ const speclab::Register scenesHaveASecondCavity{"A scene is run with a second ca
             options.scene = 3;
             auto without = prepareRun(options, nullptr);
             Assertions::require(without.has_value() && drive(**without, 3).has_value(), "the scene without a second cavity must run");
-            options.secondCavity = true;
+            options.cavities = 2;
             auto with = prepareRun(options, nullptr);
             Assertions::require(with.has_value(), "the scene with a second cavity must be preparable: {}", with ? "" : with.error().message);
             Assertions::assertTrue((*with)->scene.source->description().name == "simulated ultrasound, linear pulse-echo model of a pulsating cavity, scene 3, with a second cavity that does not pulsate" &&
@@ -201,7 +201,7 @@ const speclab::Register scenesHaveASecondCavity{"A scene is run with a second ca
             // Among the first scenes, one with no room for a second cavity: it is refused, and says to take another.
             std::optional<std::uint64_t> full;
             for (std::uint64_t number = 1; number <= 200 && !full; ++number) {
-                if (withSecondCavity(sceneOf(number)).secondRadiusMetres == 0.0) {
+                if (withCavities(sceneOf(number), 2).others.empty()) {
                     full = number;
                 }
             }
@@ -216,11 +216,35 @@ const speclab::Register scenesHaveASecondCavity{"A scene is run with a second ca
             options.pulsation = 0.4;
             const auto config = simulatedConfig(options);
             Assertions::require(config.has_value(), "scene 3 keeps its cavity whole at a pulsation of 0.4: {}", config ? "" : config.error().message);
-            if (config->secondRadiusMetres > 0.0) {
-                const double apart = std::hypot(config->secondLateralMetres - config->cavityLateralMetres, config->secondDepthMetres - config->cavityDepthMetres);
-                Assertions::assertTrue(apart >= config->cavityRadiusMetres * 1.4 + 2.0 * config->wallThicknessMetres + config->secondRadiusMetres + 0.001 - 1e-12,
-                                       "the second is clear of the first at its largest, with the pulsation that was asked");
+            const CarriedCavity& other = config->others.at(0);
+            const double apart = std::hypot(other.lateralMetres - config->cavityLateralMetres, other.depthMetres - config->cavityDepthMetres);
+            Assertions::assertTrue(apart >= config->cavityRadiusMetres * 1.4 + 2.0 * config->wallThicknessMetres + other.radiusMetres + 0.001 - 1e-12,
+                                   "the second is clear of the first at its largest, with the pulsation that was asked");
+            // More of them: a scene with room for them all is run, and one with room for some says how many.
+            options.pulsation.reset();
+            options.cavities = 4;
+            std::optional<std::uint64_t> roomy;
+            std::optional<std::uint64_t> tight;
+            for (std::uint64_t number = 1; number <= 200 && !(roomy && tight); ++number) {
+                const std::size_t found = withCavities(sceneOf(number), 4).others.size() + 1;
+                if (found == 4 && !roomy) {
+                    roomy = number;
+                } else if (found == 3 && !tight) {
+                    tight = number;
+                }
             }
+            Assertions::require(roomy && tight, "among two hundred scenes some have room for four cavities, and some for three");
+            options.scene = *roomy;
+            auto four = prepareRun(options, nullptr);
+            Assertions::require(four.has_value() && drive(**four, 3).has_value(), "a scene of four cavities must run");
+            const std::string all = summary(**four, options);
+            Assertions::assertTrue((*four)->scene.source->description().name.ends_with(", with 3 other cavities that do not pulsate") && all.contains("; a second cavity of") &&
+                                       all.contains("; a third cavity of") && all.contains("; a fourth cavity of"),
+                                   all);
+            options.scene = *tight;
+            const auto fewer = simulatedConfig(options);
+            Assertions::require(!fewer.has_value() && fewer.error().message == std::format("scene {} has room for 3 cavities clear of each other, not 4: take another scene, or fewer", *tight),
+                                "a scene with room for three says so: {}", fewer ? "" : fewer.error().message);
         })
         .Execute();
 }};

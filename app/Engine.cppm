@@ -224,11 +224,16 @@ export namespace worldbolt::app {
                                     *options.pulsation, options.scene, sceneOf(options.scene).cavityPulsation));
         }
     }
-    if (options.secondCavity) {
-        // Drawn once the pulsation is known: the second is clear of the first at its largest.
-        config = withSecondCavity(config);
-        if (config.secondRadiusMetres <= 0.0) {
+    static_assert(mostCavitiesAsked == mostCavities);
+    if (options.cavities > 1) {
+        // Drawn once the pulsation is known: the others are clear of the first at its largest.
+        config = withCavities(config, options.cavities);
+        if (config.others.empty()) {
             return fail(ErrorCode::InvalidArgument, std::format("scene {} has no room for a second cavity clear of its first: take another scene", options.scene));
+        }
+        if (config.others.size() + 1 < options.cavities) {
+            return fail(ErrorCode::InvalidArgument, std::format("scene {} has room for {} cavities clear of each other, not {}: take another scene, or fewer", options.scene, config.others.size() + 1,
+                                                                options.cavities));
         }
     }
     return config;

@@ -79,6 +79,13 @@ scatterers are now points at places of their own, and the same scenarios give th
     centre, and two such laws do not compose into one that keeps areas. The second is drawn from
     the number of the scene when it is asked for (`--second-cavity`), where the scene has room.
 
+11. *(added on 2026-12-25)* **There can be up to four cavities, of which one pulsates**
+    (`--cavities N`). The third and the fourth are what the second is, holes the tissue carries, each
+    clear of the others at rest: tissue that keeps its area keeps apart what is apart. They change
+    nothing of the second, whose frames are those of before. Of the scenes 1 to 200, 13 have room for
+    one cavity only, 29 for two, 61 for three and 97 for four; a scene with less room than what is
+    asked is refused, and says how much it has.
+
 ## Alternatives Considered
 - **Making the synthetic source depend on a probe pose.** It would answer the robot's question
   with a pattern whose speckle obeys no law.

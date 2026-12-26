@@ -42,11 +42,11 @@ const speclab::Register choicesAreCommandLines{"What a window offers of an exper
                 }
                 return all;
             };
-            Assertions::assertTrue(ids(options) == std::vector<std::string>{"source", "scene", "second", "probe", "arm", "weights", "backend"}, "what a simulated source with a learned model offers");
+            Assertions::assertTrue(ids(options) == std::vector<std::string>{"source", "scene", "cavities", "probe", "arm", "weights", "backend"}, "what a simulated source with a learned model offers");
             const std::vector<ExperimentChoice> everything = experimentChoices(options);
             const std::vector<ExperimentChoice> offered{everything[1], everything[2], everything[3], everything[6]};
             Assertions::assertTrue(offered[0].value == "5" && offered[0].answers.size() == scenesOffered && offered[0].answers[0].second == "0, the scene of ADR-016" &&
-                                       offered[1].label == "Add a second cavity" && offered[1].answers.empty() && offered[2].label == "Sweep the probe" &&
+                                       offered[1].label == "Cavities" && offered[1].value == "1" && offered[1].answers.size() == mostCavitiesAsked && offered[2].label == "Sweep the probe" &&
                                        offered[3].value == "fastest" && offered[3].answers.size() == 6 && offered[3].answers.back().first == "vulkan-half",
                                    "each says the answer in force, and a button has no answers");
             // A scene the command line asked beyond those offered is still the answer in force.
@@ -64,9 +64,10 @@ const speclab::Register choicesAreCommandLines{"What a window offers of an exper
             Options pulsed = options;
             pulsed.pulsation = 0.1;
             Assertions::assertTrue(chosen(pulsed, "scene", "3").scene == 3 && !chosen(pulsed, "scene", "3").pulsation.has_value(), "another scene, with its own pulsation");
-            const Options second = chosen(options, "second", "");
-            Assertions::assertTrue(second.secondCavity && !chosen(second, "second", "").secondCavity && experimentChoices(second)[2].label == "Take the second cavity away",
-                                   "a second cavity is added, and taken away");
+            const Options three = chosen(options, "cavities", "3");
+            Assertions::assertTrue(three.cavities == 3 && chosen(three, "cavities", "1").cavities == 1 && chosen(three, "cavities", "2").cavities == 2 && experimentChoices(three)[2].value == "3" &&
+                                       !chosenIn(options, "cavities", "5").has_value() && !chosenIn(options, "cavities", "").has_value(),
+                                   "cavities are added, and taken away");
             const Options swept = chosen(options, "probe", "");
             Assertions::assertTrue(swept.probeSweep == std::optional{sweepOffered} && !chosen(swept, "probe", "").probeSweep.has_value() &&
                                        experimentChoices(swept)[3].label == "Keep the probe still",
@@ -108,7 +109,7 @@ const speclab::Register choicesAreCommandLines{"What a window offers of an exper
             Options plain = options;
             plain.model = ModelKind::Persistence;
             plain.weights.clear();
-            Assertions::assertTrue(ids(plain) == std::vector<std::string>{"source", "scene", "second", "probe", "arm"} && !chosenIn(plain, "backend", "avx2").has_value(), "no backend for persistence");
+            Assertions::assertTrue(ids(plain) == std::vector<std::string>{"source", "scene", "cavities", "probe", "arm"} && !chosenIn(plain, "backend", "avx2").has_value(), "no backend for persistence");
             Options held = plain;
             held.scene = 0;
             held.robot = true;
@@ -119,15 +120,15 @@ const speclab::Register choicesAreCommandLines{"What a window offers of an exper
 
             // The source: what only the simulated one has goes when it does.
             Options full = swept;
-            full.secondCavity = true;
+            full.cavities = 2;
             full.model = ModelKind::Shift;
             const Options pattern = chosen(full, "source", "synthetic");
-            Assertions::assertTrue(pattern.source == SourceKind::Synthetic && pattern.scene == 0 && !pattern.secondCavity && !pattern.probeSweep && pattern.model == ModelKind::Persistence &&
+            Assertions::assertTrue(pattern.source == SourceKind::Synthetic && pattern.scene == 0 && pattern.cavities == 1 && !pattern.probeSweep && pattern.model == ModelKind::Persistence &&
                                        ids(pattern) == std::vector<std::string>{"source", "weights"} && chosen(pattern, "source", "simulated").source == SourceKind::Simulated,
                                    "a test pattern has no scene, no second cavity, no probe that moves");
             // The arm: over the scene of ADR-007, holding the probe itself; and what guides it.
-            const Options arm = chosen(second, "arm", "");
-            Assertions::assertTrue(arm.robot && arm.scene == 0 && !arm.secondCavity && !arm.probeSweep && arm.guide == GuideKind::Predicted && experimentChoices(arm)[1].label == "Take the simulated arm away" &&
+            const Options arm = chosen(three, "arm", "");
+            Assertions::assertTrue(arm.robot && arm.scene == 0 && arm.cavities == 1 && !arm.probeSweep && arm.guide == GuideKind::Predicted && experimentChoices(arm)[1].label == "Take the simulated arm away" &&
                                        !chosen(arm, "arm", "").robot,
                                    "the arm holds the probe over its own scene, and is taken away");
             Options ahead = arm;
@@ -265,7 +266,7 @@ const speclab::Register offersRecordings{"The recordings of a folder are offered
             options.view = true;
             options.source = SourceKind::Simulated;
             options.scene = 3;
-            options.secondCavity = true;
+            options.cavities = 2;
             options.probeSweep = std::pair{0.005, 4.0};
             options.model = ModelKind::Shift;
             Assertions::assertTrue(!choiceOf(options, "recording"), "without a folder, no recording is offered");
@@ -275,7 +276,7 @@ const speclab::Register offersRecordings{"The recordings of a folder are offered
             Assertions::require(offered && offered->label == "File" && offered->value.empty() && offered->answers == Answers{{"", "none"}, {"a.wbrec", "a.wbrec"}, {"b.wbrec", "b.wbrec"}},
                                 "the recordings of the folder, in the order of their names, and none in force");
             const auto taken = chosenIn(options, "recording", "b.wbrec");
-            Assertions::require(taken.has_value() && taken->source == SourceKind::Replay && taken->input == folder / "b.wbrec" && taken->scene == 0 && !taken->secondCavity && !taken->probeSweep &&
+            Assertions::require(taken.has_value() && taken->source == SourceKind::Replay && taken->input == folder / "b.wbrec" && taken->scene == 0 && taken->cavities == 1 && !taken->probeSweep &&
                                     taken->model == ModelKind::Shift && givenBack(*taken).has_value(),
                                 "the recording is what the command line would replay, and nothing of the simulation is left");
             Assertions::assertTrue(choiceOf(*taken, "recording")->value == "b.wbrec" && choiceOf(*taken, "recording")->answers.size() == 2 && choiceOf(*taken, "source")->value == "replay" &&

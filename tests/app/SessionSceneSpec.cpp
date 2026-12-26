@@ -653,7 +653,7 @@ const speclab::Register assemblesItsExperiment{"What a session is made of is cha
                                        lineOf("--backend") == "reference",
                                    "the view says the source, the model and what computes it, and the lines a saving would hold");
             Assertions::assertTrue(controlOf(scene, "experiment:scene").value == "0" && controlOf(scene, "experiment:scene").choices.size() == scenesOffered &&
-                                       controlOf(scene, "experiment:second").label == "Add a second cavity" && controlOf(scene, "experiment:probe").label == "Sweep the probe" &&
+                                       controlOf(scene, "experiment:cavities").value == "1" && controlOf(scene, "experiment:probe").label == "Sweep the probe" &&
                                        controlOf(scene, "experiment:backend").value == "reference",
                                    "the choices are those of a simulated source and of a learned model");
 
@@ -663,9 +663,9 @@ const speclab::Register assemblesItsExperiment{"What a session is made of is cha
                                        conductor->state().kind == ModelKind::Learned && lineOf("--scene") == "3" && controlOf(scene, "experiment:scene").value == "3",
                                    std::format("the session is that of scene 3, with the model it had: {}", conductor->with().stream.name));
             // A second cavity, and a probe that is swept.
-            Assertions::require(scene.act("experiment:second", "").has_value() && scene.act("experiment:probe", "").has_value(), "a second cavity and a swept probe are taken");
+            Assertions::require(scene.act("experiment:cavities", "2").has_value() && scene.act("experiment:probe", "").has_value(), "a second cavity and a swept probe are taken");
             Assertions::assertTrue(conductor->with().stream.name.ends_with("with a second cavity that does not pulsate") && lineOf("--second-cavity") == "yes" &&
-                                       lineOf("--probe-sweep") == "5:4" && controlOf(scene, "experiment:second").label == "Take the second cavity away" &&
+                                       lineOf("--probe-sweep") == "5:4" && controlOf(scene, "experiment:cavities").value == "2" &&
                                        controlOf(scene, "experiment:probe").label == "Keep the probe still" && view().captions[0].text.contains("its probe is swept 5 mm to each side in 4 s"),
                                    "the session has them, and the view and the choices say so");
             beats(*conductor, 4);
@@ -674,7 +674,7 @@ const speclab::Register assemblesItsExperiment{"What a session is made of is cha
             // What the command line refuses is refused here, with its reason, and the session goes on as it was.
             std::optional<std::uint64_t> full;
             for (std::uint64_t number = 1; number < scenesOffered && !full; ++number) {
-                if (withSecondCavity(sceneOf(number)).secondRadiusMetres == 0.0) {
+                if (withCavities(sceneOf(number), 2).others.empty()) {
                     full = number;
                 }
             }
