@@ -21,6 +21,7 @@ int main(int argc, char** argv) {
         return 0;
     }
     if (const auto done = !options->ahead.empty()     ? app::runLookingAhead(*options, std::cout)
+                          : options->where            ? app::runPlacing(*options, std::cout)
                           : !options->score.empty()   ? app::runScoring(*options, std::cout)
                           : !options->latents.empty() ? app::runAskingLatents(*options, std::cout)
                           : !options->judge.empty() ? app::runJudging(*options, std::cout)

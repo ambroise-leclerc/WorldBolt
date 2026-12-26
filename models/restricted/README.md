@@ -64,6 +64,17 @@ Measured on 2026-12-26.
 - **The workshop has that filter since**, fitted on the frames of the sequence itself as they come (`--model filter`): 0.74,
   0.80, 0.73 and 0.82 of the error of persistence, in the order of the table, and version 8, told nothing of the motion, is
   6 to 8 % above it on each; told the motion recorded, 16 to 28 % above (`--compare filter`, on the frames both had predicted, AVX2 backend).
+- **About half of what it lacks is at the edge of its patches.** It sees each patch of 8 x 8 alone, so a pixel at the edge is
+  predicted without half of what is around it. On the same four sequences, told nothing of the motion
+  (`worldbolt-train --where`, 2026-12-26, over their 1,051 frames together, and the part it is of persistence):
+
+  | Pixels from the edge of the patch | 0 | 1 | 2 | 3 |
+  |---|---|---|---|---|
+  | Fitted filter | 0.000665 (0.77) | 0.000663 (0.77) | 0.000663 (0.77) | 0.000663 (0.77) |
+  | Version 8 | 0.000727 (0.84) | 0.000703 (0.82) | 0.000690 (0.80) | 0.000687 (0.80) |
+
+  Were every pixel predicted as those in the middle, its error would still be 3 % above the filter, where it is 7 % above.
+  So letting the model see around the patch is worth trying, and would not be enough.
 - On the whole images of the same sequences, black border included, it has 0.85, 0.93, 0.86 and 0.97 of the error of
   persistence, where version 6 has 5.4 to 6.4 times it (Vulkan backend).
 - **Told how the probe moves, it is worse than persistence**, 1.2 to 1.6 times its error on those whole images. The acquired

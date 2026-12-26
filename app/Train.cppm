@@ -26,6 +26,7 @@ import worldbolt.robot;
 import worldbolt.training;
 import worldbolt.app.loop;
 import worldbolt.app.latents;
+import worldbolt.app.errorplaces;
 import worldbolt.app.options;
 import worldbolt.app.run;
 
@@ -65,6 +66,8 @@ struct TrainOptions {
     bool half{false};
     /// With `--score`: each weights file is also scored told nothing of the motion the recordings tell.
     bool untold{false};
+    /// The weights and recordings of `score` and `scoreOn` are asked where the error is, instead of how much it is.
+    bool where{false};
     /// With `--judge`: each guide is also judged looking so many frames further than the one being
     /// acquired, against itself looking at that frame (ADR-007). Empty: none.
     std::vector<std::uint32_t> anticipate;
@@ -145,6 +148,11 @@ constexpr std::string_view trainUsage =
     "With --half, each weights file is also computed with every tensor kept in 16-bit floats.\n"
     "With --untold, each is also told nothing of how the probe moved, on the recordings that tell it.\n"
     "\n"
+    "       worldbolt-train --where WEIGHTS... --on RECORDING...\n"
+    "\n"
+    "Says where the error of weights is: on the recordings, by how far a pixel is from the edge of\n"
+    "the patch the model sees it in, beside persistence and a filter fitted as the stream goes.\n"
+    "\n"
     "       worldbolt-train --ahead WEIGHTS... --on RECORDING... [--horizon N]\n"
     "\n"
     "Measures weights several frames ahead, up to N (default: 4), on recordings: the mean\n"
@@ -199,8 +207,12 @@ constexpr std::string_view trainUsage =
             judging = true;
         } else if (argument == "--latents") {
             asking = true;
-        } else if (argument == "--score") {
+        } else if (argument == "--score" || argument == "--where") {
+            if (scoring && options.where != (argument == "--where")) {
+                return fail(ErrorCode::InvalidArgument, "--score and --where are two questions: ask one");
+            }
             scoring = true;
+            options.where = argument == "--where";
             scoringOn = false;
         } else if (argument == "--ahead") {
             lookingAhead = true;
@@ -312,6 +324,9 @@ constexpr std::string_view trainUsage =
     }
     if (options.help) {
         return options;
+    }
+    if (options.where && (options.untold || options.half)) {
+        return fail(ErrorCode::InvalidArgument, "--untold and --half are not used with --where");
     }
     if (options.untold && !scoring) {
         return fail(ErrorCode::InvalidArgument, "--untold is only used with --score");
@@ -915,6 +930,19 @@ struct Scored {
                                options.score[file].filename().string(), inHalf / count, sum / count, largest, 100.0 * sum / sums[file]);
         }
     }
+    return {};
+}
+
+/// Says in `out` where the error of weights is on recordings.
+[[nodiscard]] Result<void> runPlacing(const TrainOptions& options, std::ostream& out) {
+    if (const auto said = sayTerms(options.score, out); !said) {
+        return said;
+    }
+    const auto placed = placeErrors(options.score, options.scoreOn, options.threads != 0 ? options.threads : std::max(1U, std::thread::hardware_concurrency()));
+    if (!placed) {
+        return std::unexpected(placed.error());
+    }
+    out << placedErrorsInWords(*placed);
     return {};
 }
 

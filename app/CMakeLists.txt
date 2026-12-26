@@ -38,6 +38,7 @@ target_sources(worldbolt_app_support
             VideoPhase.cppm
             EncoderPhase.cppm
             VideoView.cppm
+            ErrorPlaces.cppm
             Train.cppm
             TrainingWatch.cppm
             Dataset.cppm)
