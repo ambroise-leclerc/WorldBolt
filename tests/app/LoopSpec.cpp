@@ -296,6 +296,49 @@ const speclab::Register learnsAnUnevenDrift{"A guide that learns how the tissue 
         .Execute();
 }};
 
+const speclab::Register comparesAtTheSameDistance{"A guide that looks further is compared with persistence that looks as far", "app,integration", [] {
+    return speclab::Test("APP-LOOP-009")
+        .Then("for each distance asked, what is printed of a guide is its difference, seed by seed, with persistence looking as far in the same way; persistence is not compared with itself, and nothing is said where persistence does not look further", [] {
+            if (!hasTheArm()) {
+                return; // nothing guides anything in this build: APP-LOOP-002 covers the refusal
+            }
+            const std::string weights = (std::filesystem::path{WORLDBOLT_MODELS_DIR} / "patch-predictor-v7.safetensors").string();
+            const auto judged = [&](std::string_view by) {
+                const auto options = parseTrainOptions(std::vector<std::string_view>{"--judge", weights, "--loop-runs", "3", "--loop-frames", "60", "--loop-seed", "41", "--anticipate", "1", "--anticipate", "3",
+                                                                                     "--anticipate-by", by});
+                Assertions::require(options.has_value(), "the options are read: {}", options ? "" : options.error().message);
+                std::ostringstream out;
+                const auto ran = runJudging(*options, out);
+                Assertions::require(ran.has_value(), "the guides must be judged: {}", ran ? "" : ran.error().message);
+                return out.str();
+            };
+            const std::string said = judged("learning");
+            const auto count = [](std::string_view text, std::string_view part) {
+                std::size_t found = 0;
+                for (std::size_t at = text.find(part); at != std::string_view::npos; at = text.find(part, at + 1)) {
+                    ++found;
+                }
+                return found;
+            };
+            constexpr std::string_view asFar = "against persistence looking as far";
+            Assertions::assertEqual(std::size_t{6}, count(said, asFar)); // shifted persistence, linear extrapolation and version 7, at two distances
+            Assertions::assertEqual(std::size_t{8}, count(said, "against itself looking"));
+
+            const auto seventh = makerOf(weights);
+            Assertions::require(seventh.has_value(), "the committed weights must give a model");
+            for (const std::uint32_t frames : {1U, 3U}) {
+                const LoopConditions conditions{.firstSeed = 41, .runs = 3, .frames = 60, .ahead = frames, .by = Anticipation::Learns, .workers = 3};
+                const auto model = measureLoop(*seventh, conditions);
+                const auto reference = measureLoop(persistence, conditions);
+                Assertions::require(model.has_value() && reference.has_value(), "both must be measured");
+                const LoopDifference apart = difference(*model, *reference);
+                Assertions::assertTrue(said.contains(std::format("; {:+.3f} mm {}, give or take {:.3f}\n", apart.mean * 1e3, asFar, apart.standardError * 1e3)), said);
+            }
+            Assertions::assertEqual(std::size_t{0}, count(judged("moving"), asFar));
+        })
+        .Execute();
+}};
+
 const speclab::Register goesUnderTheFloor{"A guide that anticipates from where the arm is does better than the frame just acquired", "app,integration", [] {
     return speclab::Test("APP-LOOP-006")
         .Then("over four seeds, version 7 looking one frame further for a probe that stays, and shifted persistence followed along a line two frames further, each leave the cavity nearer the centre than guidance by the frame just acquired with no delay, beyond what a seed changes", [] {

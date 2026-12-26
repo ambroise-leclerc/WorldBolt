@@ -785,8 +785,11 @@ struct OnUnseen {
           }},
          {"linear extrapolation", [](double) -> Result<std::unique_ptr<WorldModel>> { return std::make_unique<LinearExtrapolationModel>(); }}}};
     // A guide that looks further: the same guide, on the same seeds, commanded to where it expects the cavity to be.
+    // And against persistence that looks as far in the same way, seed by seed: what a model brings beyond the anticipation.
+    std::vector<LoopMeasured> persistenceFurther;
     const auto anticipating = [&](const ModelMaker& maker, const LoopMeasured& atTheFrame) -> Result<void> {
-        for (const std::uint32_t frames : options.anticipate) {
+        for (std::size_t asked = 0; asked < options.anticipate.size(); ++asked) {
+            const std::uint32_t frames = options.anticipate[asked];
             LoopConditions further = conditions;
             further.ahead = frames;
             further.by = options.anticipateBy;
@@ -797,10 +800,16 @@ struct OnUnseen {
             }
             const LoopDifference apart = difference(*measured, atTheFrame);
             out << std::format("  {:<40} {:.3f} mm ({:.3f} from run to run), {:.2f} mm at worst; {:+.3f} mm against itself looking at the frame being acquired, "
-                               "give or take {:.3f}\n",
+                               "give or take {:.3f}",
                                std::format("  the same, looking {} frame{} further", frames, frames == 1 ? "" : "s"), measured->offset * 1e3, measured->spread * 1e3,
-                               measured->worst * 1e3, apart.mean * 1e3, apart.standardError * 1e3)
-                << std::flush;
+                               measured->worst * 1e3, apart.mean * 1e3, apart.standardError * 1e3);
+            if (persistenceFurther.size() == options.anticipate.size()) {
+                const LoopDifference beyond = difference(*measured, persistenceFurther[asked]);
+                out << std::format("; {:+.3f} mm against persistence looking as far, give or take {:.3f}", beyond.mean * 1e3, beyond.standardError * 1e3);
+            } else if (followsPlaces(options.anticipateBy)) {
+                persistenceFurther.push_back(*measured); // persistence is the first that looks further, below
+            }
+            out << '\n' << std::flush;
         }
         return {};
     };
