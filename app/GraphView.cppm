@@ -44,6 +44,7 @@ struct GraphColours {
     static constexpr std::uint32_t given = 0xFF58A6FFU;
     static constexpr std::uint32_t predicts = 0xFF58A6FFU; ///< A predictor that learns nothing, and the one it is compared with: as their lines in the chart of the errors.
     static constexpr std::uint32_t compared = 0xFFF2CC60U;
+    static constexpr std::uint32_t trainer = 0xFFFFA198U; ///< A training that runs, what it reads and what it wrote.
     static constexpr std::uint32_t storage = 0xFFD2A8FFU; ///< What is read of a file.
     static constexpr std::uint32_t place = 0xFF2F3B48U;  ///< A place a brick can take: faint.
     static constexpr std::uint32_t device = 0xFF55626FU; ///< Around the rows of a device.
@@ -89,6 +90,12 @@ struct GraphGrid {
         const float each = (left(4) + columnWidth() - first.x + 6.0F) / static_cast<float>(std::max<std::size_t>(of, 1));
         return {first.x + static_cast<float>(at) * each, first.y, each - 6.0F, first.height};
     }
+    /// The trainer: with the processor, which computes it whatever computes the session, under what is given.
+    [[nodiscard]] Area trainer() const noexcept {
+        const Area first = box(1, 4);
+        const Area last = box(3, 4);
+        return {first.x, first.y, first.width, last.y + last.height - first.y};
+    }
     /// One of `of` places on top of each other in a column of the program.
     [[nodiscard]] Area part(std::size_t column, std::size_t at, std::size_t of) const noexcept {
         const Area all = box(0, column);
@@ -118,6 +125,16 @@ struct GraphOffer {
     bool leaves{false}; ///< Joined, a press takes it away.
 };
 
+/// A training the window can start and follow, as the graph shows it.
+struct GraphTrainer {
+    std::string said{};            ///< Where it stands, in a few words.
+    bool runs{false};
+    bool stopping{false};          ///< It was asked to stop, and ends what it is doing.
+    std::size_t recordings{0};     ///< What it learns from. 0: it has not read them yet.
+    std::filesystem::path output{}; ///< The weights file it writes.
+    bool written{false};
+};
+
 /// What the graph of a session offers: what is joined, and what can be in its place or beside it.
 struct GraphOffers {
     std::vector<GraphOffer> sources;
@@ -130,6 +147,7 @@ struct GraphOffers {
     std::string file{};                ///< The name of what the source reads, when it reads something.
     std::optional<BricksPlaced> bricks{}; ///< Who computes each brick of a learned model. Nothing for another model.
     GuideKind guide{GuideKind::None};     ///< What guides the simulated arm, when it is joined.
+    std::optional<GraphTrainer> trainer{}; ///< When the window was given a training.
 };
 
 /// The value of the place of a file: whichever the folder offers first, found when the place is pressed.
@@ -200,10 +218,19 @@ constexpr std::array<std::pair<ModelKind, std::string_view>, 3> graphRules{{{Mod
 /// What the graph offers of a session made of `options`. `models` are those the session offers, and `comparable` those it can be
 /// compared with; what is in force is a place in any case.
 [[nodiscard]] GraphOffers graphOffers(const Options& options, std::optional<BricksPlaced> bricks, const std::optional<RecorderShown>& recorder = {}, bool canRecord = false,
-                                      std::span<const ModelKind> models = {}, std::span<const ModelKind> comparable = {}, const FilesOffered& weights = {}) {
+                                      std::span<const ModelKind> models = {}, std::span<const ModelKind> comparable = {}, const FilesOffered& weights = {}, std::optional<GraphTrainer> trainer = {}) {
     GraphOffers offers{.sources = graphSources(options), .rules = {}, .compared = {}, .outputs = graphOutputs(options, recorder, canRecord), .bricks = std::move(bricks), .guide = options.robot ? options.guide : GuideKind::None};
     offers.weights = graphWeights(options, weights);
     offers.weightsLeftOut = weights.found - std::min(weights.found, offers.weights.size());
+    if (trainer && trainer->written) {
+        // What it wrote is a weights file as the others: it has a place of its own when it is not among those of the folder.
+        const std::filesystem::path folder = options.weights.parent_path();
+        const bool shown = trainer->output.parent_path() == folder && std::ranges::contains(offers.weights, trainer->output.filename().string(), &GraphOffer::value);
+        if (!shown) {
+            offers.weights.push_back({.words = trainer->output.stem().string(), .control = "training:use", .joined = options.model == ModelKind::Learned && options.weights == trainer->output});
+        }
+    }
+    offers.trainer = std::move(trainer);
     if (!makesItsFrames(options)) {
         offers.file = withoutMark(options.input).filename().string();
     }
@@ -269,6 +296,9 @@ struct GraphPlace {
     }
     if (offers.learned && !offers.learned->joined) {
         places.push_back({.box = grid.bricks(), .offer = *offers.learned}); // its bricks have no place until it is joined
+    }
+    if (offers.trainer) {
+        places.push_back({.box = grid.trainer(), .offer = {.words = "the trainer", .control = offers.trainer->stopping ? "" : "training", .joined = offers.trainer->runs, .leaves = true}});
     }
     for (std::size_t at = 0; at < offers.weights.size(); ++at) {
         places.push_back({.box = grid.file(at, offers.weights.size()), .offer = offers.weights[at]});
@@ -379,6 +409,14 @@ struct GraphMove {
                                                          read != offers.weights.end() ? std::format("read from {} when the session was made, and kept where each brick is computed", read->value) : std::string{"none is read: the model is a rule"},
                                                          offers.weightsLeftOut != 0 ? std::format(". {} more are in the folder: the panel offers them", offers.weightsLeftOut) : std::string{}));
     }
+    if (offers.trainer) {
+        const GraphTrainer& trainer = *offers.trainer;
+        drawing.rows.emplace_back("The trainer", std::format("{}{}. It is computed by the processor beside the session, reads recordings from the storage and writes weights to {}. {}", trainer.said,
+                                                             trainer.recordings != 0 ? std::format(", from {} recording{}", trainer.recordings, trainer.recordings > 1 ? "s" : "") : std::string{}, trainer.output.filename().string(),
+                                                             trainer.stopping ? "It was asked to stop, and does so after what it is doing"
+                                                             : trainer.runs   ? "A press asks it to stop: nothing is then written"
+                                                                              : "A press starts it"));
+    }
     if (!offers.file.empty()) {
         drawing.rows.emplace_back("Read", std::format("{}, from which the source takes its frames", offers.file));
     }
@@ -397,8 +435,8 @@ struct GraphMove {
                                                                             : "not joined: a press records from the next frame on, and starts nothing again. It is no part of an experiment");
     }
     drawing.rows.emplace_back("What this is", "the session as what is joined, and where each part is computed. The numbers moved are sizes the weights and the stream state, not measures; the time of "
-                                              "a brick, where one is shown, is a measure of its operations, on the clock of the card for a brick there: what is moved, and the wait for it, are not in it. A red line goes to another backend or to a card. The training of a "
-                                              "model is not in this graph");
+                                              "a brick, where one is shown, is a measure of its operations, on the clock of the card for a brick there: what is moved, and the wait for it, are not in it. A red line goes to another backend or to a card. A "
+                                              "training runs beside the session, and is no part of it");
     const GraphGrid grid{where};
     if (!grid.fits()) {
         words("this view is too small for the graph of a session: enlarge it", where.x + 8.0F, where.y + 8.0F, where.x + where.width - 8.0F, where.y + where.height - 8.0F);
@@ -500,6 +538,28 @@ struct GraphMove {
         line(besideSource - 9.0F, under, besideSource - 9.0F, back, GraphColours::given);
         line(besideSource - 9.0F, back, source.x + source.width, back, GraphColours::given);
         arrow(source.x + source.width, back, -5.0F, GraphColours::given);
+    }
+    if (offers.trainer) {
+        // Up to it from the storage, the recordings it learns from; down from it, the weights, once they are written.
+        const GraphTrainer& trainer = *offers.trainer;
+        const Area box = grid.trainer();
+        outlined(box, trainer.runs ? GraphColours::trainer : GraphColours::place, trainer.runs ? 1.8F : 1.0F);
+        inMiddle(std::format("the trainer\n{}{}", trainer.said, trainer.recordings != 0 ? std::format("\n{} recording{}", trainer.recordings, trainer.recordings > 1 ? "s" : "") : std::string{}), box.x + 3.0F, box.y, box.x + box.width - 3.0F, box.y + box.height);
+        const float low = grid.top(graphStorageRow);
+        const float high = box.y + box.height;
+        if (trainer.runs) {
+            const float x = box.x + 0.3F * box.width;
+            // In its own colour: it crosses the line of the weights the session reads, which it does not learn from.
+            line(x, low, x, high, GraphColours::trainer);
+            line(x - 3.5F, high + 5.0F, x, high, GraphColours::trainer);
+            line(x + 3.5F, high + 5.0F, x, high, GraphColours::trainer);
+        }
+        if (trainer.written) {
+            const float x = box.x + 0.7F * box.width;
+            line(x, high, x, low, GraphColours::trainer);
+            line(x - 3.5F, low - 5.0F, x, low, GraphColours::trainer);
+            line(x + 3.5F, low - 5.0F, x, low, GraphColours::trainer);
+        }
     }
     // What is read of files: the one of the source, straight up to it, and the weights.
     if (!offers.file.empty()) {
