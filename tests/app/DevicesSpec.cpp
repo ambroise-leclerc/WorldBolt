@@ -245,6 +245,17 @@ const speclab::Register drawsTheArm{"The simulated arm is drawn from what its si
             Assertions::assertTrue(rowOf(lost, "Out of the plane").starts_with("the centre of the cavity is 9.2 mm from the plane of the image, which cuts nothing of it: the truth of the simulation") &&
                                        rowOf(lost, "Not seen") == "9.2 mm out of the image: the arm keeps its last command" && rowOf(lost, "Tracking").ends_with("; the image cut none of it in 12"),
                                    "and its lines");
+            // The words have room for their three lines and one more, of 14 pixels each, and what is drawn under them is under them.
+            for (const ArmEye eye : {ArmEye::Line, ArmEye::Left, ArmEye::Right, ArmEye::Facing}) {
+                const DeviceDrawing from = drawArm(area, away, eye);
+                const auto words = std::ranges::find_if(from.captions, [](const Caption& caption) { return caption.text.starts_with("tip "); });
+                Assertions::require(words != from.captions.end(), "the words are there from every place");
+                Assertions::assertTrue(words->height * static_cast<double>(area.height) >= 56.0, "there is room to say why the cavity is not seen");
+                const double foot = static_cast<double>(area.y) + (words->y + words->height) * static_cast<double>(area.height);
+                if (eye == ArmEye::Line) {
+                    Assertions::assertTrue(std::ranges::all_of(coloured(from, DeviceColours::pastCavity), [&](const Shape& shape) { return static_cast<double>(shape.y0) >= foot - 0.01; }), "the past is under the words");
+                }
+            }
             away.goneOn = true;
             away.tracking.foreseen = 7;
             const DeviceDrawing goesOn = drawArm(area, away, ArmEye::Left);

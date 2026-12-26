@@ -331,7 +331,7 @@ struct ArmProjection {
 
     // Two places: side by side, or one above the other where the view is not wide.
     constexpr float pad = 14.0F;
-    constexpr float head = 48.0F; // the words above
+    constexpr float head = 76.0F; // the words above: four lines, the last ones saying why the cavity is not seen
     constexpr float foot = 26.0F; // and those below each
     const bool stacked = where.width < 1.15F * where.height;
     const float wide = where.width - 2.0F * pad;
@@ -470,12 +470,12 @@ struct ArmProjection {
     words(std::format("tip {}, asked {}\ncavity {}, {}", millimetres(arm.tipMetres), millimetres(arm.commandedMetres), millimetres(arm.tissueMetres),
                       arm.seenMetres ? std::format("seen at {} in the {} frame", millimetres(*arm.seenMetres), looked)
                                      : std::format("not seen in the {} frame{}", looked, arm.tracking.frames > 0 ? std::format("\n{}", whyNotSeen(arm)) : std::string{})),
-          left, lineY + 18.0F, right, lineY + 62.0F, CaptionPlace::Inside);
+          left, lineY + 18.0F, right, lineY + 76.0F, CaptionPlace::Inside);
 
     // The same over time, under the line: the newest moment at the top, one row a moment. The line is enlarged
     // again to the smallest part of the reach that holds where the cavity and the tip were and where the cavity
     // was seen, so that no mark of the past is moved to its edge; two strokes from the line say which part that is.
-    const float pastTop = lineY + 64.0F;
+    const float pastTop = lineY + 78.0F; // under the words, which have four lines when the cavity is not seen
     if (arm.past.size() >= 2 && foot - pastTop >= 40.0F) {
         const std::size_t count = std::min(arm.past.size(), ArmShown::momentsKept);
         const auto moment = [&](std::size_t age) -> const ArmMoment& { return arm.past[arm.past.size() - 1 - age]; };
