@@ -39,6 +39,8 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- A video encoder can be computed by two backends, its first blocks on one and the others on the other
+  (`--encoder-video FRAMES:SIDE --encoder-split N:BACKEND`), as an image encoder can.
 - A video encoder is given a plan and a backend chosen by measuring one encoding, as an image encoder is, and
   the report says what each card held. A plan counts what an attention keeps between its kernels on a card,
   which it did not: an adapter that could not hold it was given a plan, then failed.

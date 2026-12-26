@@ -865,8 +865,8 @@ template <typename Integer>
         }
         for (const std::string_view argument : arguments) {
             if (argument.starts_with("--") && argument != "--encoder-info" && argument != "--encoder-video" && argument != "--encoder-heads" && argument != "--backend" && argument != "--adapter" &&
-                argument != "--by-parts" && argument != "--lane") {
-                return fail(ErrorCode::InvalidArgument, std::format("a video encoder is computed whole, by one backend: --encoder-video is not used with {}", argument));
+                argument != "--encoder-split" && argument != "--by-parts" && argument != "--lane") {
+                return fail(ErrorCode::InvalidArgument, std::format("no search is made for where to split a video encoder, and it has no plan in a file: --encoder-video is not used with {}", argument));
             }
         }
         if (!headsGiven) {

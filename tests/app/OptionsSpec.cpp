@@ -90,8 +90,10 @@ const speclab::Register everyOption{"Every option is read", "app,unit", [] {
             Assertions::assertTrue(!parse({"--encoder-video", "16:256"}).has_value() && !parse({"--encoder-info", "e.safetensors", "--encoder-video", "16"}).has_value() &&
                                        !parse({"--encoder-info", "e.safetensors", "--encoder-video", "0:256"}).has_value() &&
                                        parse({"--encoder-info", "e.safetensors", "--encoder-video", "16:256", "--backend", "avx2"}).has_value() &&
-                                       !parse({"--encoder-info", "e.safetensors", "--encoder-video", "16:256", "--backend", "vulkan", "--encoder-split", "6:avx2"}).has_value(),
-                                   "it is said with an encoder, in full, and the encoder is computed by one backend");
+                                       parse({"--encoder-info", "e.safetensors", "--encoder-video", "16:256", "--backend", "vulkan", "--encoder-split", "6:avx2"}).has_value() &&
+                                       !parse({"--encoder-info", "e.safetensors", "--encoder-video", "16:256", "--backend", "vulkan", "--encoder-within", "40:avx2"}).has_value() &&
+                                       !parse({"--encoder-info", "e.safetensors", "--encoder-video", "16:256", "--encoder-plan", "p.wbplan"}).has_value(),
+                                   "it is said with an encoder, in full; the encoder may be split where it is told, not searched for nor run from a plan");
             const auto half = parse({"--model", "learned", "--weights", "w.safetensors", "--backend", "half"});
             Assertions::require(half.has_value() && half->backend == BackendKind::Half, "half is the reference with every tensor kept in 16-bit floats");
             const auto onCard = parse({"--model", "learned", "--weights", "w.safetensors", "--backend", "vulkan-half", "--adapter", "1"});

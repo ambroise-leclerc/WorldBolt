@@ -489,4 +489,44 @@ const speclab::Register videoPlannedAndChosen{"A video encoder is given a plan, 
         .Execute();
 }};
 
+const speclab::Register videoOnTwoBackends{"A video encoder is computed by two backends, and says what crosses between them", "app,integration", [] {
+    return speclab::Test("APP-ENCODER-009")
+        .Then("split after any block but the last, on every second backend of the machine, it gives the tokens it gives alone; the weights of the two add up to those of the file, what crosses is its tokens; a split that leaves one backend nothing is refused", [] {
+            const test::VideoSizes sizes{.blocks = 3, .shape = {.frames = 4, .width = 6, .height = 6}};
+            const Tensors tensors = test::smallVideoEncoder(sizes);
+            const compute::WeightsFile weights = asFile(tensors);
+            std::uint64_t bytes = 0;
+            for (const auto& [name, tensor] : tensors) {
+                bytes += tensor.byteSize();
+            }
+            const std::uint64_t tokens = 2 * 3 * 3 * 28 * 4;
+            std::uint64_t before = 0;
+            for (const std::size_t first : {std::size_t{1}, std::size_t{2}}) {
+                const auto same = measureSplitVideoEncoder(weights, {.heads = 2}, sizes.shape, BackendKind::Reference, BackendKind::Reference, first);
+                Assertions::require(same.has_value(), "it must be split: {}", same ? "" : same.error().message);
+                Assertions::assertTrue(same->farthest == 0.0 && same->blocks == 3 && same->firstBlocks == first && same->tokenBytes == tokens, "the same tokens, to the bit, from two of the same backend");
+                Assertions::assertEqual(bytes, same->weightsOfFirst + same->weightsOfSecond);
+                Assertions::assertTrue(same->weightsOfFirst > before, "one block more, more weights");
+                before = same->weightsOfFirst;
+                Assertions::assertTrue(describeSplit(*same).contains("one video: ") && describeSplit(*same).contains("between the two, at each video"), "what is said of it is of a video");
+            }
+            for (const BackendKind second : {BackendKind::Avx2, BackendKind::Vulkan}) {
+                const auto mixed = measureSplitVideoEncoder(weights, {.heads = 2}, sizes.shape, BackendKind::Reference, second, 2);
+                if (!mixed) {
+                    std::println("no split with {}: {}", nameOf(second), mixed.error().message); // a machine without it
+                    continue;
+                }
+                Assertions::assertTrue(mixed->farthest <= 5e-5, std::format("within the tolerance of a backend: {}", mixed->farthest));
+                if (second == BackendKind::Vulkan) {
+                    Assertions::assertTrue(mixed->placedBytes == tokens && mixed->fetchedBytes == tokens, "the tokens go to the card, and its own come back");
+                }
+            }
+            for (const std::size_t first : {std::size_t{0}, std::size_t{3}}) {
+                const auto refused = measureSplitVideoEncoder(weights, {.heads = 2}, sizes.shape, BackendKind::Reference, BackendKind::Reference, first);
+                Assertions::assertTrue(!refused && refused.error().code == ErrorCode::InvalidArgument && refused.error().message.contains("would compute none"), "one of the two would compute nothing");
+            }
+        })
+        .Execute();
+}};
+
 } // namespace
