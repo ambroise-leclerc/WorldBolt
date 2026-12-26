@@ -22,18 +22,18 @@ predicts images worse than versions 4 and 6. On the synthetic source, version 3 
 version 6 is 11 to 15 % above them there. With a probe that stays still over the scene of ADR-016,
 version 2 is a little better than all of them, and fails on the synthetic source. To predict
 more than one frame ahead under a probe that stays in place, version 7: three frames ahead it is
-4 % below version 6, and one frame ahead 2 % above it. On acquired images, version 8, the only one
-trained on some, and the only one below persistence on them; a linear filter does better than it there
-([restricted](restricted/README.md)).
+4 % below version 6, and one frame ahead 2 % above it. On acquired images, version 9, which
+is also a little below version 6 on simulated ones, one frame ahead; it and version 8 are the only ones trained on some,
+and below persistence on them, and a linear filter fitted on the sequence does better than both there ([restricted](restricted/README.md)).
 
 **How they were trained.** Versions 1 to 3 by a Python script with PyTorch, kept in `tools/train/`
-as their record. Versions 4 to 8 by `worldbolt-train`, the workshop's own trainer, in C++ with no
+as their record. Versions 4 to 9 by `worldbolt-train`, the workshop's own trainer, in C++ with no
 framework ([ADR-018](../docs/adr/ADR-018-training-in-the-workshops-own-code.md)): new weights are
 trained that way.
 
 **Weights trained on data under a restricted licence** go in [restricted](restricted/README.md),
 apart, and state the limits of their use themselves
-([ADR-022](../docs/adr/ADR-022-weights-under-restricted-terms.md)). Version 8 is there: trained on
+([ADR-022](../docs/adr/ADR-022-weights-under-restricted-terms.md)). Versions 8 and 9 are there: trained on
 simulated and acquired images, under CC BY 4.0, which asks that whoever made them be credited. Versions 1 to 7
 were committed before a file stated its terms: the workshop says that theirs state none, and the
 table above does.
@@ -83,8 +83,8 @@ nothing. The fitted filter (`--model filter`, REQ-MOD-56) says what that gives: 
 
 So on simulated images these versions do more than average the noise: on the first of them, about 0.7 of what they gain
 on persistence is within reach of the filter, and the rest is not. Under a probe that moves they are told the motion, which
-the filter is not. **On acquired images it is the other way round**: version 8 is above the filter on the four sequences
-it was measured on ([restricted](restricted/README.md)).
+the filter is not. **On acquired images it is the other way round**: versions 8 and 9 are above the filter on every sequence
+they were measured on ([restricted](restricted/README.md)).
 
 ### What the figures of the versions say
 
@@ -303,7 +303,7 @@ whichever cavity it is of: that may be why, and it was not measured. The probe w
 
 ## On acquired images
 
-This section is about versions 1 to 7. Version 8, trained on acquired images as well, is with its figures in
+This section is about versions 1 to 7. Versions 8 and 9, trained on acquired images as well, are with their figures in
 [restricted](restricted/README.md).
 
 Every one of the seven was trained on simulated and synthetic data. For the first time, the models were run on
@@ -754,10 +754,11 @@ also given how far each was displaced. What is learned is what is left once the 
 taken out. Told nothing, or not what a column of the image covers, it displaces nothing.
 
 A third format (`worldbolt.patch-predictor.v3`) is of the same model whose encoder also sees a margin of pixels around each
-patch, as wide as its metadata say (`margin`): REQ-MOD-57. No committed version is of it: a training with a margin of
-4 pixels, all else as version 8, was stopped at 20,000 of its 24,000 steps because it did no better (0.860 of the best
-persistence on the recordings it is chosen on, against 0.850 for version 8 at the same step). A fourth
-(`worldbolt.patch-predictor.v4`) starts from a filter, held in its tensor `filter`, instead of the last frame: REQ-MOD-58.
+patch, as wide as its metadata say (`margin`): REQ-MOD-57. No committed version is of it. A first training with a margin of
+4 pixels was stopped at 20,000 of its 24,000 steps because it did no better on the six recordings it was chosen on, and this page said so; on four
+other volunteers, told the motion, that candidate did better than version 8 (0.000798 against 0.000844), so it was trained to its end and compared on more:
+it came behind version 9 ([restricted](restricted/README.md)). A fourth
+(`worldbolt.patch-predictor.v4`) starts from a filter, held in its tensor `filter`, instead of the last frame: REQ-MOD-58. Version 9 is of it.
 
 Trained by `worldbolt-train` in 24,000 steps of 16 samples, seed 1: 684 s on the 24 threads of the
 development machine, 28.5 ms a step. Its recordings, all of 200 frames:

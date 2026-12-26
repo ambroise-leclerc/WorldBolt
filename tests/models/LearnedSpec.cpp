@@ -652,7 +652,7 @@ const speclab::Register cardAgrees{"The patch predictor gives the same frames on
 /// Where the weights of a version are: those of restricted terms, from version 8 on, are apart (ADR-022).
 std::filesystem::path pathOf(std::string_view version) {
     const std::filesystem::path folder = std::filesystem::path{WORLDBOLT_MODELS_DIR};
-    return (version == "v8" ? folder / "restricted" : folder) / std::format("patch-predictor-{}.safetensors", version);
+    return (version == "v8" || version == "v9" ? folder / "restricted" : folder) / std::format("patch-predictor-{}.safetensors", version);
 }
 
 /// Whether the repository was taken with its weights under restricted terms, which nothing needs (ADR-022, point 2).
@@ -693,7 +693,7 @@ const speclab::Register laterVersionsReproduceTraining{"Every committed version 
             std::set<std::string> digests;
             std::vector<std::string_view> versions{"v1", "v2", "v3", "v4", "v5", "v6", "v7"};
             if (holdsRestrictedWeights()) {
-                versions.push_back("v8");
+                versions.insert(versions.end(), {"v8", "v9"});
             }
             for (const std::string_view version : versions) {
                 const auto path = pathOf(version);
@@ -863,37 +863,40 @@ const speclab::Register holdsOnUnseenScenes{"Trained on many scenes, the patch p
 
 const speclab::Register acquiredImagesCostLittleOnSimulatedOnes{"Trained on acquired images too, the patch predictor still holds on simulated scenes it never saw", "models,integration", [] {
     return speclab::Test("MOD-LEARNED-024")
-        .Then("on three scenes no training used, with the probe still and with it swept, version 8 is below both persistences on every one and within a twentieth of version 6 on their sum; it states the licence of the images it learned from, and that whoever made them is credited", [] {
+        .Then("on three scenes no training used, with the probe still and with it swept, versions 8 and 9 are below both persistences on every one, version 8 within a twentieth of version 6 on their sum and version 9 below it; each states the licence of the images it learned from, and that whoever made them is credited", [] {
             if (!holdsRestrictedWeights()) {
-                std::println("the repository was taken without its weights under restricted terms: version 8 is not looked at");
+                std::println("the repository was taken without its weights under restricted terms: versions 8 and 9 are not looked at");
                 return;
             }
             constexpr double column = 0.040 / 128.0;
             PersistenceModel persistence;
             auto shifted = ProbeShiftModel::create(column);
             Assertions::require(shifted.has_value(), "the model must be creatable");
-            const auto eighth = loadVersion("v8");
             const auto sixth = loadVersion("v6");
-            eighth->seesColumnsOf(column);
             sixth->seesColumnsOf(column);
-            const auto& terms = eighth->terms();
-            Assertions::assertTrue(terms && terms->licence == "CC BY 4.0" && terms->limits == std::vector<std::string>{"attribution"} && terms->from == "Freehand US without trackers v2" && terms->read == "2026-12-26",
-                                   "the terms are those of the set, as they were read");
-            double sumEighth = 0.0;
-            double sumSixth = 0.0;
-            for (const std::uint64_t scene : {301U, 303U, 306U}) {
-                for (const bool swept : {false, true}) {
-                    const double still = errorOnScene(persistence, scene, swept);
-                    const double reference = swept ? std::min(still, errorOnScene(**shifted, scene, swept)) : still;
-                    const double byEighth = errorOnScene(*eighth, scene, swept);
-                    const double bySixth = errorOnScene(*sixth, scene, swept);
-                    std::println("scene {}, probe {}: the better of the two persistences {:.6f}, v6 {:.6f}, v8 {:.6f}", scene, swept ? "swept" : "still", reference, bySixth, byEighth);
-                    Assertions::assertTrue(byEighth < reference, std::format("version 8 is below both persistences on scene {}, probe {}", scene, swept ? "swept" : "still"));
-                    sumEighth += byEighth;
-                    sumSixth += bySixth;
+            const std::array<std::pair<std::string_view, double>, 2> versions{{{"v8", 1.05}, {"v9", 1.0}}}; // and the most of version 6 each may have
+            for (const auto& [version, most] : versions) {
+                const auto model = loadVersion(version);
+                model->seesColumnsOf(column);
+                const auto& terms = model->terms();
+                Assertions::require(terms && terms->licence == "CC BY 4.0" && terms->limits == std::vector<std::string>{"attribution"} && terms->from == "Freehand US without trackers v2" && terms->read == "2026-12-26",
+                                    "the terms of {} are those of the set, as they were read", version);
+                double sum = 0.0;
+                double sumSixth = 0.0;
+                for (const std::uint64_t scene : {301U, 303U, 306U}) {
+                    for (const bool swept : {false, true}) {
+                        const double still = errorOnScene(persistence, scene, swept);
+                        const double reference = swept ? std::min(still, errorOnScene(**shifted, scene, swept)) : still;
+                        const double error = errorOnScene(*model, scene, swept);
+                        const double bySixth = errorOnScene(*sixth, scene, swept);
+                        std::println("scene {}, probe {}: the better of the two persistences {:.6f}, v6 {:.6f}, {} {:.6f}", scene, swept ? "swept" : "still", reference, bySixth, version, error);
+                        Assertions::require(error < reference, "{} is below both persistences on scene {}, probe {}", version, scene, swept ? "swept" : "still");
+                        sum += error;
+                        sumSixth += bySixth;
+                    }
                 }
+                Assertions::require(sum < most * sumSixth, "what {} learned of acquired images cost it little on simulated ones", version);
             }
-            Assertions::assertTrue(sumEighth < 1.05 * sumSixth, "what it learned of acquired images cost it little on simulated ones");
         })
         .Execute();
 }};

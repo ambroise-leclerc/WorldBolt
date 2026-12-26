@@ -18,6 +18,7 @@ written is a quotation, not advice: read the licence.
 | File | SHA-256 | Licence | What it limits | Trained on | Read on |
 |---|---|---|---|---|---|
 | `patch-predictor-v8.safetensors` | `b5f5a4c3704928037903eb1a065164f4b00160043a7aa83cc630f966bf733bf9` | CC BY 4.0 | Whoever made the data is credited (below) | 48 recordings made from 8 sequences of "Freehand ultrasound without external trackers", version v2, with the 88 simulated and synthetic recordings of version 6 | 2026-12-26 |
+| `patch-predictor-v9.safetensors` | `3050515476ae4fe842c5904e49a9ed93a6a7679ad7d80a770aadbf35ccbfb80e` | CC BY 4.0 | The same | The same recordings as version 8 | 2026-12-26 |
 
 **Credit.** "Freehand ultrasound without external trackers", version v2, by Qi Li, Ziyi Shen, Qian Li,
 Dean C. Barratt, Thomas Dowrick, Matthew J. Clarkson, Tom Vercauteren and Yipeng Hu,
@@ -30,6 +31,67 @@ no part in this model and do not endorse it.
 CC BY 4.0 limits less than the licences this folder was made for: it forbids neither a commercial use nor another
 licence for what is made from it. It asks for the credit above, which has to follow the file: that is a limit in the
 words of ADR-022, and the file is here for it.
+
+## Patch predictor, version 9: starts from a filter
+
+It learned from the recordings of version 8, by the same recipe. What differs is where its prediction starts: not from the last
+frame, but from a weighted sum of the 7 x 7 pixels around each pixel in the last two frames, whose 99 numbers were fitted
+once on those recordings and are in the file (`worldbolt-train --from-filter`, REQ-MOD-58). It learned what to add to that.
+
+**How the design was chosen.** Three were trained and compared on 18 recordings, three parts of a sequence of each of six
+volunteers: starting from the filter; seeing a margin of 4 pixels around each patch; both. As a part of the error of the better
+persistence, averaged over the 18: 0.831, 0.855 and 0.848, where version 8 has 0.851. Four of the six volunteers are those version 8 was
+judged on below: they chose this version, and say nothing of it any more.
+
+**What it gives on volunteers nothing had used.** Five more sequences of the same set, one a volunteer, were fetched for this,
+cut to the sector, and looked at once, after the version was fixed. Mean squared error, on the reference backend, told nothing of the motion.
+Measured on 2026-12-26.
+
+| Sequence | Persistence | v8 | v9 | v8 above the fitted filter by | v9 above it by |
+|---|---|---|---|---|---|
+| `LH_Par_C_20220421_164425` | 0.000606 | 0.000500 | **0.000488** | 10.5 % | 7.5 % |
+| `LH_Par_S_20220503_114233` | 0.000640 | 0.000534 | **0.000519** | 16.6 % | 12.9 % |
+| `LH_Ver_C_20220421_131219` | 0.000620 | 0.000543 | **0.000533** | 6.5 % | 4.4 % |
+| `RH_Par_L_20220426_175758` | 0.000556 | 0.000469 | **0.000458** | 7.0 % | 4.5 % |
+| `RH_Ver_L_20220426_140327` | 0.000618 | 0.000562 | **0.000550** | 8.0 % | 5.8 % |
+| Mean | 0.000608 | 0.000522 | **0.000509** | | |
+
+- **It is below version 8 on each of the five, by 2 to 3 %**, and below persistence by 11 to 20 %.
+- **The filter fitted on the sequence itself as it comes is still better**, on each of the five (`--compare filter`, the first 300 frames, on those both had
+  predicted, AVX2 backend). Starting from a filter fitted on other volunteers took away 22 to 36 % of what separated version 8 from it, not all.
+  Nothing here shows that a learned model predicts what the tissue does.
+- What it still lacks beside that filter is, as for version 8, where the image changes most: in that quarter of each frame 0.001156, where the filter
+  has 0.001078 and version 8 0.001202 (`--where`, over the 1,630 frames together). At the edge of its patches it has 0.000513 and in the middle 0.000505, where version 8 has 0.000533 and 0.000508.
+- Five sequences of five volunteers, one apparatus, a forearm: nothing about ultrasound images in general.
+
+**On simulated images** it is, on average, the best version so far, one frame ahead:
+
+| | Persistence | v6 | v8 | v9 |
+|---|---|---|---|---|
+| 16 recordings of unseen scenes, mean | 0.003851 | 0.002363 | 0.002387 | **0.002331** |
+| Below both persistences, of 16 | | 16 | 16 | 16 |
+| Probe still, seed 100 | 0.004008 | 0.002689 | 0.002733 | **0.002626** |
+| Probe swept 5 mm in 4 s, seed 101 | 0.005395 | 0.002557 | 0.002597 | **0.002532** |
+| Probe swept 8 mm in 3 s, seed 100 | 0.008693 | 0.002583 | 0.002624 | **0.002560** |
+| Tissue that stays in place, probe swept, seed 100 | 0.002776 | 0.000929 | **0.000928** | 0.000944 |
+| Synthetic, seed 100 | 0.002837 | **0.002043** | 0.002199 | 0.002234 |
+| Three frames ahead, in the latent space | 0.010819 | **0.007224** | 0.007288 | 0.008250 |
+| Three frames ahead, through its own images | 0.010819 | 0.007167 | 0.007340 | **0.006718** |
+| Simulated arm, 16 seeds: cavity off centre | 0.208 mm | 0.216 mm | 0.210 mm | **0.201 mm** |
+
+- **It does not look ahead in its latent space**: three frames ahead it is 14 % above version 6 there, and 6 % below it when it is given its own images.
+- As a guide of the simulated arm it is 0.007 mm better than persistence, give or take 0.001, as version 5 is.
+- The five streams under a seed are from the AVX2 backend.
+
+**How it was made, and what is not explained.** With 9 threads in 1,606 s. The same training had been made before, chosen on other recordings, with 20 threads: it wrote the
+same weights. A third, with 11 threads, did not: its weights are the same up to step 7,000, and from step 8,000 differ by 0.000002 at most, which changes none of the
+figures a training prints. A training is meant to give the same weights on any number of threads. Its first 2,000 steps, repeated 28 times with 6 and
+with 7 threads, gave the same weights each time, and the cause was not found.
+
+```bash
+build-gcc/app/worldbolt-train SIMULATED... ACQUIRED... --validation heldsweep101.wbrec --actions --from-filter \
+    --choose-on PART... --steps 24000 --report 1000 --seed 1 --output new-version.safetensors
+```
 
 ## Patch predictor, version 8: trained on simulated and acquired images
 
