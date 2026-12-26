@@ -61,7 +61,8 @@ D6).
    before, *along the rows of the image*: one number, which is what the workshop calls an action. What the
    probe went in depth and out of the plane of the image is not told to a model, and its mean is
    given beside it, since a probe moved by hand does both. Turns are not told at all. A column
-   covers what the calibration says, and a frame has the time the file states. A frame whose pose
+   covers what the calibration says, and a frame has the time the file states. Between two poses the tool
+   goes straight and turns evenly, and the image is placed on it after. A frame whose pose
    was not taken, at an end of the sequence, is not given. A tracker loses its tool now and then
    (four frames of 219, on one of fourteen published sequences): what the probe did meanwhile is
    not made up between two poses, and the longest stretch that was followed is given alone. A

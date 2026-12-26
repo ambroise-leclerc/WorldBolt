@@ -439,18 +439,24 @@ private:
     /// `delaySeconds` after its time, between the two poses that were taken around it; a frame for
     /// which none was is not given, nor is any but those of the longest stretch the tracker followed.
     [[nodiscard]] Result<void> follow(const std::map<std::uint64_t, TrackedPose>& poses, const ProbeCalibration& calibration, FrameGeometry geometry) {
-        struct Placed {
+        /// A pose of the tool in the frame of the tracker: where its origin is, and its three axes.
+        struct Posed {
             double seconds;
+            Vector origin;
+            std::array<Vector, 3> axes;
+        };
+        /// Where the image is, when the tool is somewhere.
+        struct Placed {
             Vector centre;
             std::array<Vector, 3> axes; ///< Of the image, in the frame of the tracker: along its rows, in depth, out of its plane.
         };
-        const auto turned = [](const std::array<double, 12>& pose, const Vector& v) {
-            return Vector{pose[0] * v[0] + pose[1] * v[1] + pose[2] * v[2], pose[4] * v[0] + pose[5] * v[1] + pose[6] * v[2], pose[8] * v[0] + pose[9] * v[1] + pose[10] * v[2]};
-        };
+        const auto plus = [](const Vector& a, const Vector& b) { return Vector{a[0] + b[0], a[1] + b[1], a[2] + b[2]}; };
+        const auto cross = [](const Vector& a, const Vector& b) { return Vector{a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]}; };
+        const auto turned = [&](const Posed& pose, const Vector& v) { return plus(plus(scaled(pose.axes[0], v[0]), scaled(pose.axes[1], v[1])), scaled(pose.axes[2], v[2])); };
         const auto unit = [](const Vector& v) { return scaled(v, 1.0 / lengthOf(v)); };
         const Vector column = columnOf(calibration);
         const Vector row = rowOf(calibration);
-        const Vector normal{column[1] * row[2] - column[2] * row[1], column[2] * row[0] - column[0] * row[2], column[0] * row[1] - column[1] * row[0]};
+        const Vector normal = cross(column, row);
         const double middleColumn = (static_cast<double>(geometry.width) - 1.0) / 2.0;
         const double middleRow = (static_cast<double>(geometry.height) - 1.0) / 2.0;
         Vector centre{};
@@ -479,7 +485,7 @@ private:
         if (end_ - first_ < 2) {
             return fail(ErrorCode::Format, std::format("states no pose of the tool '{}' for two frames that follow each other, or says that the tracker did not see it", calibration.tool));
         }
-        std::vector<Placed> taken;
+        std::vector<Posed> taken;
         for (std::uint64_t frame = first_; frame < end_; ++frame) {
             const auto found = poses.find(frame);
             const auto states = [&](std::string_view what) { return fail(ErrorCode::Format, std::format("is not a tracked sequence that can be followed: its frame {} {}", frame, what)); };
@@ -500,34 +506,42 @@ private:
             if (!found->second.seconds || (!taken.empty() && !(*found->second.seconds > taken.back().seconds))) {
                 return states("does not state a time after that of the frame before");
             }
-            Vector place = turned(pose, centre);
-            for (std::size_t i = 0; i < 3; ++i) {
-                place[i] += pose[4 * i + 3];
-            }
-            const std::array<Vector, 3> axes{unit(turned(pose, column)), unit(turned(pose, row)), unit(turned(pose, normal))};
-            // Between two poses the image is placed on the way from one to the other, which is known only while it turns by little.
+            const Posed now{.seconds = *found->second.seconds, .origin = {pose[3], pose[7], pose[11]}, .axes = {{{pose[0], pose[4], pose[8]}, {pose[1], pose[5], pose[9]}, {pose[2], pose[6], pose[10]}}}};
+            // Between two poses the tool is placed on the way from one to the other, which is known only while it turns by little.
             // The products of the axes with themselves add up to 1 + 2 cos(angle) for a turn by that angle: 2 at 60 degrees.
-            if (!taken.empty() && !(dot(axes[0], taken.back().axes[0]) + dot(axes[1], taken.back().axes[1]) + dot(axes[2], taken.back().axes[2]) > 2.0)) {
+            if (!taken.empty() && !(dot(now.axes[0], taken.back().axes[0]) + dot(now.axes[1], taken.back().axes[1]) + dot(now.axes[2], taken.back().axes[2]) > 2.0)) {
                 return states("is turned by 60 degrees or more from the one before: its probe cannot be followed");
             }
-            taken.push_back({.seconds = *found->second.seconds, .centre = place, .axes = axes});
+            taken.push_back(now);
         }
-        /// Where the image is at a time that is between the first and the last pose.
+        const auto placedWith = [&](const Posed& pose) {
+            return Placed{.centre = plus(pose.origin, turned(pose, centre)), .axes = {unit(turned(pose, column)), unit(turned(pose, row)), unit(turned(pose, normal))}};
+        };
+        /// Where the image is at a time that is between the first and the last pose. Between two poses the origin of the tool goes
+        /// straight and the tool turns evenly about one axis; the image, which can be far from that origin, is placed after.
         const auto placedAt = [&](double seconds) {
-            auto next = std::ranges::upper_bound(taken, seconds, {}, &Placed::seconds);
+            const auto next = std::ranges::upper_bound(taken, seconds, {}, &Posed::seconds);
             if (next == taken.end()) {
-                return taken.back();
+                return placedWith(taken.back());
             }
-            const Placed& before = *std::prev(next);
+            const Posed& before = *std::prev(next);
             const double part = (seconds - before.seconds) / (next->seconds - before.seconds);
-            const auto between = [&](const Vector& a, const Vector& b) {
-                return Vector{a[0] + part * (b[0] - a[0]), a[1] + part * (b[1] - a[1]), a[2] + part * (b[2] - a[2])};
-            };
-            Placed placed{.seconds = seconds, .centre = between(before.centre, next->centre), .axes = {}};
+            Posed between{.seconds = seconds, .origin = plus(scaled(before.origin, 1.0 - part), scaled(next->origin, part)), .axes = before.axes};
+            // The products of the axes across two poses add up to twice the axis of the turn, times the sine of its angle.
+            Vector about{};
+            double along = 0.0;
             for (std::size_t axis = 0; axis < 3; ++axis) {
-                placed.axes[axis] = unit(between(before.axes[axis], next->axes[axis]));
+                about = plus(about, scaled(cross(before.axes[axis], next->axes[axis]), 0.5));
+                along += dot(before.axes[axis], next->axes[axis]);
             }
-            return placed;
+            if (const double sine = lengthOf(about); sine > 1e-12) {
+                const double angle = part * std::atan2(sine, (along - 1.0) / 2.0);
+                about = scaled(about, 1.0 / sine);
+                for (Vector& axis : between.axes) {
+                    axis = plus(plus(scaled(axis, std::cos(angle)), scaled(cross(about, axis), std::sin(angle))), scaled(about, dot(about, axis) * (1.0 - std::cos(angle))));
+                }
+            }
+            return placedWith(between);
         };
         const auto posed = [&](std::uint64_t frame) {
             const double seconds = taken[static_cast<std::size_t>(frame - start)].seconds + calibration.delaySeconds;

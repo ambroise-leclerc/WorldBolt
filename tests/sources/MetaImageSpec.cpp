@@ -396,6 +396,33 @@ const speclab::Register followsTheProbe{"A tracked sequence tells how far its pr
                     Assertions::assertNear(0.007 * mean, (*source)->travel().outOfPlane, 1e-9, "the travel out of the plane");
                 }
             }
+            // A probe that turns evenly about the origin of its tool, which stays where it is: the image, 60 mm away, goes round it, and
+            // between two poses too. Half a radian a second, the poses taken between two frames.
+            {
+                const Tracked still = trackedAt({0.0, 0.0, 0.0}, 0.05, turn(0.0, 0.0, 0.0));
+                std::string header = still.header;
+                const auto turnedAt = [&](double seconds) { return turn(0.5 * (seconds - 100.0), 0.0, 0.0); };
+                for (std::size_t i = 0; i < still.seconds.size(); ++i) {
+                    const auto by = turnedAt(still.seconds[i]);
+                    const std::size_t at = header.find(std::format("Seq_Frame{:04}_ProbeToTrackerTransform = ", i));
+                    header.replace(at, header.find('\n', at) - at,
+                                   std::format("Seq_Frame{:04}_ProbeToTrackerTransform = {} {} {} 300 {} {} {} -40 {} {} {} 7 0 0 0 1", i, by[0], by[1], by[2], by[3], by[4], by[5], by[6], by[7], by[8]));
+                }
+                write(file.path(), header, trackedElements());
+                auto source = MetaImageSource::open(file.path(), {.calibration = still.calibration});
+                Assertions::require(source.has_value() && (*source)->next().has_value(), "a probe that turns is followed: {}", source ? "" : source.error().message);
+                const auto& m = still.calibration.pixelToTool;
+                const std::array<double, 3> centre{m[0] * 1.5 + m[1] * 0.5 + m[3], m[4] * 1.5 + m[5] * 0.5 + m[7], m[8] * 1.5 + m[9] * 0.5 + m[11]}; // of an image of 4 by 2
+                for (std::size_t i = 1; i < (*source)->frameCount(); ++i) {
+                    Assertions::require((*source)->next().has_value(), "frame {} must be read", i);
+                    const auto from = turned(turnedAt(still.seconds[i - 1] + 0.05), centre);
+                    const auto to = turned(turnedAt(still.seconds[i] + 0.05), centre);
+                    const auto along = turned(turnedAt(still.seconds[i - 1] + 0.05), {m[0] / 0.25, m[4] / 0.25, m[8] / 0.25});
+                    const double expected = ((to[0] - from[0]) * along[0] + (to[1] - from[1]) * along[1] + (to[2] - from[2]) * along[2]) / 1000.0;
+                    Assertions::assertNear(expected, (*source)->actionOfLast()->probeLateralMetres, 1e-9, "the image goes round the tool");
+                }
+            }
+            write(file.path(), trackedAt({12.0, -3.0, 7.0}, 0.0, turn(0.0, 0.0, 0.0)).header, trackedElements());
             // The same file with no calibration is a sequence like any other.
             auto plain = MetaImageSource::open(file.path(), {});
             Assertions::require(plain.has_value(), "the sequence opens without a calibration");
