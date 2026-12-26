@@ -310,7 +310,7 @@ struct Scene {
         }
         Scene scene;
         scene.metresPerColumn = (*replay)->description().metresPerColumn;
-        if ((*replay)->carriesActions()) {
+        if ((*replay)->carriesActions() && !options.untold) {
             scene.replayed = std::make_unique<ReplayedActions>(**replay);
         }
         scene.source = std::move(*replay);

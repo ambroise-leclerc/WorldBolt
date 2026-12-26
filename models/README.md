@@ -338,6 +338,42 @@ the Vulkan backend.
   the first two sequences differ from those above by a little.
 - Fourteen of 228 sequences, one apparatus, one part of the body: nothing about ultrasound images in general.
 
+### Told how the probe moves
+
+The set states the pose of its probe for each frame. Imported with the calibration it publishes, its
+recordings tell how far the image went along its rows between two frames ([ADR-019](../docs/adr/ADR-019-metaimage-sequences.md), point 9),
+which versions 4 to 7 were trained to use. The error on the same fourteen sequences as a multiple of
+that of persistence: the geometric mean, the smallest and the largest.
+
+| | Told nothing | Told the motion | Nearer when told, of 14 |
+|---|---|---|---|
+| Shifted persistence | 1 | 1.75 (1.21 to 4.11) | 0 |
+| v4 | 4.59 (2.65 to 6.45) | 6.93 (4.29 to 27.5) | 0 |
+| v5 | 1.35 (1.22 to 1.55) | 3.50 (1.89 to 12.9) | 0 |
+| v6 | 6.53 (3.42 to 9.41) | 7.84 (4.76 to 19.2) | 0 |
+| v7 | 3.96 (2.33 to 5.47) | 5.13 (3.17 to 18.6) | 5 |
+
+**Told the motion, versions 4, 5 and 6 are worse on every sequence**, and so is persistence, moved by what is
+told. Version 7 is worse on nine, and nearer on five, where the probe goes across the least, by 12 % at most. The reason was looked for, by hand and outside the scenarios:
+
+- **The image does not follow the probe as far as the probe goes.** The shift across that best aligns two
+  frames that follow each other was compared with what is told: it goes the same way (correlation 0.76 or more on eleven of the
+  fourteen, 0.18 to 0.50 on the others), and is 0.03 to 0.78 of it, about a half in the middle of the fourteen. On a
+  simulated sequence of the same size, over tissue that stays in place, the same measure gives 0.99, and 1.00 four frames apart.
+- The versions learned from simulated images, in which the image follows the probe exactly. They displace
+  the frames by what they are told, which is here about twice what is seen.
+- Displaced by a quarter of what is told, persistence is nearer on eleven of the fourteen, by 6 % at most,
+  looking only at the sector where there is an image; by a half, on six; by the whole, on none.
+
+**Why the image goes half as far is not known.** The skin may go with the probe; the probe also goes out of its
+plane, by more than across on six of the fourteen, and turns, which is not told; what stays in the
+image whatever the probe sees pulls the measure towards zero. None of these was measured. The
+calibration was compared with the images for its direction and its delay, not for its scale.
+
+`worldbolt-train --score WEIGHTS... --on RECORDING... --untold` gives both errors, on the reference backend. On the first
+twelve frames of two of the sequences, version 5 has the same errors by it as on the Vulkan backend, to
+the sixth decimal; the table is from the Vulkan backend, the reference being too slow for images of this size.
+
 ## The candidates of a training
 
 A training measures its weights every so many steps, and writes those of its last step, or with
