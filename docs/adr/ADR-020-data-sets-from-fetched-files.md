@@ -71,7 +71,7 @@ the workshop least: a person who may use a set knows where it is and how to get 
    gives it: it is a statement about the set, like its licence, and the recordings depend on it as they
    depend on the files. The recordings then carry the motion of the probe (ADR-019, point 9), so that a
    session or a training reads it as it reads that of a simulated probe. The index says what is lost of
-   it: the travel in depth and out of the plane, given as a mean, the turns, and the frames without a pose.
+   it: the travel in depth and out of the plane, given as a mean, the turns, and the frames left out.
 
 ## Alternatives Considered
 - **A fetch tool in the workshop**, as the one for weights (`tools/weights`, in Python). Not

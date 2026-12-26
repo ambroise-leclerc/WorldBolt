@@ -416,7 +416,7 @@ struct Imported {
     FrameGeometry geometry{};
     std::pair<double, double> window{}; ///< The values of the file shown as black and as white.
     std::optional<ProbeTravel> travel{}; ///< How far the probe went between two frames. Absent: the recording does not tell its probe.
-    std::uint64_t left{0};               ///< Frames of the file whose pose was not taken, which the recording does not hold.
+    std::uint64_t left{0};               ///< Frames of the file the recording does not hold: outside the longest stretch the tracker followed, or whose pose was not taken.
 };
 
 /// The name of the index of a set that was imported, in the folder its recordings are in: the
@@ -578,7 +578,7 @@ struct Imported {
                                 each.travel->inDepth * 1e3, each.travel->outOfPlane * 1e3);
         }
         if (each.left != 0) {
-            text += std::format("  {} frames of the file have no pose taken at that delay, and are left out\n", each.left);
+            text += std::format("  {} frames of the file are left out: their pose was not taken at that delay, or the tracker lost the probe there or between them and the others\n", each.left);
         }
     }
     std::ofstream written{index, std::ios::binary | std::ios::noreplace};

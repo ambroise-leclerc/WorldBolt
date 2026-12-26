@@ -400,7 +400,7 @@ const speclab::Register trackedSetTellsItsProbe{"A tracked set is imported with 
             }
             const std::string index = textOf(into.path() / indexNameOf(*set));
             Assertions::assertTrue(index.contains("from the poses of 'Probe' 0.1 s after") && index.contains("the probe went 2.000 mm across, 1.000 mm in depth and 3.000 mm out of the plane") &&
-                                       index.contains("1 frames of the file have no pose") && index.contains("how it turned are not kept"),
+                                       index.contains("1 frames of the file are left out: their pose was not taken at that delay, or the tracker lost the probe") && index.contains("how it turned are not kept"),
                                    index);
             // The same set with no calibration.
             std::filesystem::remove_all(into.path());
