@@ -42,6 +42,7 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
 - Version 8 of the patch predictor, the first trained on acquired images as well as simulated ones, in `models/restricted/`
   with the credit its licence asks for. On four volunteers it never saw it is below persistence, by 11 to 22 %; a linear filter
   fitted on the same images does better than it, and the document says so.
+- A guide of the simulated arm can learn how the tissue moves as the frames come (`--anticipate-by learning`): 0.193 mm off centre on the hardest drift tried, against 0.244 mm along a line.
 - The tissue under the simulated arm can drift as breathing goes, resting on one side, with no two cycles alike (`--drift 4:4:uneven`), and guides are judged on several drifts at once. A learned model is then a better guide than shifted persistence, which it was not under a regular drift.
 - `worldbolt-train --from-filter` trains a patch predictor that starts from a filter fitted on the recordings instead of the last frame, and the engine computes it, from weights of a fourth format.
 - `worldbolt-train --margin N` trains a patch predictor whose encoder sees N pixels around each patch, and `--latent N` one of another size.

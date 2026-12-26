@@ -122,6 +122,25 @@ from the seed of the run. It is a curve and not a recording: no breathing was me
   and 0.230 mm.
 - A faster drift leaves every guide farther: the arm needs about three frames to settle.
 
+*(added on 2026-12-26)* **Learning how the tissue moves, as the frames come, does better than a line where the
+drift is uneven and fast.** `--anticipate-by learning` goes by the same places as the line, and foresees each step of the
+cavity as a weighted sum of the 12 before it, fitted by least squares on every step seen since the run began; until 24
+were learned from, it is the line. The number of steps was taken from a trial outside the loop, on drawn curves with noise.
+Same guides, same 16 seeds, 201 to 216:
+
+| What guides the arm | Regular, 4 s | Resting, 4 s | Uneven, 4 s | Uneven, 2.5 s |
+|---|---|---|---|---|
+| Shifted persistence, 2 frames further, along a line | 0.121 mm | 0.165 mm | 0.180 mm | 0.347 mm |
+| Shifted persistence, 2 frames further, learning | 0.121 mm | 0.141 mm | 0.154 mm | 0.226 mm |
+| Version 5, 1 frame further, along a line | 0.121 mm | 0.139 mm | 0.142 mm | 0.244 mm |
+| Version 5, 1 frame further, learning | 0.128 mm | 0.136 mm | 0.141 mm | **0.193 mm** |
+
+- On the fastest drift it takes a fifth off what version 5 leaves along a line, and a third off for shifted persistence. On the
+  regular one it is no better, and worse by 0.007 mm for version 5: a line has nothing to learn.
+- **What the learned model brings shrinks**: 0.103 mm on the fastest drift along a line, 0.033 mm when the motion is learned.
+  Part of what version 5 knew better was how the tissue was going, which twelve weights fitted on the run also say.
+- The worst frame is early, before anything was learned: 1.43 mm on the fastest drift.
+
 Two things in it were not expected. Guiding by the predicted frame of the simplest model costs
 little against guiding with no delay: the arm takes about three frames to settle, and that, not
 the frame of delay, is what limits it. And the model that is told the arm's motion guides *worse*
