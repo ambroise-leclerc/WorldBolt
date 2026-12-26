@@ -9,6 +9,7 @@ import std;
 import speclab;
 import worldbolt.core;
 import worldbolt.models.vision;
+import worldbolt.models.video;
 import worldbolt.compute.tensor;
 import worldbolt.compute.backend;
 import worldbolt.compute.lanes;
@@ -20,6 +21,7 @@ import worldbolt.app.encoder;
 
 #include "../TempFile.hpp"
 #include "../models/SmallEncoder.hpp"
+#include "../models/SmallVideoEncoder.hpp"
 
 namespace {
 
@@ -387,6 +389,54 @@ const speclab::Register weightsByParts{"An encoder is described, shared out and 
 
             const auto direct = encoderReport(file.path(), sizes.heads, BackendKind::Reference, std::nullopt, std::nullopt, std::nullopt, {}, LaneKind::Direct);
             Assertions::assertTrue(direct ? direct->contains("through the direct lane") : direct.error().code == ErrorCode::Unsupported, "the lane that is named, and no other in its place");
+        })
+        .Execute();
+}};
+
+const speclab::Register videoAsksWhatItsSizesSay{"A video encoder asks of a backend what its sizes and those of a video say", "app,integration", [] {
+    return speclab::Test("APP-ENCODER-007")
+        .Then("for a small video encoder the program has the operations of its blocks, the turns of its queries and keys among them, and the bytes of its weights, of a video and of its tokens, counted from its sizes; the report says them and that no plan is made; weights of the other kind are refused with what to say", [] {
+            const test::VideoSizes sizes{.blocks = 3, .shape = {.frames = 6, .width = 4, .height = 4}};
+            const Tensors tensors = test::smallVideoEncoder(sizes);
+            const compute::WeightsFile weights = asFile(tensors);
+            const auto asked = traceVideoEncoder(weights, {.heads = 2}, sizes.shape);
+            Assertions::require(asked.has_value(), "the encoder must be traced: {}", asked ? "" : asked.error().message);
+            // 3 times of 2 x 2 patches.
+            Assertions::assertTrue(asked->video == sizes.shape && asked->together == 2 && asked->side == 4 && asked->patch == 2 && asked->width == 28 && asked->blocks == 3 && asked->heads == 2 &&
+                                       asked->tokens == 12 && asked->tokenBytes == 12 * 28 * 4,
+                                   "6 frames of 4 x 4 are 12 tokens of 28 numbers, each of 2 frames of 2 x 2");
+            const auto count = [&](std::string_view name) {
+                return std::ranges::count_if(asked->program.operations, [&](const compute::OperationRecord& operation) { return operation.name == name; });
+            };
+            // As a block of the image encoder, and the queries and the keys are turned; before the blocks a layer, after them a normalisation.
+            Assertions::assertEqual(3 * 6 + 1, count("linear"));
+            Assertions::assertEqual(3 * 2 + 1, count("normalise_rows"));
+            Assertions::assertEqual(3 * 2, count("turn_pairs"));
+            Assertions::assertEqual(3, count("attention of 2 heads"));
+            Assertions::assertEqual(3, count("gelu"));
+            Assertions::assertEqual(3 * 2, count("add"));
+            Assertions::assertEqual(std::size_t{3 * 14 + 2}, asked->program.operations.size());
+            // Placed once: every tensor of the file, and the cosines and the sines of the places, a number of each for each number of a head.
+            std::uint64_t numbers = 0;
+            for (const auto& [name, tensor] : tensors) {
+                numbers += tensor.elementCount();
+            }
+            Assertions::assertEqual((numbers + 2 * 12 * 14) * 4, asked->program.weightBytes);
+            // A video: 12 rows of 3 channels of 2 frames of 2 x 2 numbers; its 12 tokens brought back.
+            Assertions::assertEqual(std::uint64_t{12 * 24 * 4}, asked->program.placedBytesPerStep);
+            Assertions::assertEqual(std::uint64_t{12 * 28 * 4}, asked->program.fetchedBytesPerStep);
+            Assertions::assertTrue(encodesVideos(weights), "the weights are those of a video encoder");
+
+            const std::string text = describeAsked(*asked, "v.safetensors", weights.sha256);
+            Assertions::assertTrue(text.contains("made of     3 blocks of 2 heads, tokens of 28 numbers; a video of 6 frames of 4 x 4 is 12 tokens, each of 2 frames of 2 x 2") &&
+                                       text.contains("it is       a video encoder: alone, it predicts nothing") && text.contains("asks        44 operations for a video: 19 linear") && text.contains("6 turn_pairs"),
+                                   std::format("what it is and what it asks are said: {}", text));
+            Assertions::assertTrue(!traceVideoEncoder(weights, {.heads = 2}, {.frames = 5, .width = 4, .height = 4}).has_value(), "a video that cannot be cut into tokens is refused");
+            const auto oblong = traceVideoEncoder(weights, {.heads = 2}, {.frames = 6, .width = 4, .height = 6});
+            Assertions::assertTrue(!oblong.has_value() && oblong.error().code == ErrorCode::Unsupported, "frames that are not squares are refused");
+            const auto large = traceVideoEncoder(weights, {.heads = 2}, {.frames = 256, .width = 1024, .height = 1024});
+            Assertions::assertTrue(!large.has_value() && large.error().code == ErrorCode::Unsupported && large.error().message.contains("512 MiB"), "a video whose pixels take gigabytes is refused before any is made");
+            Assertions::assertTrue(!encodesVideos(asFile(smallEncoder({}))), "those of an image encoder are not");
         })
         .Execute();
 }};

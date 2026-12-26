@@ -17,6 +17,7 @@ import worldbolt.core;
 import worldbolt.events;
 import worldbolt.terms;
 import worldbolt.models.vision;
+import worldbolt.models.video;
 import worldbolt.compute.inventory;
 import worldbolt.compute.tensor;
 import worldbolt.compute.backend;
@@ -58,6 +59,9 @@ struct EncoderProgram {
     /// What reading its weights takes of host memory. Of a file read by parts it is measured: the encoder was assembled
     /// once, on a backend that computes nothing, and asked for each part as it does on any other.
     compute::WeightsInHost reading{};
+    /// Of a video encoder: the video it was assembled for, whose frames are squares of `side`, and the frames of a token.
+    std::optional<VideoShape> video{};
+    std::size_t together{0};
 };
 
 [[nodiscard]] Result<EncoderProgram> traceEncoder(compute::WeightsSource weights, VisionEncoderConfig config) {
@@ -89,6 +93,51 @@ struct EncoderProgram {
                           .tokenBytes = (*encoder)->tokenBytes(),
                           .weightsShared = std::move(shared),
                           .reading = {.bytes = weights.hostBytes(), .byParts = weights.byParts()}};
+}
+
+/// Whether the weights are those of a video encoder: they have the layer that turns blocks of frames into tokens, under
+/// the name its publisher gives it.
+[[nodiscard]] bool encodesVideos(const compute::WeightsSource& weights) {
+    return std::ranges::contains(weights.names(), std::string_view{"encoder.embeddings.patch_embeddings.proj.weight"});
+}
+
+/// The most the pixels of a video may take to be described: an encoding goes through them twice, once as they are given
+/// and once as rows, even on a backend that computes nothing.
+inline constexpr std::uint64_t mostVideoBytes = std::uint64_t{512} << 20;
+
+/// What a video encoder asks of a backend for a video of `shape`, whose frames are squares: its weights hold no
+/// position, so nothing in them says what video to plan for.
+[[nodiscard]] Result<EncoderProgram> traceVideoEncoder(compute::WeightsSource weights, VideoEncoderConfig config, VideoShape shape) {
+    if (shape.width != shape.height) {
+        return fail(ErrorCode::Unsupported, std::format("a video of {} x {} is asked for: the frames a video encoder is described for are squares", shape.width, shape.height));
+    }
+    constexpr std::size_t most = std::size_t{1} << 16; // of frames and of pixels: their product then fits 64 bits
+    if (shape.frames > most || shape.width > most || shape.frames * VideoEncoder::channels * sizeof(float) * shape.width > mostVideoBytes / std::max<std::size_t>(shape.height, 1)) {
+        return fail(ErrorCode::Unsupported, std::format("a video of {} frames of {} x {} takes more than {} of pixels, which is the most one is described for", shape.frames, shape.width,
+                                                        shape.height, compute::planBytes(mostVideoBytes)));
+    }
+    const auto tracing = std::make_shared<const compute::TracingBackend>();
+    const auto encoder = VideoEncoder::create(weights, config, shape, tracing);
+    if (!encoder) {
+        return std::unexpected(encoder.error());
+    }
+    const std::vector<float> video(shape.frames * VideoEncoder::channels * shape.width * shape.height, 0.0F);
+    tracing->beginStep();
+    if (const auto encoded = (*encoder)->encode(video); !encoded) {
+        return std::unexpected(encoded.error());
+    }
+    const std::size_t tokens = (*encoder)->tokens();
+    return EncoderProgram{.program = tracing->program(),
+                          .side = shape.width,
+                          .patch = (*encoder)->patch(),
+                          .width = (*encoder)->width(),
+                          .blocks = (*encoder)->blocks(),
+                          .heads = (*encoder)->heads(),
+                          .tokens = tokens,
+                          .tokenBytes = tokens * (*encoder)->width() * sizeof(float),
+                          .reading = {.bytes = weights.hostBytes(), .byParts = weights.byParts()},
+                          .video = shape,
+                          .together = (*encoder)->framesTogether()};
 }
 
 /// An image whose every number is a formula, between -1 and 1: what an encoding is timed on.
@@ -302,10 +351,17 @@ struct EncoderPrepared {
 [[nodiscard]] std::string describeAsked(const EncoderProgram& asked, std::string_view file, std::string_view digest) {
     std::string text = std::format("encoder     {}\n", file);
     text += std::format("weights sha256 {}\n", digest);
-    text += std::format("made of     {} blocks of {} heads, tokens of {} numbers; an image of {} x {} is {} patches of {} x {}, and a token for the image\n", asked.blocks,
-                        asked.heads, asked.width, asked.side, asked.side, asked.tokens - 1, asked.patch, asked.patch);
-    text += "it is       an image encoder: it predicts nothing, and is no world model\n";
-    // The operations of one image, counted by name, in the order they first appear.
+    const std::string_view one = asked.video ? "a video" : "an image";
+    if (asked.video) {
+        text += std::format("made of     {} blocks of {} heads, tokens of {} numbers; a video of {} frames of {} x {} is {} tokens, each of {} frames of {} x {}\n", asked.blocks, asked.heads,
+                            asked.width, asked.video->frames, asked.side, asked.side, asked.tokens, asked.together, asked.patch, asked.patch);
+        text += "it is       a video encoder: alone, it predicts nothing\n";
+    } else {
+        text += std::format("made of     {} blocks of {} heads, tokens of {} numbers; an image of {} x {} is {} patches of {} x {}, and a token for the image\n", asked.blocks,
+                            asked.heads, asked.width, asked.side, asked.side, asked.tokens - 1, asked.patch, asked.patch);
+        text += "it is       an image encoder: it predicts nothing, and is no world model\n";
+    }
+    // The operations of one encoding, counted by name, in the order they first appear.
     std::vector<std::pair<std::string, std::size_t>> counted;
     for (const compute::OperationRecord& operation : asked.program.operations) {
         const auto found = std::ranges::find_if(counted, [&](const auto& entry) { return entry.first == operation.name; });
@@ -319,9 +375,9 @@ struct EncoderPrepared {
     for (const auto& [name, count] : counted) {
         operations += std::format("{}{} {}", operations.empty() ? "" : ", ", count, name);
     }
-    text += std::format("asks        {} operations for an image: {}\n", asked.program.operations.size(), operations);
-    text += std::format("            {} of weights placed once; for an image {} placed, {} of results, the largest tensor {}, {} brought back\n",
-                        compute::planBytes(asked.program.weightBytes), compute::planBytes(asked.program.placedBytesPerStep),
+    text += std::format("asks        {} operations for {}: {}\n", asked.program.operations.size(), one, operations);
+    text += std::format("            {} of weights placed once; for {} {} placed, {} of results, the largest tensor {}, {} brought back\n",
+                        compute::planBytes(asked.program.weightBytes), one, compute::planBytes(asked.program.placedBytesPerStep),
                         compute::planBytes(asked.program.resultBytesPerStep), compute::planBytes(asked.program.largestTensorBytes),
                         compute::planBytes(asked.program.fetchedBytesPerStep));
     return text;
@@ -844,6 +900,28 @@ private:
     return text;
 }
 
+/// Reads a weights file and says what its video encoder is and asks of a backend for a video of `shape`. Nothing is
+/// computed: no plan is made for it.
+[[nodiscard]] Result<std::string> videoEncoderReport(const std::filesystem::path& file, std::size_t heads, VideoShape shape, std::optional<LaneKind> byParts = std::nullopt) {
+    const auto weights = EncoderWeights::read(file, byParts);
+    if (!weights) {
+        return std::unexpected(weights.error());
+    }
+    const auto terms = termsOf(weights->metadata());
+    if (!terms) {
+        return std::unexpected(terms.error());
+    }
+    if (!encodesVideos(weights->source())) {
+        return fail(ErrorCode::Unsupported, std::format("'{}' holds no video encoder: --encoder-video is for one", file.string()));
+    }
+    const auto asked = traceVideoEncoder(weights->source(), {.heads = heads}, shape);
+    if (!asked) {
+        return std::unexpected(asked.error());
+    }
+    return describeAsked(*asked, file.string(), weights->sha256()) + "plan        none is made for a video encoder yet: what it asks was counted, and nothing was computed\n" +
+           describeTerms(*terms) + "\n" + weights->describeReading();
+}
+
 /// Reads a weights file, prepares its encoder and describes it. With `split`, the encoder is also
 /// computed by two backends, that of `kind` for its first blocks and the one named for the rest;
 /// with `within`, it is shared out between the two so that the first holds at most that many bytes,
@@ -863,6 +941,9 @@ private:
     const auto terms = termsOf(weights->metadata());
     if (!terms) {
         return std::unexpected(terms.error());
+    }
+    if (encodesVideos(weights->source())) {
+        return fail(ErrorCode::Unsupported, std::format("'{}' holds a video encoder: say the video it is described for, --encoder-video FRAMES:SIDE", file.string()));
     }
     std::string text;
     if (within) {

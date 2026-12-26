@@ -39,6 +39,8 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- `worldbolt --encoder-info FILE --encoder-video FRAMES:SIDE`: what a video encoder is and what it asks of a
+  backend for a video of that shape. Counted, not computed; no plan is made for it yet.
 - The predictor of V-JEPA 2 ViT-L computed by the engine: from the tokens of 4 frames encoded alone, those of
   the two times that follow, within 2e-5 of its publisher's code on a card. They are not scored yet.
 - The encoder of V-JEPA 2 ViT-L computed by the engine from its published weights, read part by part, and
