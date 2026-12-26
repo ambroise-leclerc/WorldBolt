@@ -576,9 +576,10 @@ struct PreparedModel {
     BackendKind kind = options.backend;
     std::optional<std::size_t> adapter = options.adapter;
     std::optional<SplitPlan> asked;
-    const auto refused = [&](std::string_view why) { return fail(ErrorCode::Unsupported, std::format("the plan {} of '{}' does not hold here: {}", identityOf(*asked), options.modelPlan.string(), why)); };
-    if (!options.modelPlan.empty()) {
-        auto kept = readPlan(options.modelPlan);
+    const std::string planFrom = options.modelPlanText.empty() ? std::format("'{}'", options.modelPlan.string()) : std::string{"the experiment"};
+    const auto refused = [&](std::string_view why) { return fail(ErrorCode::Unsupported, std::format("the plan {} of {} does not hold here: {}", identityOf(*asked), planFrom, why)); };
+    if (options.planned()) {
+        auto kept = options.modelPlanText.empty() ? readPlan(options.modelPlan) : parsePlan(options.modelPlanText, planFrom);
         if (!kept) {
             return std::unexpected(kept.error());
         }
@@ -727,7 +728,7 @@ struct PreparedModel {
         if (const auto why = whyNotHeld(*asked, kept)) {
             return refused(*why);
         }
-        choice = std::format("by the plan {} of '{}'", identityOf(*asked), options.modelPlan.string());
+        choice = std::format("by the plan {} of {}", identityOf(*asked), planFrom);
     }
     return PreparedModel{.model = std::move(taken.model),
                          .backend = std::move(taken.backend),

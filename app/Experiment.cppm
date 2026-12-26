@@ -9,6 +9,7 @@
 //
 // The file is text: `WBEXPERIMENT 1`, then lines whose fields a tabulation separates.
 //   o  an option of the command line and its value, as the command line takes them
+//   p  a line of the plan the learned model is computed by, when the session was given one
 //   d  a file the experiment reads, and its SHA-256 when it was saved
 //   m  something the session measured when it was saved
 //   z  how many lines come before it: a file cut short is not believed
@@ -21,6 +22,7 @@ import std;
 import worldbolt.core;
 import worldbolt.sinks;
 import worldbolt.compute.sha256;
+import worldbolt.compute.splitplan;
 import worldbolt.app.options;
 
 export namespace worldbolt::app {
@@ -47,6 +49,8 @@ struct Experiment {
     /// The files the experiment reads, by what they are ("weights", "input"), with their digests.
     std::map<std::string, std::string, std::less<>> digests;
     std::optional<ExperimentMeasured> measured;
+    /// The plan its learned model is computed by, as the text of the file of a plan. Empty when a backend is named, or chosen.
+    std::string plan{};
 };
 
 /// Millimetres that the command line turns back into exactly these metres, when there are such:
@@ -130,10 +134,11 @@ struct Experiment {
     // session of another model read none.
     if (options.model == ModelKind::Learned && !options.weights.empty()) {
         add("--weights", whole(options.weights));
-        if (options.backend != BackendKind::Fastest) {
+        // A plan says who computes: the experiment holds it, and names no backend beside it.
+        if (options.backend != BackendKind::Fastest && !options.planned()) {
             add("--backend", std::string{nameOf(options.backend)});
         }
-        if (options.adapter) {
+        if (options.adapter && !options.planned()) {
             add("--adapter", std::to_string(*options.adapter));
         }
         if (options.lane != LaneKind::Mapping) {
@@ -148,9 +153,6 @@ struct Experiment {
 /// command line, and that command line gives the same source, model and motions, to their last
 /// digit. Fails with the reason otherwise: such a session cannot be saved as an experiment.
 [[nodiscard]] Result<void> givenBack(const Options& options) {
-    if (!options.modelPlan.empty()) {
-        return fail(ErrorCode::InvalidArgument, "this session cannot be saved as an experiment: it is computed by the plan of a file, which an experiment does not hold");
-    }
     const auto arguments = experimentArguments(options);
     std::vector<std::string_view> flat;
     for (const auto& [option, value] : arguments) {
@@ -238,6 +240,14 @@ struct Experiment {
 [[nodiscard]] Result<Experiment> experimentOf(const Options& options, std::optional<ExperimentMeasured> measured = std::nullopt) {
     Experiment experiment{.options = experimentArguments(options), .digests = {}, .measured = std::move(measured)};
     if (options.model == ModelKind::Learned) {
+        experiment.plan = options.modelPlanText;
+        if (!options.modelPlan.empty() && experiment.plan.empty()) {
+            const auto plan = compute::readPlan(options.modelPlan);
+            if (!plan) {
+                return std::unexpected(plan.error());
+            }
+            experiment.plan = compute::fileTextOf(*plan);
+        }
         const auto weights = digestOfFile(options.weights);
         if (!weights) {
             return fail(ErrorCode::Io, std::format("the weights of the session, '{}', can no longer be read: its experiment is not saved", options.weights.string()));
@@ -300,6 +310,10 @@ struct Experiment {
     }
     for (const auto& [what, digest] : experiment.digests) {
         text += std::format("d\t{}\t{}\n", what, digest);
+        ++lines;
+    }
+    for (const auto line : std::views::split(std::string_view{experiment.plan}.substr(0, experiment.plan.empty() ? 0 : experiment.plan.size() - 1), '\n')) {
+        text += std::format("p\t{}\n", std::string_view{line.begin(), line.end()});
         ++lines;
     }
     if (experiment.measured) {
@@ -372,6 +386,8 @@ struct Experiment {
                 return fail(ErrorCode::Format, std::format("'{}' is not an option that defines an experiment", fields[1]));
             }
             experiment.options.emplace_back(std::string{fields[1]}, std::string{fields[2]});
+        } else if (fields[0] == "p" && fields.size() >= 2) {
+            experiment.plan += std::format("{}\n", line.substr(2));
         } else if (fields[0] == "d" && fields.size() == 3 && (fields[1] == "weights" || fields[1] == "input") && fields[2].size() == 64) {
             experiment.digests[std::string{fields[1]}] = std::string{fields[2]};
         } else if (fields[0] == "m" && fields.size() == 3 && fields[1] == "frames" && wholeNumber(fields[2])) {
@@ -397,6 +413,19 @@ struct Experiment {
     }
     if (experiment.options.empty()) {
         return fail(ErrorCode::Format, "the experiment defines nothing");
+    }
+    if (!experiment.plan.empty()) {
+        const auto held = compute::parsePlan(experiment.plan, "the plan of the experiment");
+        if (!held) {
+            return std::unexpected(held.error());
+        }
+        const auto weights = experiment.digests.find("weights");
+        if (weights == experiment.digests.end() || weights->second != held->weights) {
+            return fail(ErrorCode::Format, "the plan of the experiment is not one for the weights it was saved with");
+        }
+        if (std::ranges::any_of(experiment.options, [](const auto& option) { return option.first == "--backend" || option.first == "--adapter"; })) {
+            return fail(ErrorCode::Format, "the experiment names a backend beside its plan, which says who computes");
+        }
     }
     if (frames || scored || error) {
         if (!frames || !scored || !error) {
@@ -516,6 +545,18 @@ struct ExperimentRead {
     auto options = parseOptions(joined);
     if (!options) {
         return fail(options.error().code, std::format("'{}': {}", path.string(), options.error().message));
+    }
+    if (!experiment->plan.empty()) {
+        if (options->model != ModelKind::Learned) {
+            return fail(ErrorCode::Format, std::format("'{}': the experiment has a plan and no learned model to compute by it", path.string()));
+        }
+        if (!options->modelPlan.empty()) {
+            return fail(ErrorCode::InvalidArgument, std::format("'{}': the experiment holds the plan its model is computed by: --model-plan is not used beside it", path.string()));
+        }
+        if (!options->savePlan.empty()) {
+            return fail(ErrorCode::InvalidArgument, std::format("'{}': the experiment holds the plan its model is computed by: there is none to take, and --save-plan is not used beside it", path.string()));
+        }
+        options->modelPlanText = experiment->plan;
     }
     // What it reads has to be said by its digest: an experiment with weights or an input and no digest of them would
     // run on whatever is found at that path.

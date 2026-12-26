@@ -647,6 +647,9 @@ private:
         Options options = options_;
         options.model = kind;
         if (weights != nullptr) {
+            if (*weights != options.weights) {
+                options.withoutPlan(); // a plan is made for its weights
+            }
             options.weights = *weights;
         }
         return startAs(options, weights == nullptr);

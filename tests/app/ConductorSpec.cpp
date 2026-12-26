@@ -136,6 +136,15 @@ const speclab::Register takesOtherWeights{"A conducted session is started again 
             Assertions::require(conductor->restartWith(weights).has_value(), "the session must start again with version 3");
             Assertions::assertTrue(conductor->with().engine.contains("f52e18f148cc626f468d4651cd5576570cdc2209958603f8defafd7d290e70cc") && conductor->state().starts == 3,
                                    "other weights are read anew");
+            // A plan is made for its weights: that of an experiment is let go with them, and does not refuse the others.
+            Options planned = options;
+            planned.weights = weights;
+            planned.modelPlanText = "a plan made for version 3";
+            const auto byPlan = conducting(planned);
+            Assertions::require(byPlan != nullptr, "a second conductor must be made");
+            Assertions::assertTrue(!byPlan->restart(ModelKind::Learned).has_value(), "the plan in force is read, and this one is none");
+            const auto others = byPlan->restartWith(sixth);
+            Assertions::require(others.has_value(), "with other weights the plan does not count: {}", others ? "" : others.error().message);
             // Chosen again from the models offered, the learned model is that of the last weights.
             Assertions::require(conductor->restart(ModelKind::Persistence).has_value() && conductor->restart(ModelKind::Learned).has_value(), "the models offered can be chosen");
             Assertions::assertTrue(conductor->with().engine.contains("f52e18f148cc626f468d4651cd5576570cdc2209958603f8defafd7d290e70cc"), "the weights of the session are the last it was given");

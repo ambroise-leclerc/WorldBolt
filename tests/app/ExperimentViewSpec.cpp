@@ -82,6 +82,16 @@ const speclab::Register choicesAreCommandLines{"What a window offers of an exper
                                        chosen(onCard, "backend", "vulkan").adapter == std::optional<std::size_t>{0} && chosen(onCard, "backend", "vulkan-half").backend == BackendKind::VulkanHalf &&
                                        chosen(onCard, "backend", "vulkan-half").adapter == std::optional<std::size_t>{0} && experimentChoices(onCard)[6].value == "vulkan",
                                    "another backend is taken, and an adapter is kept for a card only");
+            // The plan an experiment holds is what computes its model until another answer is given, or other weights.
+            Options planned = options;
+            planned.modelPlanText = "WBPLAN 1\n";
+            Assertions::assertTrue(experimentChoices(planned).back().value == "plan" && chosen(planned, "backend", "plan").planned() && !chosenIn(options, "backend", "plan").has_value(),
+                                   "a plan is the answer in force where there is one, and is not offered where there is none");
+            Assertions::assertTrue(!chosen(planned, "backend", "avx2").planned() && chosen(planned, "backend", "avx2").backend == BackendKind::Avx2 && !chosen(planned, "backend", "fastest").planned(),
+                                   "a backend asked for takes the place of the plan");
+            Assertions::assertTrue(!chosen(planned, "weights", "patch-predictor-v3.safetensors").planned() && chosen(planned, "weights", "patch-predictor-v6.safetensors").planned() &&
+                                       chosen(planned, "scene", "6").planned(),
+                                   "and other weights let it go, where the same ones and another scene do not");
 
             // What is not offered is not taken.
             for (const auto& [id, value, said] : {std::tuple{"scene", "4000", "'4000' is not an answer of the choice 'scene'"}, std::tuple{"backend", "quantum", "'quantum' is not an answer of the choice 'backend'"},

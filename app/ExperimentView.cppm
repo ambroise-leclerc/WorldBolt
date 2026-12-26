@@ -186,6 +186,8 @@ constexpr std::array<std::string_view, 4> sourceExtensions{".wbrec", ".nii", ".m
 /// The answer of the choice of a recording that is the file the window was opened on, when it is
 /// not of the folder: no file that is offered has this name, which does not end as they do.
 constexpr std::string_view asOpenedOn = "as opened";
+/// The answer that stands for the plan an experiment holds, as who computes its model.
+constexpr std::string_view byItsPlan = "plan";
 
 /// A path without what a folder can be written with at its end: "series/" is the folder "series".
 [[nodiscard]] std::filesystem::path withoutMark(const std::filesystem::path& path) { return path.has_filename() ? path : path.parent_path(); }
@@ -323,7 +325,7 @@ struct ExperimentOpened {
         choices.push_back(std::move(weights));
     }
     if (options.model == ModelKind::Learned) {
-        choices.push_back({.id = "backend",
+        ExperimentChoice backend{.id = "backend",
                            .label = "Computed by",
                            .answers = {{"fastest", "the fastest, by measuring a step"},
                                        {"vulkan", "a card (Vulkan)"},
@@ -331,7 +333,12 @@ struct ExperimentOpened {
                                        {"reference", "the processor (reference)"},
                                        {"half", "the processor, in 16-bit floats"},
                                        {"vulkan-half", "a card, in 16-bit floats (Vulkan)"}},
-                           .value = std::string{nameOf(options.backend)}});
+                           .value = std::string{nameOf(options.backend)}};
+        if (options.planned()) {
+            backend.answers.emplace(backend.answers.begin(), std::string{byItsPlan}, "the plan it holds");
+            backend.value = byItsPlan;
+        }
+        choices.push_back(std::move(backend));
     }
     return choices;
 }
@@ -428,7 +435,10 @@ struct ExperimentOpened {
             options.anticipate = 0; // only a guide that looks at a prediction looks further ahead
         }
     } else if (id == "weights") {
-        options.weights = options.weights.has_parent_path() ? options.weights.parent_path() / value : std::filesystem::path{value};
+        const std::filesystem::path before = std::exchange(options.weights, options.weights.has_parent_path() ? options.weights.parent_path() / value : std::filesystem::path{value});
+        if (options.weights != before) {
+            options.withoutPlan(); // a plan is made for its weights
+        }
         options.model = ModelKind::Learned; // weights are chosen to be computed with
     } else if (id == "scene") {
         std::uint64_t number = 0;
@@ -445,7 +455,8 @@ struct ExperimentOpened {
         if (!options.probeSweep && options.model == ModelKind::Shift) {
             options.model = ModelKind::Persistence;
         }
-    } else {
+    } else if (value != byItsPlan) {
+        options.withoutPlan(); // a backend is asked for in its place
         options.backend = backendNamed(value).value_or(BackendKind::Fastest);
         if (!computesOnACard(options.backend)) {
             options.adapter.reset(); // an adapter is named for a card only

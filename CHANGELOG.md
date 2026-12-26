@@ -39,6 +39,7 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- The experiment of a session computed by a plan holds that plan, and is computed by it again.
 - `--save-plan FILE` keeps the plan of a session of the learned predictor, and `--model-plan FILE` computes one by it,
   choosing nothing, or says why it does not hold.
 - The view of a video model scores its predictions when it is asked: their error in the latent space by time ahead,

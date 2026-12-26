@@ -254,6 +254,73 @@ ExperimentMeasured ran(const Options& options) {
     return measuredOf((*run)->metrics.statistics(), (*run)->chosen.engine);
 }
 
+const speclab::Register holdsItsPlan{"An experiment whose session was computed by a plan holds that plan, and is computed by it again", "app,integration", [] {
+    return speclab::Test("APP-EXPER-005")
+        .Then("the file names no backend and holds the lines of the plan; run again without the file of the plan, the session measures the same by the same plan; a plan that was changed, one of other weights, a backend beside it and a second plan are refused", [] {
+            const TempFile planFile{"taken.wbplan"};
+            Options options;
+            options.source = SourceKind::Simulated;
+            options.geometry = {64, 64};
+            options.model = ModelKind::Learned;
+            options.weights = third;
+            options.backend = BackendKind::Reference;
+            options.frames = 12;
+            options.savePlan = planFile.path();
+            const ExperimentMeasured measured = ran(options);
+
+            Options planned = options;
+            planned.savePlan.clear();
+            planned.backend = BackendKind::Fastest;
+            planned.modelPlan = planFile.path();
+            auto run = prepareRun(planned, nullptr);
+            Assertions::require(run.has_value(), "the session must be computed by its plan: {}", run ? "" : run.error().message);
+            const Options computed = asComputed(planned, **run);
+            Assertions::assertTrue(computed.modelPlan.empty() && computed.planned() && computed.backend == BackendKind::Fastest, "what is saved is the plan, not the name of its file");
+            Assertions::assertTrue(givenBack(computed).has_value(), "such a session can be saved");
+            const auto experiment = experimentOf(computed, measured);
+            Assertions::require(experiment.has_value() && experiment->plan.starts_with("WBPLAN 1\n"), "the experiment holds the plan");
+            Assertions::assertTrue(experimentOf(planned, measured)->plan == experiment->plan, "as it does when it is asked with the file still there");
+            Assertions::assertTrue(std::ranges::none_of(experiment->options, [](const auto& option) { return option.first == "--backend" || option.first == "--adapter"; }), "and names no backend beside it");
+            const auto text = encodeExperiment(*experiment);
+            Assertions::require(text.has_value() && text->contains("\np\tWBPLAN 1\np\tw\t"), "a line of the plan is a line of the experiment");
+            const auto back = parseExperiment(*text);
+            Assertions::require(back.has_value() && back->plan == experiment->plan && encodeExperiment(*back) == *text, "read back, it is the same: {}", back ? "" : back.error().message);
+
+            const TempFile file{"planned.wbexp"};
+            Assertions::require(saveExperiment(file.path(), *experiment).has_value(), "the experiment must be saved");
+            std::filesystem::remove(planFile.path());
+            const std::string name = file.path().string();
+            const auto read = optionsFromExperiment(std::vector<std::string_view>{"--experiment", name});
+            Assertions::require(read.has_value() && read->has_value() && (*read)->options.planned(), "the experiment must be read: {}", read ? "" : read.error().message);
+            Assertions::assertTrue(ran((*read)->options) == measured, "run again it measures the same, by the same plan, without the file of the plan");
+            auto again = prepareRun((*read)->options, nullptr);
+            Assertions::require(again.has_value() && (*again)->chosen.engine.contains("of the experiment"), "and the run says where the plan came from");
+            Options larger = (*read)->options;
+            larger.geometry = {128, 128};
+            const auto refused = prepareRun(larger, nullptr);
+            Assertions::assertTrue(!refused.has_value() && refused.error().message.contains("of the experiment does not hold here"), "for other frames it does not hold");
+
+            const auto beside = optionsFromExperiment(std::vector<std::string_view>{"--experiment", name, "--model-plan", "other.wbplan"});
+            Assertions::assertTrue(!beside.has_value() && beside.error().message.contains("holds the plan"), "one plan at a time");
+            const auto keeping = optionsFromExperiment(std::vector<std::string_view>{"--experiment", name, "--save-plan", "other.wbplan"});
+            Assertions::assertTrue(!keeping.has_value() && keeping.error().message.contains("there is none to take"), "and none is kept where none is taken");
+            const auto changed = [&](auto change) {
+                Experiment other = *experiment;
+                change(other);
+                const auto written = encodeExperiment(other);
+                Assertions::require(written.has_value(), "a text is written");
+                return parseExperiment(*written);
+            };
+            const auto edited = changed([](Experiment& other) { other.plan.replace(other.plan.find("reference"), 9, "AVX2"); });
+            Assertions::assertTrue(!edited.has_value() && edited.error().message.contains("not those that were written"), "a plan changed by hand is not believed");
+            const auto others = changed([](Experiment& other) { other.digests["weights"] = std::string(64, 'b'); });
+            Assertions::assertTrue(!others.has_value() && others.error().message.contains("not one for the weights"), "nor one for other weights");
+            const auto twice = changed([](Experiment& other) { other.options.emplace_back("--backend", "avx2"); });
+            Assertions::assertTrue(!twice.has_value() && twice.error().message.contains("beside its plan"), "nor who computes said twice");
+        })
+        .Execute();
+}};
+
 const speclab::Register runsAgainTheSame{"A session run again from its experiment gives the figures it was saved with", "app,integration", [] {
     return speclab::Test("APP-EXPER-003")
         .Then("the experiment of a session with a learned model, saved with what it measured, is read by a command line that names only it; run again it has the same frames, the same error to its last digit and the same plan; weights that are no longer those it was saved with, and an option of the experiment given beside it, are refused", [] {

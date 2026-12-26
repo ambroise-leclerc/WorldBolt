@@ -218,7 +218,9 @@ learned predictor writes the plan it took, in the same file: one block, on one e
 hold. The file has a name of its own beside that of the plan in the summary: it holds less, neither
 the memory each domain had nor the measures of the links. On the development machine 200 frames took
 2.5 s by the plan and 2.9 s when a step was measured on four candidates first, three runs each: what
-it gives is less the time than the certainty of what computed.
+it gives is less the time than the certainty of what computed. An experiment saved from such a
+session holds the plan itself: run again elsewhere, it says what differs instead of choosing anew.
+One whose session was left to choose keeps naming a backend, and can be run on another machine.
 
 *(added on 2026-12-25)* **Weights can go to a card without resting in host memory.** The image
 encoder takes its weights one block at a time, and gives each back once it is placed
