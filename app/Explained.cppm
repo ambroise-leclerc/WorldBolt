@@ -111,7 +111,8 @@ constexpr std::string_view fromTheEvents =
          "counted by the session since it was last started: a frame is observed when the source gave it, and scored when the model had predicted it "
          "before; the first frames have no prediction to be compared with. The frame named here, by the number it carries, is the one the frames, "
          "the errors and the time to predict listed with it are of: they are read together. The images are drawn as their frames come, many times between two readings "
-         "of these lines, so that an image can be of a later frame than these figures. Paused or over, the session shows the frame named here, and "
+         "of these lines, so that an image can be of a later frame than these figures: while the session runs, the observed image names a frame it is not "
+         "before, the oldest the window still held when its words were read. Paused or over, the session shows the frame named here, and "
          "the observed image then names it too"}};
     if (measured.scoredFrames > 0) {
         rows.push_back({"Error of the last step", std::format("{:.6f} (mean squared)", measured.lastSquaredError), false,

@@ -250,6 +250,69 @@ bool markedAt(std::span<const std::uint8_t> pixels, std::uint32_t width, Area bo
     return false;
 }
 
+const speclab::Register namesTheImageWhileItRuns{"While a session runs, the observed image names a frame it is not before", "app,integration", [] {
+    return speclab::Test("APP-WINDOW-017")
+        .Then("the words name the oldest frame of the images the window still holds, which the one on its screen is or follows; an image skipped and given back at once moves nothing, nor one of another view; paused, the frame is named; and a session started again names none until an image of it is held", [] {
+            Options options;
+            options.source = SourceKind::Simulated;
+            options.geometry = {64, 64};
+            options.frames = 0;
+            const auto conductor = conducting(options);
+            if (!conductor) {
+                return;
+            }
+            Places places{{}};
+            const SessionScene scene{*conductor, places, nullptr, false, nullptr, {}};
+            const auto formats = scene.formats();
+            if (!formats || formats->empty()) {
+                std::println("this adapter exports no image: nothing is held, and nothing is named");
+                beats(*conductor, 3);
+                Assertions::assertEqual(std::string{"observed"}, scene.captions("", 800, 300).front().text);
+                return;
+            }
+            const auto held = [&](const window::View& view) {
+                const auto image = scene.draw(view, 800, 300, formats->front());
+                Assertions::require(image.has_value(), "an image must be drawn: {}", image ? "" : image.error());
+                return image->ticket;
+            };
+            const auto words = [&](const window::View& view) { return scene.captions(view, 800, 300).front().text; };
+            beats(*conductor, 3);
+            Assertions::assertEqual(std::string{"observed"}, words(""));
+            const std::uint64_t first = held(""); // shown, of frame 2
+            Assertions::assertEqual(std::string{"observed, frame 2 or later"}, words(""));
+            beats(*conductor, 2);
+            const std::uint64_t skipped = held(""); // of frame 4, waiting while the first is on the screen
+            Assertions::assertEqual(std::string{"observed, frame 2 or later"}, words(""));
+            beats(*conductor, 3);
+            const std::uint64_t third = held(""); // of frame 7: it takes the place of the one that waited, which is given back
+            scene.release(skipped);
+            Assertions::assertEqual(std::string{"observed, frame 2 or later"}, words(""));
+            scene.release(first); // the third is on the screen
+            Assertions::assertEqual(std::string{"observed, frame 7 or later"}, words(""));
+            // The source in a window of its own has images of its own.
+            Assertions::assertEqual(std::string{"observed"}, words("source"));
+            beats(*conductor, 1);
+            const std::uint64_t alone = held("source");
+            Assertions::assertTrue(words("source") == "observed, frame 8 or later" && words("") == "observed, frame 7 or later", "each window names its own");
+            // Paused, the image that stays is named; a step asked, it is the one before or a later one.
+            Assertions::require(scene.act("run", "").has_value(), "the session is paused");
+            Assertions::assertEqual(std::string{"observed, frame 8"}, words(""));
+            Assertions::require(scene.act("step", "").has_value(), "one step is asked");
+            Assertions::assertEqual(std::string{"observed, frame 7 or later"}, words(""));
+            // Started again: what the window still holds is of the session before, and says nothing of this one.
+            Assertions::require(scene.act("restart", "").has_value() && scene.act("run", "").has_value(), "the session is started again, and runs");
+            beats(*conductor, 2);
+            Assertions::assertEqual(std::string{"observed"}, words(""));
+            scene.release(third);
+            scene.release(alone);
+            const std::uint64_t anew = held("");
+            Assertions::assertEqual(std::string{"observed, frame 1 or later"}, words(""));
+            scene.release(anew);
+            Assertions::assertEqual(std::string{"observed"}, words(""));
+        })
+        .Execute();
+}};
+
 const speclab::Register drawsWhatFloats{"What floats over a session is listed, drawn where it is placed, and pressed there", "app,integration", [] {
     return speclab::Test("APP-WINDOW-002")
         .Then("the views that float are those the session has; a closed one has no words; the path, opened, is drawn where its panel is, its station that is explained in amber on the pixels read back from the card, and that station changes with the control and with a press on another", [] {

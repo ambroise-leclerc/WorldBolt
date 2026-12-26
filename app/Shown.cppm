@@ -112,14 +112,23 @@ public:
         return {};
     }
 
+    /// A scene that was drawn, and the number of the observed frame it was drawn from.
+    struct Drawn {
+        compute::VulkanBackend::ExportedImage image;
+        std::optional<std::uint64_t> sequence;
+    };
+
     /// The scene of `view`, of `width` x `height` pixels, drawn on the adapter and handed over.
     /// `over` are shapes drawn over its images: what floats above the session.
-    [[nodiscard]] Result<compute::VulkanBackend::ExportedImage> handOver(View view, std::uint32_t width, std::uint32_t height,
-                                                                         compute::VulkanBackend::ImageFormat format,
-                                                                         std::span<const compute::VulkanBackend::Shape> over = {}) const {
+    [[nodiscard]] Result<Drawn> handOver(View view, std::uint32_t width, std::uint32_t height, compute::VulkanBackend::ImageFormat format,
+                                         std::span<const compute::VulkanBackend::Shape> over = {}) const {
         const std::optional<Shown> shown = current();
         const auto images = tiles(view, width, height, shown);
-        return backend_->exportDrawing({.tiles = images, .shapes = over, .background = ground}, width, height, format);
+        const auto image = backend_->exportDrawing({.tiles = images, .shapes = over, .background = ground}, width, height, format);
+        if (!image) {
+            return std::unexpected(image.error());
+        }
+        return Drawn{.image = *image, .sequence = shown ? std::optional{shown->sequence} : std::nullopt};
     }
 
     /// The same scene as pixels in host memory, for a window that cannot import an image. What it
@@ -138,13 +147,15 @@ public:
     /// What each image of the scene is, and where: the words a page writes over it or beside it.
     /// `still` is whether the session no longer steps, paused or over: the image then drawn is that
     /// of the last frame, and stays so, and its words name it by its number. While the session
-    /// runs they do not: an image is drawn as its frame comes, many times between two readings of
-    /// its words, and a number read then would be that of another image.
-    [[nodiscard]] std::vector<Caption> captions(View view, std::uint32_t width, std::uint32_t height, bool still = false) const {
+    /// runs an image is drawn as its frame comes, many times between two readings of its words, and
+    /// its number read then would be that of another image: they name `since`, a frame no image on
+    /// the screen is before, when that is known, and no frame when it is not.
+    [[nodiscard]] std::vector<Caption> captions(View view, std::uint32_t width, std::uint32_t height, bool still = false,
+                                                std::optional<std::uint64_t> since = {}) const {
         const std::optional<Shown> shown = current();
         std::vector<Caption> result;
         const auto placed = rectangles(view, width, height);
-        const std::string frame = shown && still ? std::format(", frame {}", shown->sequence) : std::string{};
+        const std::string frame = shown && still ? std::format(", frame {}", shown->sequence) : since ? std::format(", frame {} or later", *since) : std::string{};
         const std::array<std::string, 3> texts{"observed" + frame, std::format("predicted by {}, before it was observed", model_),
                                                std::format("difference, {:g} times brighter", gain_)};
         for (std::size_t i = view == View::SessionWithoutSource ? 1 : 0; i < placed.size(); ++i) {
