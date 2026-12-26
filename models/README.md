@@ -86,6 +86,30 @@ on persistence is within reach of the filter, and the rest is not. Under a probe
 the filter is not. **On acquired images it is the other way round**: versions 8 and 9 are above the filter on every sequence
 they were measured on ([restricted](restricted/README.md)).
 
+### Against a filter fitted on the last frames
+
+What moves does not go on for ever, nor everywhere alike. The recent filter (`--model recent`, REQ-MOD-60) is the same weighted
+sum, fitted on the last two or three frames rather than on all, and by place, 3 x 3 in a frame. Its numbers were chosen on
+acquired images, not on these. The same streams and frames, measured on 2026-12-26 on the AVX2 backend:
+
+| Stream | Fitted filter | Recent filter | v6 | v6 above the recent filter by |
+|---|---|---|---|---|
+| Simulated, probe still, seed 100 | 0.003101 | **0.002300** | 0.002689 | 17 % |
+| Simulated, probe swept 5 mm in 4 s, seed 101 | 0.003717 | **0.002356** | 0.002557 | 9 % |
+| Simulated, probe swept 8 mm in 3 s, seed 100 | 0.004954 | **0.002512** | 0.002583 | 3 % |
+| Simulated, tissue that stays in place, probe swept 5 mm in 4 s, seed 100 | 0.001862 | **0.000806** | 0.000929 | 15 % |
+| Simulated, scene 401, probe still, seed 401 | 0.002257 | **0.001862** | 0.002005 | 8 % |
+| Synthetic, seed 100 | 0.002119 | **0.001617** | 0.002043 | 26 % |
+
+- **No learned version measured against it is below it**, on simulated images or on acquired ones, one frame ahead, although the learned ones are told how the probe
+  moves and it is not. What the section above says of version 6 holds against the filter that forgets nothing, and no further: a weighted
+  sum of a few pixels goes as far, when it goes by how the image moves now.
+- The mean hides that the learned model is the closer of the two on about half of the frames under a moving probe (99 and 101 of 198), and on 83 of 198
+  under a still one: they do not fail on the same frames.
+- It is a poor guide of the simulated arm: told nothing of the arm, it carries the arm's own motion on. One run, seed 201: 0.74 mm off centre, where persistence leaves
+  0.20 mm; with a guide that learns, one frame further, 0.18 mm and 0.11 mm.
+- It says nothing of a cavity, of tissue or of a probe: it is a reference to do better than.
+
 ### What the figures of the versions say
 
 What these figures say and do not say:

@@ -73,11 +73,12 @@ struct GraphGrid {
     static constexpr float lanes = 17.0F; ///< Above them, where the frames go over.
     static constexpr float feed = 9.0F;     ///< Between them, where they are fed.
     static constexpr float foot = 22.0F; ///< Under them: a line of words, and what comes back.
-    static constexpr std::size_t rules = 4; ///< Side by side over the three columns of the bricks.
+    static constexpr std::size_t rules = 5; ///< Side by side over the three columns of the bricks.
+    static constexpr float beside = 20.0F; ///< Between two of them.
     [[nodiscard]] Area rule(std::size_t which, bool compared) const noexcept {
         Area all = box(0, 1);
-        const float width = (3.0F * columnWidth() + 2.0F * gap - static_cast<float>(rules - 1) * gap) / static_cast<float>(rules);
-        all.x += static_cast<float>(which) * (width + gap);
+        const float width = (3.0F * columnWidth() + 2.0F * gap - static_cast<float>(rules - 1) * beside) / static_cast<float>(rules);
+        all.x += static_cast<float>(which) * (width + beside);
         all.width = width;
         const float each = 0.5F * (all.height - lanes - feed - foot);
         return {all.x, all.y + lanes + (compared ? each + feed : 0.0F), all.width, each};
@@ -198,7 +199,7 @@ constexpr std::string_view firstFile = "first";
 }
 
 /// The predictors that learn nothing, in the order of their places, by the words of their places.
-constexpr std::array<std::pair<ModelKind, std::string_view>, GraphGrid::rules> graphRules{{{ModelKind::Persistence, "persistence"}, {ModelKind::Linear, "linear"}, {ModelKind::Filter, "filter"}, {ModelKind::Shift, "shifted"}}};
+constexpr std::array<std::pair<ModelKind, std::string_view>, GraphGrid::rules> graphRules{{{ModelKind::Persistence, "persistence"}, {ModelKind::Linear, "linear"}, {ModelKind::Filter, "filter"}, {ModelKind::Recent, "recent"}, {ModelKind::Shift, "shifted"}}};
 
 /// The weights files a session can be given from its graph, those of the folder of its own: `files` as `weightsBeside` tells them. Each has
 /// for words what tells its name from the others. When there are too many, those around the one in force are kept.

@@ -60,6 +60,10 @@ Measured on 2026-12-26.
 - **The filter fitted on the sequence itself as it comes is still better**, on each of the five (`--compare filter`, the first 300 frames, on those both had
   predicted, AVX2 backend). Starting from a filter fitted on other volunteers took away 22 to 36 % of what separated version 8 from it, not all.
   Nothing here shows that a learned model predicts what the tissue does.
+- **What it lacks is how the image moves now.** The same filter fitted on the last frames only and place by place (`--model recent`, REQ-MOD-60), its numbers chosen on
+  six other volunteers, has 0.000414, 0.000425, 0.000461, 0.000385 and 0.000492 on the five, in the order of the table: 5 to 12 % below the filter that forgets
+  nothing, 20 to 34 % below persistence, and 10 to 18 % below version 9. On those six volunteers, by hand and outside the workshop, over 150 frames of each: a third and a fourth frame given
+  to the filter change nothing (1.000 of its error); what version 9 says of a pixel, given to it beside the 98 around, takes 1.5 % off; forgetting, 7.8 %; and forgetting with version 9 beside, 8.4 %.
 - What it still lacks beside that filter is, as for version 8, where the image changes most: in that quarter of each frame 0.001156, where the filter
   has 0.001078 and version 8 0.001202 (`--where`, over the 1,630 frames together). At the edge of its patches it has 0.000513 and in the middle 0.000505, where version 8 has 0.000533 and 0.000508.
 - Five sequences of five volunteers, one apparatus, a forearm: nothing about ultrasound images in general.

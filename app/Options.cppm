@@ -19,7 +19,7 @@ enum class SourceKind : std::uint8_t { Synthetic, Simulated, Replay, Nifti, Dico
 }
 /// Whether what it reads does not say which modality produced it.
 [[nodiscard]] constexpr bool needsModality(SourceKind source) noexcept { return readsImages(source) && source != SourceKind::Dicom; }
-enum class ModelKind : std::uint8_t { Persistence, Linear, Learned, Shift, Filter };
+enum class ModelKind : std::uint8_t { Persistence, Linear, Learned, Shift, Filter, Recent };
 /// What the simulated arm is guided by.
 enum class GuideKind : std::uint8_t { Predicted, Observed, None };
 /// Which backend computes a learned model. Fastest: the one on which a step of the model was
@@ -199,15 +199,16 @@ constexpr std::string_view usage =
     "                              session, by their names: recordings (.wbrec), NIfTI volumes (.nii),\n"
     "                              MetaImage files (.mha), DICOM images (.dcm) and PNG images (.png); and\n"
     "                              the folders in it that hold DICOM or PNG images, each as one series\n"
-    "  --compare persistence|linear|filter|shift\n"
+    "  --compare persistence|linear|filter|recent|shift\n"
     "                              run that predictor, which learns nothing, on the same frames beside the\n"
     "                              model, and give both errors over the frames both had predicted\n"
-    "  --model persistence|linear|filter|learned|shift\n"
+    "  --model persistence|linear|filter|recent|learned|shift\n"
     "                              the predictor (default: persistence). filter is a weighted sum of the\n"
     "                              7 x 7 pixels around each in the last two frames, fitted on the frames\n"
-    "                              of the session as they come. shift is persistence told how\n"
-    "                              far the probe moved, with the simulated source or with a recording\n"
-    "                              that tells it\n"
+    "                              of the session as they come. recent is the same fitted on the last\n"
+    "                              frames only, place by place: it goes by how the image moves now.\n"
+    "                              shift is persistence told how far the probe moved, with the simulated\n"
+    "                              source or with a recording that tells it\n"
     "  --weights FILE              weights of the learned predictor (safetensors)\n"
     "  --robot                     with --source simulated, a simulated arm holds the probe over tissue\n"
     "                              that drifts, and is guided by the frames. Nothing real is moved\n"
@@ -613,8 +614,10 @@ template <typename Integer>
                 options.compare = ModelKind::Shift;
             } else if (*text == "filter") {
                 options.compare = ModelKind::Filter;
+            } else if (*text == "recent") {
+                options.compare = ModelKind::Recent;
             } else {
-                return fail(ErrorCode::InvalidArgument, std::format("'{}' is not a predictor to compare with: persistence, linear, filter or shift", *text));
+                return fail(ErrorCode::InvalidArgument, std::format("'{}' is not a predictor to compare with: persistence, linear, filter, recent or shift", *text));
             }
         } else if (argument == "--model") {
             const auto text = value();
@@ -629,6 +632,8 @@ template <typename Integer>
                 options.model = ModelKind::Shift;
             } else if (*text == "filter") {
                 options.model = ModelKind::Filter;
+            } else if (*text == "recent") {
+                options.model = ModelKind::Recent;
             } else {
                 return fail(ErrorCode::InvalidArgument, std::format("unknown model '{}'", *text));
             }

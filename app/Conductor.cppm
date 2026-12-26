@@ -48,6 +48,7 @@ export namespace worldbolt::app {
     case ModelKind::Persistence: return "persistence";
     case ModelKind::Linear: return "linear";
     case ModelKind::Filter: return "filter";
+    case ModelKind::Recent: return "recent";
     case ModelKind::Learned: return "learned";
     case ModelKind::Shift: return "shift";
     }
@@ -541,7 +542,7 @@ public:
     /// The models a restart can choose: the reference predictors, the learned one when weights
     /// were given, and shifted persistence when the source says how far a pixel is.
     [[nodiscard]] std::vector<ModelKind> offered() const {
-        std::vector<ModelKind> kinds{ModelKind::Persistence, ModelKind::Linear, ModelKind::Filter};
+        std::vector<ModelKind> kinds{ModelKind::Persistence, ModelKind::Linear, ModelKind::Filter, ModelKind::Recent};
         const std::lock_guard lock{mutex_};
         if (!options_.weights.empty()) {
             kinds.push_back(ModelKind::Learned);

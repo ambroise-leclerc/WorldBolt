@@ -23,7 +23,7 @@ struct Description {
     std::uint32_t width{0};
     std::uint32_t height{0};
     double framesPerSecond{0.0};
-    std::string model;      ///< "persistence", "linear", "filter" or "learned"
+    std::string model;      ///< "persistence", "linear", "filter", "recent" or "learned"
     std::string learned;    ///< How to name the learned model, with what identifies it. Empty: none is offered.
 };
 

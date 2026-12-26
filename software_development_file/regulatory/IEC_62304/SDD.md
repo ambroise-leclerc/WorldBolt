@@ -38,7 +38,7 @@
 | `worldbolt.sources.dicom` | `src/sources/Dicom.cppm` | `sources_spec` |
 | `worldbolt.sources.simulated` | `src/sources/Simulated.cppm` | `sources_spec`, `cli.simulated` |
 | `worldbolt.models` | `src/models/Models.cppm` | `models_spec` |
-| `worldbolt.models.filter` | `src/models/Filter.cppm` | `models_spec` (MOD-FILTER-001, MOD-FILTER-002) |
+| `worldbolt.models.filter` | `src/models/Filter.cppm` | `models_spec` (MOD-FILTER-001, MOD-FILTER-002, MOD-FILTER-003) |
 | `worldbolt.models.learned` | `src/models/Learned.cppm` | `models_spec`, `cli.learned` |
 | `worldbolt.models.vision` | `src/models/Vision.cppm` | `models_spec` (MOD-VISION-001 to MOD-VISION-008) |
 | `worldbolt.models.video` | `src/models/Video.cppm` | `models_spec` (MOD-VIDEO-001 to MOD-VIDEO-008) |
@@ -191,6 +191,13 @@ before; the products are summed over the frames and the 99 weights solved for by
 none by a hair. A session scores a model before it observes, so the weights were never fitted on the frame
 they predict. It is what averaging the noise and following a motion of a few pixels give: a learned model
 that is not below it on a stream has not shown more than that.
+
+**The recent filter.** The same sums, of which 0.6 is kept from one frame to the next, so that little more than the last
+two or three count, and one set of them for each of 3 x 3 places. The sums of all the places, counted for 0.03, are added to
+those of each before its weights are solved for: a place that says little is held by the others. The change a pixel is given
+is shared between the four nearest places, by how near their middles are, so that no edge is drawn between two. The four
+numbers were chosen on six sequences of acquired images; 1,024 pixels of a place are read at each frame, where 2,048 gave a
+hundredth less at most, so that a frame of 352 x 312 pixels is learned from and predicted in less than the 33 ms between two.
 
 **Actions.** An action says how far the probe was moved between two frames. The session asks its
 `ActionSource` for the action that led to the frame it has just taken from the source, and tells
