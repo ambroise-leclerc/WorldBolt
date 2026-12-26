@@ -51,6 +51,12 @@ time is not known: the program now keeps the last error the server told of.
 
 ![A window whose link with its page was cut, six seconds later: above, before the change, the page says that the program no longer answers; below, after it, the figures go on](../images/link-found-again.png)
 
+*(added on 2026-12-26)* **The session as a graph placed on the hardware.** The view of the model draws
+its bricks in the order they compute, the view of the machine draws its devices: neither shows one on the
+other. The graph has a row for each backend and a column for each brick, and a press puts a brick where
+it is pressed. Its ends do not move: a source is read and a prediction scored by the program. What can
+be joined is what the engine can compute, so nothing is drawn that a session could not run.
+
 ## Medical Device Considerations
 - **Scope.** A richer display invites more trust. The workshop stays a research tool (ADR-009):
   the statement of status and the origin of the data stay on every window, detached ones included.
