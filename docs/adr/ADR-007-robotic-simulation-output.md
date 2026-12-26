@@ -183,8 +183,7 @@ looks as many frames further as the delay, and one more:
 - **Learning how the tissue moves takes off 42 to 61 % at every delay of the regular drift, and 35 to 44 % of the uneven one up to 4 frames.**
 - **Eight frames late over the uneven drift, nothing tried here helps**: a quarter of a second is a tenth of a cycle that no two of are alike.
 - How far to look was not chosen on these runs: it is the delay and one frame, as above without a delay. Another distance may do better.
-- The learned versions were not judged with a delay on both drifts. One, version 5, was in part (regular drift, 2 frames late, 6 runs, along a line):
-  0.205 mm looking 3 frames further, where persistence has 0.214 mm.
+- The learned versions are judged with a delay below.
 
 *(added on 2026-12-26)* **A cavity that leaves the plane of the image is lost, and the arm waits.** Tissue does not move along the
 line of the arm only. With `--out-of-plane MM:SECONDS` it also drifts across the plane of the image: the plane cuts less of the cavity, a
@@ -226,6 +225,25 @@ Persistence, 1 frame further, learning, 8 runs of 300 frames, seeds 201 to 208, 
 - **The first version ran away**: up to 55 mm off centre. Steps foreseen from steps foreseen grew without end, and the first command after the cavity
   came back rested on them. What is foreseen is now kept where the cavity was ever seen, and so are the commands until enough steps were seen again.
 - It is off by default.
+
+*(added on 2026-12-26)* **A learned model is worth its place when commands come late, and brings nothing clear when the cavity leaves the plane.** Versions 5, 7
+and 9 are told the motion of the probe. Every guide here learns how the cavity moves (`--anticipate-by learning`) and goes on while it does not see it; 8 runs
+of 240 frames, seeds 201 to 208 (`worldbolt-train --judge`). Off centre on average, with the standard deviation from run to run:
+
+| Condition | Persistence | Shifted persistence | Version 5 | Version 7 | Version 9 |
+|---|---|---|---|---|---|
+| Commands 4 frames late, regular drift, 5 frames further | 0.302 ± 0.014 mm | 0.343 ± 0.014 mm | 0.299 ± 0.005 mm | 0.246 ± 0.009 mm | **0.231 ± 0.014 mm** |
+| Commands 4 frames late, uneven drift of 2.5 s, 5 frames further | 0.758 ± 0.132 mm | 0.747 ± 0.113 mm | 0.656 ± 0.122 mm | 0.597 ± 0.109 mm | **0.587 ± 0.109 mm** |
+| 10 mm out of the plane in 5 s, regular drift, 1 frame further | **0.824 ± 0.119 mm** | 0.876 ± 0.113 mm | 0.924 ± 0.046 mm | 0.887 ± 0.063 mm | 0.891 ± 0.069 mm |
+| 10 mm out of the plane in 5 s, uneven drift of 2.5 s, 1 frame further | 1.241 ± 0.256 mm | 1.255 ± 0.256 mm | **1.115 ± 0.268 mm** | 1.194 ± 0.215 mm | 1.163 ± 0.214 mm |
+
+- **With commands 4 frames late version 9 leaves 23 % less than persistence, on both drifts**, and version 7 nearly as much. On the regular drift
+  that is five times the standard deviation from run to run; on the uneven one the runs differ by nearly as much, and the difference was not taken seed by seed.
+- **Out of the plane no version is told apart from persistence**: the differences are about what runs differ by, and were not taken seed by seed. None was trained on a plane that moves away.
+- Without learning how the cavity moves, looking at the frame being acquired, a delay leaves the three versions at 0.71 to 0.73 mm on the regular drift, and persistence at
+  0.73 mm: which of these models it is hardly matters then.
+- **Linear extrapolation runs away out of the plane**: 57 mm at worst on the regular drift, 41 mm on the uneven one. Why was not
+  traced. The bound on what is foreseen is that of where the cavity was seen, truly or not: it does not hold a guide that sees it where it is not.
 
 Two things in it were not expected. Guiding by the predicted frame of the simplest model costs
 little against guiding with no delay: the arm takes about three frames to settle, and that, not
