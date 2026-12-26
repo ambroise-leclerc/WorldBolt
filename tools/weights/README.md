@@ -10,6 +10,7 @@ python3 tools/weights/worldbolt_weights.py info facebook/dinov2-small          #
 python3 tools/weights/worldbolt_weights.py fetch facebook/dinov2-small model.safetensors
 python3 tools/weights/worldbolt_weights.py catalogue                           # the models of the bibliography
 python3 tools/weights/worldbolt_weights.py catalogue fetch vjepa2-vitl-fpc64-256
+python3 tools/weights/worldbolt_weights.py catalogue decisions                 # each model for ultrasound: what was decided, and why
 python3 tools/weights/worldbolt_weights.py inspect FILE                        # tensors, types, digest
 python3 tools/weights/worldbolt_weights.py list                                # what was fetched so far
 build-gcc/app/worldbolt --weights-info FILE                                    # the same question, asked of the engine
@@ -59,7 +60,7 @@ gives; described by the engine as 223 tensors of 32-bit floats; read whole by th
 
 `catalogue.json` says where the weights of the models of [the bibliography](../../docs/bibliography.md)
 are published. Each entry was read on the publisher's page or on the Hub on **2026-12-24**, and
-says how (`verified`). `catalogue show ID` prints an entry whole, with its files, the licence
+says how (`verified`); those of the models for ultrasound were read again on 2026-12-26. `catalogue show ID` prints an entry whole, with its files, the licence
 statement as written and the notes.
 
 Of the 48 documents of the bibliography, 18 have public weights; the others are reviews and
@@ -68,7 +69,34 @@ theory, or models whose weights were not found.
 **Open, in safetensors, from their authors, with a licence that does not forbid commercial use:**
 `vjepa2-vitl-fpc64-256`, `vjepa2-vith-fpc64-256`, `vjepa2-vitg-fpc64-256`, `vjepa2-vitg-fpc64-384`, `vjepa2-vitl-fpc16-256-ssv2`, `vjepa2-vitg-fpc64-384-ssv2`, `vjepa2-vitl-fpc32-256-diving48`, `vjepa2-vitg-fpc32-384-diving48`, `dinov2-small`, `dinov2-base`.
 
-**No model for ultrasound or echocardiography is both permissively licensed and in safetensors.**
+**No world model and no general encoder for ultrasound is both permissively licensed and in
+safetensors.** Models for one task are: classifiers of single images, and a generator of images.
+Until 2026-12-26 this page said that there was none at all, which was wrong.
+
+### Models for ultrasound: a decision for each
+
+Taken on 2026-12-26, after the page, the licence and the README of each publisher were read again
+(roadmap, W5). A decision here is about what the workshop does next: it does not say what a licence
+allows you.
+
+| Id | Decision | Why | What it would take |
+|---|---|---|---|
+| `usfm-safetensors-unofficial` | first candidate | The only general encoder of ultrasound images found in a format the engine reads. It is an image encoder, not a world model, and a port made by a third party. Both its card and the authors' repository state cc-by-nc-4.0. | A bias of attention that depends on the relative position of two patches, which the engine does not have; an example computed by the code its publisher names, to compare the engine with, and the port compared with the authors' file by whoever makes that example. The weights are fetched, never committed, and their terms are said wherever they are used. |
+| `echojepa` | waits for a statement of its authors | The nearest to the subject: a video world model of the family the engine computes already (V-JEPA 2 ViT-L), trained on echocardiograms. But no licence is stated for the checkpoints themselves, the terms under which weights trained on MIMIC-IV-ECHO may be reused were not found, and the files are .pt. | The authors' licence for the checkpoints; a conversion to safetensors made outside the workshop, best by the authors; then the encoder that exists, compared with an example of theirs. Whether the files hold the predictor was not read. |
+| `echofm` | waits for a statement of its authors | Two licences: cc-by-nc-4.0 on the Hub, "CC-BY-NC-ND 4.0" in the README of the code repository, which also prohibits commercial use of "models trained on outputs from the EchoFM model". The file is .pth. A masked autoencoder of video: it completes a clip, it does not predict the next images. | One licence, from the authors; and a file in safetensors published by them, since the second licence is one of those named NoDerivatives. |
+| `dreamreg-camus` | waits for a statement of its authors | A world model of ultrasound by its paper, but no licence is stated for the code or for the weights, and the file is .pth.tar. Its architecture was not read. | A licence, from the authors; a file in safetensors; then a reading of its architecture. |
+| `dreamreg-muregpro` | waits for a statement of its authors | A world model of ultrasound by its paper, but no licence is stated for the code or for the weights, and the file is .pth.tar. Its architecture was not read. | A licence, from the authors; a file in safetensors; then a reading of its architecture. |
+| `usfm` | not used | A .pth file, which nothing in the workshop loads. The same model is in safetensors, as a port. | Nothing here: see usfm-safetensors-unofficial. |
+| `echo-clip` | not used | Two licences: mit on the Hub, the Cedars-Sinai "Academic Software License" in the authors' repository, which permits "academic or nonprofit researchers" only and prohibits "further transferring the Software". The file is a serialised object. It pairs images and text, and predicts nothing. | One licence, from the authors. |
+| `echoprime` | not used | The Cedars-Sinai "Academic Software License" permits "academic or nonprofit researchers" only and prohibits "further transferring the Software -- including any derivatives". No file is in safetensors. It pairs videos and text, and predicts nothing. | Another licence, from the authors. |
+| `lung-ultrasound-diffusion` | not used | It draws an image from noise and is given none: it predicts nothing of a sequence. What it was trained on is not stated. | A stated origin of its training images, and a use for such a model in the workshop. |
+| `fetal-planes-swin` | not used | A classifier of single images: it names an anatomical plane and predicts nothing of a sequence. The terms of its training images were not read. | A use for a classifier in the workshop; the windowed attention of Swin, which the engine does not have. |
+| `busi-siglip` | not used | A classifier of lesions: it predicts nothing of a sequence, and a diagnosis is not what the workshop is for (ADR-009). | Nothing: it is outside what the workshop does. |
+
+The three last were found that day by seven searches of the Hub, among 140 models: the others in
+safetensors are models of text, models of images whose repository states no licence,
+states another, or is closed until its owner agrees, and adaptations of general models. They were not read one by one, and models
+published elsewhere were not searched. **None of the eleven was run.**
 
 ### Models of the bibliography
 
@@ -127,5 +155,8 @@ No public weights were found for: Yang 2025, MeWM (both entries): code only; Jia
 | `echoprime` | - | EchoPrime (echocardiography video-text) | github: echonet/EchoPrime | Cedars-Sinai "Academic Software License" (academic or nonprofit res... | no | no |
 | `usfm` | - | USFM (universal ultrasound foundation model) | url: [link](https://drive.google.com/file/d/1KRwXZgYterH895Z8EpXpR1L1eSMMJo4q/view) | CC-BY-NC-4.0 | no | no |
 | `usfm-safetensors-unofficial` | - | USFM (third-party transformers port) | huggingface: `Larxel/USFM` | cc-by-nc-4.0 | no | yes |
-| `echofm` | - | EchoFM (echocardiography video MAE, ViT-L) | huggingface: `sekeun/EchoFM` | cc-by-nc-4.0 | no | no |
+| `echofm` | - | EchoFM (echocardiography video MAE, ViT-L) | huggingface: `sekeun/EchoFM` | CONFLICT: hub card metadata "cc-by-nc-4.0"; README of github.com/Sekeun... | no | no |
+| `lung-ultrasound-diffusion` | - | UltraSound-lung (diffusion, example of a course) | huggingface: `Ketansomewhere/UltraSound-lung` | mit | no | yes |
+| `fetal-planes-swin` | - | Classification of obstetric ultrasound planes (Swin-B) | huggingface: `Beijuka/ultrasound_plane_classification-swin-all-planes-class-weight-v1` | apache-2.0 | no | yes |
+| `busi-siglip` | - | Classification of breast ultrasound (SigLIP 2, BUSI) | huggingface: `ghostsas001/busi-breast-ultrasound-siglip` | apache-2.0 | no | yes |
 

@@ -158,6 +158,11 @@ if(Python3_Interpreter_FOUND)
         COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/weights/worldbolt_weights.py catalogue list)
     set_tests_properties(cli.weights_tool_catalogue PROPERTIES
         PASS_REGULAR_EXPRESSION "Checked on 2026-12-24.*vjepa2-vitl-fpc64-256 +Assran 2025 +mit +no +yes +huggingface:facebook/vjepa2-vitl-fpc64-256.*No public weights were found for")
+    # Every model for ultrasound in the catalogue has a decision: the command refuses otherwise.
+    add_test(NAME cli.weights_tool_decisions
+        COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/weights/worldbolt_weights.py catalogue decisions)
+    set_tests_properties(cli.weights_tool_decisions PROPERTIES
+        PASS_REGULAR_EXPRESSION "echojepa .ultrasound.: waits for a statement of its authors.*usfm-safetensors-unofficial .ultrasound.: first candidate.*11 models, each with its decision")
     add_test(NAME cli.weights_tool_refusal
         COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/weights/worldbolt_weights.py inspect ${PROJECT_SOURCE_DIR}/README.md)
     set_tests_properties(cli.weights_tool_refusal PROPERTIES WILL_FAIL TRUE)

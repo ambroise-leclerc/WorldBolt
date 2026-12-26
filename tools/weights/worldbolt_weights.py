@@ -8,6 +8,7 @@
     fetch REPO FILE...    downloads files of a repository at a pinned revision, checks them, records them
     catalogue             the weights of the models of the bibliography, and of a few others
     catalogue fetch ID    fetches the files the catalogue lists for one model
+    catalogue decisions   what was decided of each model for ultrasound, and why
     inspect FILE          what a safetensors file holds: its tensors, their types, its digest
     list                  what was fetched so far
 
@@ -236,6 +237,19 @@ def command_catalogue(arguments):
         print("\nThe engine reads safetensors files only. `catalogue show ID` gives the files, the whole licence statement and the notes;")
         print("`catalogue fetch ID` fetches the safetensors files of an entry that is on the Hugging Face Hub.")
         return 0
+    if arguments.action == "decisions":
+        decided = [entry for entry in entries if entry.get("subject")]
+        undecided = [entry["id"] for entry in decided if not all((entry.get("decision") or {}).get(key) for key in ("taken_on", "what", "why", "would_take"))]
+        if undecided:
+            raise Refusal("no decision is written for: " + ", ".join(undecided))
+        for entry in decided:
+            decision = entry["decision"]
+            print(f"{entry['id']} ({entry['subject']}): {decision['what']}, {decision['taken_on']}")
+            print(f"    licence, as stated: {entry.get('licence') or 'not stated'}")
+            print(f"    why: {decision['why']}")
+            print(f"    what it would take: {decision['would_take']}")
+        print(f"\n{len(decided)} models, each with its decision.")
+        return 0
     found = [entry for entry in entries if entry["id"] == arguments.id]
     if not found:
         raise Refusal(f"the catalogue has no '{arguments.id}': `catalogue list` gives the ids")
@@ -348,7 +362,7 @@ def main(argv=None):
     fetching.add_argument("--type", choices=["model", "dataset"], default="model", help="the kind of repository (default: model)")
     fetching.set_defaults(run=command_fetch)
     catalogue = commands.add_parser("catalogue", help="the weights of the models of the bibliography")
-    catalogue.add_argument("action", nargs="?", default="list", choices=["list", "show", "fetch"])
+    catalogue.add_argument("action", nargs="?", default="list", choices=["list", "show", "fetch", "decisions"])
     catalogue.add_argument("id", nargs="?")
     catalogue.add_argument("--all", action="store_true", help="with fetch: every listed file, not only safetensors")
     catalogue.set_defaults(run=command_catalogue)
@@ -360,7 +374,7 @@ def main(argv=None):
     listing = commands.add_parser("list", help="what was fetched so far")
     listing.set_defaults(run=command_list)
     arguments = parser.parse_args(argv)
-    if arguments.command == "catalogue" and arguments.action != "list" and not arguments.id:
+    if arguments.command == "catalogue" and arguments.action in ("show", "fetch") and not arguments.id:
         parser.error("catalogue show and catalogue fetch need an id")
     try:
         return arguments.run(arguments)
