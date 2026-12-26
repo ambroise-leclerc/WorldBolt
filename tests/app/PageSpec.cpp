@@ -195,4 +195,29 @@ const speclab::Register wordsStandOut{"The words of the window stand out from wh
         .Execute();
 }};
 
+const speclab::Register findsItsLinkAgain{"The page of the window makes its link with the program again when it is lost", "app,unit", [] {
+    return speclab::Test("APP-PAGE-002")
+        .Then("before its first call the page asks WebFront to make a lost link again, and runs once however many times the program gives it its script; it reads everything again once linked; a control that was used while the link was lost is not sent again, and the page says that what became of it is not known", [] {
+            const std::filesystem::path file = std::filesystem::path{WORLDBOLT_APP_DIR} / "ui" / "window.js";
+            std::ifstream in{file};
+            Assertions::require(in.good(), "the page of the window must be read: {}", file.string());
+            const std::string page{std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
+            const auto once = page.find("if (globalThis.worldboltPage) return;");
+            const auto asks = page.find("webFront.reconnect = {");
+            const auto firstCall = page.find("webFront.cppFunction(");
+            Assertions::require(once != std::string::npos && asks != std::string::npos && firstCall != std::string::npos, "the page guards itself, asks for its link, and calls");
+            Assertions::assertTrue(once < asks && asks < firstCall, "in that order: a second copy asks for nothing, and no call is made before the link is kept");
+            const auto again = page.find("webFront.onReconnect(");
+            Assertions::require(again != std::string::npos, "the page follows its link");
+            Assertions::assertTrue(page.find("read(true);", again) != std::string::npos, "linked again, it reads everything again");
+            std::size_t sent = 0;
+            for (auto at = page.find("\"window.act\""); at != std::string::npos; at = page.find("\"window.act\"", at + 1)) {
+                ++sent;
+            }
+            Assertions::assertEqual(1U, sent);
+            Assertions::assertTrue(!page.contains("answered(\"window.act\"") && page.contains("Whether this was done is not known"), "a control is sent once, and what is not known is said");
+        })
+        .Execute();
+}};
+
 } // namespace

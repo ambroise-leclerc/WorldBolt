@@ -41,6 +41,16 @@ What exists that this builds on:
   input methods not run. None of it had been tried in this project when this record was written;
   the trial below tried the import, the overlay and two windows.
 
+*(added on 2026-12-26)* **The page makes its link with the program again.** Once, a window went on
+drawing images while its page answered nothing any more ("WebFront bridge is not connected"). The
+scene is handed to the display and the page is linked by a socket: one can stop without the other.
+WebFront makes a lost link again only when the page asks for it, and the page did not. Cutting the
+socket from outside, on 2026-12-26, gave the same window; the page now asks, and after four cuts in
+one run it showed the figures of the session and its controls acted. Why the link was lost the first
+time is not known: the program now keeps the last error the server told of.
+
+![A window whose link with its page was cut, six seconds later: above, before the change, the page says that the program no longer answers; below, after it, the figures go on](../images/link-found-again.png)
+
 ## Medical Device Considerations
 - **Scope.** A richer display invites more trust. The workshop stays a research tool (ADR-009):
   the statement of status and the origin of the data stay on every window, detached ones included.
