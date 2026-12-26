@@ -45,7 +45,7 @@ namespace {
     X(CreateDescriptorPool) X(DestroyDescriptorPool) X(ResetDescriptorPool) X(AllocateDescriptorSets)                  \
     X(UpdateDescriptorSets)                                                                                            \
     X(CmdCopyBuffer) X(CmdBindPipeline) X(CmdBindDescriptorSets) X(CmdPushConstants) X(CmdDispatch)                    \
-    X(CmdPipelineBarrier)                                                                                              \
+    X(CmdPipelineBarrier) X(CmdDispatchBase)                                                                                              \
     X(CreateQueryPool) X(DestroyQueryPool) X(CmdResetQueryPool) X(CmdWriteTimestamp) X(GetQueryPoolResults)            \
     X(CreateImage) X(DestroyImage) X(GetImageMemoryRequirements) X(BindImageMemory) X(CmdCopyBufferToImage)            \
     X(GetImageSubresourceLayout)
@@ -213,6 +213,7 @@ struct Parameters {
 
 constexpr std::uint32_t bindingsPerKernel = 4;       ///< The most buffers a kernel is given.
 constexpr std::uint32_t piecesPerBatch = 64;         ///< The parts of a batch that are timed: the next ones are not.
+constexpr std::uint64_t workBeforeYielding = VulkanBackend::workBeforeYielding;
 constexpr std::uint32_t kernelsPerBatch = 256;       ///< A batch with this many kernels is handed over before the next.
 constexpr std::uint32_t invocationsPerGroup = 64;    ///< local_size_x of every kernel.
 constexpr std::uint32_t widestRowOfGroups = 16384;
@@ -301,7 +302,26 @@ public:
     [[nodiscard]] Result<std::uint64_t> bytesOf(std::span<const std::size_t> shape, ElementType kept) const;
     [[nodiscard]] Result<void> begin();
     [[nodiscard]] Result<void> handOver();
+    /// Some of the groups of a kernel: the first of them, and how many.
+    struct Part {
+        std::uint32_t x{0};
+        std::uint32_t y{0};
+        std::uint32_t across{0};
+        std::uint32_t down{0};
+
+        /// The elements it computes of a kernel over `count` of them, `stride` in a row: the last groups may hold fewer.
+        [[nodiscard]] std::uint64_t elements(std::uint64_t count, std::uint64_t stride) const noexcept {
+            std::uint64_t sum = 0;
+            for (std::uint64_t line = y; line < std::uint64_t{y} + down; ++line) {
+                const std::uint64_t first = line * stride + std::uint64_t{x} * invocationsPerGroup;
+                sum += std::min(count, first + std::uint64_t{across} * invocationsPerGroup) - std::min(count, first);
+            }
+            return sum;
+        }
+    };
+    [[nodiscard]] static std::uint64_t workOfAnElement(Kernel kernel, const Parameters& parameters) noexcept;
     [[nodiscard]] Result<void> run(Kernel kernel, std::initializer_list<const Buffer*> bound, Parameters parameters);
+    [[nodiscard]] Result<void> record(Kernel kernel, std::initializer_list<const Buffer*> bound, const Parameters& parameters, const Part& part);
     void separate();
     void markStart();
     void markEnd(bool last);
@@ -354,6 +374,8 @@ public:
     Api api;
     VkPhysicalDevice physical{VK_NULL_HANDLE};
     std::uint32_t queueFamily{0};
+    bool yields{false};         ///< What it computes is handed over in short parts.
+    std::uint64_t workInBatch{0}; ///< Multiplications recorded in the batch, or as much, when it yields.
     PFN_vkGetMemoryFdKHR getMemoryFd{nullptr}; ///< Of an extension: absent when the driver cannot export.
     std::string exportRefusal;                  ///< Why images cannot be handed over. Empty: they can.
     bool foreignQueue{false};                   ///< The driver knows queues that are not Vulkan's.
@@ -636,6 +658,7 @@ Result<void> VulkanBackend::Device::handOver() {
              .took = std::chrono::duration_cast<std::chrono::nanoseconds>(waited)});
     sayParts(done);
     kernelsRecorded = 0;
+    workInBatch = 0;
     stagedBytes = 0;
     inBatch.clear();
     ++activity.submissions;
@@ -656,9 +679,56 @@ void VulkanBackend::Device::separate() {
     api.CmdPipelineBarrier(commands, stages, stages, 0, 1, &barrier, 0, nullptr, 0, nullptr);
 }
 
+/// About how many multiplications an element of the result of a kernel takes: what tells a long kernel from a short one.
+std::uint64_t VulkanBackend::Device::workOfAnElement(Kernel kernel, const Parameters& parameters) noexcept {
+    switch (kernel) {
+    case LinearKernel: return std::max(1U, parameters.a);
+    case AttentionScoresKernel: return std::max(1U, parameters.a / parameters.c);
+    case SoftmaxRowsKernel: return std::max(1U, parameters.a);
+    case AttentionSumKernel: return std::max(1U, parameters.b);
+    default: return 1;
+    }
+}
+
 /// Records one kernel over `parameters.count` elements. `bound` are its buffers in the order of
 /// their bindings; the last one is written.
 Result<void> VulkanBackend::Device::run(Kernel kernel, std::initializer_list<const Buffer*> bound, Parameters parameters) {
+    const std::uint32_t groups = (parameters.count + invocationsPerGroup - 1) / invocationsPerGroup;
+    const std::uint32_t across = std::min(groups, widestRow);
+    const std::uint32_t down = (groups + across - 1) / across;
+    if (down > mostRows) {
+        return fail(ErrorCode::Unsupported, std::format("this adapter cannot compute {} elements in one kernel", parameters.count));
+    }
+    parameters.stride = across * invocationsPerGroup;
+    if (!yields) {
+        return record(kernel, bound, parameters, {.across = across, .down = down});
+    }
+    // Rows of groups at a time when a row is short, a piece of one row otherwise: a part is never more than a batch may hold,
+    // unless one group is.
+    const std::uint64_t ofAGroup = invocationsPerGroup * workOfAnElement(kernel, parameters);
+    const auto mostGroups = static_cast<std::uint32_t>(std::clamp<std::uint64_t>(workBeforeYielding / ofAGroup, 1, across * std::uint64_t{down}));
+    const std::uint32_t wide = std::min(mostGroups, across);
+    const std::uint32_t tall = mostGroups / wide;
+    for (std::uint32_t y = 0; y < down; y += tall) {
+        for (std::uint32_t x = 0; x < across; x += wide) {
+            const Part part{.x = x, .y = y, .across = std::min(wide, across - x), .down = std::min(tall, down - y)};
+            const std::uint64_t work = ofAGroup * part.across * part.down;
+            if (workInBatch != 0 && workInBatch + work > workBeforeYielding) {
+                if (auto handed = handOver(); !handed) {
+                    return handed;
+                }
+            }
+            if (auto recorded = record(kernel, bound, parameters, part); !recorded) {
+                return recorded;
+            }
+            workInBatch += work;
+        }
+    }
+    return {};
+}
+
+/// Records some of the groups of a kernel, or all of them.
+Result<void> VulkanBackend::Device::record(Kernel kernel, std::initializer_list<const Buffer*> bound, const Parameters& parameters, const Part& part) {
     if (kernelsRecorded == kernelsPerBatch) {
         if (auto handed = handOver(); !handed) {
             return handed;
@@ -667,14 +737,6 @@ Result<void> VulkanBackend::Device::run(Kernel kernel, std::initializer_list<con
     if (auto started = begin(); !started) {
         return started;
     }
-    const std::uint32_t groups = (parameters.count + invocationsPerGroup - 1) / invocationsPerGroup;
-    const std::uint32_t across = std::min(groups, widestRow);
-    const std::uint32_t down = (groups + across - 1) / across;
-    if (down > mostRows) {
-        return fail(ErrorCode::Unsupported, std::format("this adapter cannot compute {} elements in one kernel", parameters.count));
-    }
-    parameters.stride = across * invocationsPerGroup;
-
     VkDescriptorSet set = VK_NULL_HANDLE;
     VkDescriptorSetAllocateInfo setInfo{};
     setInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
@@ -701,13 +763,17 @@ Result<void> VulkanBackend::Device::run(Kernel kernel, std::initializer_list<con
     api.CmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_COMPUTE, pipelines[kernel]);
     api.CmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, 1, &set, 0, nullptr);
     api.CmdPushConstants(commands, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(Parameters), &parameters);
-    api.CmdDispatch(commands, across, down, 1);
+    if (yields) {
+        api.CmdDispatchBase(commands, part.x, part.y, 0, part.across, part.down, 1);
+    } else {
+        api.CmdDispatch(commands, part.across, part.down, 1);
+    }
     separate();
     ++kernelsRecorded;
     ++activity.dispatches;
     // What draws is told apart from what computes: a card that only shows a session computes nothing of it.
     const bool draws = kernel == TileKernel || kernel == FillKernel || kernel == ShapeKernel;
-    publish({.kind = draws ? EventKind::Drawn : EventKind::Kernel, .what = kernelName[kernel], .count = parameters.count});
+    publish({.kind = draws ? EventKind::Drawn : EventKind::Kernel, .what = kernelName[kernel], .count = part.elements(parameters.count, parameters.stride)});
     return {};
 }
 
@@ -748,7 +814,7 @@ Result<Tensor> VulkanBackend::Device::produce(Kernel kernel, std::initializer_li
 }
 
 Result<std::shared_ptr<const VulkanBackend>> VulkanBackend::create(std::size_t adapterIndex, DomainId domain,
-                                                                   std::shared_ptr<EventStream> events, ElementType precision) {
+                                                                   std::shared_ptr<EventStream> events, ElementType precision, Pace pace) {
     auto opened = openSession();
     if (!opened) {
         return std::unexpected(opened.error());
@@ -757,6 +823,7 @@ Result<std::shared_ptr<const VulkanBackend>> VulkanBackend::create(std::size_t a
     d->session = std::move(*opened);
     d->domain = domain;
     d->precision = precision;
+    d->yields = pace == Pace::Yielding;
     const Session& session = *d->session;
     if (adapterIndex >= session.devices.size()) {
         return fail(ErrorCode::InvalidArgument,
@@ -981,6 +1048,7 @@ Result<std::shared_ptr<const VulkanBackend>> VulkanBackend::create(std::size_t a
         pipelineInfo.stage.module = code;
         pipelineInfo.stage.pName = "main";
         pipelineInfo.layout = d->layout;
+        pipelineInfo.flags = d->yields ? VK_PIPELINE_CREATE_DISPATCH_BASE_BIT : 0; // its kernels start elsewhere than at the first group
         const VkResult built = api.CreateComputePipelines(d->device, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &d->pipelines[kernel]);
         api.DestroyShaderModule(d->device, code, nullptr);
         if (built != VK_SUCCESS) {
@@ -1004,6 +1072,8 @@ Result<std::shared_ptr<const VulkanBackend>> VulkanBackend::create(std::size_t a
 }
 
 VulkanBackend::VulkanBackend(std::shared_ptr<Device> device) : device_{std::move(device)} {}
+
+bool VulkanBackend::yields() const noexcept { return device_->yields; }
 
 VulkanBackend::~VulkanBackend() {
     // A batch that was never fetched refers to buffers that keep the adapter open: it is settled

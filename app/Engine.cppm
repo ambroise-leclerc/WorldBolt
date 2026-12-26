@@ -43,7 +43,8 @@ export namespace worldbolt::app {
 [[nodiscard]] Result<std::shared_ptr<const compute::Backend>> makeVulkanBackend(const compute::Machine& machine,
                                                                                std::optional<std::size_t> accelerator,
                                                                                std::shared_ptr<EventStream> events = nullptr,
-                                                                               compute::ElementType precision = compute::ElementType::Float32) {
+                                                                               compute::ElementType precision = compute::ElementType::Float32,
+                                                                               compute::VulkanBackend::Pace pace = compute::VulkanBackend::Pace::Whole) {
     if (machine.vulkanAdapters == 0) {
         return fail(ErrorCode::Unsupported,
                     machine.vulkanNote.empty() ? std::string{"no Vulkan driver shows an adapter on this machine"} : machine.vulkanNote);
@@ -58,7 +59,7 @@ export namespace worldbolt::app {
     if (!adapter) {
         return fail(ErrorCode::Unsupported, std::format("no Vulkan driver shows accelerator {}", *chosen));
     }
-    auto backend = compute::VulkanBackend::create(*adapter, machine.inventory.accelerators[*chosen].domain, std::move(events), precision);
+    auto backend = compute::VulkanBackend::create(*adapter, machine.inventory.accelerators[*chosen].domain, std::move(events), precision, pace);
     if (!backend) {
         return std::unexpected(backend.error());
     }
@@ -78,7 +79,8 @@ export namespace worldbolt::app {
 /// a backend on an adapter publishes by itself.
 [[nodiscard]] Result<std::shared_ptr<const compute::Backend>> makeBackend(BackendKind kind,
                                                                          std::optional<std::size_t> accelerator = {},
-                                                                         std::shared_ptr<EventStream> events = nullptr) {
+                                                                         std::shared_ptr<EventStream> events = nullptr,
+                                                                         compute::VulkanBackend::Pace pace = compute::VulkanBackend::Pace::Whole) {
     const auto inHostMemory = [&](std::shared_ptr<const compute::Backend> backend) -> std::shared_ptr<const compute::Backend> {
         if (!events) {
             return backend;
@@ -96,7 +98,7 @@ export namespace worldbolt::app {
         if (!machine) {
             return std::unexpected(machine.error());
         }
-        return makeVulkanBackend(*machine, accelerator, events, precisionOf(kind));
+        return makeVulkanBackend(*machine, accelerator, events, precisionOf(kind), pace);
     }
     const compute::Processor processor = compute::probeProcessor();
     auto avx2 = compute::Avx2Backend::create(processor.vectorUnits);

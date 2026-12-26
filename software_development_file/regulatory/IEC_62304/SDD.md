@@ -346,6 +346,29 @@ The products of an attention are the exception: they are kept in 32-bit floats u
 softmax. One beyond 65,504 would be infinite in a 16-bit float, and two such could not be told
 apart (CMP-VKB-008).
 
+**A card that is shared.** A card runs a kernel it was given to its end, whatever else it is asked.
+With `Pace::Yielding` a backend hands over parts of 2^26 multiplications at most, about, and cuts
+a longer kernel between its groups with `vkCmdDispatchBase`: the shaders are the same, and so are the
+bits of the results (CMP-VKB-010). What an element takes is counted for the linear layer and the three
+kernels of an attention; the others are taken for one multiplication each. Placing a tensor is
+not cut.
+
+Measured on the development machine (2026-12-25, Radeon AI PRO R9700, RADV, Mesa 26.2.4), a session
+with the learned model in a window for 30 s, once each, while a video encoder of 1.1 GiB computes one
+clip after the other on the same card:
+
+| The encoder computes | Images given to the window | A prediction of the session, mean | A clip |
+|---|---|---|---|
+| Nothing: there is none | 60.0 a second | 1.4 ms | |
+| Whole kernels | 25.3 a second | 32.3 ms | 2.6 s |
+| Parts of 2^28 | 59.7 a second | 2.1 ms | 2.2 s |
+| Parts of 2^26, kept | 59.7 a second | 2.0 ms | 2.2 s |
+| Parts of 2^24 | 59.6 a second | 2.2 ms | 2.3 s |
+
+The longest time between two images stays near 0.2 s at any size of the parts: what it comes from was
+not looked for. A queue that does not draw was tried first and changed little, 23.8 images a second
+with whole kernels: it was not kept.
+
 Measured on the development machine (2026-12-25, Radeon AI PRO R9700, RADV, Mesa 26.2.4), a
 published image encoder of 84 MiB, one image of 518 x 518, machine not idle, three runs each in
 turn: the backend held 129 MiB at most where it holds 215 MiB in 32-bit floats, 42.1 MiB of them

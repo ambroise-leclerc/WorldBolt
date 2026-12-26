@@ -13,6 +13,7 @@
 import std;
 import speclab;
 import worldbolt.core;
+import worldbolt.events;
 import worldbolt.compute.inventory;
 import worldbolt.compute.tensor;
 import worldbolt.compute.backend;
@@ -78,7 +79,8 @@ void requireError(const Result<Tensor>& result, ErrorCode expected, std::string_
 
 /// The backends of every adapter Vulkan shows on this machine. Empty when there is none: the
 /// refusal has then been checked.
-std::vector<std::shared_ptr<const VulkanBackend>> everyAdapter(ElementType precision = ElementType::Float32) {
+std::vector<std::shared_ptr<const VulkanBackend>> everyAdapter(ElementType precision = ElementType::Float32, VulkanBackend::Pace pace = VulkanBackend::Pace::Whole,
+                                                               const std::shared_ptr<EventStream>& events = nullptr) {
     std::vector<std::shared_ptr<const VulkanBackend>> backends;
     const auto adapters = enumerateVulkanAdapters();
     if (!adapters) {
@@ -88,7 +90,7 @@ std::vector<std::shared_ptr<const VulkanBackend>> everyAdapter(ElementType preci
         return backends;
     }
     for (std::size_t i = 0; i < adapters->size(); ++i) {
-        auto backend = VulkanBackend::create(i, hostDomain, nullptr, precision);
+        auto backend = VulkanBackend::create(i, hostDomain, events, precision, pace);
         if (!backend) {
             Assertions::require(backend.error().code == ErrorCode::Unsupported && !backend.error().message.empty(),
                                 "an adapter that cannot compute is refused with a reason: {}", backend.error().message);
@@ -986,6 +988,63 @@ const speclab::Register turnsPairsOnACard{"The Vulkan backend turns pairs within
                     const Tensor some = placed(vulkan, patternedTensor({2, 6}, 74));
                     requireError(vulkan.turnPairs(some, placed(vulkan, patternedTensor({2, 4}, 75)), placed(vulkan, patternedTensor({2, 4}, 76))), ErrorCode::ShapeMismatch, "six columns by groups of four");
                     requireError(vulkan.turnPairs(patternedTensor({2, 6}, 74), some, some), ErrorCode::InvalidArgument, "rows that were not placed");
+                }
+            }
+        })
+        .Execute();
+}};
+
+const speclab::Register yieldsTheCard{"A Vulkan backend that yields its card computes the same in short parts", "compute,integration", [] {
+    return speclab::Test("CMP-VKB-010")
+        .Then("on every adapter and at both precisions, a linear layer cut along a row of groups, one cut between rows of groups and an attention have the same bits whole and in parts, which are handed over one after the other; what is short is not cut", [] {
+            const auto sameBits = [](const std::vector<float>& one, const std::vector<float>& other) {
+                return one.size() == other.size() && std::ranges::equal(one, other, {}, [](float value) { return std::bit_cast<std::uint32_t>(value); }, [](float value) { return std::bit_cast<std::uint32_t>(value); });
+            };
+            for (const ElementType precision : {ElementType::Float32, ElementType::Float16}) {
+                const std::array<std::shared_ptr<EventStream>, 2> events{std::make_shared<EventStream>(), std::make_shared<EventStream>()};
+                const auto whole = everyAdapter(precision, VulkanBackend::Pace::Whole, events[0]);
+                const auto yielding = everyAdapter(precision, VulkanBackend::Pace::Yielding, events[1]);
+                Assertions::require(whole.size() == yielding.size(), "the same adapters open");
+                for (std::size_t adapter = 0; adapter < whole.size(); ++adapter) {
+                    Assertions::assertTrue(!whole[adapter]->yields() && yielding[adapter]->yields(), "each says how it computes");
+                    // What an operation gives, and in how many batches.
+                    const auto both = [&](std::string_view what, const auto& operation) {
+                        std::array<std::vector<float>, 2> given;
+                        std::array<std::uint64_t, 2> batches{};
+                        std::array<std::uint64_t, 2> computed{}; // the elements its kernels said they computed
+                        for (std::size_t which = 0; which < 2; ++which) {
+                            const VulkanBackend& vulkan = which == 0 ? *whole[adapter] : *yielding[adapter];
+                            const std::uint64_t before = vulkan.activity().submissions;
+                            const std::uint64_t published = events[which]->published();
+                            given[which] = fetched(vulkan, operation(vulkan));
+                            batches[which] = vulkan.activity().submissions - before;
+                            for (const Event& event : events[which]->from(published)) {
+                                computed[which] += event.kind == EventKind::Kernel ? event.count : 0;
+                            }
+                        }
+                        Assertions::require(computed[0] == computed[1] && computed[0] >= given[0].size(), "{}: the parts of {} are said to be as many elements as the whole: {} and {}",
+                                            whole[adapter]->device(), what, computed[1], computed[0]);
+                        Assertions::require(sameBits(given[0], given[1]), "{}: {} has the same bits in parts", whole[adapter]->device(), what);
+                        return batches;
+                    };
+                    // 600 rows of 512 outputs from 512 inputs: 157 million multiplications, in one row of groups.
+                    const auto wide = both("a wide linear layer", [](const VulkanBackend& vulkan) {
+                        return vulkan.linear(placed(vulkan, patternedTensor({600, 512}, 81)), placed(vulkan, patternedTensor({512, 512}, 82)), placed(vulkan, patternedTensor({512}, 83)));
+                    });
+                    Assertions::assertTrue(wide[1] >= wide[0] + 2, std::format("three parts at least: {} batches against {}", wide[1], wide[0]));
+                    // Ten million outputs from 8 inputs: 80 million, in several rows of groups.
+                    const auto tall = both("a long linear layer", [](const VulkanBackend& vulkan) {
+                        return vulkan.linear(placed(vulkan, patternedTensor({20000, 8}, 84)), placed(vulkan, patternedTensor({500, 8}, 85)), placed(vulkan, patternedTensor({500}, 86)));
+                    });
+                    Assertions::assertTrue(tall[1] >= tall[0] + 1, std::format("two parts at least: {} batches against {}", tall[1], tall[0]));
+                    const auto attended = both("an attention", [](const VulkanBackend& vulkan) {
+                        return vulkan.attention(placed(vulkan, patternedTensor({640, 256}, 87)), placed(vulkan, patternedTensor({700, 256}, 88)), placed(vulkan, patternedTensor({700, 256}, 89)), 4);
+                    });
+                    Assertions::assertTrue(attended[1] >= attended[0] + 2, std::format("its products and its sums are cut: {} batches against {}", attended[1], attended[0]));
+                    const auto brief = both("a short linear layer", [](const VulkanBackend& vulkan) {
+                        return vulkan.linear(placed(vulkan, patternedTensor({7, 65}, 90)), placed(vulkan, patternedTensor({5, 65}, 91)), placed(vulkan, patternedTensor({5}, 92)));
+                    });
+                    Assertions::assertEqual(brief[0], brief[1]);
                 }
             }
         })

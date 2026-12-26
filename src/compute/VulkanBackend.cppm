@@ -57,6 +57,9 @@ public:
     /// The multiplications of the first kernel of an attention (heads times queries times keys
     /// times the columns of a head) from which it is handed to the adapter at once.
     static constexpr std::uint64_t largeAttention = 1ULL << 26;
+    /// The multiplications, about, of the longest part a yielding backend hands over: chosen on a measure, in a window that
+    /// draws on the same card (software design, "A card that is shared").
+    static constexpr std::uint64_t workBeforeYielding = 1ULL << 26;
 
     // In 16-bit floats, against the half-precision backend, which rounds what each operation gives
     // and sums as the reference does. Below `halfFloor`, the smallest normal half, a product or a
@@ -218,9 +221,17 @@ public:
     /// With `Float16` its tensors are held in 16-bit floats on the adapter: rounded to the nearest
     /// when they are placed, before they cross, and given back as the 32-bit floats of the same
     /// values. Fails with Unsupported when the adapter does not say that it computes in them.
+    ///
+    /// With `Pace::Yielding` what it computes is handed to the adapter in short parts, and a kernel that is long is cut: a
+    /// card runs what it is given to its end, so that a window drawn on it, or another model, waits for a whole kernel
+    /// otherwise. The parts compute the same elements the same way: the results are the same to the last bit.
+    enum class Pace : std::uint8_t { Whole, Yielding };
     [[nodiscard]] static Result<std::shared_ptr<const VulkanBackend>> create(std::size_t adapterIndex, DomainId domain,
                                                                              std::shared_ptr<EventStream> events = nullptr,
-                                                                             ElementType precision = ElementType::Float32);
+                                                                             ElementType precision = ElementType::Float32, Pace pace = Pace::Whole);
+
+    /// Whether it computes in short parts, and leaves the adapter to others between them.
+    [[nodiscard]] bool yields() const noexcept;
 
     ~VulkanBackend() override;
 
