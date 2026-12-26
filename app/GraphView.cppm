@@ -33,7 +33,10 @@ constexpr std::array<std::pair<BackendKind, std::string_view>, 5> graphRows{{{Ba
                                                                             {BackendKind::VulkanHalf, "card, Vulkan\n16-bit floats"}}};
 constexpr std::array<std::string_view, 3> graphBricks{"encoder", "predictor", "decoder"};
 constexpr float graphLeastWidth = 640.0F;
-constexpr float graphLeastHeight = 360.0F;
+constexpr float graphLeastHeight = 400.0F;
+/// The row of the storage, under those of the backends, and how many weights files it shows at most.
+constexpr std::size_t graphStorageRow = graphRows.size() + 1;
+constexpr std::size_t graphWeightsShown = 8;
 
 /// The colours of this view, as a word reads: opacity, red, green, blue. The ends are those of the view of an experiment.
 struct GraphColours {
@@ -41,6 +44,7 @@ struct GraphColours {
     static constexpr std::uint32_t given = 0xFF58A6FFU;
     static constexpr std::uint32_t predicts = 0xFF58A6FFU; ///< A predictor that learns nothing, and the one it is compared with: as their lines in the chart of the errors.
     static constexpr std::uint32_t compared = 0xFFF2CC60U;
+    static constexpr std::uint32_t storage = 0xFFD2A8FFU; ///< What is read of a file.
     static constexpr std::uint32_t place = 0xFF2F3B48U;  ///< A place a brick can take: faint.
     static constexpr std::uint32_t device = 0xFF55626FU; ///< Around the rows of a device.
 };
@@ -55,11 +59,11 @@ struct GraphGrid {
     static constexpr std::size_t programRows = 3;
     Area where{};
 
-    [[nodiscard]] float rowHeight() const noexcept { return (where.height - 2.0F * pad - 2.0F * apart) / static_cast<float>(graphRows.size() + programRows); }
+    [[nodiscard]] float rowHeight() const noexcept { return (where.height - 2.0F * pad - 3.0F * apart) / static_cast<float>(graphRows.size() + programRows + 1); }
     [[nodiscard]] float heightOf(std::size_t row) const noexcept { return row == 0 ? static_cast<float>(programRows) * rowHeight() : rowHeight(); }
     [[nodiscard]] float columnWidth() const noexcept { return (where.width - 2.0F * pad - told - 4.0F * gap) / 5.0F; }
     [[nodiscard]] float top(std::size_t row) const noexcept {
-        const float between = row == 0 ? 0.0F : computesOnACard(graphRows[row - 1].first) ? 2.0F * apart : apart;
+        const float between = row == 0 ? 0.0F : row == graphStorageRow ? 3.0F * apart : computesOnACard(graphRows[row - 1].first) ? 2.0F * apart : apart;
         return where.y + pad + between + static_cast<float>(row == 0 ? 0 : row - 1 + programRows) * rowHeight();
     }
     [[nodiscard]] float left(std::size_t column) const noexcept { return where.x + pad + told + static_cast<float>(column) * (columnWidth() + gap); }
@@ -78,6 +82,12 @@ struct GraphGrid {
         const Area first = box(1, 1);
         const Area last = box(graphRows.size(), 3);
         return {first.x, first.y, last.x + last.width - first.x, last.y + last.height - first.y};
+    }
+    /// One of `of` weights files side by side in the storage, under the bricks and what is given.
+    [[nodiscard]] Area file(std::size_t at, std::size_t of) const noexcept {
+        const Area first = box(graphStorageRow, 1);
+        const float each = (left(4) + columnWidth() - first.x + 6.0F) / static_cast<float>(std::max<std::size_t>(of, 1));
+        return {first.x + static_cast<float>(at) * each, first.y, each - 6.0F, first.height};
     }
     /// One of `of` places on top of each other in a column of the program.
     [[nodiscard]] Area part(std::size_t column, std::size_t at, std::size_t of) const noexcept {
@@ -115,6 +125,9 @@ struct GraphOffers {
     std::vector<GraphOffer> compared; ///< The same, under it: the one run on the same frames to compare with is joined.
     std::optional<GraphOffer> learned{}; ///< The learned model, when there are weights for one.
     std::vector<GraphOffer> outputs;
+    std::vector<GraphOffer> weights{}; ///< The weights files of the folder of those of the session, `graphWeightsShown` at most.
+    std::size_t weightsLeftOut{0};     ///< And how many more the folder holds, which the panel offers.
+    std::string file{};                ///< The name of what the source reads, when it reads something.
     std::optional<BricksPlaced> bricks{}; ///< Who computes each brick of a learned model. Nothing for another model.
     GuideKind guide{GuideKind::None};     ///< What guides the simulated arm, when it is joined.
 };
@@ -155,11 +168,45 @@ constexpr std::string_view firstFile = "first";
 /// The predictors that learn nothing, in the order of their columns, by the words of their places.
 constexpr std::array<std::pair<ModelKind, std::string_view>, 3> graphRules{{{ModelKind::Persistence, "persistence"}, {ModelKind::Linear, "linear"}, {ModelKind::Shift, "shifted"}}};
 
+/// The weights files a session can be given from its graph, those of the folder of its own: `files` as `weightsBeside` tells them. Each has
+/// for words what tells its name from the others. When there are too many, those around the one in force are kept.
+[[nodiscard]] std::vector<GraphOffer> graphWeights(const Options& options, const FilesOffered& files) {
+    std::vector<std::string> names = files.names;
+    const std::string inForce = options.weights.filename().string();
+    if (names.size() > graphWeightsShown) {
+        const auto at = static_cast<std::size_t>(std::ranges::find(names, inForce) - names.begin());
+        const std::size_t first = std::min(at - std::min(at, graphWeightsShown / 2), names.size() - graphWeightsShown);
+        names = std::vector(names.begin() + static_cast<std::ptrdiff_t>(first), names.begin() + static_cast<std::ptrdiff_t>(first + graphWeightsShown));
+    }
+    std::size_t same = 0;
+    if (names.size() > 1) {
+        // What all the names start with, up to a mark that ends a word of it.
+        const std::string& one = names.front();
+        while (same < one.size() && std::ranges::all_of(names, [&](const std::string& name) { return same < name.size() && name[same] == one[same]; })) {
+            ++same;
+        }
+        while (same > 0 && !std::string_view{"-_ ."}.contains(one[same - 1])) {
+            --same;
+        }
+    }
+    std::vector<GraphOffer> weights;
+    for (const std::string& name : names) {
+        const std::string stem = std::filesystem::path{name}.stem().string();
+        weights.push_back({.words = stem.size() > same ? stem.substr(same) : stem, .control = "experiment:weights", .value = name, .joined = options.model == ModelKind::Learned && name == inForce});
+    }
+    return weights;
+}
+
 /// What the graph offers of a session made of `options`. `models` are those the session offers, and `comparable` those it can be
 /// compared with; what is in force is a place in any case.
 [[nodiscard]] GraphOffers graphOffers(const Options& options, std::optional<BricksPlaced> bricks, const std::optional<RecorderShown>& recorder = {}, bool canRecord = false,
-                                      std::span<const ModelKind> models = {}, std::span<const ModelKind> comparable = {}) {
+                                      std::span<const ModelKind> models = {}, std::span<const ModelKind> comparable = {}, const FilesOffered& weights = {}) {
     GraphOffers offers{.sources = graphSources(options), .rules = {}, .compared = {}, .outputs = graphOutputs(options, recorder, canRecord), .bricks = std::move(bricks), .guide = options.robot ? options.guide : GuideKind::None};
+    offers.weights = graphWeights(options, weights);
+    offers.weightsLeftOut = weights.found - std::min(weights.found, offers.weights.size());
+    if (!makesItsFrames(options)) {
+        offers.file = withoutMark(options.input).filename().string();
+    }
     for (const auto& [kind, words] : graphRules) {
         if (options.model == kind || std::ranges::contains(models, kind)) {
             offers.rules.push_back({.words = std::string{words}, .control = "model", .value = std::string{toString(kind)}, .joined = options.model == kind});
@@ -202,7 +249,7 @@ struct GraphPlace {
     return static_cast<std::size_t>(found - graphRules.begin());
 }
 
-/// Every place of the view: the sources, the predictors, each brick of a learned model on each backend, and what the session gives. None in a view too small to have any.
+/// Every place of the view: the sources, the predictors, each brick of a learned model on each backend, the weights files, and what the session gives. None in a view too small to have any.
 [[nodiscard]] std::vector<GraphPlace> graphPlaces(Area where, const GraphOffers& offers) {
     const std::optional<BricksPlaced>& placed = offers.bricks;
     const GraphGrid grid{where};
@@ -222,6 +269,9 @@ struct GraphPlace {
     }
     if (offers.learned && !offers.learned->joined) {
         places.push_back({.box = grid.bricks(), .offer = *offers.learned}); // its bricks have no place until it is joined
+    }
+    for (std::size_t at = 0; at < offers.weights.size(); ++at) {
+        places.push_back({.box = grid.file(at, offers.weights.size()), .offer = offers.weights[at]});
     }
     for (std::size_t row = 0; placed && row < graphRows.size(); ++row) {
         for (std::size_t brick = 0; brick < graphBricks.size(); ++brick) {
@@ -323,6 +373,15 @@ struct GraphMove {
                                                                                      : std::format("{}, run on the same frames beside the model: it changes nothing the session measures, and is no part of an experiment. A press takes it away",
                                                                                                    graphRules[graphRuleColumn(*compared)].second));
     }
+    if (!offers.weights.empty()) {
+        const auto read = std::ranges::find(offers.weights, true, &GraphOffer::joined);
+        drawing.rows.emplace_back("Weights", std::format("{}. A press on a file gives its weights to the learned model, and the session starts again{}",
+                                                         read != offers.weights.end() ? std::format("read from {} when the session was made, and kept where each brick is computed", read->value) : std::string{"none is read: the model is a rule"},
+                                                         offers.weightsLeftOut != 0 ? std::format(". {} more are in the folder: the panel offers them", offers.weightsLeftOut) : std::string{}));
+    }
+    if (!offers.file.empty()) {
+        drawing.rows.emplace_back("Read", std::format("{}, from which the source takes its frames", offers.file));
+    }
     const auto output = [&](std::string_view name) { return std::ranges::find(offers.outputs, name, &GraphOffer::words); };
     drawing.rows.emplace_back("Gives", "the error of each frame predicted, scored against the frame observed before the model is shown it");
     if (const auto arm = output("the arm"); arm != offers.outputs.end()) {
@@ -371,6 +430,8 @@ struct GraphMove {
     device(0, 0);
     device(1, onProcessor);
     device(onProcessor + 1, graphRows.size());
+    device(graphStorageRow, graphStorageRow);
+    inMiddle("storage\nfiles", where.x + 10.0F, grid.top(graphStorageRow), grid.left(0) - 4.0F, grid.top(graphStorageRow) + grid.rowHeight());
     inMiddle("the program\nits memory", where.x + 10.0F, grid.top(0), grid.left(0) - 4.0F, grid.top(0) + grid.heightOf(0));
     for (std::size_t row = 0; row < graphRows.size(); ++row) {
         inMiddle(std::string{graphRows[row].second}, where.x + 10.0F, grid.top(row + 1), grid.left(0) - 4.0F, grid.top(row + 1) + grid.rowHeight());
@@ -439,6 +500,22 @@ struct GraphMove {
         line(besideSource - 9.0F, under, besideSource - 9.0F, back, GraphColours::given);
         line(besideSource - 9.0F, back, source.x + source.width, back, GraphColours::given);
         arrow(source.x + source.width, back, -5.0F, GraphColours::given);
+    }
+    // What is read of files: the one of the source, straight up to it, and the weights.
+    if (!offers.file.empty()) {
+        const Area box = grid.box(graphStorageRow, 0);
+        outlined(box, GraphColours::storage, 1.8F);
+        inMiddle(offers.file, box.x + 3.0F, box.y, box.x + box.width - 3.0F, box.y + box.height);
+        const float middle = box.x + 0.5F * box.width;
+        const float to = source.y + source.height;
+        line(middle, box.y, middle, to, GraphColours::storage);
+        line(middle - 3.5F, to + 5.0F, middle, to, GraphColours::storage);
+        line(middle + 3.5F, to + 5.0F, middle, to, GraphColours::storage);
+    }
+    for (std::size_t at = 0; at < offers.weights.size(); ++at) {
+        const Area box = grid.file(at, offers.weights.size());
+        outlined(box, offers.weights[at].joined ? GraphColours::storage : GraphColours::place, offers.weights[at].joined ? 1.8F : 1.0F);
+        inMiddle(offers.weights[at].words, box.x + 2.0F, box.y, box.x + box.width - 2.0F, box.y + box.height);
     }
     // From the right of a box along, down or up in the space before the box it goes to, and into it.
     const auto joined = [&](Area from, Area to, float leaves, float enters, float aside, std::uint32_t colour) {
@@ -517,6 +594,19 @@ struct GraphMove {
             }
             ends[brick + 1] = box;
             node(box, colours[brick], timed ? std::format("{}\n{:.3f} ms", graphBricks[brick], times->seconds[brick] * 1e3) : std::string{graphBricks[brick]});
+        }
+    }
+    if (const auto read = std::ranges::find(offers.weights, true, &GraphOffer::joined); read != offers.weights.end()) {
+        // The weights go to each brick, once, when the session is made: along over the files, then up beside each column.
+        const Area box = grid.file(static_cast<std::size_t>(read - offers.weights.begin()), offers.weights.size());
+        const float along = grid.top(graphStorageRow) - 0.5F * GraphGrid::apart;
+        const float middle = box.x + 0.5F * box.width;
+        const auto beside = [&](std::size_t brick) { return ends[brick].x - 0.5F * GraphGrid::gap - 9.0F; };
+        line(middle, box.y, middle, along, GraphColours::storage);
+        line(std::min(middle, beside(1)), along, std::max(middle, beside(3)), along, GraphColours::storage);
+        for (std::size_t brick = 1; brick <= graphBricks.size(); ++brick) {
+            const float enters = ends[brick].y + 0.85F * ends[brick].height;
+            path({{beside(brick), along}, {beside(brick), enters}, {ends[brick].x, enters}}, GraphColours::storage);
         }
     }
     for (const GraphMove& move : moves) {

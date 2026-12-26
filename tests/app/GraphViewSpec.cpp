@@ -288,4 +288,72 @@ const speclab::Register offersThePredictors{"The graph of a session offers the m
         .Execute();
 }};
 
+const speclab::Register offersTheWeights{"The graph of a session shows the files it reads and the weights it can be given", "app,unit", [] {
+    return speclab::Test("APP-GRAPH-005")
+        .Then("each weights file of the folder has a place, by what tells its name from the others, and the one read is joined to every brick wherever it is computed; with a rule none is read; of a folder that holds many, those around the one in force are shown and the view says how many are not; the file of the source is joined to it, and a source that makes its frames has none", [] {
+            const Area where{5.0F, 6.0F, 900.0F, 460.0F};
+            Options options;
+            options.source = SourceKind::Simulated;
+            options.model = ModelKind::Learned;
+            options.weights = "somewhere/patch-predictor-v2.safetensors";
+            const auto wordsOf = [](const std::vector<GraphOffer>& weights) {
+                std::vector<std::string> words;
+                for (const GraphOffer& one : weights) {
+                    words.push_back((one.joined ? "*" : "") + one.words);
+                }
+                return words;
+            };
+            const FilesOffered three{.names = {"patch-predictor-v1.safetensors", "patch-predictor-v2.safetensors", "patch-predictor-v3-trial.safetensors"}, .found = 3};
+            Assertions::assertTrue(wordsOf(graphWeights(options, three)) == std::vector<std::string>{"v1", "*v2", "v3-trial"}, "a file is told by what its name does not share");
+            Assertions::assertTrue(wordsOf(graphWeights(options, {.names = {"patch-predictor-v2.safetensors"}, .found = 1})) == std::vector<std::string>{"*patch-predictor-v2"}, "alone, by its whole name");
+            Assertions::assertTrue(wordsOf(graphWeights(options, {.names = {"patch.safetensors", "patch-predictor-v2.safetensors"}, .found = 2})) == std::vector<std::string>{"patch", "*patch-predictor-v2"}, "and names that share no whole word are not cut");
+            FilesOffered many;
+            for (int number = 10; number < 40; ++number) {
+                many.names.push_back(std::format("run-{}.safetensors", number));
+            }
+            many.found = 45;
+            for (const int number : {10, 13, 25, 38, 39}) {
+                options.weights = std::format("somewhere/run-{}.safetensors", number);
+                const GraphOffers offers = graphOffers(options, std::nullopt, {}, false, {}, {}, many);
+                Assertions::require(offers.weights.size() == graphWeightsShown && std::ranges::count(offers.weights, true, &GraphOffer::joined) == 1 && std::ranges::find(offers.weights, true, &GraphOffer::joined)->words == std::to_string(number) && offers.weightsLeftOut == 45 - graphWeightsShown,
+                                    "the one in force is among those shown, wherever it is in the folder: {}", number);
+            }
+
+            // The lines in the colour of the storage that end on the left of each brick.
+            ConductedWith with;
+            with.stream.geometry = {128, 128};
+            with.bricks = BricksShown{.bricks = {.patch = 8, .pixels = 64, .latent = 32, .encoderHidden = 128, .predictorInputs = 128, .predictorHidden = 128, .decoderHidden = 128}, .geometry = {128, 128}, .computedBy = "what computes them"};
+            options.weights = "somewhere/patch-predictor-v2.safetensors";
+            const auto drawnOf = [&](const GraphOffers& offers) { return drawGraph(where, with, "a model", offers); };
+            const auto reaches = [](const DeviceDrawing& drawn, float x, float from, float to) {
+                return std::ranges::any_of(drawn.shapes, [&](const Shape& shape) { return shape.kind == Shape::Kind::Line && shape.colour == GraphColours::storage && shape.x1 == x && shape.y1 >= from && shape.y1 <= to; });
+            };
+            const GraphGrid grid{where};
+            for (const auto& [kind, name] : graphRows) {
+                const GraphOffers offers = graphOffers(options, BricksPlaced{.on = {kind, BackendKind::Avx2, kind}}, {}, false, {}, {}, three);
+                const DeviceDrawing drawn = drawnOf(offers);
+                for (std::size_t brick = 0; brick < graphBricks.size(); ++brick) {
+                    const Area box = grid.box(*graphRowOf(offers.bricks->on[brick]), brick + 1);
+                    Assertions::require(reaches(drawn, box.x, box.y, box.y + box.height), "the weights go to the {}", graphBricks[brick]);
+                }
+                for (const Shape& shape : drawn.shapes) {
+                    Assertions::require(std::min(shape.x0, shape.x1) >= where.x && std::max(shape.x0, shape.x1) <= where.x + where.width && std::max(shape.y0, shape.y1) <= where.y + where.height, "a shape is in the view");
+                }
+            }
+            options.model = ModelKind::Persistence;
+            const GraphOffers rule = graphOffers(options, std::nullopt, {}, false, {}, {}, three);
+            const DeviceDrawing ruled = drawnOf(rule);
+            Assertions::assertTrue(std::ranges::none_of(rule.weights, &GraphOffer::joined) && std::ranges::none_of(ruled.shapes, [](const Shape& shape) { return shape.colour == GraphColours::storage; }) &&
+                                       std::ranges::any_of(ruled.rows, [](const auto& row) { return row.first == "Weights" && row.second.starts_with("none is read"); }),
+                                   "a rule reads no weights, and a file offered then is one to press");
+            options.source = SourceKind::Replay;
+            options.input = "elsewhere/loop.wbrec";
+            const GraphOffers reading = graphOffers(options, std::nullopt);
+            const DeviceDrawing read = drawnOf(reading);
+            const Area source = grid.part(0, reading.sources.size() - 1, reading.sources.size());
+            Assertions::assertTrue(reading.file == "loop.wbrec" && reaches(read, source.x + 0.5F * source.width, source.y + source.height - 1.0F, source.y + source.height + 1.0F), "the file of the source goes to it");
+        })
+        .Execute();
+}};
+
 } // namespace

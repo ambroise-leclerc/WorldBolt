@@ -1123,7 +1123,22 @@ private:
     [[nodiscard]] static Area graphCorner(float width, float height) { return {8.0F, 0.5F * height - 8.0F, 0.6F * width, 0.5F * height}; }
 
     /// What the graph offers of the session as it stands.
-    [[nodiscard]] GraphOffers graphOffered() const { return graphOffers(conductor_.assembled(), conductor_.bricksPlaced(), conductor_.state().recorder, conductor_.canRecord(), conductor_.offered(), conductor_.comparable()); }
+    [[nodiscard]] GraphOffers graphOffered() const {
+        const Options options = conductor_.assembled();
+        FilesOffered weights;
+        {
+            // The folder of the weights is read once a second at most: a window draws many times between two frames.
+            const auto now = std::chrono::steady_clock::now();
+            const std::lock_guard lock{mutex_};
+            if (!weightsAsked_ || now - *weightsAsked_ >= std::chrono::seconds{1} || weightsOf_ != options.weights) {
+                weights_ = weightsBeside(options.weights);
+                weightsOf_ = options.weights;
+                weightsAsked_ = now;
+            }
+            weights = weights_;
+        }
+        return graphOffers(options, conductor_.bricksPlaced(), conductor_.state().recorder, conductor_.canRecord(), conductor_.offered(), conductor_.comparable(), weights);
+    }
 
     /// The graph of the session as it is now, in an area.
     [[nodiscard]] DeviceDrawing graphDrawn(Area where, std::string_view model) const {
@@ -1139,7 +1154,7 @@ private:
     /// Whether a choice of the experiment can be made now: any of them with the view of the experiment, and with the
     /// graph those its places stand for.
     [[nodiscard]] bool choiceIsShown(std::string_view choice) const {
-        return floatingAt("experiment").open || (floatingAt("graph").open && (choice == "source" || choice == "recording" || choice == "arm" || choice == "guide"));
+        return floatingAt("experiment").open || (floatingAt("graph").open && (choice == "source" || choice == "recording" || choice == "arm" || choice == "guide" || choice == "weights"));
     }
 
     /// The title a view that floats has in the window.
@@ -1456,6 +1471,9 @@ private:
     mutable ArmEye armEye_{ArmEye::Line};              ///< From where the arm is looked at. Under the mutex.
     mutable std::size_t pathAt_{0};                    ///< The station of the path that is explained. Under the mutex.
     mutable std::string graphRefused_;                 ///< Why the place of the graph pressed last was not joined. Under the mutex.
+    mutable FilesOffered weights_;                     ///< The weights files beside those of the session, as last read. Under the mutex.
+    mutable std::filesystem::path weightsOf_;          ///< The weights of the session they are beside. Under the mutex.
+    mutable std::optional<std::chrono::steady_clock::time_point> weightsAsked_; ///< When they were last read. Under the mutex.
     mutable std::set<std::string> asked_;              ///< The views the page is asked to open. Under the mutex.
     mutable std::string candidateInSession_;           ///< The step of the candidate whose weights are the learned model of the session. Under the mutex.
     mutable std::map<std::string, Area> drawn_;        ///< The size other views that float were last drawn at. Under the mutex.

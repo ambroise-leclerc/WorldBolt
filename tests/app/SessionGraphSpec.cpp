@@ -317,4 +317,60 @@ const speclab::Register joinsAModelInTheGraph{"A model pressed in the graph of a
         .Execute();
 }};
 
+const speclab::Register joinsWeightsInTheGraph{"Weights pressed in the graph of a session are those of its learned model", "app,integration", [] {
+    return speclab::Test("APP-WINDOW-022")
+        .Then("the files beside the weights of the session have a place, a file added while the window is open among them; one that is pressed is read and its model predicts, even when a rule did, with its bricks where they were; the terms the file states are said by the window; one that holds no weights leaves the session as it was, and the graph says why", [] {
+            const TempFile folder{"weights-folder"};
+            std::filesystem::create_directories(folder.path());
+            std::filesystem::copy_file(sixth, folder.path() / "a-v6.safetensors");
+            std::filesystem::copy_file(sixth.parent_path() / "restricted" / "patch-predictor-v8.safetensors", folder.path() / "a-v8.safetensors");
+            Options options;
+            options.source = SourceKind::Simulated;
+            options.geometry = {64, 64};
+            options.frames = 0;
+            options.model = ModelKind::Learned;
+            options.weights = folder.path() / "a-v6.safetensors";
+            options.backend = BackendKind::Reference;
+            const auto conductor = conducting(options);
+            if (!conductor) {
+                return;
+            }
+            Places places{{}};
+            const SessionScene scene{*conductor, places, nullptr, false};
+            beats(*conductor, 2);
+            Assertions::require(scene.drawToHost("", 1200, 800).has_value(), "the scene must be drawn");
+            Assertions::assertTrue(!described(scene, "experiment:weights"), "closed, the graph offers no weights");
+            scene.placeInset("graph", true, 0.1, 0.3, 0.7, 0.6);
+            const auto press = [&](std::string_view words) {
+                const auto all = graphPlaces({120.0F, 240.0F, 840.0F, 480.0F}, graphOffers(conductor->assembled(), conductor->bricksPlaced(), {}, false, conductor->offered(), conductor->comparable(), weightsBeside(conductor->assembled().weights)));
+                const auto place = std::ranges::find(all, words, [](const GraphPlace& one) -> std::string_view { return one.offer.words; });
+                Assertions::require(place != all.end(), "'{}' has a place", words);
+                scene.point("", static_cast<double>(place->box.x + 0.5F * place->box.width) / 1200.0, static_cast<double>(place->box.y + 0.5F * place->box.height) / 800.0);
+            };
+            const auto rowOf = [&](std::string_view label) {
+                for (const window::Inset& inset : scene.insets()) {
+                    if (inset.id == "graph") {
+                        const auto found = std::ranges::find(inset.rows, label, [](const window::Row& row) -> std::string_view { return row.label; });
+                        return found != inset.rows.end() ? found->value : std::string{};
+                    }
+                }
+                return std::string{};
+            };
+            Assertions::assertTrue(described(scene, "experiment:weights") && scene.terms().empty(), "open, it does");
+            press("v8");
+            Assertions::assertTrue(conductor->state().starts == 2 && conductor->assembled().weights.filename() == "a-v8.safetensors" && !scene.terms().empty() && rowOf("Weights").starts_with("read from a-v8.safetensors"),
+                                   "the other weights predict, and the window says their terms");
+            Assertions::require(scene.act("model", "persistence").has_value(), "a rule predicts");
+            press("v6");
+            Assertions::assertTrue(conductor->state().starts == 4 && conductor->state().kind == ModelKind::Learned && conductor->bricksPlaced()->on[0] == BackendKind::Reference && scene.terms().empty(), "weights that are pressed predict again, computed where they were");
+            beats(*conductor, 3);
+            std::ofstream{folder.path() / "a-none.safetensors"} << "no weights";
+            std::this_thread::sleep_for(std::chrono::milliseconds{1050}); // the folder is read once a second at most
+            press("none");
+            Assertions::assertTrue(conductor->state().starts == 4 && conductor->state().steps == 3 && conductor->assembled().weights.filename() == "a-v6.safetensors" && rowOf("Refused").starts_with("the place that was pressed last was not joined: "),
+                                   "a file that holds none leaves the session as it was, and the graph says why");
+        })
+        .Execute();
+}};
+
 } // namespace

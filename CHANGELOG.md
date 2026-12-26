@@ -42,6 +42,8 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
 - Version 8 of the patch predictor, the first trained on acquired images as well as simulated ones, in `models/restricted/`
   with the credit its licence asks for. On four volunteers it never saw it is below persistence, by 11 to 22 %; a linear filter
   fitted on the same images does better than it, and the document says so.
+- The graph of a session has a row for the storage: the file its source reads, and the weights files beside its own, which
+  are given to the learned model by pressing them.
 - In the graph of a session, the predictors that learn nothing and the learned model are joined by pressing their places,
   and so is the predictor the model is compared with, which is drawn beside it. A view that is opened comes above the
   other panels, at a size it can be read at.
