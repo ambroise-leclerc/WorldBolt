@@ -42,6 +42,7 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
 - Version 8 of the patch predictor, the first trained on acquired images as well as simulated ones, in `models/restricted/`
   with the credit its licence asks for. On four volunteers it never saw it is below persistence, by 11 to 22 %; a linear filter
   fitted on the same images does better than it, and the document says so.
+- `worldbolt-train --margin N` trains a patch predictor whose encoder sees N pixels around each patch, and `--latent N` one of another size.
 - The engine computes a patch predictor whose encoder sees a margin of pixels around each patch, from weights of a third format.
 - `worldbolt-train --where WEIGHTS... --on RECORDING...` says where the error of a model is, by how far a pixel is from the edge of
   its patch, beside persistence and the fitted filter, and by how much the image changed around it: half of what version 8 lacks on acquired images is
