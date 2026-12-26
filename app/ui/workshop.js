@@ -252,11 +252,13 @@
         while (busy) await new Promise(resolve => setTimeout(resolve, 5));
         // Asked twice, a session starts again twice and ends the same: when the link is lost before the answer, it is asked again.
         let answer;
+        let interrupted = false;
         busy = true; // no step is asked meanwhile
         while (answer === undefined) {
             try { answer = await call("workshop.restart", modelSelect.value); } catch (error) {
                 stopped(error);
                 if (error?.code !== "webfront.disconnected") { busy = false; return; }
+                interrupted = true;
                 await new Promise((later) => setTimeout(later, 250));
             }
         }
@@ -272,9 +274,15 @@
         say("");
         for (const key of Object.keys(figures)) figures[key].textContent = "-";
         for (const view of [observedView, predictedView, errorView]) paint(view, []);
-        running = wasRunning;
+        running = wasRunning && !interrupted;
         refreshControls();
-        if (running) loop(); else await step();
+        if (interrupted) {
+            say("The link with the program was lost, then made again. The session is at its first frame, and paused: Run goes on with it.");
+        } else if (running) {
+            loop();
+        } else {
+            await step();
+        }
     };
 
     runButton.addEventListener("click", () => {
