@@ -33,6 +33,7 @@ target_sources(worldbolt_app_support
             Workbench.cppm
             Loop.cppm
             Latents.cppm
+            VideoPhase.cppm
             Train.cppm
             TrainingWatch.cppm
             Dataset.cppm)

@@ -39,6 +39,9 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- `--video-phase FIT:TEST`: the tokens of a video model asked for the phase of the simulated cavity by a straight
+  line. V-JEPA 2 ViT-L holds it in the tokens of what it saw (4.6 degrees away, 3.8 from the pixels) and by half
+  in those it predicts (47 degrees, chance being 90).
 - `worldbolt --video-ahead FILE --backend NAME`: a video model scored in its latent space on clips of a source,
   beside two predictors that learn nothing. V-JEPA 2 ViT-L, as published, beats the last tokens seen given
   again and not the mean of those seen, on the simulated and the synthetic source.

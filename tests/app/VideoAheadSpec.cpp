@@ -3,18 +3,22 @@
 //
 // WorldBolt - tests/app
 // Role: scenarios for the score of a video model in its latent space: the errors, computed again
-//       here from the tokens; what is given to the model and when; the clips taken of a source.
+//       here from the tokens; what is given to the model and when; the clips taken of a source; and what its tokens tell of the
+//       phase of the simulated cavity.
 
 import std;
 import speclab;
 import worldbolt.core;
 import worldbolt.sources;
+import worldbolt.sources.simulated;
 import worldbolt.models.video;
 import worldbolt.compute.tensor;
 import worldbolt.compute.backend;
 import worldbolt.compute.safetensors;
 import worldbolt.app.options;
+import worldbolt.app.latents;
 import worldbolt.app.videoahead;
+import worldbolt.app.videophase;
 
 #include "../TempFile.hpp"
 #include "../models/SmallEncoder.hpp"
@@ -119,6 +123,37 @@ const speclab::Register scoredOnClips{"A video model is scored in its latent spa
             Assertions::assertTrue(!measureVideoAhead(weights, encoding, predicting, longer, *clips, backend).has_value(), "clips of another number of frames");
             const ClipShape odd{.seen = 5, .ahead = 3, .every = 1, .side = 6};
             Assertions::assertTrue(!measureVideoAhead(weights, encoding, predicting, odd, *clips, backend).has_value(), "five frames are no whole number of times of two");
+        })
+        .Execute();
+}};
+
+const speclab::Register asksThePhase{"The tokens of a video model are asked for the phase of the cavity's cycle", "app,integration", [] {
+    return speclab::Test("APP-VIDEO-002")
+        .Then("from the pixels of two frames at once the phase is told, and from the tokens of a small model far better than by chance; it is the same twice; the errors by time ahead have the mean that is given; clips that serve both to fit and to try are refused", [] {
+            const compute::WeightsFile weights = smallModel();
+            const ClipShape shape{.seen = 4, .ahead = 4, .every = 4, .side = 16};
+            const VideoPhaseConditions conditions{.fitClips = 24, .testClips = 8, .ridge = 1e-3};
+            SimulatedUltrasoundConfig config;
+            config.geometry = {32, 32};
+            const auto backend = std::make_shared<const compute::ReferenceBackend>();
+            const auto ask = [&](const VideoPhaseConditions& of) { return measureVideoPhase(weights, {.heads = 2}, {.heads = 3}, shape, config, of, backend); };
+            const auto measured = ask(conditions);
+            Assertions::require(measured.has_value(), "the tokens must be asked: {}", measured ? "" : measured.error().message);
+            std::println("a small video model of made-up weights: seen {:.1f} degrees, predicted {:.1f}, pixels {:.1f}", measured->seen.degrees, measured->predicted.degrees, measured->pixels.degrees);
+            Assertions::assertTrue(measured->fitted == 24 * 2 && measured->tested == 8 * 2 && measured->seen.features == 28 && measured->predicted.features == 28 && measured->pixels.features == 8,
+                                   "a row for each time of two frames: a token, or the pixels of a patch of two frames");
+            Assertions::assertTrue(measured->pixels.degrees < 45.0, "two frames say how large the cavity is and whether it grows");
+            Assertions::assertTrue(measured->seen.degrees < 45.0, "and so do the tokens made from them, even of weights that learnt nothing");
+            Assertions::require(measured->predictedByTime.size() == 2, "two times ahead");
+            Assertions::assertNear(measured->predicted.degrees, (measured->predictedByTime[0] + measured->predictedByTime[1]) / 2.0, 1e-9, "the mean of the times ahead");
+            const auto again = ask(conditions);
+            Assertions::assertTrue(again.has_value() && again->seen.degrees == measured->seen.degrees && again->predicted.degrees == measured->predicted.degrees, "nothing in it is left to chance");
+            const std::string text = describeVideoPhase(*measured, shape, conditions, 30.0);
+            Assertions::assertTrue(text.contains("fitted on 24 clips and tried on 8 others, of other tissue: 48 rows and 16") && text.contains("0.27 s ahead") && text.contains("a line that tells nothing is 90 degrees away"),
+                                   std::format("what was fitted, tried and told is said: {}", text));
+            for (const VideoPhaseConditions& wrong : {VideoPhaseConditions{.fitClips = 1}, VideoPhaseConditions{.testClips = 0}, VideoPhaseConditions{.fitClips = 10, .fitSeed = 1, .testSeed = 10}}) {
+                Assertions::assertTrue(!ask(wrong).has_value(), "too few clips, or clips that serve both to fit and to try");
+            }
         })
         .Execute();
 }};
