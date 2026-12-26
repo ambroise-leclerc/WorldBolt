@@ -204,8 +204,28 @@ looks 1 frame further; off centre along the line, on average, and at worst:
 - **What is lost is lost while nothing is seen.** The guidance finds no cavity where there is none, but for a few frames as it leaves, and
   keeps the last command: at worst the arm is then farther from the cavity than one that never moved.
 - Looking further helps up to the frame where the cavity is lost, and no guide goes on from there. One that learned how the tissue moves could:
-  **that was not tried**.
+  **that was not tried** then, and is below.
 - Over the uneven drift along the line (4 mm, 2.5 s) the same holds: learning, 0.22, 0.23, 0.50, 1.28 and 1.82 mm on the five rows.
+
+*(added on 2026-12-26)* **Going on by what was learned is worth it over a regular drift, and not over an uneven one that is lost for long.** With
+`--go-on-unseen` a guide that learns does not wait while it finds no cavity: it takes it to go on as it learned, and commands the arm there.
+Persistence, 1 frame further, learning, 8 runs of 300 frames, seeds 201 to 208, which chose nothing; off centre on average, the arm waiting, then going on:
+
+| Across the plane, in 5 s | Frames gone on | Regular, 4 s | Uneven, 4 s | Uneven, 2.5 s |
+|---|---|---|---|---|
+| none | 0 | 0.12, 0.12 mm | 0.15, 0.15 mm | 0.22, 0.22 mm |
+| 8 mm | 47 to 49 | 0.28, **0.20** mm | 0.28, **0.23** mm | 0.55, **0.47** mm |
+| 10 mm | 105 | 1.17, **0.73** mm | **0.91**, 0.96 mm | **1.27**, 1.32 mm |
+| 14 mm | 89 | 1.76, **1.21** mm | **1.34**, 1.41 mm | 1.78, **1.65** mm |
+
+- **A short loss is gone through on every drift**, a long one on the regular drift only. How an uneven drift goes on is not in what was seen of it.
+- The differences of 0.05 to 0.13 mm over the uneven drifts with 10 and 14 mm go one way and the other: on seeds 101 to 108, on which it was made, one more of the
+  four was for going on. None is a finding.
+- **At worst it is no nearer**: 5.7 mm against 6.4 on the regular drift with 10 mm, 7.1 against 7.1 with 14 mm. The first time the cavity leaves, in the first second, nothing was learned yet, and
+  the arm waits.
+- **The first version ran away**: up to 55 mm off centre. Steps foreseen from steps foreseen grew without end, and the first command after the cavity
+  came back rested on them. What is foreseen is now kept where the cavity was ever seen, and so are the commands until enough steps were seen again.
+- It is off by default.
 
 Two things in it were not expected. Guiding by the predicted frame of the simplest model costs
 little against guiding with no delay: the arm takes about three frames to settle, and that, not

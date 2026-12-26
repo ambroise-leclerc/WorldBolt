@@ -36,6 +36,7 @@ struct LoopConditions {
     /// model predicts: 0, at that frame.
     std::uint32_t ahead{0};
     Anticipation by{Anticipation::GoesOn};     ///< And how it finds where the cavity will be then.
+    bool goOnUnseen{false};                       ///< Whether a guide that learns goes on while it finds no cavity.
     std::optional<TissueDrift> outOfPlane{};      ///< How the tissue also drifts across the plane of the image.
     std::uint32_t commandDelay{0};                ///< The frames a command takes to reach the arm.
     unsigned workers{1};                          ///< Threads: a run is computed alone, and the result does not depend on them.
@@ -120,6 +121,7 @@ struct LoopDifference {
         MetricsSink metrics;
         GuidanceSink guidance{probe, conditions.look, column};
         guidance.lookAhead(**model, conditions.ahead, conditions.by);
+        guidance.goOnUnseen(conditions.goOnUnseen);
         guidance.delayCommands(conditions.commandDelay);
         guidance.knowCavity(config);
         session.attach(metrics);

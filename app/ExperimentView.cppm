@@ -50,7 +50,7 @@ constexpr std::string_view noFurther = "0"; ///< The answer of a guidance that l
 /// answers and the one in force. A choice that the options do not allow is not offered: the scene
 /// of a source that is no simulation, the backend of a model that learned nothing.
 struct ExperimentChoice {
-    std::string id;    ///< "source", "recording", "scene", "cavities", "second", "probe", "arm", "drift", "out", "guide", "ahead", "late", "weights", "backend".
+    std::string id;    ///< "source", "recording", "scene", "cavities", "second", "probe", "arm", "drift", "out", "guide", "ahead", "unseen", "late", "weights", "backend".
     std::string label;
     std::vector<std::pair<std::string, std::string>> answers; ///< The value sent back, and its words. Empty: a button.
     std::string value; ///< The answer in force.
@@ -389,6 +389,12 @@ struct ExperimentOpened {
                 }
                 choices.push_back(std::move(ahead));
             }
+            if (options.anticipate != 0 && options.anticipateBy == Anticipation::Learns) { // the only guide that knows how the cavity moves
+                choices.push_back({.id = "unseen",
+                                   .label = "While no cavity is found",
+                                   .answers = {{"waits", "the arm waits"}, {"goes", "it goes on by what was learned"}},
+                                   .value = options.goOnUnseen ? "goes" : "waits"});
+            }
             if (options.guide != GuideKind::None) { // an arm that is not guided is given no command
                 ExperimentChoice late{.id = "late", .label = "A command reaches the arm", .answers = {}, .value = std::to_string(options.commandDelay)};
                 for (const std::uint32_t frames : delaysOffered) {
@@ -581,6 +587,8 @@ constexpr std::array<std::pair<std::string_view, std::string_view>, 5> brickAnsw
         if (options.guide == GuideKind::None) {
             options.commandDelay = 0;
         }
+    } else if (id == "unseen") {
+        options.goOnUnseen = value == "goes";
     } else if (id == "late") {
         options.commandDelay = 0;
         std::from_chars(value.data(), value.data() + value.size(), options.commandDelay); // one of the answers offered, which are numbers
@@ -643,6 +651,9 @@ constexpr std::array<std::pair<std::string_view, std::string_view>, 5> brickAnsw
         if (!computesOnACard(options.backend)) {
             options.adapter.reset(); // an adapter is named for a card only
         }
+    }
+    if (options.anticipate == 0 || options.anticipateBy != Anticipation::Learns) {
+        options.goOnUnseen = false; // whatever was changed, only a guide that learns goes on
     }
     return options;
 }

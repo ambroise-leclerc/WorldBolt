@@ -87,6 +87,7 @@ struct Options {
     /// acquired the guidance looks. 0: at that frame.
     std::uint32_t anticipate{0};
     Anticipation anticipateBy{Anticipation::GoesOn}; ///< And how it finds where the cavity will be then.
+    bool goOnUnseen{false}; ///< With a guide that learns how the cavity moves: whether it goes on while it finds none.
     std::uint32_t commandDelay{0}; ///< With the arm guided: the frames a command takes to reach it.
     TissueDrift drift{}; ///< With the arm: how the tissue drifts under it. Its seed is that of the session.
     std::optional<TissueDrift> outOfPlane{}; ///< With the arm: how the tissue also drifts across the plane of the image. Nothing: it stays in it.
@@ -226,6 +227,9 @@ constexpr std::string_view usage =
     "                              moving as it last did (default), or that stays where it is; or from a\n"
     "                              straight line through where the cavity was over the last 8 frames;\n"
     "                              or by how it moved so far, learned as the frames come\n"
+    "  --go-on-unseen              with --anticipate-by learning: while the cavity is not found, the arm is\n"
+    "                              commanded to where what was learned says it is, and is not left its\n"
+    "                              last command\n"
     "  --command-delay N           with --robot guided: a command reaches the arm N frames after it is\n"
     "                              given, 1 to 30, as over a link that takes time (default: at once)\n"
     "  --drift MM:SECONDS[:regular|resting|uneven]\n"
@@ -702,6 +706,8 @@ template <typename Integer>
             if (!drift) { return std::unexpected(drift.error()); }
             options.drift = *drift;
             driftGiven = true;
+        } else if (argument == "--go-on-unseen") {
+            options.goOnUnseen = true;
         } else if (argument == "--out-of-plane") {
             const auto text = value();
             if (!text) { return std::unexpected(text.error()); }
@@ -1213,6 +1219,9 @@ template <typename Integer>
     }
     if (options.commandDelay != 0 && (!options.robot || options.guide == GuideKind::None)) {
         return fail(ErrorCode::InvalidArgument, "--command-delay is only used with --robot and a guide: an arm that is not guided is given no command");
+    }
+    if (options.goOnUnseen && (options.anticipate == 0 || options.anticipateBy != Anticipation::Learns)) {
+        return fail(ErrorCode::InvalidArgument, "--go-on-unseen is only used with --anticipate N --anticipate-by learning: another guide does not know how the cavity moves");
     }
     if (options.anticipateBy != Anticipation::GoesOn && options.anticipate == 0) {
         return fail(ErrorCode::InvalidArgument, "--anticipate-by is only used with --anticipate");

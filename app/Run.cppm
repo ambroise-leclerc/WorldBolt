@@ -303,6 +303,7 @@ struct Run {
         if (options.guide == GuideKind::Predicted) {
             run->guidance->lookAhead(*run->chosen.model, options.anticipate, options.anticipateBy);
         }
+        run->guidance->goOnUnseen(options.goOnUnseen);
         run->guidance->delayCommands(options.commandDelay);
         if (run->scene.simulated) {
             run->guidance->knowCavity(*run->scene.simulated);
@@ -492,6 +493,9 @@ struct Run {
                                                          run.guidance->ahead() == 1 ? std::string{"1 frame"} : std::format("{} frames", run.guidance->ahead()),
                                                          describe(run.guidance->anticipation()))
                                            : std::string{"by the frame the model predicts, as a system one frame late has it"});
+        if (run.guidance->goesOnUnseen()) {
+            text += std::format("            while it finds no cavity it goes on by what it learned: it did in {} frame{}\n", tracked.foreseen, tracked.foreseen == 1 ? "" : "s");
+        }
         text += std::format("tracking    cavity off centre by {:.2f} mm on average, {:.2f} mm at worst; found in {} of {} frames; tip {:.2f} mm out of the image plane at most\n",
                      tracked.meanAbsoluteOffsetMetres * 1e3, tracked.worstAbsoluteOffsetMetres * 1e3, tracked.guided, tracked.frames,
                      run.scene.held->farthestOutOfPlaneMetres() * 1e3);

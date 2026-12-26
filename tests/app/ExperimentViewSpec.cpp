@@ -176,6 +176,18 @@ const speclab::Register choicesAreCommandLines{"What a window offers of an exper
             Options further = arm;
             further.outOfPlane = TissueDrift{.amplitudeMetres = 0.012, .periodSeconds = 3.0, .pace = DriftPace::Uneven};
             Assertions::assertTrue(answer(further, "out").answers.back().first == "12:3:uneven" && answer(further, "out").value == "12:3:uneven", "one the command line asked is among the answers");
+            // A guide that learns can go on while it finds no cavity; no other is offered to.
+            const Options learning = chosen(arm, "ahead", "1:learning");
+            const Options goes = chosen(learning, "unseen", "goes");
+            Assertions::assertTrue(!std::ranges::contains(ids(arm), std::string{"unseen"}) && !std::ranges::contains(ids(chosen(arm, "ahead", "1:tracking")), std::string{"unseen"}) &&
+                                       answer(learning, "unseen").value == "waits" && goes.goOnUnseen && answer(goes, "unseen").value == "goes" && !chosen(goes, "unseen", "waits").goOnUnseen,
+                                   "going on unseen is chosen for the guide that learns");
+            Assertions::assertTrue(!chosen(goes, "ahead", "1:tracking").goOnUnseen && !chosen(goes, "guide", "none").goOnUnseen && !chosen(goes, "arm", "").goOnUnseen && chosen(goes, "late", "4").goOnUnseen &&
+                                       chosen(goes, "ahead", "2:learning").goOnUnseen,
+                                   "and goes with it");
+            Assertions::assertTrue(std::ranges::any_of(experimentArguments(goes), [](const auto& argument) { return argument.first == "--go-on-unseen"; }) &&
+                                       std::ranges::none_of(experimentArguments(learning), [](const auto& argument) { return argument.first == "--go-on-unseen"; }),
+                                   "and is of the experiment that is saved");
             // A command takes time to reach an arm that is guided, whatever by.
             const Options late = chosen(arm, "late", "4");
             Assertions::assertTrue(answer(arm, "late").value == "0" && late.commandDelay == 4 && answer(late, "late").value == "4" && chosen(late, "late", "0").commandDelay == 0 && chosen(late, "guide", "observed").commandDelay == 4 &&

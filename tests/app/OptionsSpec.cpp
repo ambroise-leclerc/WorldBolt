@@ -180,6 +180,8 @@ const speclab::Register everyOption{"Every option is read", "app,unit", [] {
             Assertions::assertTrue(anticipating->anticipateBy == Anticipation::GoesOn && parse({"--source", "simulated", "--robot", "--anticipate", "2", "--anticipate-by", "tracking"})->anticipateBy == Anticipation::Tracks,
                                    "the guidance expects a probe that goes on moving, unless it is told how to anticipate");
             Assertions::assertTrue(anticipating->commandDelay == 0 && parse({"--source", "simulated", "--robot", "--guide", "observed", "--command-delay", "5"})->commandDelay == 5, "a command reaches the arm at once, unless it is told to be late");
+            Assertions::assertTrue(!anticipating->goOnUnseen && parse({"--source", "simulated", "--robot", "--anticipate", "1", "--anticipate-by", "learning", "--go-on-unseen"})->goOnUnseen,
+                                   "a guide that learns waits while it finds nothing, unless it is told to go on");
             Assertions::assertTrue(!anticipating->outOfPlane && parse({"--source", "simulated", "--robot", "--out-of-plane", "10:5:resting"})->outOfPlane ==
                                                                     TissueDrift{.amplitudeMetres = 0.010, .periodSeconds = 5.0, .pace = DriftPace::Resting},
                                    "the tissue stays in the plane of the image, unless it is told to leave it");
@@ -358,6 +360,8 @@ const speclab::Register refusals{"A command line that cannot be honoured is refu
                 {"--source", "simulated", "--robot", "--anticipate", "0"},
                 {"--source", "simulated", "--robot", "--anticipate", "31"},
                 {"--source", "simulated", "--command-delay", "2"},
+                {"--source", "simulated", "--robot", "--go-on-unseen"},
+                {"--source", "simulated", "--robot", "--anticipate", "1", "--anticipate-by", "tracking", "--go-on-unseen"},
                 {"--source", "simulated", "--out-of-plane", "10:5"},
                 {"--source", "simulated", "--robot", "--out-of-plane", "0:5"},
                 {"--source", "simulated", "--robot", "--out-of-plane", "51:5"},
