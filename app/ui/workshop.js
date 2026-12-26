@@ -56,7 +56,16 @@
         @media (max-width: 760px) { .views { grid-template-columns: 1fr; } dl { grid-template-columns: repeat(2, 1fr); } }
     ` }));
 
-    const [name, modality, origin, provenance, width, height, framesPerSecond, initialModel, learnedLabel] = await call("workshop.describe");
+    // A link lost before the program answered is made again, and the program is asked again.
+    const described = async () => {
+        for (;;) {
+            try { return await call("workshop.describe"); } catch (error) {
+                if (error?.code !== "webfront.disconnected") throw error;
+                await new Promise((later) => setTimeout(later, 250));
+            }
+        }
+    };
+    const [name, modality, origin, provenance, width, height, framesPerSecond, initialModel, learnedLabel] = await described();
 
     const notices = {
         synthetic: "Synthetic data: a procedural test pattern, not a clinical image.",
@@ -270,7 +279,7 @@
     window.addEventListener("resize", drawChart);
 
     webFront.onReconnect(() => {
-        if (status.textContent === linkLost) say("The link with the program was lost, then made again. Run goes on; a step made meanwhile was not shown.");
+        if (status.textContent === linkLost) say("The link with the program was lost, then made again. The session is paused: Run goes on with it. A step made meanwhile was not shown.");
     });
 
     drawChart();
