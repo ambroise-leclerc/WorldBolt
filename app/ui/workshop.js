@@ -250,8 +250,17 @@
         const wasRunning = running;
         running = false;
         while (busy) await new Promise(resolve => setTimeout(resolve, 5));
+        // Asked twice, a session starts again twice and ends the same: when the link is lost before the answer, it is asked again.
         let answer;
-        try { answer = await call("workshop.restart", modelSelect.value); } catch (error) { stopped(error); return; }
+        busy = true; // no step is asked meanwhile
+        while (answer === undefined) {
+            try { answer = await call("workshop.restart", modelSelect.value); } catch (error) {
+                stopped(error);
+                if (error?.code !== "webfront.disconnected") { busy = false; return; }
+                await new Promise((later) => setTimeout(later, 250));
+            }
+        }
+        busy = false;
         const [ok, error] = answer;
         if (!ok) {
             say(error, true);
