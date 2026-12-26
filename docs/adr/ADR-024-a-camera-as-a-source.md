@@ -1,0 +1,64 @@
+# ADR-024: A camera joined to the machine is a source, read through the interface of the kernel
+
+## Status
+Proposed (2026-12-26)
+
+## Context
+Every source of the workshop so far is computed or read from a file: each can wait, and gives the same
+frames twice. The roadmap now goes towards devices that are really there (track P): a camera first,
+because it moves nothing, then an arm. A world model of what a camera sees is also the shortest way
+to a loop that is not simulated.
+
+What was observed on one camera of the shelf, on the development machine, on 2026-12-26: it gives images of
+640 x 480 that are not compressed, and larger ones as Motion-JPEG only. It states 30 images a second; in a
+dark room its images came about 50 ms apart. Each reached the program about 30 ms after the time the
+driver gives it. When the program stopped reading for 0.3 s, the driver's count went on, and what waited in its
+buffers was old.
+
+## Medical Device Considerations
+- **Data protection.** A camera sees whoever is before it, who may not have been asked. Its images are real
+  data, of people possibly.
+- **ISO 14971.** A camera image shown under a predictor trained on ultrasound looks like a use of it. It is not one (H-81, H-82).
+- **IEC 62304.** No library is added: the interface is that of the kernel, reached by its system calls.
+
+## Decision
+1. **`worldbolt.sources.camera` reads a camera through V4L2**, the video interface of the Linux kernel, with no
+   library. `src/sources/CameraLinux.cpp` is the only file that includes its header. On another system the
+   same function says that the build cannot read a camera.
+2. **Only images that are not compressed are asked for** (YUYV, 640 x 480), and only their greys are read. No decoder of JPEG
+   enters the workshop for this.
+3. **A frame is made of the middle of the image**: the largest part with the proportions asked, each pixel the mean of what
+   it covers. A frame larger than what the camera sees is refused.
+4. **The newest image is given, never one that waited.** The camera goes on whether it is read or not. A frame bears the number and
+   the time the driver gave its image, from the first one taken; an image nobody took is a gap in the numbers, and a run says how many.
+5. **Its data is `Real`, of the new modality `Camera`** (5 in a recording; a workshop older than this record refuses such a file, as
+   it does any modality it does not know).
+6. **A camera is opened only when its device is named** (`--source camera --input /dev/video0`). Nothing looks for one, and nothing is kept
+   unless a recording is asked for.
+7. **An experiment is not saved from a camera**: the same frames never come twice. They are recorded, and the experiment is that of the recording.
+8. **No image of a camera is committed**, nor put in a document or a pull request.
+
+## Alternatives Considered
+- **OpenCV or FFmpeg.** Either reads any camera, and either is a large item to analyse for one format.
+- **Every image, in order.** A session slower than the camera would fall ever further behind what is there: of no use to guide anything.
+- **Motion-JPEG**, for larger images. The models are given 128 x 128: 640 x 480 is enough, until something needs more.
+- **Colour.** A frame of the workshop is one grey a pixel; colour is a change of every model.
+
+## Consequences
+### Positive
+- Every predictor, view and recording of the workshop works on what a camera sees, with no change to them.
+- The numbers and times of the frames are those a delay can be measured with.
+
+### Negative
+- A session is not reproducible, unless it is recorded.
+- The learned predictors were trained on ultrasound: nothing says they are of any use here.
+- The predictors take one frame as one step of time. The images of a camera are not evenly spaced, and no model is told so.
+
+### Risks
+- Greys are taken as going from 0 to 255. A camera whose blacks are at 16 gives frames a little pale.
+- A camera whose driver gives no uncompressed image is refused.
+
+## Verification
+`sources_spec` checks the frames and their numbers on images given as numbers, and that what is no camera is refused (SRC-CAM-001 to SRC-CAM-003). **The reader
+of the kernel's interface is verified by no scenario**: it was tried by hand, on one camera, on the development machine, on 2026-12-26: sessions of
+90 and 60 frames in text, a session in the window started again from its panel, and its second device path refused with the reason.

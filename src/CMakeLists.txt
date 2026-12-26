@@ -43,6 +43,7 @@ target_sources(worldbolt
             sources/Dicom.cppm
             sources/Png.cppm
             sources/Simulated.cppm
+            sources/Camera.cppm
             models/Models.cppm
             models/Filter.cppm
             models/Learned.cppm
@@ -56,6 +57,14 @@ target_sources(worldbolt
 
 target_compile_features(worldbolt PUBLIC cxx_std_23)
 worldbolt_set_warnings(worldbolt)
+
+# A camera is read through the video interface of the Linux kernel, with no library (ADR-024). Elsewhere
+# the same function exists and says that the build cannot read one.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_sources(worldbolt PRIVATE sources/CameraLinux.cpp)
+else()
+    target_sources(worldbolt PRIVATE sources/CameraAbsent.cpp)
+endif()
 
 # Vulkan (ADR-006, ADR-012): only its headers are needed to build, and the loader is opened at run
 # time, so a build with Vulkan support still starts on a machine without Vulkan. Without the

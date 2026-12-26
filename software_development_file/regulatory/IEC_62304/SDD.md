@@ -45,6 +45,7 @@
 | `worldbolt.models.transformer` | `src/models/Transformer.cppm` | `models_spec`, by the two encoders made of it (MOD-VISION-001, MOD-VIDEO-001) |
 | `worldbolt.sources.metaimage` | `src/sources/MetaImage.cppm` | `sources_spec` (SRC-MHA-001 to SRC-MHA-007) |
 | `worldbolt.sources.png` | `src/sources/Png.cppm` | `sources_spec` (SRC-PNG-001 to SRC-PNG-003) |
+| `worldbolt.sources.camera` | `src/sources/Camera.cppm`, `src/sources/CameraLinux.cpp`, `src/sources/CameraAbsent.cpp` | `sources_spec` (SRC-CAM-001 to SRC-CAM-003); the reading of a real camera by hand (ADR-024) |
 | `worldbolt.sources.inflate` | `src/sources/Inflate.cppm` | `sources_spec` (SRC-INFLATE-001, SRC-INFLATE-002) |
 | `worldbolt.training` | `src/training/Training.cppm` | `training_spec` |
 | `worldbolt.app.train`, `worldbolt-train` | `app/Train.cppm`, `app/TrainMain.cpp` | `app_spec` (APP-TRAIN-001, APP-TRAIN-002, APP-TRAIN-003, APP-TRAIN-004, APP-LOOP-001, APP-LOOP-002) |

@@ -12,7 +12,7 @@ import worldbolt.robot;
 
 export namespace worldbolt::app {
 
-enum class SourceKind : std::uint8_t { Synthetic, Simulated, Replay, Nifti, Dicom, MetaImage, Png };
+enum class SourceKind : std::uint8_t { Synthetic, Simulated, Replay, Nifti, Dicom, MetaImage, Png, Camera };
 /// Whether a source reads a file or a folder of images made elsewhere, whose origin and window the user can state.
 [[nodiscard]] constexpr bool readsImages(SourceKind source) noexcept {
     return source == SourceKind::Nifti || source == SourceKind::Dicom || source == SourceKind::MetaImage || source == SourceKind::Png;
@@ -180,13 +180,16 @@ struct Options {
 constexpr std::string_view usage =
     "Usage: worldbolt [options]\n"
     "\n"
-    "  --source synthetic|simulated|replay|nifti|dicom|mha|png\n"
+    "  --source synthetic|simulated|replay|nifti|dicom|mha|png|camera\n"
     "                              where frames come from (default: synthetic). synthetic is a test\n"
-    "                              pattern; simulated computes ultrasound images from a physical model\n"
+    "                              pattern; simulated computes ultrasound images from a physical model;\n"
+    "                              camera reads a camera joined to this machine, in greys: it sees\n"
+    "                              whoever is before it, and --record keeps what it saw\n"
     "  --input PATH                recording to replay, NIfTI volume (.nii) to read slice by slice,\n"
     "                              DICOM image, folder that holds the DICOM images of one series,\n"
     "                              MetaImage file (.mha) to read frame by frame, or PNG image of greys\n"
-    "                              or folder of them, read in the order of their names\n"
+    "                              or folder of them, read in the order of their names; or the device\n"
+    "                              of a camera, such as /dev/video0\n"
     "  --modality ultrasound|radiograph|ct|mr\n"
     "                              what produced a NIfTI volume, a MetaImage file or PNG images, which\n"
     "                              the file does not say\n"
@@ -297,7 +300,8 @@ constexpr std::string_view usage =
     "  --events-step N             with --events-read, tell the step numbered N, event by event; with\n"
     "                              --view, the step that is shown first\n"
     "  --frames N                  steps to run, 0 until the source ends (default: 300)\n"
-    "  --size WIDTHxHEIGHT         geometry of the synthetic or simulated source (default: 128x128)\n"
+    "  --size WIDTHxHEIGHT         geometry of the synthetic or simulated source, or of the frames made of\n"
+    "                              the middle of the images of a camera (default: 128x128)\n"
     "  --seed N                    seed of the synthetic or simulated source (default: 1)\n"
     "  --probe-sweep MM:SECONDS    with --source simulated, the probe goes MM millimetres to each side\n"
     "                              and back in SECONDS (default: it stays over the cavity)\n"
@@ -612,6 +616,8 @@ template <typename Integer>
                 options.source = SourceKind::MetaImage;
             } else if (*text == "png") {
                 options.source = SourceKind::Png;
+            } else if (*text == "camera") {
+                options.source = SourceKind::Camera;
             } else {
                 return fail(ErrorCode::InvalidArgument, std::format("unknown source '{}'", *text));
             }
@@ -948,6 +954,12 @@ template <typename Integer>
     }
     if (options.source == SourceKind::Png && options.input.empty()) {
         return fail(ErrorCode::InvalidArgument, "--source png needs --input FILE or --input FOLDER");
+    }
+    if (options.source == SourceKind::Camera && options.input.empty()) {
+        return fail(ErrorCode::InvalidArgument, "--source camera needs --input DEVICE, such as /dev/video0: a camera is never opened without being named");
+    }
+    if (options.source == SourceKind::Camera && !options.saveExperiment.empty()) {
+        return fail(ErrorCode::InvalidArgument, "--save-experiment is not used with --source camera: it does not give the same frames twice. Record them with --record, and save the experiment that replays them");
     }
     if (!readsImages(options.source) && (originGiven || options.window)) {
         return fail(ErrorCode::InvalidArgument, "--origin and --window are only used with --source nifti, --source dicom, --source mha or --source png");

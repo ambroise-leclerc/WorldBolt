@@ -89,6 +89,17 @@ const speclab::Register roundTrip{"A recording is read back bit for bit", "recor
             Assertions::assertEqual(0.5, read.metresPerColumn);
             Assertions::assertTrue(reader->version() == 2 && !reader->carriesActions(), "it is of version 2, and carries no action");
 
+            // What a camera saw stays that, and real.
+            const TempFile seen{"seen.wbrec"};
+            StreamDescription ofCamera = description(geometry);
+            ofCamera.modality = Modality::Camera;
+            ofCamera.provenance = ofCamera.origin = Provenance::Real;
+            auto writer = RecordingWriter::create(seen.path(), ofCamera, false);
+            Assertions::require(writer.has_value() && writer->write(patternFrame(geometry, 0), nullptr).has_value() && writer->close().has_value(), "it is recorded");
+            const auto kept = RecordingReader::open(seen.path());
+            Assertions::assertTrue(kept.has_value() && kept->description().modality == Modality::Camera && kept->description().origin == Provenance::Real && readFile(seen.path())[16] == 5,
+                                   "the modality of a camera is 5 in the format, and its data is real");
+
             for (std::uint64_t i = 0; i < 4; ++i) {
                 const auto frame = reader->next();
                 Assertions::require(frame.has_value(), "frame {} must be read", i);

@@ -22,7 +22,7 @@ judged by whether it brings that application closer, or gives it something true 
 
 | | Exists today | Shown to the user as |
 |---|---|---|
-| Sources | Synthetic pattern, simulated ultrasound in many scenes with a probe that moves, recordings, NIfTI, DICOM, MetaImage sequences, PNG images | Three images in the native window, the source in a window of its own |
+| Sources | Synthetic pattern, simulated ultrasound in many scenes with a probe that moves, recordings, NIfTI, DICOM, MetaImage sequences, PNG images, a camera | Three images in the native window, the source in a window of its own |
 | Models | Persistence, linear extrapolation, shifted persistence, a filter fitted as the stream goes, on all its frames or on the last ones, a patch predictor in nine versions | A choice in the window, its error with where it comes from, its bricks, its latents |
 | Engine | Its own: reference, AVX2, Vulkan and half-precision backends; the inventory of the machine, measured links, a plan of one executor, read lanes, a stream of events | A view of the machine in the window; a file of events |
 | Outputs | Measures, recordings, a simulated arm guided by the frames, an experiment as a file | A view of the arm in the window, and a window of its own |
@@ -106,6 +106,24 @@ licences as stated on the day. None was downloaded.
 | **D5. Physics against measurement** (the speckle of the source against the whole law that theory gives it: done, SRC-SIM-013; against a measurement: not done, it needs raw data and a step that forms images from it) | The raw carotid data of Open-H-RF: a pulsating vessel under a linear probe. Compare the simulated source's speckle and motion with it before learning anything from it | ADR-016 gains the comparison it lacks (hazard H-31) |
 | **D6. A decision on restricted licences** (done: ADR-022; version 8 is the first such file, under a licence that asks for a credit only) | Several of the largest sets are non-commercial and share-alike. What that means for weights trained on them is for the author to decide, not for a tool | A rule, written down, on which sets may feed weights that are committed |
 
+## Track P. Devices that are there
+
+Everything above is computed or read from a file. This track joins the workshop to devices: a camera, which moves nothing, then a
+small desktop arm. It is on a bench, with a printed target: no patient, no tissue, no ultrasound. **Until P5 nothing real is moved**,
+and the simulated arm keeps saying so afterwards: the two are never drawn or named alike.
+
+| Epic | Goal | Done when |
+|---|---|---|
+| **P1. A camera as a source** (done, on one camera: ADR-024, proposed) | Frames of a camera, in greys, with its own numbers and times, through the interface of the kernel and no library | A session runs on it in text and in the window, and can be recorded and replayed |
+| **P2. What comes late, what is missed** | The age of each image when it reaches the session and when its prediction is ready, and the images that were not taken, measured and shown | The window says how old what it shows is, and the figure is compared with a clock in the image |
+| **P3. A decision on real effectors** | What an arm may be asked and by whom, its limits of place and of speed, how it is stopped and what stops it unasked, its hazards; written before any code that could move it | The record is accepted by the author |
+| **P4. An arm that is read** | The arm is identified and says where it is; the commands it would be given are shown and not sent. What asks nothing of a motor only | Its state is in a panel of its own, and a scenario shows that no command that moves it can leave |
+| **P5. First moves** | Small, slow, in a box, each asked for by the person who is there; a missing answer or a missing image stops it | Where it says it is agrees with what the camera sees, within a distance that is measured |
+| **P6. A loop that is real** | The camera guides the arm to a printed target that moves, by the frame just acquired, then by a predicted one | How far the target is left from the centre is measured for each guide, on the same moves |
+| **P7. The simulation against the bench** | The same task in both, and the distance between the two; then a training on what the bench recorded | A model trained in simulation is measured on the bench, whatever the result |
+
+P6 meets on a bench what T4 studied in simulation: commands that take time, and a target that is lost from sight.
+
 ## Track W. Weights from elsewhere
 
 The tool, the catalogue and what the engine reads are in [`tools/weights`](../tools/weights/README.md).
@@ -157,6 +175,7 @@ What the application draws, the engine must first know and say.
 5. **W2, T5 and A5**: the latent space needs models with latents worth looking at.
 6. **D1 to D3**, as soon as someone wants figures on acquired images; they block nothing above.
 7. **A6, T7, A8**: the assembly and the training come last because they rest on everything else.
+8. **P1 to P4** move nothing and can go beside the rest. **P5 waits for P3**, and for the person at the bench.
 
 ## Decisions that are the author's
 
@@ -169,11 +188,12 @@ What the application draws, the engine must first know and say.
   learn yet, with what would reopen the question (ADR-021).
 - **A way in for published sets** (D1), decided: the workshop fetches nothing, and a set is imported
   from files already fetched, against a manifest (ADR-020).
+- **Real effectors** (P3), to be taken: no command is sent to a device that moves before it.
 - **Other systems.** The application is Linux first. macOS and Windows need their own records
   (ADR-002).
 
 ## What this roadmap does not promise
 
 Nothing here is a clinical tool, and no step leads to one (ADR-009). The scenes are simulated,
-the arm is simulated, and a real data set, when one is read, is someone else's examination used
+the arm is simulated, the arm of track P is a desktop one that touches no one, and a real data set, when one is read, is someone else's examination used
 for research under its own licence.

@@ -96,6 +96,7 @@ struct Experiment {
                     : options.source == SourceKind::Nifti     ? "nifti"
                     : options.source == SourceKind::Dicom     ? "dicom"
                     : options.source == SourceKind::Png       ? "png"
+                    : options.source == SourceKind::Camera    ? "camera"
                                                               : "mha");
     if (!options.input.empty()) {
         add("--input", whole(options.input));
@@ -109,8 +110,10 @@ struct Experiment {
     if (options.window) {
         add("--window", std::format("{}:{}", options.window->first, options.window->second));
     }
-    if (generated) {
+    if (generated || options.source == SourceKind::Camera) {
         add("--size", std::format("{}x{}", options.geometry.width, options.geometry.height));
+    }
+    if (generated) {
         add("--seed", std::to_string(options.seed));
     }
     if (options.source == SourceKind::Simulated) {

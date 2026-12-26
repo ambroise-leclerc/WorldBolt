@@ -18,6 +18,7 @@ import worldbolt.sources.metaimage;
 import worldbolt.sources.dicom;
 import worldbolt.sources.png;
 import worldbolt.sources.simulated;
+import worldbolt.sources.camera;
 import worldbolt.compute.inventory;
 import worldbolt.compute.tensor;
 import worldbolt.compute.host;
@@ -252,6 +253,13 @@ export namespace worldbolt::app {
     case SourceKind::MetaImage:
         return MetaImageSource::open(options.input, {.modality = options.modality, .origin = options.origin, .window = options.window});
     case SourceKind::Png: return PngSource::open(options.input, {.modality = options.modality, .origin = options.origin, .window = options.window});
+    case SourceKind::Camera: {
+        auto camera = openCamera(options.input);
+        if (!camera) {
+            return std::unexpected(camera.error());
+        }
+        return CameraSource::create(std::move(*camera), options.geometry);
+    }
     case SourceKind::Dicom: return DicomSource::open(options.input, {.origin = options.origin, .window = options.window});
     case SourceKind::Simulated: {
         std::shared_ptr<const ProbeMotion> motion;

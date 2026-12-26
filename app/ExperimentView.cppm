@@ -295,7 +295,7 @@ struct ExperimentOpened {
         // stays on it when no folder was given.
         ExperimentChoice source{.id = "source", .label = "Source", .answers = {{"synthetic", "Synthetic test pattern"}, {"simulated", "Simulated ultrasound"}}, .value = {}};
         if (!generated) {
-            source.answers.emplace_back("replay", "A file");
+            source.answers.emplace_back("replay", options.source == SourceKind::Camera ? "A camera" : "A file");
         }
         source.value = options.source == SourceKind::Synthetic ? "synthetic" : options.source == SourceKind::Simulated ? "simulated" : "replay";
         choices.push_back(std::move(source));
