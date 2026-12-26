@@ -834,4 +834,72 @@ const speclab::Register cavityLeavesThePlane{"A cavity that leaves the image pla
         .Execute();
 }};
 
+const speclab::Register goesOnUnseen{"A guidance that learned how the cavity moves goes on while it does not see it", "robot,integration", [] {
+    return speclab::Test("ROB-GUIDE-006")
+        .Then("a motion that was learned is gone on with, never farther than it was seen, and nothing is learned from what was foreseen; over a cavity that leaves the plane the arm that goes on ends nearer to it than the one that waits; a cavity that is never lost is followed as it was; and a guidance that learns nothing waits", [] {
+            // A sine, seen for 100 frames, then not for 40, then seen again.
+            const auto place = [](std::uint64_t frame) { return 0.004 * std::sin(2.0 * std::numbers::pi * static_cast<double>(frame) / 120.0); };
+            StepsFollowed followed;
+            Assertions::assertTrue(!followed.goOn(0).has_value(), "nothing is foreseen of what was never seen");
+            for (std::uint64_t frame = 0; frame < 100; ++frame) {
+                followed.see(frame, place(frame));
+            }
+            Assertions::assertTrue(!followed.goOn(101).has_value() && !followed.goesByForeseen(), "nor of a frame that does not follow the last");
+            double farthest = 0.0;
+            double off = 0.0;
+            for (std::uint64_t frame = 100; frame < 140; ++frame) {
+                const auto gone = followed.goOn(frame);
+                Assertions::require(gone.has_value(), "frame {} is foreseen", frame);
+                farthest = std::max(farthest, std::abs(*gone));
+                off = std::max(off, std::abs(*gone - place(frame)));
+            }
+            Assertions::assertTrue(farthest <= 0.004 + 1e-12, "never farther than it was seen");
+            Assertions::assertTrue(off < 0.0015, "and near to where it is");
+            for (std::uint64_t frame = 140; frame < 140 + StepsFollowed::order; ++frame) {
+                Assertions::assertTrue(followed.goesByForeseen(), "it goes by steps that were foreseen until enough were seen");
+                followed.see(frame, place(frame));
+            }
+            // The first frame seen again gives no step that was seen: one more is needed.
+            followed.see(140 + StepsFollowed::order, place(140 + StepsFollowed::order));
+            Assertions::assertTrue(!followed.goesByForeseen(), "and by those that were seen afterwards");
+
+            if (!ProbeHolder::create().has_value()) {
+                return; // this build has no arm: ROB-ARM-001 covers the refusal
+            }
+            const auto run = [](std::optional<TissueDrift> away, Anticipation by, bool goesOn) {
+                auto arm = ProbeHolder::create();
+                Assertions::require(arm.has_value(), "the arm must be creatable");
+                SimulatedUltrasoundConfig config;
+                config.frameCount = 240;
+                const auto probe = std::make_shared<HeldProbe>(*arm, TissueDrift{}, config.framesPerSecond, outOfPlaneOf(away, 1));
+                auto source = SimulatedUltrasoundSource::create(config, probe);
+                Assertions::require(source.has_value(), "the source must be creatable");
+                PersistenceModel model;
+                Session session{**source, model};
+                session.setActions(*probe);
+                GuidanceSink guiding{probe, GuidanceFrame::Predicted, config.widthMetres / config.geometry.width, 1.0};
+                guiding.lookAhead(model, 1, by);
+                guiding.goOnUnseen(goesOn);
+                guiding.knowCavity(config);
+                session.attach(guiding);
+                Assertions::require(session.run().has_value(), "the session must run");
+                return guiding.statistics();
+            };
+            const TissueDrift away{.amplitudeMetres = 0.010, .periodSeconds = 5.0};
+            const GuidanceStatistics waits = run(away, Anticipation::Learns, false);
+            const GuidanceStatistics goes = run(away, Anticipation::Learns, true);
+            std::println("240 frames, persistence learning: {:.3f} mm off centre when the arm waits, {:.3f} mm when it goes on, in {} of the {} frames without a cavity found", waits.meanAbsoluteOffsetMetres * 1e3,
+                         goes.meanAbsoluteOffsetMetres * 1e3, goes.foreseen, goes.frames - goes.guided);
+            Assertions::assertTrue(waits.foreseen == 0 && goes.foreseen > 20, "it goes on only when told to");
+            Assertions::assertTrue(goes.meanAbsoluteOffsetMetres < 0.85 * waits.meanAbsoluteOffsetMetres, "and is nearer for it");
+            const GuidanceStatistics seen = run(std::nullopt, Anticipation::Learns, false);
+            const GuidanceStatistics seenToo = run(std::nullopt, Anticipation::Learns, true);
+            Assertions::assertTrue(seen.meanAbsoluteOffsetMetres == seenToo.meanAbsoluteOffsetMetres && seenToo.foreseen == 0, "in the plane nothing changes");
+            const GuidanceStatistics line = run(away, Anticipation::Tracks, false);
+            const GuidanceStatistics lineToo = run(away, Anticipation::Tracks, true);
+            Assertions::assertTrue(line.meanAbsoluteOffsetMetres == lineToo.meanAbsoluteOffsetMetres && lineToo.foreseen == 0, "along a line it waits");
+        })
+        .Execute();
+}};
+
 } // namespace

@@ -417,8 +417,12 @@ public:
     /// The number at `frame`. After a frame that was missed, its steps start again; what was learned stays.
     void see(std::uint64_t frame, double value) {
         if (last_ && frame == last_->first + 1) {
-            const double step = value - last_->second;
-            if (steps_.size() == order) {
+            // After steps that were foreseen, what is between the last of them and this number is not a step it made.
+            const double step = foreseenLast_ ? next().value_or(0.0) : value - last_->second;
+            if (guessed_ != 0) {
+                guessed_ -= foreseenLast_ ? 0 : 1;
+                steps_.erase(steps_.begin()); // nothing is learned from steps that were foreseen
+            } else if (steps_.size() == order) {
                 for (std::size_t i = 0; i < order; ++i) {
                     for (std::size_t j = 0; j < order; ++j) {
                         products_[i * order + j] += steps_[i] * steps_[j];
@@ -431,8 +435,33 @@ public:
             steps_.push_back(step);
         } else {
             steps_.clear();
+            guessed_ = 0;
         }
+        foreseenLast_ = false;
         last_ = std::pair{frame, value};
+        least_ = std::min(least_, value);
+        most_ = std::max(most_, value);
+    }
+
+    /// Takes the number to have gone on at `frame`, where it was not seen, as what was learned has it: gives where it is then
+    /// expected, never farther than it was ever seen, or nothing when the frame does not follow the last or too little was
+    /// seen to say.
+    std::optional<double> goOn(std::uint64_t frame) {
+        if (!last_ || frame != last_->first + 1) {
+            return std::nullopt;
+        }
+        const auto step = next();
+        if (!step) {
+            return std::nullopt;
+        }
+        // The step that is kept is the one that was taken: one that grew past where the number was seen would go on growing.
+        const double there = within(last_->second + *step);
+        steps_.erase(steps_.begin());
+        steps_.push_back(there - last_->second);
+        guessed_ = order;
+        foreseenLast_ = true;
+        last_ = std::pair{frame, there};
+        return last_->second;
     }
 
     /// How far the number is expected to go in `ahead` more frames, or nothing until enough was seen.
@@ -478,8 +507,20 @@ public:
         return gone;
     }
 
+    /// Whether some of the steps it goes by were foreseen, and not seen.
+    [[nodiscard]] bool goesByForeseen() const noexcept { return guessed_ != 0; }
+    /// A number, or the nearest to it of those between the least and the most that were seen.
+    [[nodiscard]] double within(double value) const noexcept { return std::max(least_, std::min(most_, value)); }
+
 private:
+    /// The next step, as it is expected.
+    [[nodiscard]] std::optional<double> next() const { return expected(1); }
+
     std::optional<std::pair<std::uint64_t, double>> last_;
+    std::size_t guessed_{0};    ///< How many steps are to be seen before none of the last ones was foreseen.
+    double least_{std::numeric_limits<double>::infinity()};
+    double most_{-std::numeric_limits<double>::infinity()};
+    bool foreseenLast_{false};  ///< Whether the last number was foreseen, and not seen.
     std::vector<double> steps_; ///< The last ones, the oldest first.
     std::array<double, order * order> products_{};
     std::array<double, order> targets_{};
@@ -508,6 +549,7 @@ struct GuidanceStatistics {
     std::uint64_t guided{0};          ///< Frames in which the cavity was found and the arm commanded.
     double meanAbsoluteOffsetMetres{0.0};  ///< Of the cavity from the centre of the image, over all frames: the truth, not the estimate.
     double worstAbsoluteOffsetMetres{0.0};
+    std::uint64_t foreseen{0};        ///< Frames in which it was not found, and the arm commanded to where it was expected (`goOnUnseen`).
     std::uint64_t uncut{0};           ///< Frames whose plane cut nothing of the cavity (`knowCavity`).
     std::uint64_t mistaken{0};        ///< Of these, those in which a cavity was found all the same.
     double meanAbsoluteEstimateErrorMetres{0.0}; ///< Of the estimated offset against the true one of the same frame, over guided frames.
@@ -547,6 +589,11 @@ public:
     /// Has every command reach the arm so many frames after the guidance gave it, as over a link and a controller that take
     /// time. 0, as it is without a word: at once. The guidance is not told: it still goes by where the arm is.
     void delayCommands(std::uint32_t frames) noexcept { late_ = frames; }
+    /// Has the guidance go on while it finds no cavity: a guidance that learns how the cavity moves then commands the arm to
+    /// where that says it is. Any other, and this one until it has learned enough, leaves the arm its last command.
+    void goOnUnseen(bool on) noexcept { goesOnUnseen_ = on; }
+    [[nodiscard]] bool goesOnUnseen() const noexcept { return goesOnUnseen_ && by_ == Anticipation::Learns && ahead() != 0; }
+
     /// Tells what counts the frames, and not the guidance, which cavity the source shows: whether the plane of a frame cut it.
     void knowCavity(const SimulatedUltrasoundConfig& config) { cavity_ = config; }
     [[nodiscard]] std::uint32_t commandDelay() const noexcept { return late_; }
@@ -600,7 +647,7 @@ public:
             looked = &*expected;
         }
         const auto columns = cavityOffsetColumns(*looked);
-        if (!columns) {
+        if (!columns && !goesOnUnseen()) {
             return {}; // the cavity is not in view: the arm keeps its command
         }
         const double tip = probe_->tipAt(frame);
@@ -609,6 +656,14 @@ public:
         // is, the arm's own motion would be followed, and commanded again.
         const bool byPlaces = ahead() != 0 && followsPlaces(by_);
         const std::uint64_t before = !byPlaces || further_->usesActions() || frame == 0 ? 0 : 1;
+        if (!columns) {
+            const auto now = followed_.goOn(frame - before);
+            if (!now) {
+                return {}; // too little was learned to say where it is
+            }
+            ++statistics_.foreseen;
+            return commandTo(frame, followed_.within(*now + followed_.expected(ahead_ + static_cast<std::uint32_t>(before)).value_or(0.0)));
+        }
         const double place = probe_->tipAt(frame - before) + *columns * metresPerColumn_;
         // What it goes by is what it says: how far the cavity is from the centre of the image, seen from where the probe is.
         const double estimate = before == 0 ? *columns * metresPerColumn_ : place - tip;
@@ -619,12 +674,10 @@ public:
         statistics_.meanAbsoluteEstimateErrorMetres = estimateErrors_ / static_cast<double>(statistics_.guided);
         // The cavity seen to the right means the probe is too far left: go right by that much.
         const double offset = byPlaces ? place + expectedDrift(frame - before, place, ahead_ + static_cast<std::uint32_t>(before)) - tip : estimate;
-        const double target = std::clamp(tip + gain_ * offset, -ProbeHolder::reachMetres, ProbeHolder::reachMetres);
-        if (late_ != 0) {
-            onTheirWay_.emplace_back(frame + late_, target);
-            return {};
-        }
-        return probe_->holder().command(target);
+        const double target = tip + gain_ * offset;
+        // Just after the cavity is seen again, what is foreseen still rests on steps that were not seen: no place farther than
+        // the cavity ever was is asked for then.
+        return commandTo(frame, followed_.goesByForeseen() ? followed_.within(target) : target);
     }
 
     [[nodiscard]] Result<void> finish() override { return {}; }
@@ -639,6 +692,16 @@ public:
 private:
     /// How many of the last frames in which the cavity was found say where it is going.
     static constexpr std::size_t trackedFrames = 8;
+
+    /// Commands the arm, at `frame`, to a place of its line, or to the end of the line when the place is beyond it.
+    [[nodiscard]] Result<void> commandTo(std::uint64_t frame, double place) {
+        const double target = std::clamp(place, -ProbeHolder::reachMetres, ProbeHolder::reachMetres);
+        if (late_ != 0) {
+            onTheirWay_.emplace_back(frame + late_, target);
+            return {};
+        }
+        return probe_->holder().command(target);
+    }
 
     /// How far the cavity is expected to go in `ahead` frames from where it was seen at `frame`: `at`, in the frame of the
     /// arm, where the motion of the arm is not in it.
@@ -672,6 +735,7 @@ private:
         return along / squares * static_cast<double>(ahead);
     }
 
+    bool goesOnUnseen_{false};
     std::optional<SimulatedUltrasoundConfig> cavity_;
     std::shared_ptr<HeldProbe> probe_;
     GuidanceFrame look_;

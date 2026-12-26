@@ -76,6 +76,7 @@ struct TrainOptions {
     /// acquired, against itself looking at that frame (ADR-007). Empty: none.
     std::vector<std::uint32_t> anticipate;
     Anticipation anticipateBy{Anticipation::GoesOn}; ///< And how.
+    bool goOnUnseen{false};          ///< And whether it goes on while it finds no cavity.
     std::optional<TissueDrift> outOfPlane{}; ///< With `--judge`: how the tissue also drifts across the plane of the image.
     std::uint32_t commandDelay{0};   ///< With `--judge`: the frames a command takes to reach the arm.
     std::vector<TissueDrift> drifts; ///< With `--judge`: how the tissue drifts, one after the other. None: the drift of ADR-007.
@@ -161,6 +162,8 @@ constexpr std::string_view trainUsage =
     "                      how: in the frame predicted for a probe that goes on moving (default) or\n"
     "                      that stays, or along a line through where the cavity was over 8 frames,\n"
     "                      or by how it moved so far, learned as the frames come\n"
+    "  --go-on-unseen      with --anticipate-by learning: while no cavity is found, the arm is commanded\n"
+    "                      to where what was learned says it is\n"
     "  --command-delay N   each command reaches the arm N frames after it is given, 1 to 30\n"
     "                      (default: at once)\n"
     "\n"
@@ -329,6 +332,8 @@ constexpr std::string_view trainUsage =
                 return std::unexpected(by.error());
             }
             options.anticipateBy = *by;
+        } else if (argument == "--go-on-unseen") {
+            options.goOnUnseen = true;
         } else if (argument == "--from-filter") {
             options.fromFilter = true;
         } else if (argument == "--latent") {
@@ -437,6 +442,9 @@ constexpr std::string_view trainUsage =
     }
     if (!options.anticipate.empty() && !judging) {
         return fail(ErrorCode::InvalidArgument, "--anticipate is only used with --judge");
+    }
+    if (options.goOnUnseen && (options.anticipate.empty() || options.anticipateBy != Anticipation::Learns)) {
+        return fail(ErrorCode::InvalidArgument, "--go-on-unseen is only used with --anticipate N --anticipate-by learning");
     }
     if (options.anticipateBy != Anticipation::GoesOn && options.anticipate.empty()) {
         return fail(ErrorCode::InvalidArgument, "--anticipate-by is only used with --anticipate");
@@ -782,6 +790,7 @@ struct OnUnseen {
             LoopConditions further = conditions;
             further.ahead = frames;
             further.by = options.anticipateBy;
+            further.goOnUnseen = options.goOnUnseen;
             const auto measured = measureLoop(maker, further);
             if (!measured) {
                 return std::unexpected(measured.error());
@@ -796,7 +805,7 @@ struct OnUnseen {
         return {};
     };
     if (!options.anticipate.empty()) {
-        out << std::format("            looking further, the cavity is expected {}\n", describe(options.anticipateBy));
+        out << std::format("            looking further, the cavity is expected {}{}\n", describe(options.anticipateBy), options.goOnUnseen ? ", and gone on to by it while none is found" : "");
     }
     if (followsPlaces(options.anticipateBy)) {
         // Followed from place to place, the cavity is expected elsewhere even by a model that repeats its last frame.
