@@ -373,6 +373,32 @@ const speclab::Register holdsWhoComputesEachBrick{"A session whose bricks are sh
             const auto read = optionsFromExperiment(std::vector<std::string_view>{"--experiment", name});
             Assertions::require(read.has_value() && read->has_value() && (*read)->options.bricks == options.bricks, "the experiment must be read");
             Assertions::assertTrue(ran((*read)->options) == measured, "run again it measures the same");
+
+            // Shared in two parts, it can be computed by a plan: the experiment then holds the plan, and names no backend.
+            const TempFile planFile{"shared.wbplan"};
+            std::filesystem::remove(planFile.path());
+            Options keeping = options;
+            keeping.bricks = std::array{BackendKind::Reference, BackendKind::Half, BackendKind::Half};
+            keeping.savePlan = planFile.path();
+            const ExperimentMeasured first = ran(keeping);
+            Options planned = options;
+            planned.bricks.reset();
+            planned.modelPlan = planFile.path();
+            auto byPlan = prepareRun(planned, nullptr);
+            Assertions::require(byPlan.has_value() && (*byPlan)->chosen.kept && (*byPlan)->chosen.kept->bricks == keeping.bricks, "the plan says who computes each brick: {}", byPlan ? "" : byPlan.error().message);
+            const Options held = asComputed(planned, **byPlan);
+            const ExperimentMeasured second = ran(planned);
+            Assertions::require(second.meanSquaredError == first.meanSquaredError && !second.plan.empty() && second.plan == first.plan, "it measures the same, by the same plan: {} and {}", second.plan, first.plan);
+            const auto withPlan = experimentOf(held, second);
+            Assertions::require(withPlan.has_value() && !withPlan->plan.empty() && std::ranges::none_of(withPlan->options, [](const auto& option) { return option.first == "--bricks" || option.first == "--backend"; }),
+                                "the experiment holds the plan: {}", withPlan ? "" : withPlan.error().message);
+            std::filesystem::remove(planFile.path());
+            const TempFile other{"planned.wbexp"};
+            Assertions::require(saveExperiment(other.path(), *withPlan).has_value(), "the experiment must be saved");
+            const std::string otherName = other.path().string();
+            const auto readAgain = optionsFromExperiment(std::vector<std::string_view>{"--experiment", otherName});
+            Assertions::require(readAgain.has_value() && readAgain->has_value(), "the experiment must be read: {}", readAgain ? "" : readAgain.error().message);
+            Assertions::assertTrue(ran((*readAgain)->options) == second, "run again without the file of the plan, it measures the same");
         })
         .Execute();
 }};
