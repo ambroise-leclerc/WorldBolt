@@ -19,6 +19,7 @@ import worldbolt.models.learned;
 import worldbolt.compute.backend;
 import worldbolt.compute.tensor;
 import worldbolt.compute.plan;
+import worldbolt.compute.splitplan;
 import worldbolt.compute.safetensors;
 import worldbolt.sinks;
 import worldbolt.session;
@@ -127,6 +128,9 @@ struct ChosenModel {
         return ChosenModel{std::move(*again), kept->engine, learned, *kept};
     }
     if (options.model == ModelKind::Learned) {
+        if (std::error_code ignored; !options.savePlan.empty() && std::filesystem::exists(std::filesystem::symlink_status(options.savePlan, ignored))) {
+            return fail(ErrorCode::Io, std::format("cannot create '{}': a file that exists is not written over", options.savePlan.string())); // said before the choice, not after
+        }
         auto prepared = prepareLearnedModel(options, geometry, events);
         if (!prepared) {
             return std::unexpected(prepared.error());
@@ -135,6 +139,12 @@ struct ChosenModel {
                                          prepared->model->weightsDigest(), describeTerms(prepared->model->terms()), prepared->weightsRead,
                                          describeEngine(*prepared->backend), compute::summarise(prepared->plan),
                                          prepared->choice);
+        if (!options.savePlan.empty()) {
+            if (const auto written = compute::writePlan(options.savePlan, prepared->kept); !written) {
+                return std::unexpected(written.error());
+            }
+            engine += std::format("\nkept        the plan {} is written to {}: --model-plan runs it again, and chooses nothing", compute::identityOf(prepared->kept), options.savePlan.string());
+        }
         if (options.plan) {
             // The whole plan, and what its links say of the time of its transfers.
             std::string text = compute::describe(prepared->plan);

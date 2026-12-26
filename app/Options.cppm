@@ -125,7 +125,8 @@ struct Options {
     /// may hold at most this many bytes, and the one named here, the way measured to be the fastest.
     std::optional<std::pair<std::uint64_t, BackendKind>> encoderWithin;
     bool encoderByParts{false}; ///< With --encoder-info: its weights are read part by part, through the lane, and never held whole.
-    std::filesystem::path savePlan;    ///< With --encoder-within: write the plan that is taken to this new file.
+    std::filesystem::path savePlan;    ///< With --encoder-within, or a session of the learned model: write the plan that is taken to this new file.
+    std::filesystem::path modelPlan;   ///< Compute the learned model as this plan says, and choose nothing.
     std::filesystem::path encoderPlan; ///< With --encoder-info: compute the encoder as this plan says, and choose nothing.
     /// With --view: a folder whose recordings, volumes and images the window offers as the source of the session. It is
     /// how a session is run, and no part of an experiment, which names the file it read.
@@ -196,6 +197,11 @@ constexpr std::string_view usage =
     "                              (default: the first one a Vulkan driver shows that is a card)\n"
     "  --lane mapping|direct       how the weights are read: through the mapping of the file, or by\n"
     "                              direct reads past the page cache (default: mapping)\n"
+    "  --save-plan FILE            with a learned predictor and no window, write the plan it is computed with\n"
+    "                              to FILE, which must not exist\n"
+    "  --model-plan FILE           with a learned predictor, compute it as the plan of FILE says, and choose\n"
+    "                              nothing. A plan made for other weights, another size of frames, another\n"
+    "                              device or driver is refused\n"
     "  --plan                      with a learned predictor, print the whole plan it is computed with\n"
     "  --view                      show the session in a native window: the observed frame, the prediction\n"
     "                              and their difference, drawn on a card, under a panel (Linux, GTK 4)\n"
@@ -501,13 +507,13 @@ template <typename Integer>
                 return fail(ErrorCode::InvalidArgument, std::format("'{}' is not a number of mebibytes, a colon and a backend among reference, avx2, vulkan, half and vulkan-half", *text));
             }
             options.encoderWithin = std::pair{*mebibytes << 20, *second};
-        } else if (argument == "--save-plan" || argument == "--encoder-plan") {
+        } else if (argument == "--save-plan" || argument == "--encoder-plan" || argument == "--model-plan") {
             const auto text = value();
             if (!text) { return std::unexpected(text.error()); }
             if (text->empty()) {
                 return fail(ErrorCode::InvalidArgument, std::format("{} needs the name of a file", argument));
             }
-            (argument == "--save-plan" ? options.savePlan : options.encoderPlan) = *text;
+            (argument == "--save-plan" ? options.savePlan : argument == "--model-plan" ? options.modelPlan : options.encoderPlan) = *text;
         } else if (argument == "--experiment" || argument == "--save-experiment") {
             const auto text = value();
             if (!text) { return std::unexpected(text.error()); }
@@ -980,8 +986,18 @@ template <typename Integer>
             }
         }
     }
-    if (!options.savePlan.empty() && !options.encoderWithin) {
-        return fail(ErrorCode::InvalidArgument, "--save-plan is used with --encoder-within, which makes the plan");
+    if (!options.savePlan.empty() && !options.encoderWithin && (options.model != ModelKind::Learned || options.ui || options.view || !options.encoderInfo.empty())) {
+        return fail(ErrorCode::InvalidArgument, "--save-plan is used with --encoder-within, or with --model learned and neither --ui nor --view: these make the plan it writes");
+    }
+    if (!options.modelPlan.empty()) {
+        if (options.model != ModelKind::Learned) {
+            return fail(ErrorCode::InvalidArgument, "--model-plan is used with --model learned");
+        }
+        for (const std::string_view argument : arguments) {
+            if (argument == "--backend" || argument == "--adapter" || argument == "--save-plan") {
+                return fail(ErrorCode::InvalidArgument, std::format("--model-plan says who computes the learned model, and is not used with {}", argument));
+            }
+        }
     }
     if (!options.encoderPlan.empty()) {
         if (options.encoderInfo.empty()) {

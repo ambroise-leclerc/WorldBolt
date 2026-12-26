@@ -67,6 +67,14 @@ const speclab::Register everyOption{"Every option is read", "app,unit", [] {
             Assertions::assertTrue(keeps.has_value() && keeps->savePlan == "p.wbplan", "the plan that is taken can be written");
             const auto runs = parse({"--encoder-info", "e.safetensors", "--encoder-plan", "p.wbplan"});
             Assertions::assertTrue(runs.has_value() && runs->encoderPlan == "p.wbplan", "and run again");
+            const auto session = parse({"--model", "learned", "--weights", "w.safetensors", "--save-plan", "p.wbplan"});
+            const auto bySaved = parse({"--model", "learned", "--weights", "w.safetensors", "--view", "--model-plan", "p.wbplan"});
+            Assertions::assertTrue(session.has_value() && session->savePlan == "p.wbplan" && bySaved.has_value() && bySaved->modelPlan == "p.wbplan", "a session keeps the plan it takes, or takes one that was kept");
+            Assertions::assertTrue(!parse({"--save-plan", "p.wbplan"}).has_value() && !parse({"--model-plan", "p.wbplan"}).has_value() &&
+                                       !parse({"--model", "learned", "--weights", "w.safetensors", "--view", "--save-plan", "p.wbplan"}).has_value() &&
+                                       !parse({"--model", "learned", "--weights", "w.safetensors", "--model-plan", "p.wbplan", "--backend", "avx2"}).has_value() &&
+                                       !parse({"--model", "learned", "--weights", "w.safetensors", "--model-plan", "p.wbplan", "--save-plan", "q.wbplan"}).has_value(),
+                                   "with a learned model only, written without a window, and with no other choice of who computes");
             Assertions::assertTrue(!parse({"--encoder-info", "e.safetensors", "--save-plan", "p.wbplan"}).has_value() && !parse({"--encoder-plan", "p.wbplan"}).has_value() &&
                                        !parse({"--encoder-info", "e.safetensors", "--encoder-plan", ""}).has_value() &&
                                        !parse({"--encoder-info", "e.safetensors", "--encoder-plan", "p.wbplan", "--backend", "avx2"}).has_value() &&
