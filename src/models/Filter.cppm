@@ -46,11 +46,11 @@ struct Padded {
 
 /// The frame after `now` as the filter predicts it, bounded to [0, 1]: `now` plus what its weights make of the pixels
 /// around each pixel. The weights are those of the pixels of `now`, row by row, then of `before`, then the constant;
-/// without them the frame is `now`.
+/// without them, or when the two frames are not of one size, the frame is `now`.
 export template <std::floating_point Real>
 [[nodiscard]] Frame filtered(const Frame& now, const Frame& before, std::span<const Real> weights) {
     Frame next = now;
-    if (weights.size() != PixelFilter::numbers) {
+    if (weights.size() != PixelFilter::numbers || before.geometry() != now.geometry()) {
         return next;
     }
     const auto [width, height] = now.geometry();
@@ -79,8 +79,11 @@ export template <std::floating_point Real>
 /// The least squares that give the weights of a filter: what the frames said so far.
 export class FilterFit {
 public:
-    /// Adds what a frame says of the two before it.
+    /// Adds what a frame says of the two before it. Frames that are not of one size say nothing.
     void learnFrom(const Frame& previous, const Frame& last, const Frame& next, std::size_t samples = PixelFilter::samples) {
+        if (previous.geometry() != next.geometry() || last.geometry() != next.geometry()) {
+            return;
+        }
         const auto [width, height] = next.geometry();
         const std::size_t all = static_cast<std::size_t>(width) * height;
         const std::size_t taken = std::min(all, samples);
