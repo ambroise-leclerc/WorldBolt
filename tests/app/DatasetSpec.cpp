@@ -356,4 +356,80 @@ const speclab::Register setBecomesRecordings{"A set is imported as recordings th
         .Execute();
 }};
 
+
+const speclab::Register trackedSetTellsItsProbe{"A tracked set is imported with the motion of its probe, when its manifest gives the calibration", "app,integration", [] {
+    return speclab::Test("APP-DATA-004")
+        .Then("the calibration is read back to its last digit, and refused when it is not whole; each frame of a recording carries the motion the file tells and the recording says what a column covers; the index says what of the motion is not kept and how many frames are left out; without a calibration the same set gives recordings that tell no motion", [] {
+            // A probe that goes 2 mm a frame along the rows of its image, 1 mm in depth and 3 mm out of the plane, its pose taken a tenth of a second late.
+            const TempFile fetched{"tracked-set"};
+            const TempFile into{"tracked-into"};
+            const TempFile manifest{"tracked.wbset"};
+            for (const TempFile* each : {&fetched, &into, &manifest}) {
+                std::filesystem::remove_all(each->path());
+            }
+            std::filesystem::create_directories(fetched.path());
+            {
+                std::ofstream file{fetched.path() / "swept.mha", std::ios::binary};
+                file << "ObjectType = Image\nNDims = 3\nDimSize = 4 2 6\nElementType = MET_UCHAR\nBinaryData = True\n";
+                for (int frame = 0; frame < 6; ++frame) {
+                    file << std::format("Seq_Frame{0:04}_ProbeToTrackerTransform = 1 0 0 {1} 0 1 0 {2} 0 0 1 {3} 0 0 0 1\nSeq_Frame{0:04}_ProbeToTrackerTransformStatus = OK\nSeq_Frame{0:04}_Timestamp = {4}\n",
+                                        frame, 2.0 * frame, 1.0 * frame, 3.0 * frame, 0.1 * frame);
+                }
+                file << "ElementDataFile = LOCAL\n";
+                for (int i = 0; i < 48; ++i) {
+                    file.put(static_cast<char>(i));
+                }
+            }
+            Dataset stated = chosen();
+            stated.files.clear();
+            stated.calibration = ProbeCalibration{.tool = "Probe", .pixelToTool = {0.1, 0.0, 0.0, 1.0 / 3.0, 0.0, 0.3, 0.0, 5.0, 0.0, 0.0, 0.0, -1e-7}, .delaySeconds = 0.1};
+            const auto described = writeManifest(stated, Modality::Ultrasound, fetched.path(), manifest.path());
+            Assertions::require(described.has_value(), "the set must be described: {}", described ? "" : described.error().message);
+            const auto set = readDataset(manifest.path());
+            Assertions::require(set.has_value() && *set == described->set && set->calibration == stated.calibration, "the calibration is read back to its last digit: {}", set ? "" : set.error().message);
+            std::ostringstream quiet;
+            const auto imported = importDataset(*set, fetched.path(), into.path(), quiet);
+            Assertions::require(imported.has_value() && imported->size() == 1, "the set must be imported: {}", imported ? "" : imported.error().message);
+            Assertions::assertTrue((*imported)[0].frames == 5 && (*imported)[0].left == 1 && (*imported)[0].travel.has_value(), "the last frame has no pose taken after it");
+            auto replayed = ReplaySource::open((*imported)[0].recording);
+            Assertions::require(replayed.has_value() && (*replayed)->carriesActions(), "the recording tells its probe");
+            Assertions::assertNear(1e-4, (*replayed)->description().metresPerColumn, 1e-12, "what a column covers");
+            for (int frame = 0; frame < 5; ++frame) {
+                Assertions::require((*replayed)->next().has_value() && (*replayed)->actionOfLast().has_value(), "frame {} comes with its motion", frame);
+                Assertions::assertNear(frame == 0 ? 0.0 : 2e-3, (*replayed)->actionOfLast()->probeLateralMetres, 1e-9, "the motion is that along the rows");
+            }
+            const std::string index = textOf(into.path() / indexNameOf(*set));
+            Assertions::assertTrue(index.contains("from the poses of 'Probe' 0.1 s after") && index.contains("the probe went 2.000 mm across, 1.000 mm in depth and 3.000 mm out of the plane") &&
+                                       index.contains("1 frames of the file have no pose") && index.contains("how it turned are not kept"),
+                                   index);
+            // The same set with no calibration.
+            std::filesystem::remove_all(into.path());
+            Dataset plain = *set;
+            plain.calibration.reset();
+            const auto untold = importDataset(plain, fetched.path(), into.path(), quiet);
+            Assertions::require(untold.has_value(), "the set is imported without it: {}", untold ? "" : untold.error().message);
+            auto still = ReplaySource::open((*untold)[0].recording);
+            Assertions::assertTrue(still.has_value() && !(*still)->carriesActions() && (*still)->description().metresPerColumn == 0.0 && (*untold)[0].frames == 6, "its recording tells no motion");
+            // A calibration that is not whole, or given twice.
+            const std::string text = encodeDataset(*set);
+            const std::size_t at = text.find("p\tProbe");
+            const std::string line = text.substr(at, text.find('\n', at) + 1 - at);
+            const auto refused = [&](const std::string& now, std::string_view said) {
+                std::string changed = text;
+                changed.replace(at, line.size(), now);
+                const auto read = parseDataset(changed);
+                Assertions::require(!read.has_value() && read.error().message.contains(said), "it is refused with '{}', not with '{}'", said, read ? "nothing" : read.error().message);
+            };
+            refused(line.substr(0, line.rfind('\t')) + "\n", "twelve numbers");
+            refused(line.substr(0, line.size() - 1) + "\t1\n", "twelve numbers");
+            refused("p\tProbe\tsoon" + line.substr(line.find("\t0.1") + 4), "twelve numbers");
+            refused("p\tProbe\tnan" + line.substr(line.find("\t0.1") + 4), "twelve numbers");
+            refused(line + line, "a second time");
+            for (const TempFile* each : {&fetched, &into, &manifest}) {
+                std::filesystem::remove_all(each->path());
+            }
+        })
+        .Execute();
+}};
+
 } // namespace

@@ -67,6 +67,11 @@ the workshop least: a person who may use a set knows where it is and how to get 
    states, and none has a default, so that no manifest says a licence nobody read. What is left out,
    files of other formats, links, and names that begin with a dot, is counted and said. A sequence
    the import would refuse stops it. Nothing is written over.
+9. *(added on 2026-12-26)* **The calibration of a tracked probe is in the manifest**, as its publisher
+   gives it: it is a statement about the set, like its licence, and the recordings depend on it as they
+   depend on the files. The recordings then carry the motion of the probe (ADR-019, point 9), so that a
+   session or a training reads it as it reads that of a simulated probe. The index says what is lost of
+   it: the travel in depth and out of the plane, given as a mean, the turns, and the frames without a pose.
 
 ## Alternatives Considered
 - **A fetch tool in the workshop**, as the one for weights (`tools/weights`, in Python). Not
@@ -114,3 +119,9 @@ the workshop least: a person who may use a set knows where it is and how to get 
 - By hand, on 2026-12-26: two of the 228 sequences of a published set (Zenodo 7740734, version v2, CC BY
   4.0 as stated) were described and imported, 153 and 137 frames of 640 x 480. A recording of a file
   was the same as one of its elements decompressed by zlib. The set was not fetched whole.
+- `APP-DATA-004`: a set whose probe moves at a known speed is imported with its calibration; the
+  recording carries that motion, the index says what is lost, and a calibration that is not whole is refused.
+- By hand, on 2026-12-26: fourteen sequences of that set, one of each of fourteen volunteers, were
+  described with the calibration it publishes and imported, 133 to 327 frames each. The probe went 0.26 to
+  2.96 mm across between two frames, and 0.18 to 2.14 mm out of the plane, which is not told: on six of
+  the fourteen, more out of the plane than across.

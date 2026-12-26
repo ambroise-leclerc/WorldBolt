@@ -6,6 +6,7 @@
 
 import std;
 import worldbolt.core;
+import worldbolt.sources.metaimage;
 import worldbolt.app.dataset;
 
 int main(int argc, char** argv) {
@@ -36,7 +37,7 @@ int main(int argc, char** argv) {
     std::filesystem::path manifest;
     // Each option, with what was given for it: none is given twice, and none is left without its value.
     std::map<std::string_view, std::string> given;
-    static constexpr std::array<std::string_view, 11> known{"--from", "--into", "--describe", "--name", "--set-version", "--address", "--licence", "--licence-read", "--origin", "--modality", "--limits"};
+    static constexpr std::array<std::string_view, 12> known{"--from", "--into", "--describe", "--name", "--set-version", "--address", "--licence", "--licence-read", "--origin", "--modality", "--limits", "--probe"};
     for (std::size_t i = 0; i < arguments.size(); ++i) {
         if (std::ranges::contains(known, arguments[i])) {
             if (i + 1 == arguments.size()) {
@@ -71,6 +72,20 @@ int main(int argc, char** argv) {
         if (!origin || !modality) {
             return refused(!origin ? std::format("'{}' is not real, simulated or synthetic", given["--origin"]) : std::format("'{}' is not a modality the workshop names", given["--modality"]));
         }
+        std::optional<ProbeCalibration> calibration;
+        if (given.contains("--probe")) {
+            std::vector<std::string_view> fields;
+            for (const auto field : std::views::split(std::string_view{given["--probe"]}, ' ')) {
+                if (!field.empty()) {
+                    fields.emplace_back(field);
+                }
+            }
+            auto read = app::calibrationOf(fields);
+            if (!read) {
+                return refused(read.error().message);
+            }
+            calibration = std::move(*read);
+        }
         const auto described = app::writeManifest({.name = given["--name"],
                                                    .version = given["--set-version"],
                                                    .address = given["--address"],
@@ -78,6 +93,7 @@ int main(int argc, char** argv) {
                                                    .limits = given["--limits"],
                                                    .read = given["--licence-read"],
                                                    .origin = *origin,
+                                                   .calibration = calibration,
                                                    .files = {}},
                                                   *modality, given["--from"], given["--describe"]);
         if (!described) {

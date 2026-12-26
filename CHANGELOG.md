@@ -39,6 +39,8 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- A tracked set is imported with the motion of its probe, when its manifest gives the calibration (`worldbolt-data --describe
+  --probe`, ADR-020, point 9): a model told the motion can be run on real probes.
 - The motion of the probe is read from the poses of a tracked MetaImage sequence, when the calibration of its probe is given (ADR-019,
   point 9): how far the image went along its rows, at the delay the calibration states.
 - The catalogue of published weights has a written decision for each of eleven models for ultrasound, listed by `catalogue decisions`. It no
