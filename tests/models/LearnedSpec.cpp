@@ -475,9 +475,20 @@ const speclab::Register cardAgrees{"The patch predictor gives the same frames on
         .Execute();
 }};
 
+/// Where the weights of a version are: those of restricted terms, from version 8 on, are apart (ADR-022).
+std::filesystem::path pathOf(std::string_view version) {
+    const std::filesystem::path folder = std::filesystem::path{WORLDBOLT_MODELS_DIR};
+    return (version == "v8" ? folder / "restricted" : folder) / std::format("patch-predictor-{}.safetensors", version);
+}
+
+/// Whether the repository was taken with its weights under restricted terms, which nothing needs (ADR-022, point 2).
+bool holdsRestrictedWeights() {
+    return std::filesystem::exists(std::filesystem::path{WORLDBOLT_MODELS_DIR} / "restricted");
+}
+
 /// The committed weights of a later version.
 std::unique_ptr<PatchPredictor> loadVersion(std::string_view version) {
-    const auto path = std::filesystem::path{WORLDBOLT_MODELS_DIR} / std::format("patch-predictor-{}.safetensors", version);
+    const auto path = pathOf(version);
     auto model = PatchPredictor::load(path, std::make_shared<compute::ReferenceBackend>());
     Assertions::require(model.has_value(), "the committed weights of {} must give a model: {}", version, model ? "" : model.error().message);
     return std::move(*model);
@@ -506,8 +517,12 @@ const speclab::Register laterVersionsReproduceTraining{"Every committed version 
     return speclab::Test("MOD-LEARNED-007")
         .Then("on the example each file carries, with the motion it carries when the model is told one, no pixel differs by more than the stated tolerance, and each model names its own file", [] {
             std::set<std::string> digests;
-            for (const std::string_view version : {"v1", "v2", "v3", "v4", "v5", "v6", "v7"}) {
-                const auto path = std::filesystem::path{WORLDBOLT_MODELS_DIR} / std::format("patch-predictor-{}.safetensors", version);
+            std::vector<std::string_view> versions{"v1", "v2", "v3", "v4", "v5", "v6", "v7"};
+            if (holdsRestrictedWeights()) {
+                versions.push_back("v8");
+            }
+            for (const std::string_view version : versions) {
+                const auto path = pathOf(version);
                 const auto weights = compute::readSafetensors(path);
                 Assertions::require(weights.has_value(), "the weights of {} must be readable", version);
                 const compute::Tensor* previous = weights->find("golden.previous");
@@ -536,7 +551,7 @@ const speclab::Register laterVersionsReproduceTraining{"Every committed version 
                 Assertions::require(largest <= goldenTolerance, "{}: the largest difference is {}, above the tolerance of {}", version, largest,
                                     goldenTolerance);
             }
-            Assertions::assertEqual(7, digests.size());
+            Assertions::assertEqual(versions.size(), digests.size());
             const auto fourth = loadVersion("v4");
             const auto third = loadVersion("v3");
             Assertions::assertTrue(fourth->usesActions() && !third->usesActions(), "version 4 is the first that is told the motion of the probe");
@@ -668,6 +683,43 @@ const speclab::Register holdsOnUnseenScenes{"Trained on many scenes, the patch p
             Assertions::assertEqual(runs, sixthBelow);
             Assertions::assertTrue(sumSixth < sumFourth, "on scenes neither saw, the model trained on many scenes has the lower error");
             Assertions::assertTrue(sumSixth < 0.75 * sumPersistence, "and is a quarter below persistence at least, on average");
+        })
+        .Execute();
+}};
+
+const speclab::Register acquiredImagesCostLittleOnSimulatedOnes{"Trained on acquired images too, the patch predictor still holds on simulated scenes it never saw", "models,integration", [] {
+    return speclab::Test("MOD-LEARNED-024")
+        .Then("on three scenes no training used, with the probe still and with it swept, version 8 is below both persistences on every one and within a twentieth of version 6 on their sum; it states the licence of the images it learned from, and that whoever made them is credited", [] {
+            if (!holdsRestrictedWeights()) {
+                std::println("the repository was taken without its weights under restricted terms: version 8 is not looked at");
+                return;
+            }
+            constexpr double column = 0.040 / 128.0;
+            PersistenceModel persistence;
+            auto shifted = ProbeShiftModel::create(column);
+            Assertions::require(shifted.has_value(), "the model must be creatable");
+            const auto eighth = loadVersion("v8");
+            const auto sixth = loadVersion("v6");
+            eighth->seesColumnsOf(column);
+            sixth->seesColumnsOf(column);
+            const auto& terms = eighth->terms();
+            Assertions::assertTrue(terms && terms->licence == "CC BY 4.0" && terms->limits == std::vector<std::string>{"attribution"} && terms->from == "Freehand US without trackers v2" && terms->read == "2026-12-26",
+                                   "the terms are those of the set, as they were read");
+            double sumEighth = 0.0;
+            double sumSixth = 0.0;
+            for (const std::uint64_t scene : {301U, 303U, 306U}) {
+                for (const bool swept : {false, true}) {
+                    const double still = errorOnScene(persistence, scene, swept);
+                    const double reference = swept ? std::min(still, errorOnScene(**shifted, scene, swept)) : still;
+                    const double byEighth = errorOnScene(*eighth, scene, swept);
+                    const double bySixth = errorOnScene(*sixth, scene, swept);
+                    std::println("scene {}, probe {}: the better of the two persistences {:.6f}, v6 {:.6f}, v8 {:.6f}", scene, swept ? "swept" : "still", reference, bySixth, byEighth);
+                    Assertions::assertTrue(byEighth < reference, std::format("version 8 is below both persistences on scene {}, probe {}", scene, swept ? "swept" : "still"));
+                    sumEighth += byEighth;
+                    sumSixth += bySixth;
+                }
+            }
+            Assertions::assertTrue(sumEighth < 1.05 * sumSixth, "what it learned of acquired images cost it little on simulated ones");
         })
         .Execute();
 }};

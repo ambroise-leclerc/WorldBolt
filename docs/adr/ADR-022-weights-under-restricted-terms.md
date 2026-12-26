@@ -32,7 +32,8 @@ of the repository, given to a program and forgotten: a sentence in a document do
    needs a decision of its own.
 2. **They are kept apart, in `models/restricted/`**, with a table that repeats their terms. That
    folder is not under EUPL-1.2, and says so. Nothing in the workshop needs it: the repository can
-   be taken without it.
+   be taken without it. A licence that asks for a credit only, such as CC BY 4.0, limits a use too, in
+   the words of point 3: its weights go there, with the credit in the document beside them, where it follows the file.
 3. **A weights file states its terms in its own metadata**: `licence`, as whoever made the weights
    states it; `licence_limits`, what it limits, as words separated by commas (`attribution`,
    `non-commercial`, `share-alike`, `research-only`, or `none`); `licence_from`, the data that

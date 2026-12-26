@@ -13,10 +13,84 @@ written is a quotation, not advice: read the licence.
 
 ![The window with weights whose use is limited: under the origin of the data, their licence and each limit in words](../../docs/images/limits-of-the-weights.png)
 
-<sub>Weights of version 6, whose use nothing limits, in a copy made to state the terms of a set that
-does not exist, for this picture only.</sub>
+<sub>Version 8, on the simulated source.</sub>
 
 | File | SHA-256 | Licence | What it limits | Trained on | Read on |
 |---|---|---|---|---|---|
+| `patch-predictor-v8.safetensors` | `b5f5a4c3704928037903eb1a065164f4b00160043a7aa83cc630f966bf733bf9` | CC BY 4.0 | Whoever made the data is credited (below) | 48 recordings made from 8 sequences of "Freehand ultrasound without external trackers", version v2, with the 88 simulated and synthetic recordings of version 6 | 2026-12-26 |
 
-No file is here yet: no weights were trained on a published set (roadmap, D2).
+**Credit.** "Freehand ultrasound without external trackers", version v2, by Qi Li, Ziyi Shen, Qian Li,
+Dean C. Barratt, Thomas Dowrick, Matthew J. Clarkson, Tom Vercauteren and Yipeng Hu,
+[DOI 10.5281/zenodo.7740734](https://doi.org/10.5281/zenodo.7740734), under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), as its page stated on 2026-12-26. Its images were
+cut into parts of 128 x 128 pixels, brought to [0, 1], and learned from; none is here. A few numbers of
+the file are an example the engine is checked with: they come from a simulated frame. The authors of the set have
+no part in this model and do not endorse it.
+
+CC BY 4.0 limits less than the licences this folder was made for: it forbids neither a commercial use nor another
+licence for what is made from it. It asks for the credit above, which has to follow the file: that is a limit in the
+words of ADR-022, and the file is here for it.
+
+## Patch predictor, version 8: trained on simulated and acquired images
+
+The model and the format of version 6. What differs is what it learned from (roadmap, T6): the 88 recordings of
+version 6, and 48 more made from images acquired by a probe, six parts of 128 x 128 pixels of one sequence of
+each of eight volunteers, all inside the sector where the probe sees something. The motion of the probe is not told
+in those. It is the first version trained on an acquired image.
+
+**How it was chosen.** A candidate every 1,000 of 24,000 steps of 16 samples, seed 1; the one kept has the smallest
+error, as a part of that of the better persistence, on three parts of the sequences of two other volunteers. It is
+the last, at 0.845. A control was trained in the same way, chosen on the same images, without the 48 recordings; it is no version and
+is not kept.
+
+**What it gives on volunteers neither the training nor the choice saw.** One sequence of each of four, cut to the
+sector, 352 x 312 pixels; mean squared error, on the reference backend, the models told nothing of the motion.
+Measured on 2026-12-26.
+
+| Sequence | Persistence | v5 | v6 | v7 | v8 | Control |
+|---|---|---|---|---|---|---|
+| `LH_Par_C_20220418_134227` | 0.001305 | 0.001502 | 0.001980 | 0.001712 | **0.001040** | 0.001285 |
+| `RH_Ver_C_20220420_185316` | 0.000755 | 0.000855 | 0.001133 | 0.001041 | **0.000638** | 0.000734 |
+| `LH_Par_S_20220420_175954` | 0.000951 | 0.001058 | 0.002202 | 0.001670 | **0.000746** | 0.000886 |
+| `LH_Ver_S_20220421_101347` | 0.000615 | 0.000770 | 0.000883 | 0.000839 | **0.000546** | 0.000630 |
+| Mean | 0.000906 | 0.001046 | 0.001549 | 0.001316 | **0.000743** | 0.000884 |
+
+- **It is the first version below persistence on acquired images**, on each of the four, by 11 to 22 %.
+- **A linear filter does better.** The next pixel taken as a weighted sum of the 7 x 7 pixels around it in the last
+  two frames, its 99 numbers fitted on the same eight volunteers, has 0.73 to 0.85 of the error of persistence on
+  the four, 0.78 on average, where version 8 has 0.78 to 0.88, 0.82 on average, on the same frames; with 5 x 5 pixels, 0.80; with 3 x 3, 0.84. This was computed by hand,
+  outside the workshop, on one pair of frames in four. So what version 8 learned of these images is no more than
+  what averaging the noise away gives: **nothing here shows that it predicts what the tissue does.**
+- On the whole images of the same sequences, black border included, it has 0.85, 0.93, 0.86 and 0.97 of the error of
+  persistence, where version 6 has 5.4 to 6.4 times it (Vulkan backend).
+- **Told how the probe moves, it is worse than persistence**, 1.2 to 1.6 times its error on those whole images. The acquired
+  recordings it learned from told it nothing of the motion, and the simulated ones a motion the image follows exactly.
+- Four sequences of four volunteers, one apparatus, a forearm: nothing about ultrasound images in general.
+
+**What it costs on simulated images.** Beside version 6, in the conditions of the tables of [models](../README.md):
+
+| | Persistence | v6 | v8 | Control |
+|---|---|---|---|---|
+| 16 recordings of unseen scenes, mean | 0.003851 | **0.002363** | 0.002387 | 0.002789 |
+| Below both persistences, of 16 | | 16 | 16 | 12 |
+| Probe still, seed 100 | 0.004008 | **0.002689** | 0.002733 | |
+| Probe swept 5 mm in 4 s, seed 101 | 0.005395 | **0.002557** | 0.002597 | |
+| Probe swept 8 mm in 3 s, seed 100 | 0.008693 | **0.002583** | 0.002624 | |
+| Tissue that stays in place, probe swept, seed 100 | 0.002776 | 0.000929 | **0.000928** | |
+| Synthetic, seed 100 | 0.002837 | **0.002043** | 0.002199 | |
+| Three frames ahead, in the latent space | 0.010830 | **0.007229** | 0.007293 | |
+| Simulated arm, 16 seeds: cavity off centre | 0.208 mm | 0.216 mm | 0.210 mm | |
+
+It is 1 % above version 6 on the unseen scenes, on average, and 8 % above it on the synthetic source. As a guide
+of the simulated arm it is 0.002 mm worse than persistence, give or take 0.001. The five streams under a seed are from the
+Vulkan backend for version 8. The control is the candidate of step 2,000 of 24,000, the acquired images it was chosen on
+having stopped it there: it is behind on simulated ones.
+
+**How it was made.** With 10 threads in 1,105 s; a second time with 13, in 859 s, it wrote a file with the same
+SHA-256. The sequences are imported six times, once a part (`worldbolt-data --describe --region`), with the columns and rows
+"184 128", "328 128", "184 280", "328 280", "64 64" and "448 344"; then:
+
+```bash
+build-gcc/app/worldbolt-train SIMULATED... ACQUIRED... --validation heldsweep101.wbrec --actions \
+    --choose-on PART... --steps 24000 --report 1000 --candidates --seed 1 --output new-version.safetensors
+```

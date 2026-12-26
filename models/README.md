@@ -22,16 +22,19 @@ predicts images worse than versions 4 and 6. On the synthetic source, version 3 
 version 6 is 11 to 15 % above them there. With a probe that stays still over the scene of ADR-016,
 version 2 is a little better than all of them, and fails on the synthetic source. To predict
 more than one frame ahead under a probe that stays in place, version 7: three frames ahead it is
-4 % below version 6, and one frame ahead 2 % above it. None was trained on an acquired image.
+4 % below version 6, and one frame ahead 2 % above it. On acquired images, version 8, the only one
+trained on some, and the only one below persistence on them; a linear filter does better than it there
+([restricted](restricted/README.md)).
 
 **How they were trained.** Versions 1 to 3 by a Python script with PyTorch, kept in `tools/train/`
-as their record. Versions 4 to 7 by `worldbolt-train`, the workshop's own trainer, in C++ with no
+as their record. Versions 4 to 8 by `worldbolt-train`, the workshop's own trainer, in C++ with no
 framework ([ADR-018](../docs/adr/ADR-018-training-in-the-workshops-own-code.md)): new weights are
 trained that way.
 
 **Weights trained on data under a restricted licence** go in [restricted](restricted/README.md),
 apart, and state the limits of their use themselves
-([ADR-022](../docs/adr/ADR-022-weights-under-restricted-terms.md)); none is there yet. Versions 1 to 7
+([ADR-022](../docs/adr/ADR-022-weights-under-restricted-terms.md)). Version 8 is there: trained on
+simulated and acquired images, under CC BY 4.0, which asks that whoever made them be credited. Versions 1 to 7
 were committed before a file stated its terms: the workshop says that theirs state none, and the
 table above does.
 
@@ -277,7 +280,10 @@ whichever cavity it is of: that may be why, and it was not measured. The probe w
 
 ## On acquired images
 
-Every version was trained on simulated and synthetic data. For the first time, the models were run on
+This section is about versions 1 to 7. Version 8, trained on acquired images as well, is with its figures in
+[restricted](restricted/README.md).
+
+Every one of the seven was trained on simulated and synthetic data. For the first time, the models were run on
 images acquired by a probe: two sequences of a published set, "Freehand ultrasound without external
 trackers" (Zenodo 7740734, version v2, CC BY 4.0 as stated, read on 2026-12-26), a forearm seen by a
 probe that is moved along it by hand, 640 x 480, a frame every 81 and 82 ms on average by the times the files state. They
