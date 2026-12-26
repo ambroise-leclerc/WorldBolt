@@ -90,6 +90,12 @@ struct GraphGrid {
         const float each = (left(4) + columnWidth() - first.x + 6.0F) / static_cast<float>(std::max<std::size_t>(of, 1));
         return {first.x + static_cast<float>(at) * each, first.y, each - 6.0F, first.height};
     }
+    /// The two steps, back and forward, under the words of the program.
+    [[nodiscard]] Area step(bool forward) const noexcept {
+        const Area all = box(0, 0);
+        const float each = 0.5F * (told - 14.0F);
+        return {where.x + pad + (forward ? each + 4.0F : 0.0F), all.y + all.height - 22.0F, each, 20.0F};
+    }
     /// The trainer: with the processor, which computes it whatever computes the session, under what is given.
     [[nodiscard]] Area trainer() const noexcept {
         const Area first = box(1, 4);
@@ -148,6 +154,10 @@ struct GraphOffers {
     std::optional<BricksPlaced> bricks{}; ///< Who computes each brick of a learned model. Nothing for another model.
     GuideKind guide{GuideKind::None};     ///< What guides the simulated arm, when it is joined.
     std::optional<GraphTrainer> trainer{}; ///< When the window was given a training.
+    std::size_t toUndo{0};                 ///< The changes made from the window that can be undone.
+    std::size_t toRedo{0};
+    std::string undoes{}; ///< What undoing the last one changes.
+    std::string redoes{};
 };
 
 /// The value of the place of a file: whichever the folder offers first, found when the place is pressed.
@@ -297,6 +307,12 @@ struct GraphPlace {
     if (offers.learned && !offers.learned->joined) {
         places.push_back({.box = grid.bricks(), .offer = *offers.learned}); // its bricks have no place until it is joined
     }
+    if (offers.toUndo != 0) {
+        places.push_back({.box = grid.step(false), .offer = {.words = "undo", .control = "undo"}});
+    }
+    if (offers.toRedo != 0) {
+        places.push_back({.box = grid.step(true), .offer = {.words = "redo", .control = "redo"}});
+    }
     if (offers.trainer) {
         places.push_back({.box = grid.trainer(), .offer = {.words = "the trainer", .control = offers.trainer->stopping ? "" : "training", .joined = offers.trainer->runs, .leaves = true}});
     }
@@ -409,6 +425,12 @@ struct GraphMove {
                                                          read != offers.weights.end() ? std::format("read from {} when the session was made, and kept where each brick is computed", read->value) : std::string{"none is read: the model is a rule"},
                                                          offers.weightsLeftOut != 0 ? std::format(". {} more are in the folder: the panel offers them", offers.weightsLeftOut) : std::string{}));
     }
+    if (offers.toUndo != 0) {
+        drawing.rows.emplace_back("Undo", std::format("{} change{} can be undone. The last: {}", offers.toUndo, offers.toUndo > 1 ? "s" : "", offers.undoes));
+    }
+    if (offers.toRedo != 0) {
+        drawing.rows.emplace_back("Redo", std::format("{} change{} undone can be made again. The next: {}", offers.toRedo, offers.toRedo > 1 ? "s" : "", offers.redoes));
+    }
     if (offers.trainer) {
         const GraphTrainer& trainer = *offers.trainer;
         drawing.rows.emplace_back("The trainer", std::format("{}{}. It is computed by the processor beside the session, reads recordings from the storage and writes weights to {}. {}", trainer.said,
@@ -471,6 +493,13 @@ struct GraphMove {
     device(graphStorageRow, graphStorageRow);
     inMiddle("storage\nfiles", where.x + 10.0F, grid.top(graphStorageRow), grid.left(0) - 4.0F, grid.top(graphStorageRow) + grid.rowHeight());
     inMiddle("the program\nits memory", where.x + 10.0F, grid.top(0), grid.left(0) - 4.0F, grid.top(0) + grid.heightOf(0));
+    for (const bool forward : {false, true}) {
+        if ((forward ? offers.toRedo : offers.toUndo) != 0) {
+            const Area box = grid.step(forward);
+            outlined(box, GraphColours::place, 1.0F);
+            inMiddle(forward ? "redo" : "undo", box.x, box.y, box.x + box.width, box.y + box.height);
+        }
+    }
     for (std::size_t row = 0; row < graphRows.size(); ++row) {
         inMiddle(std::string{graphRows[row].second}, where.x + 10.0F, grid.top(row + 1), grid.left(0) - 4.0F, grid.top(row + 1) + grid.rowHeight());
     }

@@ -417,4 +417,104 @@ const speclab::Register restarts{"A conducted session is started again, with the
         .Execute();
 }};
 
+const speclab::Register undoesWhatWasChanged{"What was changed in a conducted session is undone, and made again", "app,integration", [] {
+    return speclab::Test("APP-COND-004")
+        .Then("each change is undone from the last to the first, and gives the figures the session had; what was undone is made again; starting again is no change; another change forgets what was undone; a session that cannot be made any more leaves the one that runs and stays to be undone; a session that is recorded is not changed", [] {
+            const TempFile folder{"undone"};
+            std::filesystem::create_directories(folder.path());
+            const std::filesystem::path sixthHere = folder.path() / "sixth.safetensors";
+            std::filesystem::copy_file(std::filesystem::path{WORLDBOLT_MODELS_DIR} / "patch-predictor-v6.safetensors", sixthHere);
+            Options options;
+            options.source = SourceKind::Simulated;
+            options.geometry = {64, 64};
+            options.frames = 0;
+            options.model = ModelKind::Learned;
+            options.weights = sixthHere;
+            options.backend = BackendKind::Reference;
+            options.recordAs = folder.path() / "undone.wbrec";
+            const auto conductor = conducting(options);
+            if (!conductor) {
+                return;
+            }
+            const auto errorAfter = [&](int steps) {
+                for (int i = 0; i < steps; ++i) {
+                    Assertions::require(beat(*conductor), "the session runs");
+                }
+                return conductor->state().statistics.meanSquaredError;
+            };
+            const double learned = errorAfter(5);
+            Assertions::assertTrue(conductor->changes().toUndo == 0 && conductor->changes().toRedo == 0 && !conductor->undo().has_value() && !conductor->redo().has_value(), "nothing was changed yet");
+            Assertions::assertEqual(5U, conductor->state().steps);
+            Assertions::assertTrue(conductor->restart().has_value() && conductor->changes().toUndo == 0, "to start again is no change");
+            Assertions::require(conductor->restart(ModelKind::Persistence).has_value(), "a rule is chosen");
+            const double persistence = errorAfter(5);
+            Options other = conductor->assembled();
+            other.scene = 3;
+            Assertions::require(conductor->assemble(other).has_value(), "another scene");
+            const double third = errorAfter(5);
+            Assertions::require(conductor->compareWith(ModelKind::Linear).has_value(), "compared with another");
+            auto changes = conductor->changes();
+            Assertions::assertTrue(changes.toUndo == 3 && changes.undoes == "--compare linear becomes nothing" && changes.redoes.empty(), changes.undoes);
+
+            Assertions::assertTrue(conductor->undo().has_value() && !conductor->comparedWith() && conductor->assembled().scene == 3 && errorAfter(5) == third, "no longer compared");
+            Assertions::assertTrue(conductor->undo().has_value() && conductor->assembled().scene == 0 && errorAfter(5) == persistence, "the scene before");
+            changes = conductor->changes();
+            Assertions::assertTrue(changes.toUndo == 1 && changes.toRedo == 2 && changes.redoes == "nothing becomes --scene 3" && changes.undoes.contains("--model persistence becomes --model learned") && changes.undoes.contains("--weights sixth.safetensors"),
+                                   changes.undoes);
+            Assertions::assertTrue(conductor->redo().has_value() && conductor->assembled().scene == 3 && errorAfter(5) == third && conductor->undo().has_value(), "made again, and undone again");
+
+            // Its weights are gone: the learned session cannot be made, and the one that runs goes on.
+            const std::filesystem::path aside = folder.path() / "aside";
+            std::filesystem::rename(sixthHere, aside);
+            const double before = errorAfter(2);
+            Assertions::assertTrue(!conductor->undo().has_value() && conductor->state().statistics.meanSquaredError == before && conductor->state().kind == ModelKind::Persistence && conductor->changes().toUndo == 1, "a session that cannot be made leaves the one that runs");
+            std::filesystem::rename(aside, sixthHere);
+            Assertions::assertTrue(conductor->undo().has_value() && conductor->state().kind == ModelKind::Learned && errorAfter(5) == learned, "and is made once it can be");
+            Assertions::assertTrue(conductor->changes().toUndo == 0 && conductor->changes().toRedo == 3, "all is undone");
+
+            Assertions::require(conductor->restart(ModelKind::Linear).has_value(), "another change");
+            Assertions::assertTrue(conductor->changes().toUndo == 1 && conductor->changes().toRedo == 0, "forgets what was undone");
+            Assertions::require(conductor->startRecording().has_value(), "a recording is started");
+            const auto refused = conductor->undo();
+            Assertions::assertTrue(!refused.has_value() && refused.error().code == ErrorCode::Unsupported && conductor->state().kind == ModelKind::Linear, "a session that is recorded is not changed");
+            Assertions::assertTrue(beat(*conductor) && conductor->endRecording().has_value() && conductor->undo().has_value(), "and is once its recording ended");
+        })
+        .Then("the plan that says who computes the learned model is part of what a session is made of: another plan is a change, and is undone", [] {
+            const TempFile folder{"undone-plans"};
+            std::filesystem::create_directories(folder.path());
+            Options options;
+            options.source = SourceKind::Simulated;
+            options.geometry = {64, 64};
+            options.frames = 0;
+            options.model = ModelKind::Learned;
+            options.weights = weights;
+            // Two plans of one model, as two experiments would hold them.
+            std::array<std::string, 2> plans;
+            for (std::size_t at = 0; at < plans.size(); ++at) {
+                Options kept = options;
+                kept.bricks = at == 0 ? std::array{BackendKind::Reference, BackendKind::Half, BackendKind::Half} : std::array{BackendKind::Reference, BackendKind::Reference, BackendKind::Half};
+                kept.savePlan = folder.path() / std::format("{}.wbplan", at);
+                if (!prepareRun(kept, nullptr)) {
+                    return; // a backend this processor does not have
+                }
+                std::ifstream file{kept.savePlan};
+                plans[at].assign(std::istreambuf_iterator<char>{file}, {});
+            }
+            Assertions::require(!plans[0].empty() && plans[0] != plans[1], "two plans");
+            options.modelPlanText = plans[0];
+            const auto conductor = conducting(options);
+            if (!conductor) {
+                return;
+            }
+            const auto placed = [&] { return conductor->bricksPlaced()->on; };
+            const auto first = placed();
+            Options other = conductor->assembled();
+            other.modelPlanText = plans[1];
+            Assertions::require(conductor->open(other).has_value(), "an experiment that differs by its plan alone is opened");
+            Assertions::assertTrue(placed() != first && conductor->changes().toUndo == 1 && conductor->changes().undoes == "--model-plan of another experiment becomes --model-plan of another experiment", conductor->changes().undoes);
+            Assertions::assertTrue(conductor->undo().has_value() && placed() == first && conductor->redo().has_value() && placed() != first, "undone, and made again");
+        })
+        .Execute();
+}};
+
 } // namespace

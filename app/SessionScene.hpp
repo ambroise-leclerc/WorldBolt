@@ -502,6 +502,13 @@ public:
                 }
             }
         }
+        if (floatingAt("graph").open || floatingAt("experiment").open) {
+            // What was changed from the window is undone from it, once something was.
+            if (const Conductor::Changes changes = conductor_.changes(); changes.toUndo + changes.toRedo != 0) {
+                result.push_back({.id = "undo", .label = "Undo", .enabled = changes.toUndo != 0});
+                result.push_back({.id = "redo", .label = "Redo", .enabled = changes.toRedo != 0});
+            }
+        }
         if (floatingAt("path").open) {
             // The path is walked from the panel of the session, or by pressing one of its stations.
             const std::size_t at = pathAt();
@@ -677,6 +684,27 @@ public:
                 }
                 return told(conductor_.assemble(*options));
             }
+        }
+        if ((id == "undo" || id == "redo") && (floatingAt("graph").open || floatingAt("experiment").open)) {
+            const auto done = told(id == "undo" ? conductor_.undo() : conductor_.redo());
+            if (done) {
+                // The candidate in force is the one whose weights the session has now, when it has one's.
+                const Options now = conductor_.assembled();
+                std::string candidate;
+                if (training_ != nullptr) {
+                    for (const CandidateWatched& kept : training_->watched().candidates) {
+                        if (!kept.file.empty() && kept.file == now.weights) {
+                            candidate = std::to_string(kept.step);
+                        }
+                    }
+                }
+                const std::lock_guard lock{mutex_};
+                candidateInSession_ = std::move(candidate);
+                if (!now.robot) {
+                    takenOut_.erase("arm");
+                }
+            }
+            return done;
         }
         if (id == "path:show" && floatingAt("path").open) {
             const std::vector<std::string> closed = namedAndClosed(pathAt());
@@ -1137,7 +1165,13 @@ private:
             }
             weights = weights_;
         }
-        return graphOffers(options, conductor_.bricksPlaced(), conductor_.state().recorder, conductor_.canRecord(), conductor_.offered(), conductor_.comparable(), weights, trainerNow());
+        GraphOffers offers = graphOffers(options, conductor_.bricksPlaced(), conductor_.state().recorder, conductor_.canRecord(), conductor_.offered(), conductor_.comparable(), weights, trainerNow());
+        const Conductor::Changes changes = conductor_.changes();
+        offers.toUndo = changes.toUndo;
+        offers.toRedo = changes.toRedo;
+        offers.undoes = changes.undoes;
+        offers.redoes = changes.redoes;
+        return offers;
     }
 
     /// The training of the window, as the graph shows it. Nothing without one.
