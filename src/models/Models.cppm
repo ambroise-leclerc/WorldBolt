@@ -55,6 +55,11 @@ public:
     /// observed enough frames.
     [[nodiscard]] virtual Result<Frame> predict(std::uint32_t horizon) const = 0;
 
+    /// The same frame for a probe that does what the model was told up to the next frame, then
+    /// stays where that left it: what is left to change is the scene. A model that uses no action
+    /// has only one answer, which is what this gives.
+    [[nodiscard]] virtual Result<Frame> predictHeld(std::uint32_t horizon) const { return predict(horizon); }
+
     /// Forgets every observation.
     virtual void reset() noexcept = 0;
 };
@@ -154,21 +159,9 @@ public:
     void act(const Action& action) override { action_ = action; }
 
     /// Beyond one step, the probe is taken to keep moving as it did.
-    [[nodiscard]] Result<Frame> predict(std::uint32_t horizon) const override {
-        if (horizon == 0) {
-            return fail(ErrorCode::InvalidArgument, "the horizon of a prediction is at least 1");
-        }
-        if (!last_) {
-            return fail(ErrorCode::NotReady, "shifted persistence needs one observed frame");
-        }
-        // What is at column x after the probe moved was at column x + columns before.
-        Frame prediction = shiftedAcross(*last_, action_.probeLateralMetres / metresPerColumn_ * static_cast<double>(horizon));
-        prediction.setSequence(last_->sequence() + horizon);
-        if (previousTime_) {
-            prediction.setTime(last_->time() + (last_->time() - *previousTime_) * horizon);
-        }
-        return prediction;
-    }
+    [[nodiscard]] Result<Frame> predict(std::uint32_t horizon) const override { return afterMoving(horizon, horizon); }
+    /// The probe moves once: every frame ahead is the next one.
+    [[nodiscard]] Result<Frame> predictHeld(std::uint32_t horizon) const override { return afterMoving(horizon, 1); }
 
     void reset() noexcept override {
         last_.reset();
@@ -178,6 +171,22 @@ public:
 
 private:
     explicit ProbeShiftModel(double metresPerColumn) : metresPerColumn_{metresPerColumn} {}
+
+    [[nodiscard]] Result<Frame> afterMoving(std::uint32_t horizon, std::uint32_t times) const {
+        if (horizon == 0) {
+            return fail(ErrorCode::InvalidArgument, "the horizon of a prediction is at least 1");
+        }
+        if (!last_) {
+            return fail(ErrorCode::NotReady, "shifted persistence needs one observed frame");
+        }
+        // What is at column x after the probe moved was at column x + columns before.
+        Frame prediction = shiftedAcross(*last_, action_.probeLateralMetres / metresPerColumn_ * static_cast<double>(times));
+        prediction.setSequence(last_->sequence() + horizon);
+        if (previousTime_) {
+            prediction.setTime(last_->time() + (last_->time() - *previousTime_) * horizon);
+        }
+        return prediction;
+    }
 
     double metresPerColumn_;
     std::optional<Frame> last_;

@@ -6,6 +6,7 @@
 
 import std;
 import speclab;
+import worldbolt.robot;
 import worldbolt.core;
 import worldbolt.app.options;
 
@@ -176,6 +177,8 @@ const speclab::Register everyOption{"Every option is read", "app,unit", [] {
             const auto kept = parse({"--frames", "20", "--save-experiment", "session.wbexp"});
             Assertions::require(kept.has_value() && kept->saveExperiment == "session.wbexp" && kept->experiment.empty(), "a session can be saved as an experiment once it has run");
             const auto anticipating = parse({"--source", "simulated", "--robot", "--anticipate", "2"});
+            Assertions::assertTrue(anticipating->anticipateBy == Anticipation::GoesOn && parse({"--source", "simulated", "--robot", "--anticipate", "2", "--anticipate-by", "tracking"})->anticipateBy == Anticipation::Tracks,
+                                   "the guidance expects a probe that goes on moving, unless it is told how to anticipate");
             Assertions::require(anticipating.has_value() && anticipating->anticipate == 2 && parse({"--source", "simulated", "--robot"})->anticipate == 0,
                                 "the guidance of the arm can be told to look further than the frame being acquired");
             const auto sequence = parse({"--source", "mha", "--input", "loop.mha", "--modality", "ultrasound", "--origin", "synthetic", "--window", "0:255"});
@@ -344,6 +347,8 @@ const speclab::Register refusals{"A command line that cannot be honoured is refu
                 {"--record", "out.wbrec", "--save-experiment", "out.wbrec"},
                 {"--events-file", "e.txt", "--save-experiment", "e.txt"},
                 {"--source", "simulated", "--anticipate", "2"},
+                {"--source", "simulated", "--robot", "--anticipate-by", "staying"},
+                {"--source", "simulated", "--robot", "--anticipate", "2", "--anticipate-by", "guessing"},
                 {"--source", "simulated", "--robot", "--guide", "observed", "--anticipate", "2"},
                 {"--source", "simulated", "--robot", "--anticipate", "0"},
                 {"--source", "simulated", "--robot", "--anticipate", "31"},

@@ -210,6 +210,8 @@ build-gcc/app/worldbolt-train --latents models/patch-predictor-v6.safetensors --
 # Judge weights by what they are used for: each guides the simulated arm on 16 seeds, beside the
 # reference predictors. Nothing real is moved
 build-gcc/app/worldbolt-train --judge models/patch-predictor-v4.safetensors models/patch-predictor-v5.safetensors --loop-runs 16
+# The same, each also anticipating along a line through where the cavity was
+build-gcc/app/worldbolt-train --judge models/patch-predictor-v5.safetensors --anticipate 1 --anticipate-by tracking
 
 # Measure weights several frames ahead, carried in the latent space and through their own images
 build-gcc/app/worldbolt --source simulated --scene 402 --seed 402 --frames 200 --record unseen-still.wbrec

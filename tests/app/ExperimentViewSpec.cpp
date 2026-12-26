@@ -8,6 +8,7 @@
 
 import std;
 import speclab;
+import worldbolt.robot;
 import worldbolt.core;
 import worldbolt.compute.vulkan.backend;
 import worldbolt.app.options;
@@ -138,7 +139,8 @@ const speclab::Register choicesAreCommandLines{"What a window offers of an exper
                                    "the arm holds the probe over its own scene, and is taken away");
             Options ahead = arm;
             ahead.anticipate = 2;
-            Assertions::assertTrue(chosen(ahead, "guide", "observed").guide == GuideKind::Observed && chosen(ahead, "guide", "observed").anticipate == 0 &&
+            ahead.anticipateBy = Anticipation::Tracks;
+            Assertions::assertTrue(chosen(ahead, "guide", "observed").guide == GuideKind::Observed && chosen(ahead, "guide", "observed").anticipate == 0 && chosen(ahead, "guide", "observed").anticipateBy == Anticipation::GoesOn &&
                                        chosen(ahead, "guide", "none").guide == GuideKind::None && chosen(ahead, "guide", "predicted").anticipate == 2,
                                    "only a guide that looks at a prediction looks further ahead");
             // The weights: those of the folder of the session's, the one in force among them.

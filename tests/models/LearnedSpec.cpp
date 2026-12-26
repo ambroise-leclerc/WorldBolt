@@ -905,6 +905,46 @@ const speclab::Register carriedUnderAMovingProbe{"A prediction carried in the la
         .Execute();
 }};
 
+const speclab::Register heldProbe{"A model gives the frames ahead of a probe that does what it was told once, then stays", "models,integration", [] {
+    return speclab::Test("MOD-LEARNED-026")
+        .Then("shifted persistence displaces its frame once, however far; the patch predictor gives the frame it carries in the latent space; one frame ahead is the prediction of a step; a model that uses no action gives what it predicts", [] {
+            const Frame previous = synthetic(100, 3);
+            const Frame last = synthetic(100, 4);
+            const double column = 1e-3;
+            auto shift = ProbeShiftModel::create(column);
+            Assertions::require(shift.has_value(), "shifted persistence must be creatable");
+            Assertions::assertTrue(!(*shift)->predictHeld(2).has_value() && !(*shift)->predictHeld(0).has_value(), "nothing observed, or no frame asked, gives nothing");
+            Assertions::require((*shift)->observe(last).has_value(), "a frame must be observed");
+            (*shift)->act({.probeLateralMetres = 2.0 * column});
+            const auto once = (*shift)->predict(1);
+            const auto held = (*shift)->predictHeld(4);
+            const auto goesOn = (*shift)->predict(4);
+            Assertions::require(once.has_value() && held.has_value() && goesOn.has_value(), "shifted persistence must predict");
+            Assertions::assertTrue(std::ranges::equal(once->pixels(), held->pixels()) && !std::ranges::equal(once->pixels(), goesOn->pixels()) && held->sequence() == last.sequence() + 4,
+                                   "displaced once, with the number of the fourth frame");
+
+            auto seventh = PatchPredictor::load(std::filesystem::path{WORLDBOLT_MODELS_DIR} / "patch-predictor-v7.safetensors", std::make_shared<compute::ReferenceBackend>(), column);
+            Assertions::require(seventh.has_value(), "version 7 must load");
+            Assertions::assertTrue(!(*seventh)->predictHeld(3).has_value(), "nothing observed gives nothing");
+            Assertions::require((*seventh)->observe(previous).has_value(), "a frame must be observed");
+            (*seventh)->act({.probeLateralMetres = 0.5 * column});
+            Assertions::require((*seventh)->observe(last).has_value(), "and another");
+            (*seventh)->act({.probeLateralMetres = -1.25 * column});
+            const auto carried = (*seventh)->ahead(previous, last, 3, {.toLast = 0.5, .toNext = -1.25});
+            const auto asked = (*seventh)->predictHeld(3);
+            const auto step = (*seventh)->predict(1);
+            const auto heldStep = (*seventh)->predictHeld(1);
+            Assertions::require(carried.has_value() && asked.has_value() && step.has_value() && heldStep.has_value(), "version 7 must predict");
+            Assertions::assertTrue(std::ranges::equal(carried->back().pixels(), asked->pixels()) && asked->sequence() == last.sequence() + 3, "the third frame carried in the latent space");
+            Assertions::assertTrue(std::ranges::equal(step->pixels(), heldStep->pixels()), "one frame ahead nothing differs");
+
+            LinearExtrapolationModel linear;
+            Assertions::require(linear.observe(previous).has_value() && linear.observe(last).has_value(), "two frames must be observed");
+            Assertions::assertTrue(std::ranges::equal(linear.predict(3)->pixels(), linear.predictHeld(3)->pixels()), "a model that uses no action has one answer");
+        })
+        .Execute();
+}};
+
 const speclab::Register trainedAheadSeesFurther{"Trained three frames ahead, the patch predictor is nearer to the frame that comes three frames later", "models,integration", [] {
     return speclab::Test("MOD-LEARNED-016")
         .Then("on three scenes no training used, with the probe still, version 7 carried in the latent space is, three frames ahead, below the last frame on each scene, below version 6 carried the same way, and below itself carried through its own images", [] {

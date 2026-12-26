@@ -228,6 +228,44 @@ const speclab::Register anticipatingDoesNotHelp{"Looking further ahead does not 
         .Execute();
 }};
 
+const speclab::Register goesUnderTheFloor{"A guide that anticipates from where the arm is does better than the frame just acquired", "app,integration", [] {
+    return speclab::Test("APP-LOOP-006")
+        .Then("over four seeds, version 7 looking one frame further for a probe that stays, and shifted persistence followed along a line two frames further, each leave the cavity nearer the centre than guidance by the frame just acquired with no delay, beyond what a seed changes", [] {
+            if (!hasTheArm()) {
+                return; // nothing guides anything in this build: APP-LOOP-002 covers the refusal
+            }
+            const auto seventh = makerOf(std::filesystem::path{WORLDBOLT_MODELS_DIR} / "patch-predictor-v7.safetensors");
+            Assertions::require(seventh.has_value(), "the committed weights must give a model");
+            const ModelMaker shifted = [](double column) -> Result<std::unique_ptr<WorldModel>> {
+                auto model = ProbeShiftModel::create(column);
+                if (!model) {
+                    return std::unexpected(model.error());
+                }
+                return std::unique_ptr<WorldModel>{std::move(*model)};
+            };
+            const LoopConditions conditions{.firstSeed = 131, .runs = 4, .frames = 240, .workers = std::max(1U, std::thread::hardware_concurrency())};
+            LoopConditions acquired = conditions;
+            acquired.look = GuidanceFrame::Observed;
+            LoopConditions stays = conditions;
+            stays.ahead = 1;
+            stays.by = Anticipation::Stays;
+            LoopConditions line = conditions;
+            line.ahead = 2;
+            line.by = Anticipation::Tracks;
+            const auto floor = measureLoop(persistence, acquired);
+            const auto byStaying = measureLoop(*seventh, stays);
+            const auto byLine = measureLoop(shifted, line);
+            Assertions::require(floor.has_value() && byStaying.has_value() && byLine.has_value(), "the three must be judged");
+            for (const auto& [name, measured] : {std::pair{"version 7, for a probe that stays", &*byStaying}, std::pair{"shifted persistence, along a line", &*byLine}}) {
+                const LoopDifference apart = difference(*measured, *floor);
+                std::println("four runs of 240 frames, seeds 131 to 134: the frame just acquired {:.3f} mm; {} {:.3f} mm: {:+.3f} mm, give or take {:.3f}", floor->offset * 1e3, name,
+                             measured->offset * 1e3, apart.mean * 1e3, apart.standardError * 1e3);
+                Assertions::assertTrue(apart.mean < -2.0 * apart.standardError && apart.mean < -2e-5, std::format("{} is nearer, beyond what a seed changes", name));
+            }
+        })
+        .Execute();
+}};
+
 const speclab::Register chosenInTheLoop{"The version chosen in the loop guides the arm better than the version chosen on images", "app,integration", [] {
     return speclab::Test("APP-LOOP-003")
         .Then("over eight seeds no training or choice used, version 5 leaves the cavity nearer the centre than version 4 and than shifted persistence, and no farther than persistence beyond what a seed changes", [] {

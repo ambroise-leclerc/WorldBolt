@@ -364,4 +364,81 @@ const speclab::Register looksFurther{"The guidance looks at the frame the model 
         .Execute();
 }};
 
+/// A model that repeats its last frame, displaced as the probe moved or not, and keeps what it was asked, and how.
+class AskedHeld final : public WorldModel {
+public:
+    explicit AskedHeld(std::unique_ptr<WorldModel> inner) : inner_{std::move(inner)} {}
+    void act(const Action& action) override { inner_->act(action); }
+    [[nodiscard]] std::string_view name() const noexcept override { return "asked"; }
+    [[nodiscard]] Result<void> observe(const Frame& frame) override { return inner_->observe(frame); }
+    [[nodiscard]] Result<Frame> predict(std::uint32_t horizon) const override {
+        moving += horizon > 1 ? 1U : 0U;
+        return inner_->predict(horizon);
+    }
+    [[nodiscard]] Result<Frame> predictHeld(std::uint32_t horizon) const override {
+        held.push_back(horizon);
+        return inner_->predictHeld(horizon);
+    }
+    void reset() noexcept override { inner_->reset(); }
+
+    mutable std::uint64_t moving{0};
+    mutable std::vector<std::uint32_t> held;
+
+private:
+    std::unique_ptr<WorldModel> inner_;
+};
+
+const speclab::Register anticipatesFromWhereTheArmIs{"The guidance anticipates from where the arm is, by a probe that stays or along a line", "robot,integration", [] {
+    return speclab::Test("ROB-GUIDE-002")
+        .Then("by a probe that stays, the model is asked for the frame of such a probe and nothing else; along a line, it is asked nothing further, and the cavity is kept nearer the centre when the model is told the motion of the arm, and farther when it is not; over tissue that does not drift, a line adds little", [] {
+            if (!ProbeHolder::create().has_value()) {
+                return; // this build has no arm: ROB-ARM-001 covers the refusal
+            }
+            struct Ran {
+                std::uint64_t moving{0};
+                std::vector<std::uint32_t> held;
+                GuidanceStatistics guidance;
+            };
+            const auto run = [](std::uint32_t further, Anticipation by, bool told, double drift = 0.004) {
+                auto arm = ProbeHolder::create();
+                Assertions::require(arm.has_value(), "the arm must be creatable");
+                SimulatedUltrasoundConfig config;
+                config.frameCount = 120;
+                const double column = config.widthMetres / config.geometry.width;
+                const auto probe = std::make_shared<HeldProbe>(*arm, TissueDrift{.amplitudeMetres = drift, .periodSeconds = 4.0}, config.framesPerSecond);
+                auto source = SimulatedUltrasoundSource::create(config, probe);
+                Assertions::require(source.has_value(), "the source must be creatable");
+                auto shifted = ProbeShiftModel::create(column);
+                Assertions::require(shifted.has_value(), "the model must be creatable");
+                AskedHeld model{told ? std::unique_ptr<WorldModel>{std::move(*shifted)} : std::make_unique<PersistenceModel>()};
+                Session session{**source, model};
+                session.setActions(*probe);
+                GuidanceSink guiding{probe, GuidanceFrame::Predicted, column, 1.0};
+                guiding.lookAhead(model, further, by);
+                session.attach(guiding);
+                Assertions::require(session.run().has_value() && guiding.anticipation() == by, "the session must run");
+                return Ran{.moving = model.moving, .held = model.held, .guidance = guiding.statistics()};
+            };
+            const Ran plain = run(0, Anticipation::Stays, true);
+            Assertions::assertTrue(plain.moving == 0 && plain.held.empty(), "looking no further asks for nothing");
+            const Ran stays = run(2, Anticipation::Stays, true);
+            Assertions::assertTrue(stays.moving == 0 && stays.held == std::vector<std::uint32_t>(119, 3U), "the third frame ahead, of a probe that stays, at each frame but the first");
+            Assertions::assertEqual(plain.guidance.meanAbsoluteOffsetMetres, stays.guidance.meanAbsoluteOffsetMetres);
+            const Ran line = run(2, Anticipation::Tracks, true);
+            Assertions::assertTrue(line.moving == 0 && line.held.empty(), "a line asks the model for nothing further");
+            std::println("120 frames, shifted persistence: {:.3f} mm off centre, {:.3f} mm along a line two frames further", plain.guidance.meanAbsoluteOffsetMetres * 1e3,
+                         line.guidance.meanAbsoluteOffsetMetres * 1e3);
+            Assertions::assertTrue(line.guidance.meanAbsoluteOffsetMetres < 0.6 * plain.guidance.meanAbsoluteOffsetMetres, "and keeps the cavity nearer the centre");
+            // Told nothing, a model repeats a frame seen from where the arm no longer is: its motion is taken for that of the tissue.
+            const Ran untold = run(0, Anticipation::Tracks, false);
+            const Ran untoldLine = run(2, Anticipation::Tracks, false);
+            std::println("persistence, told nothing: {:.3f} mm, {:.3f} mm along a line", untold.guidance.meanAbsoluteOffsetMetres * 1e3, untoldLine.guidance.meanAbsoluteOffsetMetres * 1e3);
+            Assertions::assertTrue(untoldLine.guidance.meanAbsoluteOffsetMetres > 1.2 * untold.guidance.meanAbsoluteOffsetMetres, "with a model told nothing of the arm, a line is worse");
+            const Ran quiet = run(2, Anticipation::Tracks, true, 0.0);
+            std::println("over tissue that stays: {:.4f} mm along a line", quiet.guidance.meanAbsoluteOffsetMetres * 1e3);
+            Assertions::assertTrue(quiet.guidance.meanAbsoluteOffsetMetres < 1e-4, "over tissue that stays, the noise of what is seen does not carry the arm away");
+        })
+        .Execute();
+}};
+
 } // namespace

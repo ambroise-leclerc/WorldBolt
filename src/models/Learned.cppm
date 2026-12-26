@@ -228,6 +228,24 @@ public:
         return keep(std::move(current));
     }
 
+    /// Carried in the latent space, seen from where the next step leaves the probe (`ahead`).
+    [[nodiscard]] Result<Frame> predictHeld(std::uint32_t horizon) const override {
+        if (horizon <= 1) {
+            return predict(horizon);
+        }
+        if (!last_ || !previous_) {
+            return fail(ErrorCode::NotReady, "the patch predictor needs two observed frames");
+        }
+        auto frames = ahead(*previous_, *last_, horizon, {.toLast = columnsOf(ledToLast_), .toNext = columnsOf(told_)});
+        if (!frames) {
+            return std::unexpected(frames.error());
+        }
+        Frame expected = std::move(frames->back());
+        expected.setSequence(last_->sequence() + horizon);
+        expected.setTime(last_->time() + (last_->time() - previous_->time()) * horizon);
+        return expected;
+    }
+
     void reset() noexcept override {
         last_.reset();
         previous_.reset();

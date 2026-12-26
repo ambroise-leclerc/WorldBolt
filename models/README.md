@@ -526,9 +526,10 @@ What these figures say and do not say:
   Version 7 is no worse than where the probe stays, but the two ways to look ahead are then worth
   the same, and version 6 through its own images is within 0.5 % of them. No version was trained ahead under a moving probe:
   `--latent-steps` carries a sample only where the probe stays.
-- No frame ahead
-  guides the simulated arm usefully: looking further ahead was tried as a way to anticipate, and
-  makes every guide worse (ADR-007). A guide that anticipates does not exist.
+- **A frame ahead guides the simulated arm better than the next one, when it is predicted for a
+  probe that stays**: version 7 one frame further leaves the cavity 0.149 mm off centre, against
+  0.212 mm. Predicted for a probe that goes on moving, it makes every guide worse; and a line
+  through where the cavity was does better than any of them, with no learned model (ADR-007).
 
 ## What the latents hold
 

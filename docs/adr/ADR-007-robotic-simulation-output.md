@@ -66,7 +66,40 @@ it last did, and the arm is then commanded on top of a motion it is already maki
 controller that corrects the whole of what it sees at once, that is a correction made twice. What
 this says is that looking further with these models and this controller does not anticipate: a
 guide that does has to know what the arm will do, or a controller that corrects less, and neither
-exists.
+existed then.
+
+*(added on 2026-12-26)* **Anticipating from where the arm is does better than the frame just
+acquired.** The likely reason above was the reason. The arm is commanded from where it is, so
+where the cavity will be has to be found with the arm's own motion left out. Two ways do it
+(`--anticipate-by`), and both go under the floor above:
+- `staying`: the frame the model predicts for a probe that stays where the next frame finds it,
+  which a learned model carries in its latent space (`WorldModel::predictHeld`);
+- `tracking`: a straight line in time, by least squares, through where the cavity was seen in the
+  frame of the arm over the last 8 frames. The model gives only the frame being acquired.
+
+Each on 16 runs, seeds 101 to 116; then the same on seeds 201 to 216, which chose nothing:
+
+| What guides the arm | Seeds 101 to 116 | Seeds 201 to 216 |
+|---|---|---|
+| The frame just acquired, with no delay | 0.195 mm | 0.193 mm |
+| Version 7, at the frame being acquired | 0.212 mm | 0.211 mm |
+| Version 7, `staying`, 1 frame further | 0.149 mm | 0.149 mm |
+| Version 7, `staying`, 2 frames further | 0.150 mm | 0.150 mm |
+| Version 5, `tracking`, 1 frame further | 0.121 mm | 0.121 mm |
+| Version 5, `tracking`, 2 frames further | 0.139 mm | 0.137 mm |
+| Shifted persistence, `tracking`, 2 frames further | 0.122 mm | 0.121 mm |
+
+What these figures say and do not say:
+- **A line does better than the latent space, and needs no learned model**: shifted persistence,
+  which learns nothing, is with it as good a guide as version 5. What the world model brings here is
+  not worth what a filter of eight positions brings.
+- **The model has to be told the motion of the arm.** Persistence is told nothing: a line makes it
+  worse, 0.344 mm against 0.217 mm over one run of 120 frames, since the motion of the arm is taken for that
+  of the tissue (ROB-GUIDE-002).
+- **How far to look was read on these runs**, for one drift, slow and regular, and one arm. From
+  three frames further version 5 is worse again (0.230 mm along a line, four seeds). Another
+  drift was not tried, nor a change of pace, which a line would miss.
+- Looking no further stays the default: it is what the figures above were measured with.
 
 Two things in it were not expected. Guiding by the predicted frame of the simplest model costs
 little against guiding with no delay: the arm takes about three frames to settle, and that, not
