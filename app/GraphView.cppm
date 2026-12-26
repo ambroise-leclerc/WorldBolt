@@ -6,7 +6,8 @@
 //       there (ADR-017; roadmap, A6). A row for the program and one for each backend, in the order
 //       processor then card; a column for each brick of the learned model, between where the frames
 //       come from and what the session gives. A brick is where it is computed, a line is what is
-//       moved, and a place that is pressed takes the brick of its column.
+//       moved. Every place that can be pressed is a control of the window under another form: it
+//       names the one it stands for, and the value it gives it.
 //
 // Nothing here is measured but the time of a brick, which the view of the model gives too.
 
@@ -20,6 +21,7 @@ import worldbolt.app.shown;
 import worldbolt.app.devices;
 import worldbolt.app.modelview;
 import worldbolt.app.conductor;
+import worldbolt.app.experimentview;
 
 export namespace worldbolt::app {
 
@@ -31,7 +33,7 @@ constexpr std::array<std::pair<BackendKind, std::string_view>, 5> graphRows{{{Ba
                                                                             {BackendKind::VulkanHalf, "card, Vulkan\n16-bit floats"}}};
 constexpr std::array<std::string_view, 3> graphBricks{"encoder", "predictor", "decoder"};
 constexpr float graphLeastWidth = 560.0F;
-constexpr float graphLeastHeight = 280.0F;
+constexpr float graphLeastHeight = 320.0F;
 
 /// The colours of this view, as a word reads: opacity, red, green, blue. The ends are those of the view of an experiment.
 struct GraphColours {
@@ -41,23 +43,31 @@ struct GraphColours {
     static constexpr std::uint32_t device = 0xFF55626FU; ///< Around the rows of a device.
 };
 
-/// The rows and columns of the view in its area. Row 0 is the program, column 0 the source and
-/// column 4 what the session gives.
+/// The rows and columns of the view in its area. Row 0 is the program, as high as two others, column 0
+/// the source and column 4 what the session gives.
 struct GraphGrid {
     static constexpr float pad = 14.0F;
     static constexpr float told = 104.0F; ///< The words of the rows.
     static constexpr float gap = 30.0F;   ///< Between two columns, where the lines go.
     static constexpr float apart = 12.0F; ///< Between the program, the processor and the card.
+    static constexpr std::size_t programRows = 2;
     Area where{};
 
-    [[nodiscard]] float rowHeight() const noexcept { return (where.height - 2.0F * pad - 2.0F * apart) / static_cast<float>(graphRows.size() + 1); }
+    [[nodiscard]] float rowHeight() const noexcept { return (where.height - 2.0F * pad - 2.0F * apart) / static_cast<float>(graphRows.size() + programRows); }
+    [[nodiscard]] float heightOf(std::size_t row) const noexcept { return row == 0 ? static_cast<float>(programRows) * rowHeight() : rowHeight(); }
     [[nodiscard]] float columnWidth() const noexcept { return (where.width - 2.0F * pad - told - 4.0F * gap) / 5.0F; }
     [[nodiscard]] float top(std::size_t row) const noexcept {
         const float between = row == 0 ? 0.0F : computesOnACard(graphRows[row - 1].first) ? 2.0F * apart : apart;
-        return where.y + pad + between + static_cast<float>(row) * rowHeight();
+        return where.y + pad + between + static_cast<float>(row == 0 ? 0 : row - 1 + programRows) * rowHeight();
     }
     [[nodiscard]] float left(std::size_t column) const noexcept { return where.x + pad + told + static_cast<float>(column) * (columnWidth() + gap); }
-    [[nodiscard]] Area box(std::size_t row, std::size_t column) const noexcept { return {left(column), top(row) + 3.0F, columnWidth(), rowHeight() - 6.0F}; }
+    [[nodiscard]] Area box(std::size_t row, std::size_t column) const noexcept { return {left(column), top(row) + 3.0F, columnWidth(), heightOf(row) - 6.0F}; }
+    /// One of `of` places on top of each other in a column of the program.
+    [[nodiscard]] Area part(std::size_t column, std::size_t at, std::size_t of) const noexcept {
+        const Area all = box(0, column);
+        const float each = (all.height + 4.0F) / static_cast<float>(std::max<std::size_t>(of, 1));
+        return {all.x, all.y + static_cast<float>(at) * each, all.width, each - 4.0F};
+    }
     [[nodiscard]] bool fits() const noexcept { return where.width >= graphLeastWidth && where.height >= graphLeastHeight; }
 };
 
@@ -71,27 +81,80 @@ struct GraphGrid {
     return std::nullopt;
 }
 
-/// A brick, 0 to 2, and the backend it would be put on.
-struct GraphPlace {
-    std::size_t brick{0};
-    BackendKind on{BackendKind::Reference};
+/// What can be joined to the session from its graph, or is: the words of its place, and the control of
+/// the window it stands for with the value it gives it.
+struct GraphOffer {
+    std::string words;
+    std::string control;
+    std::string value{};
+    bool joined{false};
 };
 
-/// The place of the view under a point of the scene. Nothing between the places, and in a view too small to have any.
-[[nodiscard]] std::optional<GraphPlace> graphPlaceAt(Area where, float x, float y) {
-    const GraphGrid grid{where};
-    if (!grid.fits()) {
-        return std::nullopt;
+/// The value of the place of a file: whichever the folder offers first, found when the place is pressed.
+constexpr std::string_view firstFile = "first";
+
+/// The sources a session can be made of from its graph, the one in force among them: those the choices of an
+/// experiment offer. A session on a file stays on it when no folder of files was given: there is then nothing
+/// else to join. No folder is read here: a window draws this many times a second.
+[[nodiscard]] std::vector<GraphOffer> graphSources(const Options& options) {
+    const bool file = !makesItsFrames(options);
+    std::vector<GraphOffer> sources;
+    if (!file || !options.recordings.empty()) {
+        sources.push_back({.words = "synthetic", .control = "experiment:source", .value = "synthetic", .joined = options.source == SourceKind::Synthetic});
+        sources.push_back({.words = "simulated", .control = "experiment:source", .value = "simulated", .joined = options.source == SourceKind::Simulated});
     }
-    for (std::size_t row = 0; row < graphRows.size(); ++row) {
-        for (std::size_t brick = 0; brick < graphBricks.size(); ++brick) {
-            const Area box = grid.box(row + 1, brick + 1);
-            if (x >= box.x && x < box.x + box.width && y >= box.y && y < box.y + box.height) {
-                return GraphPlace{.brick = brick, .on = graphRows[row].first};
+    if (file || !options.recordings.empty()) {
+        sources.push_back({.words = "a file", .control = "experiment:recording", .value = std::string{firstFile}, .joined = file});
+    }
+    return sources;
+}
+
+/// The file the place of a file joins: the one the window was opened on, or the first of its folder.
+/// Fails when there is none.
+[[nodiscard]] Result<std::string> graphFileToJoin(const Options& options) {
+    for (const ExperimentChoice& choice : experimentChoices(options)) {
+        if (choice.id == "recording") {
+            const auto first = std::ranges::find_if(choice.answers, [](const auto& answer) { return !answer.first.empty(); });
+            if (first != choice.answers.end()) {
+                return first->first;
             }
         }
     }
-    return std::nullopt;
+    return fail(ErrorCode::NotReady, std::format("the folder {} holds no file the workshop reads", options.recordings.string()));
+}
+
+/// A place of the view that is drawn, and can be pressed when it is not joined.
+struct GraphPlace {
+    Area box{};
+    GraphOffer offer;
+};
+
+/// Every place of the view: the sources, and each brick of a learned model on each backend. None in a view too small to have any.
+[[nodiscard]] std::vector<GraphPlace> graphPlaces(Area where, std::span<const GraphOffer> sources, const std::optional<BricksPlaced>& placed) {
+    const GraphGrid grid{where};
+    std::vector<GraphPlace> places;
+    if (!grid.fits()) {
+        return places;
+    }
+    for (std::size_t at = 0; at < sources.size(); ++at) {
+        places.push_back({.box = grid.part(0, at, sources.size()), .offer = sources[at]});
+    }
+    for (std::size_t row = 0; placed && row < graphRows.size(); ++row) {
+        for (std::size_t brick = 0; brick < graphBricks.size(); ++brick) {
+            const BackendKind on = graphRows[row].first;
+            places.push_back({.box = grid.box(row + 1, brick + 1),
+                              .offer = {.words = std::string{graphBricks[brick]}, .control = std::format("model:{}", graphBricks[brick]), .value = std::string{nameOf(on)}, .joined = placed->on[brick] == on}});
+        }
+    }
+    return places;
+}
+
+/// The place under a point of the scene. Nothing between the places.
+[[nodiscard]] std::optional<GraphOffer> graphPlaceAt(std::span<const GraphPlace> places, float x, float y) {
+    const auto under = std::ranges::find_if(places, [&](const GraphPlace& place) {
+        return x >= place.box.x && x < place.box.x + place.box.width && y >= place.box.y && y < place.box.y + place.box.height;
+    });
+    return under != places.end() ? std::optional{under->offer} : std::nullopt;
 }
 
 /// What is moved for a prediction from one end of the graph to the other: from and to the program,
@@ -122,10 +185,10 @@ struct GraphMove {
     return moves;
 }
 
-/// The graph of a session in an area of a scene. `placed` says who computes each brick of a learned
-/// model, and is nothing for another model; `refused` is why the last place that was pressed did not
-/// take its brick, when it did not.
-[[nodiscard]] DeviceDrawing drawGraph(Area where, const ConductedWith& with, std::string_view model, const std::optional<BricksPlaced>& placed, const BrickTimes* times = nullptr,
+/// The graph of a session in an area of a scene. `sources` are those that can be joined; `placed` says who computes each brick of a learned
+/// model, and is nothing for another model; `refused` is why the last place that was pressed was not
+/// joined, when it was not.
+[[nodiscard]] DeviceDrawing drawGraph(Area where, const ConductedWith& with, std::string_view model, std::span<const GraphOffer> sources, const std::optional<BricksPlaced>& placed, const BrickTimes* times = nullptr,
                                       std::string_view refused = {}) {
     using Shape = compute::VulkanBackend::Shape;
     DeviceDrawing drawing;
@@ -146,8 +209,16 @@ struct GraphMove {
     const bool bricks = placed && with.bricks && std::ranges::all_of(placed->on, [](BackendKind kind) { return graphRowOf(kind).has_value(); });
     const std::vector<GraphMove> moves = bricks ? graphMoves(*placed, *with.bricks) : std::vector<GraphMove>{};
     if (!refused.empty()) {
-        drawing.rows.emplace_back("Refused", std::format("the place that was pressed last did not take its brick: {}", refused));
+        drawing.rows.emplace_back("Refused", std::format("the place that was pressed last was not joined: {}", refused));
     }
+    std::string others;
+    for (const GraphOffer& one : sources) {
+        if (!one.joined) {
+            others += (others.empty() ? "" : ", ") + one.words;
+        }
+    }
+    drawing.rows.emplace_back("Source", std::format("{}{}", with.stream.name, others.empty() ? std::string{}
+                                                                                             : std::format(". A press joins another in its place: {}. What was chosen for this source only is then left out, and the session starts again", others)));
     if (bricks) {
         drawing.rows.emplace_back("Placed", std::format("the encoder on {}, the predictor on {}, the decoder on {}", nameOf(placed->on[0]), nameOf(placed->on[1]), nameOf(placed->on[2])));
         for (const GraphMove& move : moves) {
@@ -171,9 +242,10 @@ struct GraphMove {
     const auto outlined = [&](Area box, std::uint32_t colour, float thickness) {
         drawing.shapes.push_back({.x0 = box.x, .y0 = box.y, .x1 = box.x + box.width, .y1 = box.y + box.height, .radius = 6.0F, .outline = thickness, .colour = colour});
     };
-    // Two lines of words, in the middle of their height where it has the room.
+    // One or two lines of words, in the middle of their height where it has the room.
     const auto inMiddle = [&](std::string text, float left, float top, float to, float bottom) {
-        words(std::move(text), left, std::max(top, 0.5F * (top + bottom) - 15.0F), to, bottom);
+        const float half = text.contains('\n') ? 15.0F : 8.0F;
+        words(std::move(text), left, std::max(top, 0.5F * (top + bottom) - half), to, bottom);
     };
     const auto node = [&](Area box, std::uint32_t colour, std::string text) {
         outlined(box, colour, 1.8F);
@@ -183,7 +255,7 @@ struct GraphMove {
     const float right = where.x + where.width - 6.0F;
     const auto device = [&](std::size_t first, std::size_t last) {
         const float from = grid.top(first);
-        outlined({where.x + 6.0F, from, right - where.x - 6.0F, grid.top(last) + grid.rowHeight() - from}, GraphColours::device, 1.0F);
+        outlined({where.x + 6.0F, from, right - where.x - 6.0F, grid.top(last) + grid.heightOf(last) - from}, GraphColours::device, 1.0F);
     };
     std::size_t onProcessor = 0;
     while (onProcessor < graphRows.size() && !computesOnACard(graphRows[onProcessor].first)) {
@@ -192,12 +264,26 @@ struct GraphMove {
     device(0, 0);
     device(1, onProcessor);
     device(onProcessor + 1, graphRows.size());
-    inMiddle("the program\nits memory", where.x + 10.0F, grid.top(0), grid.left(0) - 4.0F, grid.top(0) + grid.rowHeight());
+    inMiddle("the program\nits memory", where.x + 10.0F, grid.top(0), grid.left(0) - 4.0F, grid.top(0) + grid.heightOf(0));
     for (std::size_t row = 0; row < graphRows.size(); ++row) {
         inMiddle(std::string{graphRows[row].second}, where.x + 10.0F, grid.top(row + 1), grid.left(0) - 4.0F, grid.top(row + 1) + grid.rowHeight());
     }
 
-    node(grid.box(0, 0), GraphColours::source, std::format("the source\n{} x {}", with.stream.geometry.width, with.stream.geometry.height));
+    // The sources on top of each other, the one in force with the size of its frames where there is room for two lines.
+    Area source = grid.box(0, 0);
+    for (std::size_t at = 0; at < sources.size(); ++at) {
+        const Area box = grid.part(0, at, sources.size());
+        if (sources[at].joined) {
+            source = box;
+            node(box, GraphColours::source, box.height < 30.0F ? sources[at].words : std::format("{}\n{} x {}", sources[at].words, with.stream.geometry.width, with.stream.geometry.height));
+        } else {
+            outlined(box, GraphColours::place, 1.0F);
+            inMiddle(sources[at].words, box.x + 3.0F, box.y, box.x + box.width - 3.0F, box.y + box.height);
+        }
+    }
+    if (std::ranges::none_of(sources, &GraphOffer::joined)) {
+        node(source, GraphColours::source, "the source");
+    }
     node(grid.box(0, 4), GraphColours::given, with.robot.empty() ? std::string{"what it gives\nits error"} : std::string{"what it gives\nerror, arm"});
     const auto line = [&](float x0, float y0, float x1, float y1, std::uint32_t colour) {
         drawing.shapes.push_back({.kind = Shape::Kind::Line, .x0 = x0, .y0 = y0, .x1 = x1, .y1 = y1, .radius = 1.2F, .colour = colour});
@@ -217,14 +303,14 @@ struct GraphMove {
         const Area first = grid.box(0, 1);
         const Area last = grid.box(0, 3);
         const Area rule{first.x, first.y, last.x + last.width - first.x, first.height};
-        joined(grid.box(0, 0), rule, 0.5F, 0.5F, 0.0F, ModelColours::link);
+        joined(source, rule, 0.5F, 0.5F, 0.0F, ModelColours::link);
         joined(rule, grid.box(0, 4), 0.5F, 0.5F, 0.0F, ModelColours::link);
         node(rule, ModelColours::predictor, std::format("{}\na rule: no backend computes it", model));
         return drawing;
     }
 
     constexpr std::array<std::uint32_t, 3> colours{ModelColours::encoder, ModelColours::predictor, ModelColours::decoder};
-    std::array<Area, 5> ends{grid.box(0, 0), Area{}, Area{}, Area{}, grid.box(0, 4)};
+    std::array<Area, 5> ends{source, Area{}, Area{}, Area{}, grid.box(0, 4)};
     const bool timed = times != nullptr && times->runs > 0;
     for (std::size_t brick = 0; brick < graphBricks.size(); ++brick) {
         for (std::size_t row = 0; row < graphRows.size(); ++row) {
@@ -238,14 +324,29 @@ struct GraphMove {
         }
     }
     for (const GraphMove& move : moves) {
-        // The last frame goes to the decoder over the first row, whose middle is free, and beside what the predictor gives.
-        const bool again = move.from == GraphMove::source && move.to == 3;
-        joined(ends[move.from], ends[move.to], move.from == GraphMove::source ? (again ? 0.2F : 0.6F) : 0.5F, again ? 0.2F : 0.5F, again ? 5.0F : -3.0F,
-               move.crosses ? ModelColours::crossing : ModelColours::link);
+        const std::uint32_t colour = move.crosses ? ModelColours::crossing : ModelColours::link;
+        if (move.from != GraphMove::source || move.to != 3) {
+            joined(ends[move.from], ends[move.to], move.from == GraphMove::source ? 0.6F : 0.5F, 0.5F, -3.0F, colour);
+            continue;
+        }
+        // The last frame goes to the decoder too: over the top of the program, where nothing else is, then down beside what the predictor gives.
+        const Area to = ends[3];
+        const float along = grid.top(0) + 5.0F;
+        const float leaves = source.y + 0.3F * source.height;
+        const float up = source.x + source.width + 0.5F * GraphGrid::gap + 5.0F;
+        const float down = to.x - 0.5F * GraphGrid::gap + 5.0F;
+        const float enters = to.y + 0.2F * to.height;
+        line(source.x + source.width, leaves, up, leaves, colour);
+        line(up, leaves, up, along, colour);
+        line(up, along, down, along, colour);
+        line(down, along, down, enters, colour);
+        line(down, enters, to.x, enters, colour);
+        line(to.x - 5.0F, enters - 3.5F, to.x, enters, colour);
+        line(to.x - 5.0F, enters + 3.5F, to.x, enters, colour);
     }
     const Area first = grid.box(0, 1);
     const Area last = grid.box(0, 2);
-    words("press a place: its brick goes there\nred: it goes to another backend, or a card", first.x, first.y + 0.24F * first.height, last.x + last.width + 0.2F * GraphGrid::gap, first.y + first.height + 4.0F);
+    words("press a place to join it, or to put a brick there\nred: it goes to another backend, or a card", first.x, first.y + 0.3F * first.height, last.x + last.width + 0.2F * GraphGrid::gap, first.y + first.height + 4.0F);
     return drawing;
 }
 

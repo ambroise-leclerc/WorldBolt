@@ -321,7 +321,7 @@ public:
         }
         {
             // The same as a graph placed on the hardware: where each brick of a learned model is computed, and where it can be put.
-            window::Inset graph{.id = "graph", .title = "Graph", .note = "this session placed on the hardware: press a place to put a brick there"};
+            window::Inset graph{.id = "graph", .title = "Graph", .note = "this session placed on the hardware: press a place to join it, or to put a brick there"};
             if (floatingAt("graph").open) {
                 DeviceDrawing drawn = graphDrawn(drawnIn("graph", {0.0F, 0.0F, 720.0F, 340.0F}), state.model);
                 for (Caption& caption : drawn.captions) {
@@ -475,8 +475,14 @@ public:
                     result.push_back(std::move(open));
                 }
             }
-            // What can be changed of the experiment from here: each choice is one the command line takes.
+        }
+        if (floatingAt("experiment").open || floatingAt("graph").open) {
+            // What can be changed of the experiment from here: each choice is one the command line takes. With the graph alone,
+            // those its places stand for.
             for (ExperimentChoice& choice : experimentChoices(conductor_.assembled())) {
+                if (!choiceIsShown(choice.id)) {
+                    continue;
+                }
                 window::Control control{.id = "experiment:" + choice.id, .label = std::move(choice.label), .value = std::move(choice.value)};
                 for (auto& [value, words] : choice.answers) {
                     control.choices.push_back({.value = std::move(value), .label = std::move(words)});
@@ -645,7 +651,7 @@ public:
             }
             return opened;
         }
-        if (id.starts_with("experiment:") && id != "experiment:save" && floatingAt("experiment").open) {
+        if (id.starts_with("experiment:") && id != "experiment:save" && choiceIsShown(std::string_view{id}.substr(std::string_view{"experiment:"}.size()))) {
             // The options as they would be once the choice is made; the conductor then takes them, or says why not.
             const auto options = chosenIn(conductor_.assembled(), std::string_view{id}.substr(std::string_view{"experiment:"}.size()), value);
             if (!options) {
@@ -871,16 +877,17 @@ public:
                 return;
             }
         }
-        // A place of the graph takes the brick of its column: the session then starts again.
+        // A place of the graph is joined, by the control it stands for: the session then starts again.
         if (const Floating floating = floatingAt("graph"); view.empty() && floating.open) {
             const Area where = floatingPlace(floating, graphCorner(scene.width, scene.height), scene.width, scene.height);
             const float atX = static_cast<float>(x) * scene.width;
             const float atY = static_cast<float>(y) * scene.height;
             if (atX >= where.x && atX < where.x + where.width && atY >= where.y && atY < where.y + where.height) {
-                const auto place = graphPlaceAt(where, atX, atY);
-                const auto placed = conductor_.bricksPlaced();
-                if (place && placed && placed->on[place->brick] != place->on) {
-                    const auto done = act(std::format("model:{}", graphBricks[place->brick]), std::string{worldbolt::app::nameOf(place->on)});
+                const Options options = conductor_.assembled();
+                const auto place = graphPlaceAt(graphPlaces(where, graphSources(options), conductor_.bricksPlaced()), atX, atY);
+                if (place && !place->joined) {
+                    const Result<std::string> value = place->value == firstFile ? graphFileToJoin(options) : Result<std::string>{place->value};
+                    const auto done = value ? act(place->control, *value) : std::unexpected(value.error().message);
                     const std::lock_guard lock{mutex_};
                     graphRefused_ = done ? std::string{} : done.error();
                 }
@@ -1124,7 +1131,13 @@ private:
             const std::lock_guard lock{mutex_};
             refused = graphRefused_;
         }
-        return drawGraph(where, conductor_.with(), model, conductor_.bricksPlaced(), times ? &*times : nullptr, refused);
+        return drawGraph(where, conductor_.with(), model, graphSources(conductor_.assembled()), conductor_.bricksPlaced(), times ? &*times : nullptr, refused);
+    }
+
+    /// Whether a choice of the experiment can be made now: any of them with the view of the experiment, and with the
+    /// graph those its places stand for.
+    [[nodiscard]] bool choiceIsShown(std::string_view choice) const {
+        return floatingAt("experiment").open || (floatingAt("graph").open && (choice == "source" || choice == "recording"));
     }
 
     /// The title a view that floats has in the window.
@@ -1440,7 +1453,7 @@ private:
     mutable Area armDrawn_{};                          ///< The size the view of the arm was last drawn at. Under the mutex.
     mutable ArmEye armEye_{ArmEye::Line};              ///< From where the arm is looked at. Under the mutex.
     mutable std::size_t pathAt_{0};                    ///< The station of the path that is explained. Under the mutex.
-    mutable std::string graphRefused_;                 ///< Why the place of the graph pressed last did not take its brick. Under the mutex.
+    mutable std::string graphRefused_;                 ///< Why the place of the graph pressed last was not joined. Under the mutex.
     mutable std::set<std::string> asked_;              ///< The views the page is asked to open. Under the mutex.
     mutable std::string candidateInSession_;           ///< The step of the candidate whose weights are the learned model of the session. Under the mutex.
     mutable std::map<std::string, Area> drawn_;        ///< The size other views that float were last drawn at. Under the mutex.

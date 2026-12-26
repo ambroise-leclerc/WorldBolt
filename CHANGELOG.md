@@ -42,6 +42,8 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
 - Version 8 of the patch predictor, the first trained on acquired images as well as simulated ones, in `models/restricted/`
   with the credit its licence asks for. On four volunteers it never saw it is below persistence, by 11 to 22 %; a linear filter
   fitted on the same images does better than it, and the document says so.
+- In the graph of a session, the sources it can be made of have a place each, and a source that is pressed is joined in the
+  place of the one in force: the synthetic pattern, the simulated ultrasound, or a file of the folder the window was given.
 - The window shows a session as a graph placed on the hardware, a row for each backend: a place that is pressed takes the
   brick of its column, and what then goes from one backend to another is drawn in red.
 - The page of the window makes its link with the program again when it is lost. Lost once, it left the images going on under
