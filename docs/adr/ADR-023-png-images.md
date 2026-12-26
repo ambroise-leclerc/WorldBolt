@@ -53,7 +53,7 @@ workshop is not a medical device (ADR-009).
 ## Consequences
 ### Positive
 - An image or a sequence of a set can be shown to a model without another program.
-- The decoder can serve the import of sets (ADR-020).
+- A set of sequences cut into images can be imported (ADR-020, point 11).
 
 ### Negative
 - An image with one coloured mark is refused whole. Whoever has such a set must cut it or convert it.
@@ -66,7 +66,7 @@ workshop is not a medical device (ADR-009).
 
 ## Verification
 SRC-PNG-001 (images of another program and of every kind that is read), SRC-PNG-002 (damaged and refused
-images), SRC-PNG-003 (a folder as a stream), APP-PNG-001 (a session), APP-EXPVIEW-003 and APP-EXPVIEW-004
+images), SRC-PNG-003 (a folder as a stream), APP-PNG-001 (a session), APP-DATA-005 (the import of a set), APP-EXPVIEW-003 and APP-EXPVIEW-004
 (the window). By hand, on 2026-12-26, frames written by Pillow 12.2.0 and FFmpeg in twelve ways (8 and 16
 bits, grey and colours that are grey, palettes of 1, 2, 4 and 8 bits, one bit): 37 million pixels, none
 of which differed.

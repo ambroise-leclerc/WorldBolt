@@ -6,6 +6,7 @@
 
 import std;
 import worldbolt.core;
+import worldbolt.sources;
 import worldbolt.sources.metaimage;
 import worldbolt.app.dataset;
 
@@ -37,7 +38,7 @@ int main(int argc, char** argv) {
     std::filesystem::path manifest;
     // Each option, with what was given for it: none is given twice, and none is left without its value.
     std::map<std::string_view, std::string> given;
-    static constexpr std::array<std::string_view, 13> known{"--from", "--into", "--describe", "--name", "--set-version", "--address", "--licence", "--licence-read", "--origin", "--modality", "--limits", "--probe", "--region"};
+    static constexpr std::array<std::string_view, 14> known{"--from", "--into", "--describe", "--name", "--set-version", "--address", "--licence", "--licence-read", "--origin", "--modality", "--limits", "--probe", "--region", "--series"};
     for (std::size_t i = 0; i < arguments.size(); ++i) {
         if (std::ranges::contains(known, arguments[i])) {
             if (i + 1 == arguments.size()) {
@@ -82,6 +83,9 @@ int main(int argc, char** argv) {
             }
             return words;
         };
+        if (given.contains("--series") && given["--series"] != "png") {
+            return refused(std::format("'{}' is not a format whose images make a sequence here: png", given["--series"]));
+        }
         std::optional<ImageRegion> region;
         if (given.contains("--region")) {
             const auto read = app::regionOf(wordsOf(given["--region"]));
@@ -107,13 +111,14 @@ int main(int argc, char** argv) {
                                                    .origin = *origin,
                                                    .calibration = calibration,
                                                    .region = region,
+                                                   .pngSeries = given.contains("--series"),
                                                    .files = {}},
                                                   *modality, given["--from"], given["--describe"]);
         if (!described) {
             std::cerr << "worldbolt-data: " << toString(described.error().code) << ": " << described.error().message << '\n';
             return 1;
         }
-        std::cout << std::format("described   {} sequences of \"{}\", version {}, in {}\n", described->set.files.size(), described->set.name, described->set.version, given["--describe"]);
+        std::cout << std::format("described   {} files of \"{}\", version {}, in {}\n", described->set.files.size(), described->set.name, described->set.version, given["--describe"]);
         if (!described->left.empty()) {
             std::cout << std::format("left out    {} files or folders: other formats, links, or names that begin with a dot; the first is {}\n", described->left.size(), described->left.front());
         }

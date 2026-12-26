@@ -118,6 +118,10 @@ The line `c` holds the words of [ADR-022](adr/ADR-022-weights-under-restricted-t
 It may be left out: the licence is then said, everywhere, to be one to read. Each recording keeps
 these terms, and weights trained on it state them.
 
+A line `s` with the word `png`, before the files, states that the PNG images of each folder are the frames of one
+sequence, in the order the manifest names them. `--describe` writes it from `--series png`, with the images in the
+order of their names. It is for whoever knows the set to say: without it PNG images are left out.
+
 A line `i`, before the files, gives the part of each image to bring in, in pixels: its first column, its first
 row, its width and its height. `--describe` writes it from `--region "COLUMN ROW WIDTH HEIGHT"`. It leaves out the black
 border of a scanner, or gives frames of the size of the others to a training.

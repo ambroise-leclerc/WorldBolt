@@ -30,6 +30,9 @@
 //   i  <column>  <row>  <width>  <height>
 //                   the part of each image that is brought in, in pixels. This line may be missing: the
 //                   whole of each is
+//   s  png          the PNG images of one folder of the set are the frames of one sequence, in the order
+//                   the manifest names them. Without this line it names no PNG image: images that do not
+//                   follow each other are not a sequence, and only who writes the manifest knows
 //   f  <path>  <sha256>  <modality>
 //                   a file of the set, by its path under the folder the set was fetched to, the
 //                   SHA-256 it must have, and what kind of image it holds
@@ -38,7 +41,8 @@
 // A manifest is treated as untrusted: every line is bounded, a path may not leave the folder, and
 // the count of the last line must hold, so that a manifest cut short is not a shorter set.
 //
-// What is read is what the workshop reads: MetaImage sequences, compressed or not (ADR-019). The
+// What is read is what the workshop reads: MetaImage sequences, compressed or not (ADR-019), and
+// sequences of PNG images of greys (ADR-023). A
 // reader keeps no element about a patient; whoever imports a set of acquired images answers for
 // the right to hold it, and no recording is ever committed.
 
@@ -48,6 +52,7 @@ import std;
 import worldbolt.core;
 import worldbolt.sources;
 import worldbolt.sources.metaimage;
+import worldbolt.sources.png;
 import worldbolt.recording;
 import worldbolt.terms;
 import worldbolt.compute.sha256;
@@ -75,6 +80,7 @@ struct Dataset {
     Provenance origin{Provenance::Real};
     std::optional<ProbeCalibration> calibration{}; ///< Of the probe of a tracked set. Absent: its recordings do not tell their probe.
     std::optional<ImageRegion> region{}; ///< The part of each image that is brought in. Absent: the whole of each.
+    bool pngSeries{false}; ///< The PNG images of one folder are the frames of one sequence, in the order of `files`.
     std::vector<DatasetFile> files;
 
     bool operator==(const Dataset&) const = default;
@@ -105,10 +111,81 @@ constexpr std::size_t longestSetWord = 40;
     return std::nullopt;
 }
 
-/// The name the stream of a recording made from a file of a set bears.
-[[nodiscard]] std::string streamNameOf(const Dataset& set, const DatasetFile& file) {
+/// What one recording is made from: a MetaImage file, or the PNG images of one folder.
+struct DatasetSequence {
+    std::string path;      ///< Of the file, or of the folder, in the set.
+    std::string recording; ///< The name of the recording made of it, without its extension.
+    std::vector<DatasetFile> files;
+    bool images{false}; ///< PNG images, a frame each.
+};
+
+/// The sequences of a set, in the order of its files: each file is one, but the PNG images of one folder, which are one
+/// together, named by its path with a dash between the folders. Refused: a PNG image of a set that does not say they
+/// are sequences, one that is in no folder of the set, which would give the sequence its name, a name longer than a stream
+/// can say, and images of one folder that are not all of one modality.
+[[nodiscard]] Result<std::vector<DatasetSequence>> sequencesOf(const Dataset& set) {
+    std::vector<DatasetSequence> sequences;
+    std::map<std::string, std::size_t> folders;
+    for (const DatasetFile& file : set.files) {
+        const std::filesystem::path path = std::filesystem::path{file.path}.lexically_normal();
+        if (!PngSource::named(path)) {
+            sequences.push_back({.path = file.path, .recording = path.stem().string(), .files = {file}, .images = false});
+            continue;
+        }
+        if (!set.pngSeries) {
+            return fail(ErrorCode::Format, std::format("'{}' is an image, and the manifest does not say that the PNG images of a folder are the frames of a sequence", file.path));
+        }
+        const std::string folder = path.parent_path().generic_string();
+        std::string name = folder;
+        std::ranges::replace(name, '/', '-');
+        if (folder.empty() || name.size() > longestSetWord) {
+            return fail(ErrorCode::Format, std::format("'{}' is not in a folder of the set whose path, of at most {} bytes, can name its sequence", file.path, longestSetWord));
+        }
+        const auto [at, first] = folders.emplace(folder, sequences.size());
+        if (first) {
+            sequences.push_back({.path = folder, .recording = std::move(name), .files = {}, .images = true});
+        }
+        DatasetSequence& sequence = sequences[at->second];
+        if (!sequence.files.empty() && sequence.files.front().modality != file.modality) {
+            return fail(ErrorCode::Format, std::format("the images of '{}' are not all of one modality", folder));
+        }
+        sequence.files.push_back(file);
+    }
+    return sequences;
+}
+
+/// The name the stream of a recording made from a sequence of a set bears.
+[[nodiscard]] std::string streamNameOf(const Dataset& set, const DatasetSequence& sequence) {
     return std::format("{} {}, {}; licence as stated: {}; frames as stored (orientation and spacing not applied)", set.name, set.version,
-                       std::filesystem::path{file.path}.filename().string(), set.licence);
+                       sequence.images ? sequence.recording : std::filesystem::path{sequence.path}.filename().string(), set.licence);
+}
+
+/// A sequence of a set, opened under the folder `from`. Its MetaImage reader when it is one, which alone knows of a probe.
+struct OpenedSequence {
+    std::unique_ptr<Source> source;
+    const MetaImageSource* tracked{nullptr};
+    std::pair<double, double> window{};
+};
+[[nodiscard]] Result<OpenedSequence> openSequence(const Dataset& set, const DatasetSequence& sequence, const std::filesystem::path& from) {
+    if (sequence.images) {
+        std::vector<std::filesystem::path> images;
+        for (const DatasetFile& file : sequence.files) {
+            images.push_back(from / file.path);
+        }
+        auto source = PngSource::openSeries(std::move(images), "PNG images", {.modality = sequence.files.front().modality, .origin = set.origin, .window = std::nullopt, .region = set.region});
+        if (!source) {
+            return std::unexpected(source.error());
+        }
+        const auto window = (*source)->window();
+        return OpenedSequence{.source = std::move(*source), .tracked = nullptr, .window = window};
+    }
+    auto source = MetaImageSource::open(from / sequence.path, {.modality = sequence.files.front().modality, .origin = set.origin, .window = std::nullopt, .calibration = set.calibration, .region = set.region});
+    if (!source) {
+        return std::unexpected(source.error());
+    }
+    const MetaImageSource* const tracked = source->get();
+    const auto window = tracked->window();
+    return OpenedSequence{.source = std::move(*source), .tracked = tracked, .window = window};
 }
 
 /// The terms of the data of a set, as each of its recordings states them (ADR-022).
@@ -167,10 +244,13 @@ constexpr std::size_t longestSetWord = 40;
     if (set.region) {
         text += std::format("i\t{}\t{}\t{}\t{}\n", set.region->column, set.region->row, set.region->geometry.width, set.region->geometry.height);
     }
+    if (set.pngSeries) {
+        text += "s\tpng\n";
+    }
     for (const DatasetFile& file : set.files) {
         text += std::format("f\t{}\t{}\t{}\n", file.path, file.sha256, toString(file.modality));
     }
-    text += std::format("z\t{}\n", 7 + (set.limits.empty() ? 0U : 1U) + (set.calibration ? 1U : 0U) + (set.region ? 1U : 0U) + set.files.size());
+    text += std::format("z\t{}\n", 7 + (set.limits.empty() ? 0U : 1U) + (set.calibration ? 1U : 0U) + (set.region ? 1U : 0U) + (set.pngSeries ? 1U : 0U) + set.files.size());
     return text;
 }
 
@@ -257,6 +337,13 @@ constexpr std::size_t longestSetWord = 40;
                 return fail(ErrorCode::Format, std::format("line {} of the manifest gives the part of the images a second time", lines + 1));
             }
             set.region = *region;
+        } else if (kind == "s") {
+            std::string format;
+            read = word("the format of its sequences of images", format, 8);
+            if (read && format != "png") {
+                return fail(ErrorCode::Format, std::format("line {} of the manifest: '{}' is not a format whose images make a sequence here: png", lines + 1, format));
+            }
+            set.pngSeries = true;
         } else if (kind == "f") {
             if (fields.size() != 4) {
                 return fail(ErrorCode::Format, std::format("line {} of the manifest: a file is its path, its SHA-256 and its modality", lines + 1));
@@ -311,6 +398,9 @@ constexpr std::size_t longestSetWord = 40;
     if (set.files.empty()) {
         return fail(ErrorCode::Format, "the manifest of a set names no file");
     }
+    if (const auto sequences = sequencesOf(set); !sequences) {
+        return fail(ErrorCode::Format, std::format("the manifest of a set: {}", sequences.error().message));
+    }
     if (set.origin == Provenance::Replayed) {
         return fail(ErrorCode::Format, "the origin of a set cannot be 'replayed'");
     }
@@ -357,8 +447,8 @@ struct Described {
     std::vector<std::string> left; ///< Files under the folder that the manifest does not name, by their paths there.
 };
 
-/// Writes at `manifest` the manifest of the set `stated`, whose files are the MetaImage sequences under `from`: each with
-/// its SHA-256, in the order of their paths, all of `modality`. What the set is, its version and its licence, is what
+/// Writes at `manifest` the manifest of the set `stated`, whose files are the MetaImage sequences under `from`, and the PNG
+/// images when it states that those of a folder are a sequence: each with its SHA-256, in the order of their paths, the numbers in them compared as numbers, all of `modality`. What the set is, its version and its licence, is what
 /// whoever writes it states: the folder says none of it. A file or a folder whose name begins with a dot is left out, as are
 /// links and files of other formats, and each is given back. A sequence the reader cannot read, or two that would
 /// make one recording, stop it: the import would refuse them. Nothing is written over.
@@ -379,9 +469,9 @@ struct Described {
                 entry.disable_recursion_pending();
                 described.left.push_back(path + "/");
             }
-        } else if (kind == std::filesystem::file_type::regular && !name.starts_with('.') && entry->path().extension() == ".mha") {
+        } else if (kind == std::filesystem::file_type::regular && !name.starts_with('.') && (entry->path().extension() == ".mha" || (stated.pngSeries && PngSource::named(entry->path())))) {
             if (paths.size() == mostDatasetFiles) {
-                return fail(ErrorCode::InvalidArgument, std::format("'{}' holds more than {} sequences, which is the most a manifest names", from.string(), mostDatasetFiles));
+                return fail(ErrorCode::InvalidArgument, std::format("'{}' holds more than {} files, which is the most a manifest names", from.string(), mostDatasetFiles));
             }
             paths.push_back(path);
         } else {
@@ -392,9 +482,9 @@ struct Described {
         return fail(ErrorCode::Io, std::format("'{}' cannot be read as a folder: {}", from.string(), error.message()));
     }
     if (paths.empty()) {
-        return fail(ErrorCode::InvalidArgument, std::format("'{}' holds no MetaImage sequence (.mha): there is no set to describe", from.string()));
+        return fail(ErrorCode::InvalidArgument, std::format("'{}' holds no MetaImage sequence (.mha){}: there is no set to describe", from.string(), stated.pngSeries ? " and no PNG image" : ""));
     }
-    std::ranges::sort(paths);
+    std::ranges::sort(paths, comesBefore);
     std::ranges::sort(described.left);
     // The words first: hashing a set takes minutes, and a word that is refused is known at once.
     stated.files = {{.path = "any.mha", .sha256 = std::string(64, '0'), .modality = modality}};
@@ -402,22 +492,39 @@ struct Described {
         return fail(ErrorCode::InvalidArgument, read ? std::string{"a word of the manifest holds what a manifest cannot"} : read.error().message);
     }
     stated.files.clear();
-    std::map<std::string, std::string> recordings;
     for (const std::string& path : paths) {
-        const auto [other, first] = recordings.emplace(std::filesystem::path{path}.stem().string(), path);
+        stated.files.push_back({.path = path, .sha256 = std::string(64, '0'), .modality = modality});
+    }
+    const auto sequences = sequencesOf(stated);
+    if (!sequences) {
+        return fail(ErrorCode::InvalidArgument, sequences.error().message);
+    }
+    std::map<std::string, std::string> recordings;
+    for (const DatasetSequence& sequence : *sequences) {
+        const auto [other, first] = recordings.emplace(sequence.recording, sequence.path);
         if (!first) {
-            return fail(ErrorCode::InvalidArgument, std::format("'{}' and '{}' would make one recording: the set cannot be imported as it is", other->second, path));
+            return fail(ErrorCode::InvalidArgument, std::format("'{}' and '{}' would make one recording: the set cannot be imported as it is", other->second, sequence.path));
         }
     }
-    for (const std::string& path : paths) {
-        if (const auto source = MetaImageSource::open(from / path, {.modality = modality, .origin = stated.origin, .window = std::nullopt, .calibration = stated.calibration, .region = stated.region}); !source) {
-            return fail(source.error().code, std::format("{}. No manifest is written: the import would stop there", source.error().message));
+    for (const DatasetSequence& sequence : *sequences) {
+        const auto opened = openSequence(stated, sequence, from);
+        std::optional<Error> refusal = opened ? std::nullopt : std::optional{opened.error()};
+        // What the pixels of an image are is known when it is decoded: one of a colour among a hundred stops the import.
+        for (std::size_t image = 0; !refusal && sequence.images && image < sequence.files.size(); ++image) {
+            if (const auto frame = opened->source->next(); !frame) {
+                refusal = frame.error();
+            }
         }
-        const auto digest = digestOf(from / path);
+        if (refusal) {
+            return fail(refusal->code, std::format("{}. No manifest is written: the import would stop there", refusal->message));
+        }
+    }
+    for (DatasetFile& file : stated.files) {
+        const auto digest = digestOf(from / file.path);
         if (!digest) {
-            return fail(ErrorCode::Io, std::format("'{}' cannot be read", (from / path).string()));
+            return fail(ErrorCode::Io, std::format("'{}' cannot be read", (from / file.path).string()));
         }
-        stated.files.push_back({.path = path, .sha256 = *digest, .modality = modality});
+        file.sha256 = *digest;
     }
     const std::string text = encodeDataset(stated);
     if (const auto read = parseDataset(text); !read || *read != stated) {
@@ -441,8 +548,9 @@ struct Described {
 struct Imported {
     std::filesystem::path recording;
     std::string sha256;         ///< Of the recording.
-    std::string source;         ///< The path of the file it was made from, in the set.
-    std::string sourceSha256;
+    std::string source;         ///< The path of the file it was made from, in the set, or of the folder of its images.
+    std::string sourceSha256;   ///< Of that file; of the SHA-256 of the images, one a line, when it was made from several.
+    std::size_t images{0};      ///< How many images it was made from. 0: it was made from one file.
     std::uint64_t frames{0};
     FrameGeometry geometry{};
     std::pair<double, double> window{}; ///< The values of the file shown as black and as white.
@@ -469,8 +577,8 @@ struct Imported {
 }
 
 /// Brings a set into the workshop: checks every file of `set` under `from` against its digest,
-/// all of them before anything is written; then makes of each a recording in `into`, named as
-/// its file, and writes an index beside them. Nothing is written over: a recording or an index
+/// all of them before anything is written; then makes of each sequence a recording in `into`, named as
+/// its file or the folder of its images, and writes an index beside them. Nothing is written over: a recording or an index
 /// that exists stops the import before it writes anything. What was done is said in `out`.
 [[nodiscard]] Result<std::vector<Imported>> importDataset(const Dataset& set, const std::filesystem::path& from, const std::filesystem::path& into, std::ostream& out) {
     std::error_code ignored;
@@ -495,13 +603,17 @@ struct Imported {
                                                                 path.string(), *digest, file.sha256));
         }
     }
-    // 2. Nothing that exists is written over, and two files of the set do not make one recording.
+    const auto sequences = sequencesOf(set);
+    if (!sequences) {
+        return fail(ErrorCode::InvalidArgument, std::format("{}: nothing is imported", sequences.error().message));
+    }
+    // 2. Nothing that exists is written over, and two sequences of the set do not make one recording.
     const std::filesystem::path index = into / indexNameOf(set);
     std::set<std::filesystem::path> made;
-    for (const DatasetFile& file : set.files) {
-        const std::filesystem::path recording = into / (std::filesystem::path{file.path}.stem().string() + ".wbrec");
+    for (const DatasetSequence& sequence : *sequences) {
+        const std::filesystem::path recording = into / (sequence.recording + ".wbrec");
         if (!made.insert(recording).second) {
-            return fail(ErrorCode::InvalidArgument, std::format("two files of the set would make '{}': nothing is imported", recording.string()));
+            return fail(ErrorCode::InvalidArgument, std::format("two sequences of the set would make '{}': nothing is imported", recording.string()));
         }
         if (std::filesystem::exists(recording, ignored)) {
             return fail(ErrorCode::InvalidArgument, std::format("'{}' exists: a recording is not written over, and nothing is imported", recording.string()));
@@ -519,8 +631,8 @@ struct Imported {
             std::filesystem::remove(each.recording, ignored);
         }
     };
-    for (const DatasetFile& file : set.files) {
-        const std::filesystem::path recording = into / (std::filesystem::path{file.path}.stem().string() + ".wbrec");
+    for (const DatasetSequence& sequence : *sequences) {
+        const std::filesystem::path recording = into / (sequence.recording + ".wbrec");
         // A recording is removed on failure only once this import has created it: what is at its name before that is
         // someone else's.
         bool created = false;
@@ -529,32 +641,33 @@ struct Imported {
                 std::filesystem::remove(recording, ignored);
             }
             undo();
-            return fail(error.code, std::format("'{}': {}. Nothing of the set is kept", (from / file.path).string(), error.message));
+            return fail(error.code, std::format("'{}': {}. Nothing of the set is kept", (from / sequence.path).string(), error.message));
         };
-        auto source = MetaImageSource::open(from / file.path, {.modality = file.modality, .origin = set.origin, .window = std::nullopt, .calibration = set.calibration, .region = set.region});
-        if (!source) {
-            return failed(source.error());
+        const auto opened = openSequence(set, sequence, from);
+        if (!opened) {
+            return failed(opened.error());
         }
-        StreamDescription described = (*source)->description();
-        described.name = streamNameOf(set, file);
+        const MetaImageSource* const tracked = opened->tracked != nullptr && opened->tracked->carriesActions() ? opened->tracked : nullptr;
+        StreamDescription described = opened->source->description();
+        described.name = streamNameOf(set, sequence);
         described.terms = termEntriesOf(set);
         // The file is created only if nothing has its name, and written through the very file that was created: a file
         // or a link that appeared since the check above is neither written over nor written through.
-        auto writer = RecordingWriter::create(recording, described, (*source)->carriesActions(), true);
+        auto writer = RecordingWriter::create(recording, described, tracked != nullptr, true);
         if (!writer) {
             return failed(writer.error()); // it created nothing that stays: there is nothing of this file to remove
         }
         created = true;
         std::uint64_t frames = 0;
         while (true) {
-            auto frame = (*source)->next();
+            auto frame = opened->source->next();
             if (!frame) {
                 if (frame.error().code != ErrorCode::EndOfStream) {
                     return failed(frame.error());
                 }
                 break;
             }
-            const auto action = (*source)->actionOfLast();
+            const auto action = tracked != nullptr ? tracked->actionOfLast() : std::optional<Action>{};
             if (const auto written = writer->write(*frame, action ? &*action : nullptr); !written) {
                 return failed(written.error());
             }
@@ -563,10 +676,15 @@ struct Imported {
         if (const auto closed = writer->close(); !closed) {
             return failed(closed.error());
         }
-        // The file is hashed again once it was read: what the recording holds is of the bytes the manifest states only
+        // Each file is hashed again once it was read: what the recording holds is of the bytes the manifest states only
         // if they were those bytes before and after.
-        if (const auto after = digestOf(from / file.path); !after || *after != file.sha256) {
-            return failed(Error{ErrorCode::InvalidArgument, "it changed while it was imported: its recording would not be of the file the manifest states"});
+        compute::Sha256 images;
+        for (const DatasetFile& file : sequence.files) {
+            if (const auto after = digestOf(from / file.path); !after || *after != file.sha256) {
+                return failed(Error{ErrorCode::InvalidArgument, "it changed while it was imported: its recording would not be of the file the manifest states"});
+            }
+            const std::string line = file.sha256 + "\n";
+            images.add(std::span{reinterpret_cast<const std::uint8_t*>(line.data()), line.size()});
         }
         const auto digest = digestOf(recording);
         if (!digest) {
@@ -574,16 +692,17 @@ struct Imported {
         }
         imported.push_back({.recording = recording,
                             .sha256 = *digest,
-                            .source = file.path,
-                            .sourceSha256 = file.sha256,
+                            .source = sequence.path,
+                            .sourceSha256 = sequence.images ? images.digest() : sequence.files.front().sha256,
+                            .images = sequence.images ? sequence.files.size() : 0,
                             .frames = frames,
                             .geometry = described.geometry,
-                            .window = (*source)->window(),
-                            .travel = (*source)->carriesActions() ? std::optional{(*source)->travel()} : std::nullopt,
-                            .left = (*source)->framesWithoutPose()});
+                            .window = opened->window,
+                            .travel = tracked != nullptr ? std::optional{tracked->travel()} : std::nullopt,
+                            .left = opened->tracked != nullptr ? opened->tracked->framesWithoutPose() : 0});
         // Said once the whole set is kept, and not before: a later file can still undo this one.
         done += std::format("imported    {}: {} frames of {} x {}, from {}\n", recording.filename().string(), frames, described.geometry.width, described.geometry.height,
-                            file.path);
+                            sequence.path);
     }
     // 4. The index: for each recording, what it was made from and what was lost on the way.
     std::string text = std::format("The set \"{}\", version {}, imported as recordings of the workshop.\n"
@@ -594,8 +713,12 @@ struct Imported {
                                    "A recording is never committed.\n\n"
                                    "What was lost on the way, for every recording: the orientation and the spacing of the images are not applied, and what the\n"
                                    "file says of them is not kept; the values of a file are brought between 0 and 1, over its smallest and its largest value,\n"
-                                   "given below, and kept as 32-bit floats; no other element of the file is kept.\n{}{}\n",
+                                   "given below, and kept as 32-bit floats; no other element of the file is kept.\n{}{}{}\n",
                                    set.name, set.version, set.address, set.read, set.licence, set.limits.empty() ? "not stated: read the licence" : set.limits, toString(set.origin),
+                                   set.pngSeries ? "The PNG images of one folder are the frames of one sequence, as the manifest states, in its order; their values are brought\n"
+                                                   "between 0 and 1 over what their format can hold, given below too. When they were taken is not known: the times of the\n"
+                                                   "recording are ranks.\n"
+                                                 : "",
                                    set.region ? std::format("Of each image, only {} x {} pixels from column {}, row {}, are kept. The smallest and the largest value are still those of the whole file.\n",
                                                             set.region->geometry.width, set.region->geometry.height, set.region->column, set.region->row)
                                               : std::string{},
@@ -605,8 +728,9 @@ struct Imported {
                                                                  set.calibration->tool, set.calibration->delaySeconds)
                                                    : std::string{});
     for (const Imported& each : imported) {
-        text += std::format("{}\n  sha256 {}\n  {} frames of {} x {}\n  made from {}\n  sha256 {}\n  values {} to {} shown as black to white\n", each.recording.filename().string(),
-                            each.sha256, each.frames, each.geometry.width, each.geometry.height, each.source, each.sourceSha256, each.window.first, each.window.second);
+        text += std::format("{}\n  sha256 {}\n  {} frames of {} x {}\n  made from {}{}\n  sha256 {}{}\n  values {} to {} shown as black to white\n", each.recording.filename().string(),
+                            each.sha256, each.frames, each.geometry.width, each.geometry.height, each.source,
+                            each.images != 0 ? std::format(", {} PNG images", each.images) : "", each.sourceSha256, each.images != 0 ? ", of the SHA-256 of these images, one a line" : "", each.window.first, each.window.second);
         if (each.travel) {
             text += std::format("  the probe went {:.3f} mm across, {:.3f} mm in depth and {:.3f} mm out of the plane, on average, between two frames\n", each.travel->across * 1e3,
                                 each.travel->inDepth * 1e3, each.travel->outOfPlane * 1e3);
@@ -641,7 +765,7 @@ constexpr std::string_view dataUsage =
     "       worldbolt-data --describe MANIFEST --from FOLDER --name NAME --set-version VERSION\n"
     "                      --address URL --licence LICENCE --licence-read DAY --origin ORIGIN\n"
     "                      --modality MODALITY [--limits WORDS] [--probe CALIBRATION]\n"
-    "                      [--region REGION]\n"
+    "                      [--region REGION] [--series png]\n"
     "\n"
     "Brings a published set of images into the workshop as recordings. The workshop fetches\n"
     "nothing: FOLDER holds the files as they were fetched, and MANIFEST says which set they are of,\n"
@@ -670,6 +794,9 @@ constexpr std::string_view dataUsage =
     "                      tool, in millimetres; in one argument. The recordings then tell their probe\n"
     "  --region REGION     the part of each image to bring in: its first column, its first row, its width\n"
     "                      and its height in pixels, in one argument, such as \"256 200 128 128\"\n"
+    "  --series png        the PNG images of each folder are the frames of one sequence, in the order of\n"
+    "                      their names, the numbers in them compared as numbers: you state it. Without it\n"
+    "                      PNG images are left out. Greys only\n"
     "  --digest FILE...    print the SHA-256 of files, to write a manifest with\n"
     "  --help              print this text\n"
     "\n"

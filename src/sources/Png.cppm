@@ -99,6 +99,10 @@ struct PngHead {
     return head;
 }
 
+} // namespace worldbolt
+
+export namespace worldbolt {
+
 /// Whether a name comes before another, the numbers in them compared as numbers: 2 before 10.
 [[nodiscard]] bool comesBefore(std::string_view a, std::string_view b) {
     const auto digit = [](char c) { return c >= '0' && c <= '9'; };
@@ -134,10 +138,6 @@ struct PngHead {
     }
     return a.empty() != b.empty() ? a.empty() : wholeA < wholeB; // the same but for zeros before a number: any order that is always the same
 }
-
-} // namespace worldbolt
-
-export namespace worldbolt {
 
 /// A PNG image as greys, in the order of its rows.
 struct PngImage {
@@ -323,12 +323,21 @@ struct PngOptions {
     /// The greys shown as black and as white. Absent: 0 and the largest the format can hold, so that images of a
     /// series are on one scale.
     std::optional<std::pair<double, double>> window{};
+    /// The part of each image that is given. Absent: the whole of it.
+    std::optional<ImageRegion> region{};
 };
 
 class PngSource final : public Source {
 public:
     /// The most images a folder may hold.
     static constexpr std::size_t maxImages = 100'000;
+
+    /// Whether the name of a file is that of a PNG image: it ends in .png, whatever its case, and does not begin with a dot.
+    [[nodiscard]] static bool named(const std::filesystem::path& file) {
+        std::string extension = file.extension().string();
+        std::ranges::transform(extension, extension.begin(), [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; });
+        return extension == ".png" && !file.filename().string().starts_with('.');
+    }
 
     /// Opens one image, or the folder of a series: every file of it whose name ends in .png and does not begin with a dot.
     /// The first image is decoded, and of the others what they say of themselves is read: images of another size or of another
@@ -342,21 +351,35 @@ public:
         }
         std::error_code statusError;
         const bool folder = std::filesystem::is_directory(path, statusError);
-        std::unique_ptr<PngSource> source{new PngSource};
+        std::vector<std::filesystem::path> images{path};
         if (folder) {
             auto listed = imagesOf(path);
             if (!listed) {
                 return std::unexpected(listed.error());
             }
-            source->images_ = std::move(*listed);
-        } else {
-            source->images_.push_back(path);
+            images = std::move(*listed);
         }
+        return openSeries(std::move(images), folder ? "PNG images of a folder, in the order of their names" : "PNG image, as stored", options);
+    }
+
+    /// Opens the images given as one series, in the order they are given: one image at least. `name` is that of the stream.
+    [[nodiscard]] static Result<std::unique_ptr<PngSource>> openSeries(std::vector<std::filesystem::path> images, std::string name, const PngOptions& options = {}) {
+        if (images.empty()) {
+            return fail(ErrorCode::InvalidArgument, "a series has an image at least");
+        }
+        std::unique_ptr<PngSource> source{new PngSource};
+        source->images_ = std::move(images);
         const auto first = decoded(source->images_.front());
         if (!first) {
             return std::unexpected(first.error());
         }
         source->white_ = first->white;
+        source->whole_ = first->geometry;
+        source->region_ = options.region.value_or(ImageRegion{0, 0, first->geometry});
+        if (!source->region_.within(first->geometry)) {
+            return fail(ErrorCode::InvalidArgument, std::format("the images are of {} x {} pixels: {} x {} from column {}, row {}, is not a part of them", first->geometry.width, first->geometry.height,
+                                                                source->region_.geometry.width, source->region_.geometry.height, source->region_.column, source->region_.row));
+        }
         for (const std::filesystem::path& image : source->images_ | std::views::drop(1)) {
             const auto head = headOf(image);
             if (!head) {
@@ -368,8 +391,8 @@ public:
                                                                 first->white));
             }
         }
-        source->description_ = {.name = folder ? "PNG images of a folder, in the order of their names" : "PNG image, as stored",
-                                .geometry = first->geometry,
+        source->description_ = {.name = std::move(name),
+                                .geometry = source->region_.geometry,
                                 .modality = options.modality,
                                 .provenance = options.origin,
                                 .origin = options.origin,
@@ -392,7 +415,7 @@ public:
         if (!image) {
             return std::unexpected(image.error());
         }
-        if (image->geometry != description_.geometry || image->white != white_) {
+        if (image->geometry != whole_ || image->white != white_) {
             return fail(ErrorCode::Format, std::format("'{}' changed since the series was opened", images_[index_].string()));
         }
         // The format does not say when an image was taken: each is given the time of its rank at one a second.
@@ -400,8 +423,11 @@ public:
         if (!frame) {
             return frame;
         }
-        std::ranges::transform(image->greys, frame->pixels().begin(),
-                               [&](std::uint16_t grey) { return static_cast<float>(std::clamp((static_cast<double>(grey) - low_) / (high_ - low_), 0.0, 1.0)); });
+        const auto shown = [&](std::uint16_t grey) { return static_cast<float>(std::clamp((static_cast<double>(grey) - low_) / (high_ - low_), 0.0, 1.0)); };
+        for (std::size_t y = 0; y < region_.geometry.height; ++y) {
+            const auto row = std::span{image->greys}.subspan((region_.row + y) * whole_.width + region_.column, region_.geometry.width);
+            std::ranges::transform(row, frame->pixels().subspan(y * region_.geometry.width).begin(), shown);
+        }
         ++index_;
         return frame;
     }
@@ -413,10 +439,8 @@ private:
         std::vector<std::filesystem::path> images;
         std::error_code listError;
         for (std::filesystem::directory_iterator entry{folder, listError}, end; !listError && entry != end; entry.increment(listError)) {
-            std::string extension = entry->path().extension().string();
-            std::ranges::transform(extension, extension.begin(), [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; });
             std::error_code ignored;
-            if (extension != ".png" || entry->path().filename().string().starts_with('.') || !entry->is_regular_file(ignored)) {
+            if (!named(entry->path()) || !entry->is_regular_file(ignored)) {
                 continue;
             }
             if (images.size() == maxImages) {
@@ -475,6 +499,8 @@ private:
     std::vector<std::filesystem::path> images_;
     StreamDescription description_;
     unsigned white_{255};
+    FrameGeometry whole_{}; ///< Of the images; the frames are those of the region.
+    ImageRegion region_{};
     double low_{0.0};
     double high_{255.0};
     std::size_t index_{0};

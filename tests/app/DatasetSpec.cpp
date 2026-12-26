@@ -14,6 +14,7 @@ import worldbolt.sources.metaimage;
 import worldbolt.app.dataset;
 
 #include "../TempFile.hpp"
+#include "../sources/PngBytes.hpp"
 
 namespace {
 
@@ -51,13 +52,13 @@ const speclab::Register manifestIsReadWhole{"The manifest of a set is read whole
             Assertions::require(told.has_value() && *told == limited && encodeDataset(limited).ends_with("z\t10\n"), "the limits of the licence are read: {}", told ? "" : told.error().message);
             // The name of the stream of a recording: its set, its version, its file and its licence, in what a recording keeps of a name.
             Assertions::assertEqual(std::string{"Test loops v1.2, first.mha; licence as stated: CC BY 4.0; frames as stored (orientation and spacing not applied)"},
-                                    streamNameOf(set, set.files[0]));
+                                    streamNameOf(set, sequencesOf(set)->front()));
             Dataset longest = set;
             longest.name = std::string(longestSetWord, 'n');
             longest.version = std::string(longestSetWord, 'v');
             longest.licence = std::string(longestSetWord, 'l');
             longest.files[0].path = "a/" + std::string(longestSetWord, 'f');
-            Assertions::assertTrue(parseDataset(encodeDataset(longest)).has_value() && streamNameOf(longest, longest.files[0]).size() <= 256,
+            Assertions::assertTrue(parseDataset(encodeDataset(longest)).has_value() && streamNameOf(longest, sequencesOf(longest)->front()).size() <= 256,
                                    "the longest words a manifest may hold still make a name a recording keeps whole");
 
             const auto refused = [](std::string_view manifest, std::string_view said) {
@@ -240,7 +241,7 @@ const speclab::Register setBecomesRecordings{"A set is imported as recordings th
                 auto original = MetaImageSource::open(fetched.path() / set.files[i].path, {.modality = set.files[i].modality});
                 Assertions::require(replayed.has_value() && original.has_value(), "the recording and the file must open");
                 const StreamDescription& stream = (*replayed)->description();
-                Assertions::assertTrue(stream.name == streamNameOf(set, set.files[i]) && stream.origin == Provenance::Real && stream.provenance == Provenance::Replayed &&
+                Assertions::assertTrue(stream.name == streamNameOf(set, sequencesOf(set)->at(i)) && stream.origin == Provenance::Real && stream.provenance == Provenance::Replayed &&
                                            stream.modality == set.files[i].modality,
                                        std::format("the stream names its set and its licence, and its data is still real: {}", stream.name));
                 Assertions::assertTrue(stream.terms == std::map<std::string, std::string, std::less<>>{{"licence", "CC BY 4.0"},
@@ -459,6 +460,104 @@ const speclab::Register trackedSetTellsItsProbe{"A tracked set is imported with 
             for (const TempFile* each : {&fetched, &into, &manifest}) {
                 std::filesystem::remove_all(each->path());
             }
+        })
+        .Execute();
+}};
+
+const speclab::Register importsImages{"The PNG images of a folder become one recording when the manifest says they are a sequence", "app,unit", [] {
+    return speclab::Test("APP-DATA-005")
+        .Then("without that statement they are left out of a manifest, and refused in one; with it each folder is one recording, named by its path, whose frames are its images in the order of the manifest, 2 before 10, in the part asked for; the index says how many images and what their digests make; and an image with a colour, one that changed and one in no folder stop it", [] {
+            const TempFile folder{"images-set"};
+            const TempFile kept{"images-kept"};
+            std::filesystem::create_directories(kept.path());
+            const auto image = [](unsigned value, bool coloured = false) {
+                test::PngImageSpec spec{.width = 4, .height = 2, .kind = 2};
+                for (unsigned i = 0; i < 8; ++i) {
+                    spec.samples.insert(spec.samples.end(), {value + i, value + i, value + i + (coloured && i == 7 ? 1U : 0U)});
+                }
+                return test::pngOf(spec);
+            };
+            for (const std::string_view at : {"one/loop", "two/loop"}) {
+                std::filesystem::create_directories(folder.path() / at);
+                for (const unsigned number : {1U, 2U, 10U}) {
+                    test::writePng(folder.path() / at / std::format("{}.png", number), image((at.starts_with("one") ? 100 : 200) + number));
+                }
+            }
+            Dataset stated = chosen();
+            stated.files.clear();
+            const auto unsaid = writeManifest(stated, Modality::Ultrasound, folder.path(), kept.path() / "unsaid.wbset");
+            Assertions::assertTrue(!unsaid.has_value() && unsaid.error().message.contains("holds no MetaImage sequence"), "images nobody said are a sequence are not described as one");
+
+            stated.pngSeries = true;
+            stated.region = ImageRegion{1, 1, {3, 1}};
+            const auto described = writeManifest(stated, Modality::Ultrasound, folder.path(), kept.path() / "set.wbset");
+            Assertions::require(described.has_value(), "the folders must be described: {}", described ? "" : described.error().message);
+            const Dataset set = described->set;
+            std::vector<std::string> named;
+            std::ranges::transform(set.files, std::back_inserter(named), &DatasetFile::path);
+            Assertions::assertTrue(named == std::vector<std::string>{"one/loop/1.png", "one/loop/2.png", "one/loop/10.png", "two/loop/1.png", "two/loop/2.png", "two/loop/10.png"}, "each image is named, the numbers in the order of numbers");
+            const std::string text = encodeDataset(set);
+            const auto read = readDataset(kept.path() / "set.wbset");
+            Assertions::assertTrue(read.has_value() && *read == set && text.contains("\ns\tpng\n"), "and the statement is in the manifest");
+            const auto refused = [](std::string changed, std::string_view was, std::string_view now, std::string_view said) {
+                changed.replace(changed.find(was), was.size(), now);
+                const auto result = parseDataset(changed);
+                Assertions::require(!result.has_value() && result.error().message.contains(said), "refused with '{}', and not: {}", said, result ? "nothing" : result.error().message);
+            };
+            refused(text, "s\tpng", "s\tjpg", "is not a format whose images make a sequence");
+            refused(text, "one/loop/1.png", "1.png", "is not in a folder of the set");
+            refused(text, "one/loop/1.png", std::string(20, 'a') + "/" + std::string(20, 'b') + "/1.png", "is not in a folder of the set");
+            Dataset silent = set;
+            silent.pngSeries = false;
+            const auto without = parseDataset(encodeDataset(silent));
+            Assertions::assertTrue(!without.has_value() && without.error().message.contains("does not say that the PNG images"), "a manifest that names images says what they are");
+            Dataset mixed = set;
+            mixed.files[1].modality = Modality::Unknown;
+            Assertions::assertTrue(!sequencesOf(mixed).has_value(), "the images of a sequence are of one modality");
+
+            std::ostringstream out;
+            const auto imported = importDataset(set, folder.path(), kept.path() / "in", out);
+            Assertions::require(imported.has_value() && imported->size() == 2, "the set must be imported: {}", imported ? "" : imported.error().message);
+            for (std::size_t i = 0; i < 2; ++i) {
+                const Imported& one = (*imported)[i];
+                Assertions::assertTrue(one.recording.filename() == (i == 0 ? "one-loop.wbrec" : "two-loop.wbrec") && one.images == 3 && one.window == std::pair{0.0, 255.0}, "a recording is named by the path of its folder");
+                auto replay = ReplaySource::open(one.recording);
+                Assertions::require(replay.has_value(), "it must open: {}", replay ? "" : replay.error().message);
+                const StreamDescription& stream = (*replay)->description();
+                Assertions::assertTrue(stream.geometry == FrameGeometry{3, 1} && stream.modality == Modality::Ultrasound && stream.origin == Provenance::Real && stream.framesPerSecond == 0.0 && !(*replay)->carriesActions() &&
+                                           stream.name.contains(i == 0 ? ", one-loop; licence as stated" : ", two-loop; licence as stated"),
+                                       "its stream says what it is of, that no rate is known, and nothing of a probe");
+                for (const unsigned number : {1U, 2U, 10U}) {
+                    const auto frame = (*replay)->next();
+                    Assertions::require(frame.has_value(), "the image {} must be there", number);
+                    for (unsigned x = 0; x < 3; ++x) {
+                        Assertions::assertNear(static_cast<float>((i == 0 ? 100 : 200) + number + 5 + x) / 255.0F, frame->pixels()[x], 1e-6F, "the part asked for, on the scale of the format");
+                    }
+                }
+                Assertions::assertTrue((*replay)->next().error().code == ErrorCode::EndOfStream, "and nothing more");
+                std::string digests;
+                for (std::size_t j = 0; j < 3; ++j) {
+                    digests += set.files[3 * i + j].sha256 + "\n";
+                }
+                const std::filesystem::path listed = kept.path() / "digests.txt";
+                std::ofstream{listed, std::ios::binary} << digests;
+                Assertions::assertEqual(*digestOf(listed), one.sourceSha256);
+            }
+            std::ifstream index{kept.path() / "in" / indexNameOf(set), std::ios::binary};
+            const std::string said{std::istreambuf_iterator<char>{index}, {}};
+            Assertions::assertTrue(said.contains("made from one/loop, 3 PNG images") && said.contains("of the SHA-256 of these images, one a line") && said.contains("times of the\nrecording are ranks"), said);
+
+            // An image that is not the one stated, then one of a colour: nothing is left.
+            test::writePng(folder.path() / "two/loop/10.png", image(1));
+            const auto changed = importDataset(set, folder.path(), kept.path() / "again", out);
+            Assertions::assertTrue(!changed.has_value() && changed.error().message.contains("is not the file the manifest states"), "one image that changed stops the import");
+            test::writePng(folder.path() / "two/loop/10.png", image(1, true));
+            const auto coloured = writeManifest(stated, Modality::Ultrasound, folder.path(), kept.path() / "coloured.wbset");
+            Assertions::assertTrue(!coloured.has_value() && coloured.error().message.contains("only greys are read") && !std::filesystem::exists(kept.path() / "coloured.wbset"), "an image with a colour is found before a manifest is written");
+            Dataset forced = set;
+            forced.files[5].sha256 = *digestOf(folder.path() / "two/loop/10.png");
+            const auto stopped = importDataset(forced, folder.path(), kept.path() / "again", out);
+            Assertions::assertTrue(!stopped.has_value() && stopped.error().message.contains("Nothing of the set is kept") && std::filesystem::is_empty(kept.path() / "again"), "and stops an import, the sequences before it taken away");
         })
         .Execute();
 }};

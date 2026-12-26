@@ -59,8 +59,8 @@ the workshop least: a person who may use a set knows where it is and how to get 
 6. **A manifest is not a licence.** The workshop quotes what the publisher stated and does not
    say what it allows. Which sets may feed weights that are committed is another decision, the
    author's (roadmap, D6).
-7. **What is read is what the workshop reads**: MetaImage sequences, compressed or not (ADR-019).
-   A set in another format waits for its reader.
+7. **What is read is what the workshop reads**: MetaImage sequences, compressed or not (ADR-019), and
+   sequences of PNG images (point 11). A set in another format waits for its reader.
 8. *(added on 2026-12-26)* **A manifest is written from the folder of a set** (`worldbolt-data
    --describe`): every sequence under it, with its SHA-256. The digests are the files'; the name, the
    version, the address, the licence, the day it was read and the origin are what whoever writes it
@@ -76,6 +76,11 @@ the workshop least: a person who may use a set knows where it is and how to get 
    images of a scanner have a black border, and what a model makes of it can hide what it makes of the image
    (`models/README.md`); a training needs frames of one size. Several parts are several manifests, each
    imported into a folder of its own. The part is chosen by whoever writes the manifest: the workshop does not look for the image.
+11. *(added on 2026-12-26)* **That the images of a folder are a sequence is a statement**, made by whoever writes
+   the manifest (`--series png`; ADR-023). A folder of PNG files can as well hold one image of each person, and a model
+   told that they follow each other would learn a motion that never was; nothing in the files tells the two
+   apart. The manifest names every image, in their order. When they were taken is not known, so a recording
+   made of them states no rate.
 
 ## Alternatives Considered
 - **A fetch tool in the workshop**, as the one for weights (`tools/weights`, in Python). Not
