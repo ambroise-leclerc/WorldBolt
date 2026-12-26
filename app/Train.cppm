@@ -1358,6 +1358,25 @@ struct TrainingFollowed {
     return file;
 }
 
+/// The start of the SHA-256 of the weights of a training, every number of them in the order of `parametersOf` and then
+/// those of its filter: two trainings with the same one are at the same weights, bit for bit.
+[[nodiscard]] std::string digestOf(const training::Weights<float>& weights) {
+    compute::Sha256 hashed;
+    const auto add = [&](const std::vector<float>& numbers) {
+        for (const float number : numbers) {
+            const auto bits = std::bit_cast<std::uint32_t>(number);
+            // The lowest byte first, whatever the machine.
+            const std::array<std::uint8_t, 4> bytes{static_cast<std::uint8_t>(bits), static_cast<std::uint8_t>(bits >> 8U), static_cast<std::uint8_t>(bits >> 16U), static_cast<std::uint8_t>(bits >> 24U)};
+            hashed.add(bytes);
+        }
+    };
+    for (const std::vector<float>* numbers : training::parametersOf(weights)) {
+        add(*numbers);
+    }
+    add(weights.filter);
+    return hashed.digest().substr(0, 16);
+}
+
 /// Trains as the options say and writes the weights file, saying what it does in `out`. When
 /// `followed` stops it, its weights are not written and that is said; the candidates it had kept
 /// until then, when it keeps them, are files already.
@@ -1563,9 +1582,9 @@ struct TrainingFollowed {
             std::optional<double> offset;
             std::optional<OnUnseen> onUnseen;
             bool bestSoFar = false;
-            out << std::format("step {:6}  image loss {:.6f}  latent loss {:.6f}  {}validation MSE {:.6f}  (persistence {:.6f}, shifted persistence {:.6f})",
+            out << std::format("step {:6}  image loss {:.6f}  latent loss {:.6f}  {}validation MSE {:.6f}  (persistence {:.6f}, shifted persistence {:.6f})  weights {}",
                                step, losses.image, losses.latent, options.latentSteps > 1 ? std::format("ahead loss {:.6f}  ", losses.ahead) : std::string{},
-                               measured.learned, measured.persistence, measured.shifted);
+                               measured.learned, measured.persistence, measured.shifted, digestOf(training->weights()));
             if (options.loop) {
                 const auto maker = makerOf(training->weights());
                 if (!maker) {
