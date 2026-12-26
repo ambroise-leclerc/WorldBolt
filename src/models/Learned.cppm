@@ -19,6 +19,10 @@
 //       displaced. What the model learns is then what is left once the known motion is taken out.
 //       Told nothing, it displaces nothing.
 //
+//       A third format also lets the encoder see a margin of pixels around each patch, so that a
+//       pixel at the edge of a patch is predicted with what is around it. The decoder still gives
+//       the change of the patch alone.
+//
 //       Weights are trained by the workshop's own trainer (worldbolt.training); those of the
 //       first three versions were trained by tools/train/train_patch_predictor.py.
 
@@ -50,6 +54,9 @@ public:
     static constexpr std::string_view format = "worldbolt.patch-predictor.v1";
     /// The format of a model that is told how the probe moves.
     static constexpr std::string_view formatWithActions = "worldbolt.patch-predictor.v2";
+    /// The format of a model that is told how the probe moves and whose encoder sees around each patch: its metadata
+    /// also state its `margin`, the pixels seen on each side. Outside a frame, the pixels of its edge are seen again.
+    static constexpr std::string_view formatWithMargin = "worldbolt.patch-predictor.v3";
     /// What a model told the motion gives its predictor beside the latents: how far the last
     /// frame and the one before were displaced, in columns, and for each the part of a column
     /// left over, which is how much its columns were mixed.
@@ -88,25 +95,34 @@ public:
             return fail(ErrorCode::InvalidArgument, "a learned model needs a backend to compute with");
         }
         const auto declared = weights.metadata.find("format");
-        if (declared == weights.metadata.end() || (declared->second != format && declared->second != formatWithActions)) {
-            return fail(ErrorCode::Format, std::format("the weights are not those of a patch predictor ('{}' or '{}' is expected as their format)",
-                                                       format, formatWithActions));
+        if (declared == weights.metadata.end() || (declared->second != format && declared->second != formatWithActions && declared->second != formatWithMargin)) {
+            return fail(ErrorCode::Format, std::format("the weights are not those of a patch predictor ('{}', '{}' or '{}' is expected as their format)",
+                                                       format, formatWithActions, formatWithMargin));
         }
-        const bool withActions = declared->second == formatWithActions;
+        const bool withMargin = declared->second == formatWithMargin;
+        const bool withActions = declared->second == formatWithActions || withMargin;
         if (!std::isfinite(metresPerColumn) || metresPerColumn < 0.0) {
             return fail(ErrorCode::InvalidArgument, "what a column covers is a finite number of metres, or 0 when it is not known");
         }
-        const auto patchText = weights.metadata.find("patch");
-        std::size_t patch = 0;
-        if (patchText != weights.metadata.end()) {
-            const std::string& text = patchText->second;
-            const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), patch);
-            if (error != std::errc{} || end != text.data() + text.size()) {
-                patch = 0;
+        const auto stated = [&](std::string_view name) {
+            const auto found = weights.metadata.find(name);
+            std::size_t value = 0;
+            if (found != weights.metadata.end()) {
+                const std::string& text = found->second;
+                const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
+                if (error != std::errc{} || end != text.data() + text.size()) {
+                    value = 0;
+                }
             }
-        }
+            return value;
+        };
+        const std::size_t patch = stated("patch");
         if (patch == 0 || patch > 256) {
             return fail(ErrorCode::Format, "the weights do not state a usable patch size");
+        }
+        const std::size_t margin = stated("margin");
+        if (withMargin != (margin != 0) || margin > patch) {
+            return fail(ErrorCode::Format, "the weights do not state a usable margin around a patch");
         }
         auto terms = termsOf(weights.metadata);
         if (!terms) {
@@ -120,7 +136,7 @@ public:
         }
         const std::size_t pixels = patch * patch;
         const std::size_t latent = encoder->outputs();
-        if (encoder->inputs() != pixels || predictor->inputs() != 4 * latent + (withActions ? motionFeatures : 0) ||
+        if (encoder->inputs() != (patch + 2 * margin) * (patch + 2 * margin) || predictor->inputs() != 4 * latent + (withActions ? motionFeatures : 0) ||
             predictor->outputs() != decoder->inputs() || decoder->outputs() != pixels) {
             return fail(ErrorCode::Format, "the layers of the weights do not fit a patch predictor");
         }
@@ -132,7 +148,7 @@ public:
             return std::unexpected(!placedEncoder ? placedEncoder.error()
                                    : !placedPredictor ? placedPredictor.error() : placedDecoder.error());
         }
-        std::unique_ptr<PatchPredictor> model{new PatchPredictor{std::move(*placedEncoder), std::move(*placedPredictor), std::move(*placedDecoder), patch,
+        std::unique_ptr<PatchPredictor> model{new PatchPredictor{std::move(*placedEncoder), std::move(*placedPredictor), std::move(*placedDecoder), patch, margin,
                                                                  weights.sha256, std::move(backends), withActions, metresPerColumn}};
         model->terms_ = std::move(*terms);
         return model;
@@ -525,7 +541,9 @@ public:
     /// row of a brick, the width of its hidden layer, and what comes out.
     struct Bricks {
         std::size_t patch{0};            ///< The side of a patch, in pixels.
-        std::size_t pixels{0};           ///< Of a patch: what the encoder takes and the decoder gives.
+        std::size_t pixels{0};           ///< Of a patch: what the decoder gives.
+        std::size_t margin{0};           ///< The pixels the encoder sees on each side of a patch. 0 when it sees the patch alone.
+        std::size_t seen{0};             ///< What the encoder takes: the pixels of a patch and of its margin.
         std::size_t latent{0};           ///< What the encoder gives of a patch, and the predictor for the frame to come.
         std::size_t encoderHidden{0};
         std::size_t predictorInputs{0};  ///< Four latents, and the motion when the model is told one.
@@ -536,7 +554,9 @@ public:
     };
     [[nodiscard]] Bricks bricks() const noexcept {
         return {.patch = patch_,
-                .pixels = encoder_.inputs(),
+                .pixels = decoder_.outputs(),
+                .margin = margin_,
+                .seen = encoder_.inputs(),
                 .latent = encoder_.outputs(),
                 .encoderHidden = encoder_.first.outputs(),
                 .predictorInputs = predictor_.inputs(),
@@ -547,9 +567,9 @@ public:
     }
 
 private:
-    PatchPredictor(compute::Mlp encoder, compute::Mlp predictor, compute::Mlp decoder, std::size_t patch, std::string digest,
+    PatchPredictor(compute::Mlp encoder, compute::Mlp predictor, compute::Mlp decoder, std::size_t patch, std::size_t margin, std::string digest,
                    Backends backends, bool withActions, double metresPerColumn)
-        : encoder_{std::move(encoder)}, predictor_{std::move(predictor)}, decoder_{std::move(decoder)}, patch_{patch},
+        : encoder_{std::move(encoder)}, predictor_{std::move(predictor)}, decoder_{std::move(decoder)}, patch_{patch}, margin_{margin},
           digest_{std::move(digest)}, backends_{std::move(backends)}, withActions_{withActions}, metresPerColumn_{metresPerColumn} {}
 
     /// A step up to the latent of the frame to come. The latents are where the predictor computes, and the last frame and
@@ -578,19 +598,24 @@ private:
         }
         const Frame& from = alignedLast ? *alignedLast : last; // what the change is added to
         const FrameGeometry geometry = from.geometry();
-        auto patchesBefore = withActions_ ? patches(shiftedAcross(previous, motion.toLast + motion.toNext)) : patches(previous);
-        auto patchesCurrent = patches(from);
+        auto patchesBefore = withActions_ ? patches(shiftedAcross(previous, motion.toLast + motion.toNext), margin_) : patches(previous, margin_);
+        auto patchesCurrent = patches(from, margin_);
         if (!patchesBefore || !patchesCurrent) {
             return std::unexpected(!patchesBefore ? patchesBefore.error() : patchesCurrent.error());
         }
         const bool told = ofAPrediction && bricksTo_ != nullptr;
         const auto cutAt = told ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
         // The two frames go where the encoder computes, and the last one where the decoder does too, for the change is
-        // added to it there; only the predicted frame comes back.
+        // added to it there; only the predicted frame comes back. An encoder that sees a margin is not given the rows the
+        // change is added to: those are placed too, even where one backend computes both.
         const compute::Backend& compute = *backends_[0];
         std::optional<compute::Tensor> forTheDecoder;
-        if (backends_[2] != backends_[0]) {
-            auto placed = backends_[2]->place(compute::Tensor{*patchesCurrent});
+        if (backends_[2] != backends_[0] || margin_ != 0) {
+            auto alone = margin_ != 0 ? patches(from, 0) : Result<compute::Tensor>{compute::Tensor{*patchesCurrent}};
+            if (!alone) {
+                return std::unexpected(alone.error());
+            }
+            auto placed = backends_[2]->place(std::move(*alone));
             if (!placed) {
                 return std::unexpected(placed.error());
             }
@@ -741,8 +766,9 @@ private:
         return seen;
     }
 
-    /// The frame as one row per patch: patches in row-major order, and the pixels of a patch too.
-    [[nodiscard]] Result<compute::Tensor> patches(const Frame& frame) const {
+    /// The frame as one row per patch: patches in row-major order, and the pixels of a patch too, with `margin` more on each
+    /// side of it. Outside the frame, those of its edge are seen again.
+    [[nodiscard]] Result<compute::Tensor> patches(const Frame& frame, std::size_t margin) const {
         const std::size_t width = frame.geometry().width;
         const std::size_t height = frame.geometry().height;
         if (width % patch_ != 0 || height % patch_ != 0) {
@@ -751,7 +777,8 @@ private:
         }
         const std::size_t across = width / patch_;
         const std::size_t down = height / patch_;
-        auto tensor = compute::Tensor::create({across * down, patch_ * patch_});
+        const std::size_t side = patch_ + 2 * margin;
+        auto tensor = compute::Tensor::create({across * down, side * side});
         if (!tensor) {
             return tensor;
         }
@@ -759,9 +786,11 @@ private:
         const auto pixels = frame.pixels();
         for (std::size_t py = 0; py < down; ++py) {
             for (std::size_t px = 0; px < across; ++px) {
-                for (std::size_t y = 0; y < patch_; ++y) {
-                    for (std::size_t x = 0; x < patch_; ++x) {
-                        rows[(py * across + px) * patch_ * patch_ + y * patch_ + x] = pixels[(py * patch_ + y) * width + px * patch_ + x];
+                for (std::size_t y = 0; y < side; ++y) {
+                    const std::size_t row = std::min(std::max(py * patch_ + y, margin) - margin, height - 1);
+                    for (std::size_t x = 0; x < side; ++x) {
+                        const std::size_t column = std::min(std::max(px * patch_ + x, margin) - margin, width - 1);
+                        rows[(py * across + px) * side * side + y * side + x] = pixels[row * width + column];
                     }
                 }
             }
@@ -796,6 +825,7 @@ private:
     compute::Mlp predictor_;
     compute::Mlp decoder_;
     std::size_t patch_;
+    std::size_t margin_; ///< The pixels the encoder sees on each side of a patch.
     std::string digest_;
     std::optional<Terms> terms_{};
     std::shared_ptr<EventStream> bricksTo_;           ///< Where the bricks say what they took. Nothing: nowhere.

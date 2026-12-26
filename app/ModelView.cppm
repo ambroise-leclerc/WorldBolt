@@ -64,7 +64,7 @@ struct BricksShown {
     [[nodiscard]] static std::size_t weightsOf(std::size_t inputs, std::size_t hidden, std::size_t outputs) noexcept {
         return inputs * hidden + hidden + hidden * outputs + outputs;
     }
-    [[nodiscard]] std::size_t encoderWeights() const noexcept { return weightsOf(bricks.pixels, bricks.encoderHidden, bricks.latent); }
+    [[nodiscard]] std::size_t encoderWeights() const noexcept { return weightsOf(bricks.seen, bricks.encoderHidden, bricks.latent); }
     [[nodiscard]] std::size_t predictorWeights() const noexcept { return weightsOf(bricks.predictorInputs, bricks.predictorHidden, bricks.latent); }
     [[nodiscard]] std::size_t decoderWeights() const noexcept { return weightsOf(bricks.latent, bricks.decoderHidden, bricks.pixels); }
 };
@@ -324,8 +324,8 @@ struct ModelColours {
     const std::size_t down = b.patch != 0 ? shown.geometry.height / b.patch : 0;
     drawing.rows.emplace_back("Frames", std::format("{} x {} pixels, cut into {} x {} patches of {} x {}: {} rows of {} numbers each", shown.geometry.width,
                                                     shown.geometry.height, across, down, b.patch, b.patch, patches, b.pixels));
-    drawing.rows.emplace_back("Encoder", std::format("{} numbers of a patch, {} hidden, {} out: its latent. {} weights, the same for both frames and for every patch", b.pixels,
-                                                     b.encoderHidden, b.latent, BricksShown::weightsOf(b.pixels, b.encoderHidden, b.latent)));
+    drawing.rows.emplace_back("Encoder", std::format("{} numbers of a patch{}, {} hidden, {} out: its latent. {} weights, the same for both frames and for every patch", b.seen,
+                                                     b.margin != 0 ? std::format(" and of the {} pixels around it on each side", b.margin) : std::string{}, b.encoderHidden, b.latent, shown.encoderWeights()));
     drawing.rows.emplace_back("Predictor",
                               std::format("{} numbers for each patch: its latent in the frame before and in the last, {} each; the mean latent of each of the two "
                                           "frames, {} each, which is what a patch knows of the rest of its frame{}; {} hidden, {} out: the latent of the patch in the "
@@ -350,7 +350,7 @@ struct ModelColours {
             add(std::format("the latents predicted, {} numbers, from the predictor to the decoder", patches * b.latent));
         }
         if (shown.crosses(0, 2)) {
-            add(std::format("the last frame is placed twice, {} numbers each time, for the encoder and for the decoder, whose change is added to it", patches * b.pixels));
+            add(std::format("the last frame is placed twice, {} numbers for the encoder and {} for the decoder, whose change is added to it", patches * b.seen, patches * b.pixels));
         }
         drawing.rows.emplace_back("What crosses", std::format("{}. What goes from a backend to another is brought back to the memory of the program, which waits for it, and placed where the other computes", crossing));
     }
@@ -502,7 +502,7 @@ struct ModelColours {
     const float secondBottom = bottom;
     const float firstMiddle = 0.5F * (firstTop + firstBottom);
     const float secondMiddle = 0.5F * (secondTop + secondBottom);
-    const std::string patchesSaid = std::format("{} x {}", patches, b.pixels);
+    const std::string patchesSaid = std::format("{} x {}", patches, b.seen);
     const std::string latentsSaid = std::format("{} x {}", patches, b.latent);
 
     // A model told the motion sees both frames displaced as the probe moved, as from where the next frame is taken.
@@ -511,7 +511,7 @@ struct ModelColours {
     box(0, secondTop, secondBottom, ModelColours::frame, std::format("the last frame\n{} x {}{}", shown.geometry.width, shown.geometry.height, displaced));
     // Who computes a brick is said in its box where they are not all on one backend.
     const auto by = [&](std::size_t brick) { return shown.sharedOut ? std::format("\non {}", (*shown.sharedOut)[brick].by) : std::string{}; };
-    box(1, firstTop, firstBottom, ModelColours::encoder, std::format("encoder\n{} > {} > {}{}", b.pixels, b.encoderHidden, b.latent, by(0)));
+    box(1, firstTop, firstBottom, ModelColours::encoder, std::format("encoder\n{} > {} > {}{}", b.seen, b.encoderHidden, b.latent, by(0)));
     box(1, secondTop, secondBottom, ModelColours::encoder,
         timed ? std::format("encoder\nthe same weights\n\n{} each time, for both frames", took(times->seconds[0])) : std::string{"encoder\nthe same weights"});
     box(2, firstTop, secondBottom, ModelColours::predictor,

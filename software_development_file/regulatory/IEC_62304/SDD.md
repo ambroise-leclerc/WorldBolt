@@ -170,6 +170,13 @@ Measured on the development machine, one core: 10 ms a frame at 128 x 128, 26 ms
 two and predicts `last + (last - previous) * horizon`, clamped to [0, 1]. Both give the predicted
 frame the sequence number `last + horizon` and a time extrapolated from the last period.
 
+**A margin around the patch.** A patch predictor sees each patch alone, and on acquired images half of what
+version 8 lacks beside a filter is at the edges of its patches (`worldbolt-train --where`). Weights of the third
+format have an encoder that is given the pixels of a patch and those around it, the same for both frames; nothing
+else changes, for the latent keeps its size. The rows the change is added to are then no longer those the encoder
+was given: the last frame is placed once more for the decoder, even where one backend computes every brick, and the
+plan, which is traced, counts it.
+
 **The fitted filter.** A third reference learns, from the session alone. Each frame that comes says, at
 4,096 of its pixels spread over it, what a pixel became and what the 98 around it were in the two frames
 before; the products are summed over the frames and the 99 weights solved for by Cholesky, held towards

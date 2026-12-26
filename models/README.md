@@ -753,6 +753,9 @@ the probe moved, so that each is seen as from where the next frame will be taken
 also given how far each was displaced. What is learned is what is left once the known motion is
 taken out. Told nothing, or not what a column of the image covers, it displaces nothing.
 
+A third format (`worldbolt.patch-predictor.v3`) is of the same model whose encoder also sees a margin of pixels around each
+patch, as wide as its metadata say (`margin`): REQ-MOD-57. No committed version is of it yet.
+
 Trained by `worldbolt-train` in 24,000 steps of 16 samples, seed 1: 684 s on the 24 threads of the
 development machine, 28.5 ms a step. Its recordings, all of 200 frames:
 

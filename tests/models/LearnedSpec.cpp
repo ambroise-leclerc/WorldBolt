@@ -233,6 +233,90 @@ const speclab::Register followsWhatItIsTold{"A patch predictor told the motion o
         .Execute();
 }};
 
+/// Weights made by hand of a model that sees one pixel around each patch of 8 x 8, and adds to a whole patch the pixel of the
+/// last frame that is just outside it, to the left of its first row. Far from 0 the function between two layers is the
+/// identity: each layer adds 10 before it, and takes them away after.
+compute::WeightsFile besideWeights() {
+    constexpr std::size_t seen = 10 * 10;
+    compute::WeightsFile file;
+    file.metadata = {{"format", std::string{PatchPredictor::formatWithMargin}}, {"patch", "8"}, {"margin", "1"}};
+    const auto brick = [&](std::string_view name, std::size_t inputs, std::size_t taken, std::size_t outputs) {
+        std::vector<float> first(inputs, 0.0F);
+        first[taken] = 1.0F;
+        const auto put = [&](std::string_view what, std::vector<std::size_t> shape, const std::vector<float>& values) {
+            auto tensor = compute::Tensor::fromFloats(shape, values);
+            Assertions::require(tensor.has_value(), "the tensor must be creatable");
+            file.tensors.emplace(std::format("{}.{}", name, what), std::move(*tensor));
+        };
+        put("0.weight", {1, inputs}, first);
+        put("0.bias", {1}, {10.0F});
+        put("2.weight", {outputs, 1}, std::vector<float>(outputs, 1.0F));
+        put("2.bias", {outputs}, std::vector<float>(outputs, -10.0F));
+    };
+    brick("encoder", seen, 1 * 10 + 0, 1);                                // the second row of what is seen, its first column
+    brick("predictor", 4 + PatchPredictor::motionFeatures, 1, 1);         // the latent of the last frame
+    brick("decoder", 1, 0, 64);
+    return file;
+}
+
+const speclab::Register seesAroundThePatch{"A patch predictor of the third format sees around each patch", "models,unit", [] {
+    return speclab::Test("MOD-LEARNED-027")
+        .Then("weights that add to a patch the pixel beside it give that, on every backend and with its bricks on two; at the edge of the frame the pixel is that of the edge; displaced as the probe moved, it is of the displaced frame; and weights that do not say their margin, or say one their encoder has not, are refused", [] {
+            const compute::WeightsFile weights = besideWeights();
+            const Frame previous = synthetic(7, 0, {32, 24});
+            Frame last = synthetic(7, 1, {32, 24});
+            std::ranges::transform(last.pixels(), last.pixels().begin(), [](float pixel) { return 0.45F * pixel; }); // two of them stay under 1
+            const auto reference = std::make_shared<const compute::ReferenceBackend>();
+            std::vector<PatchPredictor::Backends> shared{{reference, reference, reference}};
+            const auto add = [&](const std::shared_ptr<const compute::Backend>& backend) {
+                shared.push_back({backend, backend, backend});
+                shared.push_back({reference, reference, backend});
+            };
+            if (const auto avx2 = compute::Avx2Backend::create(compute::probeProcessor().vectorUnits); avx2) {
+                add(*avx2);
+            }
+            if (const auto adapters = compute::enumerateVulkanAdapters(); adapters) {
+                for (std::size_t adapter = 0; adapter < adapters->size(); ++adapter) {
+                    if (const auto backend = compute::VulkanBackend::create(adapter, compute::hostDomain); backend) {
+                        add(*backend);
+                    }
+                }
+            }
+            for (const PatchPredictor::Backends& backends : shared) {
+                const auto model = PatchPredictor::create(weights, backends);
+                Assertions::require(model.has_value(), "the weights must give a model: {}", model ? "" : model.error().message);
+                for (const double toNext : {0.0, 3.0}) {
+                    const auto predicted = (*model)->step(previous, last, {.toLast = 0.0, .toNext = toNext});
+                    Assertions::require(predicted.has_value(), "a step must be computed: {}", predicted ? "" : predicted.error().message);
+                    const Frame seen = shiftedAcross(last, toNext);
+                    float largest = 0.0F;
+                    for (std::uint32_t y = 0; y < 24; ++y) {
+                        for (std::uint32_t x = 0; x < 32; ++x) {
+                            const std::uint32_t left = x / 8 * 8;
+                            largest = widened(largest, std::abs(predicted->at(x, y) - (seen.at(x, y) + seen.at(left == 0 ? 0 : left - 1, y / 8 * 8))));
+                        }
+                    }
+                    Assertions::require(largest <= 1e-5F, "on {}, the decoder on {}: the largest difference is {}", backends[0]->name(), backends[2]->name(), largest);
+                }
+            }
+            const auto model = PatchPredictor::create(weights, reference);
+            const PatchPredictor::Bricks bricks = (*model)->bricks();
+            Assertions::assertTrue(bricks.patch == 8 && bricks.pixels == 64 && bricks.margin == 1 && bricks.seen == 100 && (*model)->usesActions(), "it says what its encoder sees, and what its decoder gives");
+            const auto refused = [&](auto&& change) {
+                compute::WeightsFile other = besideWeights();
+                change(other.metadata);
+                const auto made = PatchPredictor::create(other, reference);
+                return !made.has_value() && made.error().code == ErrorCode::Format;
+            };
+            Assertions::assertTrue(refused([](auto& metadata) { metadata.erase("margin"); }) && refused([](auto& metadata) { metadata["margin"] = "0"; }) && refused([](auto& metadata) { metadata["margin"] = "9"; }) &&
+                                       refused([](auto& metadata) { metadata["margin"] = "one"; }),
+                                   "a margin that is not said, or that no patch of 8 has, is refused");
+            Assertions::assertTrue(refused([](auto& metadata) { metadata["margin"] = "2"; }), "so is one that is not that of the encoder");
+            Assertions::assertTrue(refused([](auto& metadata) { metadata["format"] = std::string{PatchPredictor::formatWithActions}; }), "and a margin said by weights of a format that has none");
+        })
+        .Execute();
+}};
+
 const speclab::Register givesItsLatents{"The patch predictor gives the latents of a step to whoever looks", "models,integration", [] {
     return speclab::Test("MOD-LEARNED-013")
         .Then("they are those the trainer computes from the same weights, the same on every backend within a tolerance, and asking for them leaves the model as it was", [] {
