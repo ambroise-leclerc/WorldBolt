@@ -428,6 +428,17 @@ const speclab::Register refusesABrokenTrack{"A tracked sequence whose poses are 
             refused(std::format("Seq_Frame0004_ProbeToTrackerTransform = {}", probe[0]), "Seq_Frame0004_ProbeToTrackerTransform = 1.5", "not a turn and a move");
             refused(std::format("Seq_Frame0006_Timestamp = {}", good.seconds[6]), "Seq_Frame0006_Timestamp = 100", "frame 6 does not state a time after");
             refused("Seq_Frame0002_Timestamp", "Seq_Frame0002_Stamp", "frame 2 does not state a time after");
+            {
+                // A pose that is a turn and a move, half a turn from the one before it: what is between them cannot be said.
+                std::string header = good.header;
+                const std::size_t at = header.find("Seq_Frame0007_ProbeToTrackerTransform = ");
+                const std::size_t end = header.find('\n', at);
+                header.replace(at, end - at, std::format("Seq_Frame0007_ProbeToTrackerTransform = {} {} {} 0 {} {} {} 0 {} {} {} 0 0 0 0 1", -probe[0], -probe[1], probe[2], -probe[3], -probe[4], probe[5], -probe[6],
+                                                         -probe[7], probe[8]));
+                write(file.path(), header, trackedElements());
+                const auto source = MetaImageSource::open(file.path(), {.calibration = good.calibration});
+                Assertions::require(!source.has_value() && source.error().message.contains("frame 7 is turned by 60 degrees or more"), "a probe that jumps half a turn is refused: {}", source ? "it opened" : source.error().message);
+            }
             write(file.path(), good.header, trackedElements());
             const auto with = [&](auto&& change, std::string_view reason) {
                 ProbeCalibration calibration = good.calibration;

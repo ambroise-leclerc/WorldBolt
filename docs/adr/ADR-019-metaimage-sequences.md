@@ -63,7 +63,8 @@ D6).
    given beside it, since a probe moved by hand does both. Turns are not told at all. A column
    covers what the calibration says, and a frame has the time the file states. A frame whose pose
    was not taken, at an end of the sequence, is not given; a sequence with a pose that is missing,
-   or that the tracker did not see, is refused whole.
+   that the tracker did not see, or that is turned by 60 degrees or more from the one before, is
+   refused whole.
 
 ## Alternatives Considered
 - **ITK, or another library that reads the format whole**: a large runtime dependency for a format

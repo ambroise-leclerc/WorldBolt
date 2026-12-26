@@ -480,7 +480,14 @@ private:
             for (std::size_t i = 0; i < 3; ++i) {
                 place[i] += pose[4 * i + 3];
             }
-            taken.push_back({.seconds = *found->second.seconds, .centre = place, .axes = {unit(turned(pose, column)), unit(turned(pose, row)), unit(turned(pose, normal))}});
+            const std::array<Vector, 3> axes{unit(turned(pose, column)), unit(turned(pose, row)), unit(turned(pose, normal))};
+            // Between two poses the image is placed on the way from one to the other, which is known only while it turns by little.
+            for (std::size_t axis = 0; !taken.empty() && axis < 3; ++axis) {
+                if (!(dot(axes[axis], taken.back().axes[axis]) > 0.5)) {
+                    return states("is turned by 60 degrees or more from the one before: its probe cannot be followed");
+                }
+            }
+            taken.push_back({.seconds = *found->second.seconds, .centre = place, .axes = axes});
         }
         /// Where the image is at a time that is between the first and the last pose.
         const auto placedAt = [&](double seconds) {
