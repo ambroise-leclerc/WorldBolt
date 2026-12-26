@@ -31,6 +31,7 @@ import worldbolt.app.eventsread;
 import worldbolt.app.eventsview;
 import worldbolt.app.experiment;
 import worldbolt.app.experimentview;
+import worldbolt.app.graphview;
 import worldbolt.app.places;
 import worldbolt.app.machineview;
 import worldbolt.app.linksview;

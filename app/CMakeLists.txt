@@ -27,6 +27,7 @@ target_sources(worldbolt_app_support
             GuidedPath.cppm
             EventsView.cppm
             ExperimentView.cppm
+            GraphView.cppm
             Places.cppm
             MachineView.cppm
             LinksView.cppm

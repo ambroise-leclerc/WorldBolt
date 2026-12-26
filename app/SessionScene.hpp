@@ -14,7 +14,7 @@
 //
 //   std, worldbolt.core, worldbolt.events, worldbolt.sinks, worldbolt.compute.vulkan.backend,
 //   worldbolt.app.options, .engine, .compared, .shown, .devices, .latentview, .videoview, .modelview, .conductor,
-//   .explained, .guided, .eventsread, .eventsview, .experiment, .experimentview, .places, .machineview, .linksview, .train, .trainingwatch
+//   .explained, .guided, .eventsread, .eventsview, .experiment, .experimentview, .graphview, .places, .machineview, .linksview, .train, .trainingwatch
 
 #pragma once
 
@@ -320,6 +320,20 @@ public:
             result.push_back(std::move(experiment));
         }
         {
+            // The same as a graph placed on the hardware: where each brick of a learned model is computed, and where it can be put.
+            window::Inset graph{.id = "graph", .title = "Graph", .note = "this session placed on the hardware: press a place to put a brick there"};
+            if (floatingAt("graph").open) {
+                DeviceDrawing drawn = graphDrawn(drawnIn("graph", {0.0F, 0.0F, 720.0F, 340.0F}), state.model);
+                for (Caption& caption : drawn.captions) {
+                    graph.captions.push_back(told(std::move(caption)));
+                }
+                for (auto& [label, value] : drawn.rows) {
+                    graph.rows.push_back({std::move(label), std::move(value), true});
+                }
+            }
+            result.push_back(std::move(graph));
+        }
+        {
             // The path through the experiment: its stations, the one explained, and its lines with where they come from.
             window::Inset path{.id = "path", .title = "Guided path", .note = "this experiment in five stations, from its frames to its arm"};
             if (floatingAt("path").open) {
@@ -381,7 +395,7 @@ public:
     }
 
     void placeInset(const std::string& id, bool open, double x, double y, double width, double height) const override {
-        if (id == "machine" || id == "arm" || id == "latents" || id == "video" || id == "training" || id == "model" || id == "path" || id == "experiment" || id == "recorder" || id == "events" || id == "links") {
+        if (id == "machine" || id == "arm" || id == "latents" || id == "video" || id == "training" || id == "model" || id == "path" || id == "experiment" || id == "graph" || id == "recorder" || id == "events" || id == "links") {
             const std::lock_guard lock{mutex_};
             if (open) {
                 asked_.erase(id); // it is open: the page did what was asked, or the user did
@@ -470,7 +484,7 @@ public:
                 result.push_back(std::move(control));
             }
         }
-        if (floatingAt("model").open) {
+        if (floatingAt("model").open || floatingAt("graph").open) {
             // Each brick of the learned model can be put on another backend: the session then starts again.
             if (const auto placed = conductor_.bricksPlaced()) {
                 for (ExperimentChoice& choice : brickChoices(*placed)) {
@@ -649,7 +663,7 @@ public:
             }
             return assembled;
         }
-        if (id.starts_with("model:") && floatingAt("model").open) {
+        if (id.starts_with("model:") && (floatingAt("model").open || floatingAt("graph").open)) {
             if (const auto placed = conductor_.bricksPlaced()) {
                 const auto options = placedIn(conductor_.assembled(), *placed, std::string_view{id}.substr(std::string_view{"model:"}.size()), value);
                 if (!options) {
@@ -853,6 +867,22 @@ public:
                     const std::lock_guard lock{mutex_};
                     runPlayed_.reset();
                     runStep_ = *step;
+                }
+                return;
+            }
+        }
+        // A place of the graph takes the brick of its column: the session then starts again.
+        if (const Floating floating = floatingAt("graph"); view.empty() && floating.open) {
+            const Area where = floatingPlace(floating, graphCorner(scene.width, scene.height), scene.width, scene.height);
+            const float atX = static_cast<float>(x) * scene.width;
+            const float atY = static_cast<float>(y) * scene.height;
+            if (atX >= where.x && atX < where.x + where.width && atY >= where.y && atY < where.y + where.height) {
+                const auto place = graphPlaceAt(where, atX, atY);
+                const auto placed = conductor_.bricksPlaced();
+                if (place && placed && placed->on[place->brick] != place->on) {
+                    const auto done = act(std::format("model:{}", graphBricks[place->brick]), std::string{worldbolt::app::nameOf(place->on)});
+                    const std::lock_guard lock{mutex_};
+                    graphRefused_ = done ? std::string{} : done.error();
                 }
                 return;
             }
@@ -1083,10 +1113,24 @@ private:
     /// Where the view of the latents, and that of a video model, are until they are placed.
     [[nodiscard]] static Area videoCorner(float width, float height) { return {0.5F * width - 8.0F, 8.0F, 0.5F * width, 0.42F * height}; }
 
+    /// Where the graph of the session is until it is placed.
+    [[nodiscard]] static Area graphCorner(float width, float height) { return {8.0F, 0.5F * height - 8.0F, 0.6F * width, 0.5F * height}; }
+
+    /// The graph of the session as it is now, in an area.
+    [[nodiscard]] DeviceDrawing graphDrawn(Area where, std::string_view model) const {
+        const std::optional<BrickTimes> times = brickTimesNow();
+        std::string refused;
+        {
+            const std::lock_guard lock{mutex_};
+            refused = graphRefused_;
+        }
+        return drawGraph(where, conductor_.with(), model, conductor_.bricksPlaced(), times ? &*times : nullptr, refused);
+    }
+
     /// The title a view that floats has in the window.
     [[nodiscard]] static std::string titleOf(std::string_view id) {
         return id == "machine" ? "Machine" : id == "arm" ? "Arm" : id == "recorder" ? "Recorder" : id == "latents" ? "Latents" : id == "video" ? "Video latents" : id == "model" ? "Model" : id == "training" ? "Training"
-               : id == "experiment" ? "Experiment" : id == "events" ? "Run told again" : id == "links" ? "Links" : "Guided path";
+               : id == "experiment" ? "Experiment" : id == "graph" ? "Graph" : id == "events" ? "Run told again" : id == "links" ? "Links" : "Guided path";
     }
 
     /// Whether the session has a view that floats: the arm with an arm, the recorder when it is recorded or can be, the latents and the bricks
@@ -1110,7 +1154,7 @@ private:
         if (id == "machine" || id == "links") {
             return machine_ != nullptr;
         }
-        return id == "path" || id == "experiment" || (id == "training" && training_ != nullptr) || (id == "events" && run_ != nullptr);
+        return id == "path" || id == "experiment" || id == "graph" || (id == "training" && training_ != nullptr) || (id == "events" && run_ != nullptr);
     }
 
     /// The views a station of the path names that this session has and that are closed, in the
@@ -1297,6 +1341,14 @@ private:
             }
             add(drawExperiment(where, conductor_.assembled(), conductor_.with(), state.model).shapes);
         }
+        if (const Floating floating = floatingAt("graph"); floating.open) {
+            const Area where = placeOf(floating, graphCorner(w, h));
+            {
+                const std::lock_guard lock{mutex_};
+                drawn_["graph"] = {0.0F, 0.0F, where.width, where.height};
+            }
+            add(graphDrawn(where, state.model).shapes);
+        }
         if (const Floating floating = floatingAt("path"); floating.open) {
             const Area where = placeOf(floating, pathCorner(w, h));
             {
@@ -1388,6 +1440,7 @@ private:
     mutable Area armDrawn_{};                          ///< The size the view of the arm was last drawn at. Under the mutex.
     mutable ArmEye armEye_{ArmEye::Line};              ///< From where the arm is looked at. Under the mutex.
     mutable std::size_t pathAt_{0};                    ///< The station of the path that is explained. Under the mutex.
+    mutable std::string graphRefused_;                 ///< Why the place of the graph pressed last did not take its brick. Under the mutex.
     mutable std::set<std::string> asked_;              ///< The views the page is asked to open. Under the mutex.
     mutable std::string candidateInSession_;           ///< The step of the candidate whose weights are the learned model of the session. Under the mutex.
     mutable std::map<std::string, Area> drawn_;        ///< The size other views that float were last drawn at. Under the mutex.

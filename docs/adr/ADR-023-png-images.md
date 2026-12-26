@@ -1,7 +1,7 @@
 # ADR-023: PNG images, read by the workshop's own decoder, greys only
 
 ## Status
-Proposed (2026-12-26).
+Accepted (2026-12-26) by the author of the workshop.
 
 ## Context
 Several of the public sets of [datasets](../datasets.md) that are not MetaImage hold single images or

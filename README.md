@@ -115,6 +115,13 @@ badly, with the error and the offset this session measured. Version 5 of the pat
 guiding the simulated arm: nothing real is moved. The words are written by the program; the
 figures in them are lines of the session. Simulated data.</sub>
 
+![A session as a graph placed on the hardware: the encoder on the processor, the predictor on the card, the decoder on the processor in 16-bit floats, and in red what goes from one to the other](docs/images/session-as-a-graph.png)
+
+<sub>Version 7 of the patch predictor, each of its bricks where it was put by pressing a place. The
+time of a brick is that of its operations: what is moved, in red when it goes from a backend to
+another, is not in it. A step takes 8.2 ms here, and 1.3 to 1.5 ms with the three bricks on the card:
+the graph shows what a placing costs, and this one is not worth it. Measured on the development machine. Simulated data.</sub>
+
 ![The panel of a session with two of its lines pressed: under each, where its value comes from](docs/images/explained-figures.png)
 
 <sub>Each line of the panel says where its value comes from when it is pressed: here the error of
