@@ -66,12 +66,12 @@ Measured on 2026-12-26.
   6 to 8 % above it on each; told the motion recorded, 16 to 28 % above (`--compare filter`, on the frames both had predicted, AVX2 backend).
 - **About half of what it lacks is at the edge of its patches.** It sees each patch of 8 x 8 alone, so a pixel at the edge is
   predicted without half of what is around it. On the same four sequences, told nothing of the motion
-  (`worldbolt-train --where`, 2026-12-26, a mean over the sequences, and the part it is of persistence):
+  (`worldbolt-train --where`, 2026-12-26, over their 1,051 frames together, and the part it is of persistence):
 
   | Pixels from the edge of the patch | 0 | 1 | 2 | 3 |
   |---|---|---|---|---|
-  | Fitted filter | 0.000702 (0.76) | 0.000700 (0.76) | 0.000700 (0.76) | 0.000701 (0.76) |
-  | Version 8 | 0.000768 (0.84) | 0.000742 (0.81) | 0.000729 (0.79) | 0.000725 (0.79) |
+  | Fitted filter | 0.000665 (0.77) | 0.000663 (0.77) | 0.000663 (0.77) | 0.000663 (0.77) |
+  | Version 8 | 0.000727 (0.84) | 0.000703 (0.82) | 0.000690 (0.80) | 0.000687 (0.80) |
 
   Were every pixel predicted as those in the middle, its error would still be 3 % above the filter, where it is 7 % above.
   So letting the model see around the patch is worth trying, and would not be enough.

@@ -58,10 +58,11 @@ const speclab::Register asksWhere{"Weights are asked where their error is, on re
     return speclab::Test("APP-PLACE-002")
         .Then("persistence, the fitted filter and each weights file are scored on the same frames, the figures are the same on any number of threads, and what is said is what was measured; two questions at once are refused", [] {
             const TempFile file{"placed.wbrec"};
-            {
-                auto source = SyntheticUltrasoundSource::create({.geometry = {32, 32}, .frameCount = 12, .seed = 5});
+            const TempFile shorter{"placed-shorter.wbrec"};
+            for (const auto& [path, count, seed] : {std::tuple{file.path(), 12U, 5U}, std::tuple{shorter.path(), 5U, 6U}}) {
+                auto source = SyntheticUltrasoundSource::create({.geometry = {32, 32}, .frameCount = count, .seed = seed});
                 Assertions::require(source.has_value(), "the source must be creatable");
-                auto writer = RecordingWriter::create(file.path(), (*source)->description(), false);
+                auto writer = RecordingWriter::create(path, (*source)->description(), false);
                 Assertions::require(writer.has_value(), "the recording must be creatable");
                 while (const auto frame = (*source)->next()) {
                     Assertions::require(writer->write(*frame, nullptr).has_value(), "a frame must be written");
@@ -69,10 +70,10 @@ const speclab::Register asksWhere{"Weights are asked where their error is, on re
                 Assertions::require(writer->close().has_value(), "the recording must close");
             }
             const std::vector<std::filesystem::path> weights{std::filesystem::path{WORLDBOLT_MODELS_DIR} / "patch-predictor-v3.safetensors"};
-            const std::vector<std::filesystem::path> recordings{file.path(), file.path()};
+            const std::vector<std::filesystem::path> recordings{file.path(), shorter.path()};
             const auto placed = placeErrors(weights, recordings, 4);
             Assertions::require(placed.has_value(), "the error must be placed: {}", placed ? "" : placed.error().message);
-            Assertions::assertTrue(placed->patch == 8 && placed->frames == 20 && placed->models.size() == 3, "ten frames of each recording, from the third");
+            Assertions::assertTrue(placed->patch == 8 && placed->frames == 13 && placed->models.size() == 3, "ten frames of one recording and three of the other, from the third of each");
             const auto again = placeErrors(weights, recordings, 1);
             Assertions::require(again.has_value(), "the same on one thread");
             for (std::size_t model = 0; model < placed->models.size(); ++model) {
@@ -80,19 +81,19 @@ const speclab::Register asksWhere{"Weights are asked where their error is, on re
                                        placed->models[model].name);
             }
             // The places put back together are the error of the whole frames, as the scoring measures it.
-            const std::array recorded{recordings[0]};
-            const auto whole = score(weights, recorded, 1);
+            const auto whole = score(weights, recordings, 1);
             const auto& persistence = placed->models[0].fromEdge;
             const auto together = [](const std::vector<double>& at) { return (28.0 * at[0] + 20.0 * at[1] + 12.0 * at[2] + 4.0 * at[3]) / 64.0; };
             Assertions::require(whole.has_value(), "the recording must be scored");
-            Assertions::assertNear(whole->recordings[0].learned[0], together(placed->models[2].fromEdge), 1e-9, "a learned model is scored from the third frame on in both");
+            Assertions::assertNear((10.0 * whole->recordings[0].learned[0] + 3.0 * whole->recordings[1].learned[0]) / 13.0, together(placed->models[2].fromEdge), 1e-9,
+                                   "over every frame of both recordings, the longer counting for more; a learned model is scored from the third frame on in both");
             TrainOptions options;
             options.score = weights;
             options.scoreOn = recordings;
             options.where = true;
             std::ostringstream said;
             Assertions::require(runPlacing(options, said).has_value(), "it must run from the options");
-            Assertions::assertTrue(said.str().contains("patch of 8 x 8, over 20 frames") && said.str().contains(std::format("{:.6f} (1.00)", persistence[0])) &&
+            Assertions::assertTrue(said.str().contains("patch of 8 x 8, over 13 frames") && said.str().contains(std::format("{:.6f} (1.00)", persistence[0])) &&
                                        said.str().contains(std::format("{:.6f} ({:.2f})", placed->models[2].fromEdge[3], placed->models[2].fromEdge[3] / persistence[3])),
                                    said.str());
             const auto parse = [](std::initializer_list<std::string_view> arguments) { return parseTrainOptions(std::vector<std::string_view>{arguments}); };

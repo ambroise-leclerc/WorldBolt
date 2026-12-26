@@ -50,6 +50,14 @@ public:
 
     /// The mean squared error of the pixels so far from the edge of their patch.
     [[nodiscard]] double errorAt(std::size_t fromEdge) const { return counts_[fromEdge] == 0 ? 0.0 : sums_[fromEdge] / static_cast<double>(counts_[fromEdge]); }
+    /// Takes what another scored as if this one had: a mean over both is over their pixels, not over their two means.
+    void add(const PlacedErrorSink& other) {
+        for (std::size_t place = 0; place < sums_.size(); ++place) {
+            sums_[place] += other.sums_.at(place);
+            counts_[place] += other.counts_.at(place);
+        }
+        frames_ += other.frames_;
+    }
     [[nodiscard]] std::size_t places() const noexcept { return sums_.size(); }
     [[nodiscard]] std::uint64_t frames() const noexcept { return frames_; }
 
@@ -66,7 +74,7 @@ private:
 struct PlacedErrors {
     struct OfOne {
         std::string name{};
-        std::vector<double> fromEdge{}; ///< The error of the pixels so far from the edge of their patch, a mean over the recordings.
+        std::vector<double> fromEdge{}; ///< The error of the pixels so far from the edge of their patch, over every frame of every recording.
     };
     std::size_t patch{0};
     std::uint64_t frames{0};     ///< Scored, over the recordings: the same for each.
@@ -94,14 +102,16 @@ struct PlacedErrors {
         placed.patch = patch;
         placed.models.push_back({.name = file.filename().string()});
     }
-    const std::size_t places = (placed.patch + 1) / 2;
     struct Measured {
-        std::vector<double> fromEdge{};
-        std::uint64_t frames{0};
+        explicit Measured(std::size_t patch) : sink{patch, 2} {} // a learned model predicts from two frames: the others are scored from there too
+        PlacedErrorSink sink;
         std::optional<Error> error{};
     };
     const std::size_t models = placed.models.size();
-    std::vector<Measured> measured(models * recordings.size());
+    std::deque<Measured> measured; // a sink stays where it is
+    for (std::size_t job = 0; job < models * recordings.size(); ++job) {
+        measured.emplace_back(placed.patch);
+    }
     const auto one = [&](std::size_t job) -> Result<void> {
         const std::size_t model = job % models;
         Options options;
@@ -117,18 +127,13 @@ struct PlacedErrors {
         if (!run) {
             return std::unexpected(run.error());
         }
-        PlacedErrorSink sink{placed.patch, 2}; // a learned model predicts from two frames: the others are scored from there too
-        (*run)->session->attach(sink);
+        (*run)->session->attach(measured[job].sink);
         if (const auto driven = drive(**run, 0); !driven) {
             return std::unexpected(driven.error());
         }
-        if (sink.frames() == 0) {
+        if (measured[job].sink.frames() == 0) {
             return fail(ErrorCode::InvalidArgument, "it holds no frame a prediction was scored on");
         }
-        for (std::size_t place = 0; place < places; ++place) {
-            measured[job].fromEdge.push_back(sink.errorAt(place));
-        }
-        measured[job].frames = sink.frames();
         return {};
     };
     {
@@ -148,12 +153,16 @@ struct PlacedErrors {
         if (measured[job].error) {
             return fail(measured[job].error->code, std::format("'{}': {}", recordings[job / models].string(), measured[job].error->message));
         }
-        std::vector<double>& into = placed.models[job % models].fromEdge;
-        into.resize(places, 0.0);
-        for (std::size_t place = 0; place < places; ++place) {
-            into[place] += measured[job].fromEdge[place] / static_cast<double>(recordings.size());
+    }
+    for (std::size_t model = 0; model < models; ++model) {
+        PlacedErrorSink all{placed.patch};
+        for (std::size_t recording = 0; recording < recordings.size(); ++recording) {
+            all.add(measured[recording * models + model].sink);
         }
-        placed.frames += job % models == 0 ? measured[job].frames : 0;
+        for (std::size_t place = 0; place < all.places(); ++place) {
+            placed.models[model].fromEdge.push_back(all.errorAt(place));
+        }
+        placed.frames = all.frames();
     }
     return placed;
 }
