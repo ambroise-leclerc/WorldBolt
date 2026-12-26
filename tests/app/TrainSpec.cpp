@@ -66,7 +66,7 @@ Frame frameOf(const compute::Tensor& tensor) {
 
 const speclab::Register trainsFromTheCommandLine{"The trainer writes a weights file that says where it comes from, and that the engine reproduces", "app,integration", [] {
     return speclab::Test("APP-TRAIN-001")
-        .Then("the same recordings, options and seed give the same file; its example is reproduced by the engine; and a file that exists is not written over", [] {
+        .Then("the same recordings, options and seed give the same file, and say the same digest of the weights at each measure; its example is reproduced by the engine; and a file that exists is not written over", [] {
             const TempFile told{"told.wbrec"};
             const TempFile untold{"untold.wbrec"};
             const TempFile apart{"apart.wbrec"};
@@ -97,6 +97,26 @@ const speclab::Register trainsFromTheCommandLine{"The trainer writes a weights f
             again.threads = 1;
             std::ostringstream quiet;
             Assertions::require(runTraining(again, quiet).has_value(), "the second training must run");
+            // At each measure both say the same digest of their weights, and another at each: where two trainings part is read from what they print.
+            const auto digestsIn = [](const std::string& printed) {
+                std::vector<std::string> found;
+                constexpr std::string_view mark = ")  weights ";
+                for (std::size_t at = printed.find(mark); at != std::string::npos; at = printed.find(mark, at + 1)) {
+                    found.push_back(printed.substr(at + mark.size(), 16));
+                }
+                return found;
+            };
+            const std::vector<std::string> digests = digestsIn(text);
+            Assertions::assertTrue(digests.size() == 3 && digests == digestsIn(quiet.str()) && std::set<std::string>{digests.begin(), digests.end()}.size() == 3 &&
+                                       std::ranges::all_of(digests, [](const std::string& digest) { return digest.find_first_not_of("0123456789abcdef") == std::string::npos; }),
+                                   "the same weights at each of the three measures, and others at each");
+            const TempFile third{"third.safetensors"};
+            TrainOptions other = *parsed;
+            other.output = third.path();
+            other.seed = 6;
+            std::ostringstream differs;
+            Assertions::require(runTraining(other, differs).has_value(), "a training of another seed must run");
+            Assertions::assertTrue(digestsIn(differs.str()).size() == 3 && digestsIn(differs.str()) != digests, "another seed gives other weights, and says so");
             const std::vector<std::uint8_t> bytes = bytesOf(first.path());
             Assertions::assertTrue(!bytes.empty() && bytes == bytesOf(second.path()), "the same recordings, options and seed give the same file, on any number of threads");
 

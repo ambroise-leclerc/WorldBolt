@@ -86,7 +86,7 @@ Measured on 2026-12-26.
 **How it was made, and what is not explained.** With 9 threads in 1,606 s. The same training had been made before, chosen on other recordings, with 20 threads: it wrote the
 same weights. A third, with 11 threads, did not: its weights are the same up to step 7,000, and from step 8,000 differ by 0.000002 at most, which changes none of the
 figures a training prints. A training is meant to give the same weights on any number of threads. Its first 2,000 steps, repeated 28 times with 6 and
-with 7 threads, gave the same weights each time, and the cause was not found.
+with 7 threads, gave the same weights each time, and the cause was not found. A training now says the digest of its weights at each measure, so that such a parting is seen when it happens.
 
 ```bash
 build-gcc/app/worldbolt-train SIMULATED... ACQUIRED... --validation heldsweep101.wbrec --actions --from-filter \
