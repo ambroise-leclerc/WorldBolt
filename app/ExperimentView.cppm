@@ -17,6 +17,7 @@ export module worldbolt.app.experimentview;
 import std;
 import worldbolt.core;
 import worldbolt.sources.dicom;
+import worldbolt.robot;
 import worldbolt.compute.vulkan.backend;
 import worldbolt.app.options;
 import worldbolt.app.shown;
@@ -39,16 +40,34 @@ constexpr std::size_t scenesOffered = 9;
 /// The sweep of the probe a window offers: 5 mm to each side and back in 4 s, as the recordings
 /// of the trainings were made.
 constexpr std::pair<double, double> sweepOffered{0.005, 4.0};
+/// The drifts of the tissue a window offers, as `--drift` takes them: those the guides were judged on (ADR-007).
+constexpr std::array<std::string_view, 4> driftsOffered{"4:4", "4:4:resting", "4:4:uneven", "4:2.5:uneven"};
+/// How many frames further a window offers the guidance to look, from 1.
+constexpr std::uint32_t aheadOffered = 2;
+constexpr std::string_view noFurther = "0"; ///< The answer of a guidance that looks at the frame predicted, and no further.
 
 /// What a window can change of an experiment, as the options stand: the name of each choice, its
 /// answers and the one in force. A choice that the options do not allow is not offered: the scene
 /// of a source that is no simulation, the backend of a model that learned nothing.
 struct ExperimentChoice {
-    std::string id;    ///< "source", "recording", "scene", "cavities", "second", "probe", "arm", "guide", "weights", "backend".
+    std::string id;    ///< "source", "recording", "scene", "cavities", "second", "probe", "arm", "drift", "guide", "ahead", "weights", "backend".
     std::string label;
     std::vector<std::pair<std::string, std::string>> answers; ///< The value sent back, and its words. Empty: a button.
     std::string value; ///< The answer in force.
 };
+
+/// How far a guidance looks and by what, as an answer: the frames, then the way as `--anticipate-by` names it.
+[[nodiscard]] std::string aheadAnswer(std::uint32_t frames, Anticipation by) { return frames == 0 ? std::string{noFurther} : std::format("{}:{}", frames, nameOf(by)); }
+/// The same in words.
+[[nodiscard]] std::string aheadInWords(std::uint32_t frames, Anticipation by) {
+    return frames == 0 ? std::string{"no further than the frame being acquired"} : std::format("{} frame{} further, {}", frames, frames == 1 ? "" : "s", describe(by));
+}
+
+/// A drift in the few words an answer has room for.
+[[nodiscard]] std::string driftInBrief(const TissueDrift& drift) {
+    return std::format("{:g} mm in {:g} s, {}", drift.amplitudeMetres * 1e3, drift.periodSeconds,
+                       drift.pace == DriftPace::Regular ? "a regular cycle" : drift.pace == DriftPace::Resting ? "resting on one side" : "no two cycles alike");
+}
 
 /// The most files of a folder a window offers in one choice.
 constexpr std::size_t mostFilesOffered = 64;
@@ -325,10 +344,33 @@ struct ExperimentOpened {
     if (options.source == SourceKind::Simulated) {
         choices.push_back({.id = "arm", .label = options.robot ? "Take the simulated arm away" : "Let the simulated arm hold the probe", .answers = {}, .value = {}});
         if (options.robot) {
+            ExperimentChoice drift{.id = "drift", .label = "The tissue drifts", .answers = {}, .value = asAsked(options.drift)};
+            for (const std::string_view name : driftsOffered) {
+                drift.answers.emplace_back(name, driftInBrief(driftNamed(name).value_or(TissueDrift{})));
+            }
+            if (!std::ranges::contains(drift.answers, drift.value, [](const auto& answer) { return answer.first; })) {
+                drift.answers.emplace_back(drift.value, std::format("{}, as the command line asked", driftInBrief(options.drift)));
+            }
+            choices.push_back(std::move(drift));
             choices.push_back({.id = "guide",
                                .label = "Guided by",
                                .answers = {{"predicted", "the frame predicted"}, {"observed", "the frame just acquired"}, {"none", "nothing"}},
                                .value = options.guide == GuideKind::Predicted ? "predicted" : options.guide == GuideKind::Observed ? "observed" : "none"});
+            if (options.guide == GuideKind::Predicted) { // only a guide that looks at a prediction looks further
+                ExperimentChoice ahead{.id = "ahead", .label = "Looking", .answers = {{std::string{noFurther}, aheadInWords(0, options.anticipateBy)}}, .value = aheadAnswer(options.anticipate, options.anticipateBy)};
+                // Told nothing of the arm, a model shows the arm its own motion: a guide that learns it runs away (ADR-007).
+                const bool toldNothing = options.model == ModelKind::Persistence || options.model == ModelKind::Linear || options.model == ModelKind::Filter;
+                for (std::uint32_t frames = 1; frames <= aheadOffered; ++frames) {
+                    for (const Anticipation by : {Anticipation::GoesOn, Anticipation::Stays, Anticipation::Tracks, Anticipation::Learns}) {
+                        ahead.answers.emplace_back(aheadAnswer(frames, by),
+                                                   aheadInWords(frames, by) + (toldNothing && by == Anticipation::Learns ? ": runs away, this model being told nothing of the arm" : ""));
+                    }
+                }
+                if (!std::ranges::contains(ahead.answers, ahead.value, [](const auto& answer) { return answer.first; })) {
+                    ahead.answers.emplace_back(ahead.value, aheadInWords(options.anticipate, options.anticipateBy));
+                }
+                choices.push_back(std::move(ahead));
+            }
         }
     }
     if (const FilesOffered files = weightsBeside(options.weights); !files.names.empty()) {
@@ -504,6 +546,25 @@ constexpr std::array<std::pair<std::string_view, std::string_view>, 5> brickAnsw
             options.anticipate = 0; // only a guide that looks at a prediction looks further ahead
             options.anticipateBy = Options{}.anticipateBy;
         }
+    } else if (id == "drift") {
+        const auto drift = driftNamed(value);
+        if (!drift) {
+            return std::unexpected(drift.error());
+        }
+        options.drift = *drift;
+    } else if (id == "ahead") {
+        const std::size_t colon = value.find(':');
+        std::uint32_t frames = 0;
+        std::from_chars(value.data(), value.data() + std::min(colon, value.size()), frames); // one of the answers offered, which begin with a number
+        options.anticipate = frames;
+        options.anticipateBy = Options{}.anticipateBy;
+        if (colon != std::string_view::npos) {
+            const auto by = anticipationNamed(value.substr(colon + 1));
+            if (!by) {
+                return std::unexpected(by.error());
+            }
+            options.anticipateBy = *by;
+        }
     } else if (id == "weights") {
         const std::filesystem::path before = std::exchange(options.weights, options.weights.has_parent_path() ? options.weights.parent_path() / value : std::filesystem::path{value});
         if (options.weights != before) {
@@ -588,7 +649,7 @@ constexpr std::array<std::pair<std::string_view, std::string_view>, 5> brickAnsw
     const StreamDescription& stream = with.stream;
     std::string source = std::format("the source\n{}\n\n{} x {}, {} data", stream.name, stream.geometry.width, stream.geometry.height, toString(stream.origin));
     if (options.source == SourceKind::Simulated) {
-        source += options.robot           ? "\n\nits probe is held by the simulated arm"
+        source += options.robot           ? std::format("\n\nits probe is held by the simulated arm; the tissue {}", describe(options.drift))
                   : options.probeSweep    ? std::format("\n\nits probe is swept {:g} mm to each side in {:g} s", options.probeSweep->first * 1e3, options.probeSweep->second)
                                           : std::string{"\n\nits probe stays still"};
     }

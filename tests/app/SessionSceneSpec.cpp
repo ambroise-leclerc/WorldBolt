@@ -11,6 +11,7 @@
 import std;
 import speclab;
 import worldbolt.core;
+import worldbolt.robot;
 import worldbolt.events;
 import worldbolt.sinks;
 import worldbolt.recording;
@@ -760,7 +761,12 @@ const speclab::Register assemblesItsExperiment{"What a session is made of is cha
                                         scene.act("takeout:arm", "").has_value() && scene.detached().size() == 1,
                                     "the simulated arm holds the probe, and can be taken out");
                 beats(*conductor, 3);
-                Assertions::require(scene.act("experiment:guide", "observed").has_value() && conductor->state().arm && !conductor->state().arm->looksAtPrediction, "and is guided by the frame acquired");
+                // How the tissue drifts and how far the guide looks: the session starts again with them, and says so.
+                Assertions::require(scene.act("experiment:drift", "4:2.5:uneven").has_value() && scene.act("experiment:ahead", "1:learning").has_value() && conductor->assembled().drift == *driftNamed("4:2.5:uneven") &&
+                                        conductor->assembled().anticipate == 1 && controlOf(scene, "experiment:drift").value == "4:2.5:uneven" && controlOf(scene, "experiment:ahead").value == "1:learning" && conductor->state().arm,
+                                    "the tissue drifts and the guide looks as they were chosen");
+                Assertions::require(!scene.act("experiment:ahead", "9:learning").has_value(), "an answer that is not offered is refused");
+                Assertions::require(scene.act("experiment:guide", "observed").has_value() && !described(scene, "experiment:ahead") && conductor->state().arm && !conductor->state().arm->looksAtPrediction, "and is guided by the frame acquired");
                 Assertions::require(scene.act("experiment:arm", "").has_value() && !conductor->state().arm && scene.detached().empty(), "taken away, it leaves no window behind it");
             }
             // The other source that makes its frames, compared with shifted persistence before: nothing tells it how a probe moves.

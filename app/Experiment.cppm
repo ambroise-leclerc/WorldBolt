@@ -74,6 +74,11 @@ struct Experiment {
     return direct;
 }
 
+/// A drift as `--drift` takes it: `driftNamed` reads it back.
+[[nodiscard]] std::string asAsked(const TissueDrift& drift) {
+    return std::format("{}:{}{}{}", millimetresOf(drift.amplitudeMetres), drift.periodSeconds, drift.pace == DriftPace::Regular ? "" : ":", drift.pace == DriftPace::Regular ? std::string_view{} : nameOf(drift.pace));
+}
+
 /// The options that define the experiment of `options`, as the command line takes them: given
 /// back to it, they give the same experiment. A file is named by its whole path.
 [[nodiscard]] std::vector<std::pair<std::string, std::string>> experimentArguments(const Options& options) {
@@ -129,8 +134,7 @@ struct Experiment {
         if (options.robot) {
             add("--robot");
             add("--guide", options.guide == GuideKind::Predicted ? "predicted" : options.guide == GuideKind::Observed ? "observed" : "none");
-            add("--drift", std::format("{}:{}{}{}", millimetresOf(options.drift.amplitudeMetres), options.drift.periodSeconds, options.drift.pace == DriftPace::Regular ? "" : ":",
-                                       options.drift.pace == DriftPace::Regular ? std::string_view{} : nameOf(options.drift.pace)));
+            add("--drift", asAsked(options.drift));
             if (options.anticipate != 0) {
                 add("--anticipate", std::to_string(options.anticipate));
                 if (options.anticipateBy != Anticipation::GoesOn) {

@@ -122,7 +122,7 @@ const speclab::Register choicesAreCommandLines{"What a window offers of an exper
             Options replayed;
             replayed.source = SourceKind::Replay;
             replayed.input = "run.wbrec";
-            Assertions::assertTrue(ids(held) == std::vector<std::string>{"source", "arm", "guide"} && ids(replayed).empty() && !chosenIn(held, "scene", "3").has_value(), "the arm is guided over one scene, and a recording is what it is");
+            Assertions::assertTrue(ids(held) == std::vector<std::string>{"source", "arm", "drift", "guide", "ahead"} && ids(replayed).empty() && !chosenIn(held, "scene", "3").has_value(), "the arm is guided over one scene, and a recording is what it is");
 
             // The source: what only the simulated one has goes when it does.
             Options full = swept;
@@ -137,6 +137,36 @@ const speclab::Register choicesAreCommandLines{"What a window offers of an exper
             Assertions::assertTrue(arm.robot && arm.scene == 0 && arm.cavities == 1 && !arm.probeSweep && arm.guide == GuideKind::Predicted && experimentChoices(arm)[1].label == "Take the simulated arm away" &&
                                        !chosen(arm, "arm", "").robot,
                                    "the arm holds the probe over its own scene, and is taken away");
+            // How the tissue drifts under it, and how far its guide looks: those that were judged, and the ones in force.
+            const auto answer = [](const Options& of, std::string_view id) {
+                const auto choices = experimentChoices(of);
+                const auto found = std::ranges::find(choices, id, &ExperimentChoice::id);
+                Assertions::require(found != choices.end(), "{} is offered", id);
+                return *found;
+            };
+            const Options uneven = chosen(arm, "drift", "4:2.5:uneven");
+            Assertions::assertTrue(answer(arm, "drift").value == "4:4" && answer(arm, "drift").answers[3].second == "4 mm in 2.5 s, no two cycles alike" && answer(arm, "drift").answers.size() == driftsOffered.size() && uneven.drift.pace == DriftPace::Uneven && uneven.drift.periodSeconds == 2.5 &&
+                                       answer(uneven, "drift").value == "4:2.5:uneven" && chosen(uneven, "drift", "4:4").drift == arm.drift && chosen(uneven, "arm", "").drift == Options{}.drift,
+                                   "the drift is chosen among those the guides were judged on, and goes with the arm");
+            Options slow = arm;
+            slow.drift = {.amplitudeMetres = 0.0025, .periodSeconds = 6.0, .pace = DriftPace::Resting};
+            slow.anticipate = 5;
+            slow.anticipateBy = Anticipation::Tracks;
+            Assertions::assertTrue(answer(slow, "drift").answers.back().first == "2.5:6:resting" && answer(slow, "drift").value == "2.5:6:resting" && answer(slow, "ahead").answers.back().first == "5:tracking" &&
+                                       answer(slow, "ahead").value == "5:tracking" && !chosenIn(arm, "drift", "2.5:6:resting").has_value() && !chosenIn(arm, "ahead", "5:tracking").has_value(),
+                                   "what the command line asked beyond those is among the answers, and offered to no other session");
+            for (const Anticipation by : {Anticipation::GoesOn, Anticipation::Stays, Anticipation::Tracks, Anticipation::Learns}) {
+                const Options looks = chosen(arm, "ahead", std::format("2:{}", nameOf(by)));
+                Assertions::require(looks.anticipate == 2 && looks.anticipateBy == by && answer(looks, "ahead").value == std::format("2:{}", nameOf(by)), "a guide that looks further by {}", nameOf(by));
+                Assertions::require(chosen(looks, "ahead", "0").anticipate == 0 && chosen(looks, "ahead", "0").anticipateBy == Options{}.anticipateBy, "and no further again");
+            }
+            Assertions::assertTrue(!std::ranges::contains(ids(chosen(arm, "guide", "observed")), std::string{"ahead"}) && !chosenIn(chosen(arm, "guide", "none"), "ahead", "1:learning").has_value(),
+                                   "one that looks at no prediction is not offered to look further");
+            Options learnedNothing = arm;
+            learnedNothing.model = ModelKind::Persistence;
+            Assertions::assertTrue(answer(learnedNothing, "ahead").answers[4].first == "1:learning" && answer(learnedNothing, "ahead").answers[4].second.ends_with("told nothing of the arm") &&
+                                       !answer(arm, "ahead").answers[4].second.contains("runs away"),
+                                   "with a model told nothing of the arm, the way that runs away is said to");
             Options ahead = arm;
             ahead.anticipate = 2;
             ahead.anticipateBy = Anticipation::Tracks;
@@ -192,7 +222,7 @@ const speclab::Register choicesAreCommandLines{"What a window offers of an exper
             withArm.engine.clear();
             withArm.robot = "a simulated arm";
             const DeviceDrawing ruled = drawExperiment(where, held, withArm, "persistence");
-            Assertions::assertTrue(ruled.captions[1].text.contains("a rule written in the code") && ruled.captions[0].text.contains("its probe is held by the simulated arm") &&
+            Assertions::assertTrue(ruled.captions[1].text.contains("a rule written in the code") && ruled.captions[0].text.contains("its probe is held by the simulated arm; the tissue drifts 4.0 mm to each side in 4.0 s") &&
                                        ruled.captions[2].text.contains("nothing real is moved"),
                                    ruled.captions[2].text);
             const DeviceDrawing small = drawExperiment({0.0F, 0.0F, 300.0F, 100.0F}, swept, with, "patch predictor");

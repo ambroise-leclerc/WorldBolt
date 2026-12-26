@@ -1208,7 +1208,7 @@ private:
     /// Whether a choice of the experiment can be made now: any of them with the view of the experiment, and with the
     /// graph those its places stand for.
     [[nodiscard]] bool choiceIsShown(std::string_view choice) const {
-        return floatingAt("experiment").open || (floatingAt("graph").open && (choice == "source" || choice == "recording" || choice == "arm" || choice == "guide" || choice == "weights"));
+        return floatingAt("experiment").open || (floatingAt("graph").open && (choice == "source" || choice == "recording" || choice == "arm" || choice == "drift" || choice == "guide" || choice == "ahead" || choice == "weights"));
     }
 
     /// The title a view that floats has in the window.
