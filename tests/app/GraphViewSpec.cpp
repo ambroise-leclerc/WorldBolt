@@ -356,4 +356,60 @@ const speclab::Register offersTheWeights{"The graph of a session shows the files
         .Execute();
 }};
 
+const speclab::Register showsTheTrainer{"The graph of a session shows the training of the window, on the processor that computes it", "app,unit", [] {
+    return speclab::Test("APP-GRAPH-006")
+        .Then("without a training there is no trainer; with one it has a place, which starts it, then stops it, and offers nothing while it stops; it is joined to the storage it reads while it runs, and to the weights once they are written, which have a place when they are not among those of the folder", [] {
+            const Area where{5.0F, 6.0F, 900.0F, 460.0F};
+            Options options;
+            options.source = SourceKind::Simulated;
+            options.model = ModelKind::Persistence;
+            ConductedWith with;
+            with.stream.geometry = {128, 128};
+            const auto offered = [&](std::optional<GraphTrainer> trainer, const FilesOffered& files = {}) { return graphOffers(options, std::nullopt, {}, false, {}, {}, files, std::move(trainer)); };
+            const auto controls = [&](const GraphOffers& offers) {
+                std::vector<std::string> found;
+                for (const GraphPlace& place : graphPlaces(where, offers)) {
+                    if (place.offer.words == "the trainer" || place.offer.control.starts_with("training")) {
+                        found.push_back(place.offer.words + ":" + place.offer.control);
+                    }
+                }
+                return found;
+            };
+            const auto lines = [&](const GraphOffers& offers, std::uint32_t colour) {
+                const DeviceDrawing drawn = drawGraph(where, with, "a rule", offers);
+                for (const Shape& shape : drawn.shapes) {
+                    Assertions::require(std::min(shape.x0, shape.x1) >= where.x && std::max(shape.x0, shape.x1) <= where.x + where.width && std::max(shape.y0, shape.y1) <= where.y + where.height, "a shape is in the view");
+                }
+                return std::ranges::count_if(drawn.shapes, [&](const Shape& shape) { return shape.kind == Shape::Kind::Line && shape.colour == colour; });
+            };
+            Assertions::assertTrue(controls(offered(std::nullopt)).empty(), "without a training there is none");
+            GraphTrainer trainer{.said = "not started", .output = "elsewhere/new.safetensors"};
+            Assertions::assertTrue(controls(offered(trainer)) == std::vector<std::string>{"the trainer:training"} && lines(offered(trainer), GraphColours::storage) == 0 && lines(offered(trainer), GraphColours::trainer) == 0,
+                                   "before it runs it can be started, and nothing is read nor written");
+            trainer.said = "step 10 of 30";
+            trainer.runs = true;
+            trainer.recordings = 2;
+            Assertions::assertTrue(controls(offered(trainer)) == std::vector<std::string>{"the trainer:training"} && lines(offered(trainer), GraphColours::storage) == 0 && lines(offered(trainer), GraphColours::trainer) == 3,
+                                   "while it runs it reads the storage");
+            trainer.stopping = true;
+            Assertions::assertTrue(controls(offered(trainer)) == std::vector<std::string>{"the trainer:"}, "asked to stop, it offers nothing");
+            trainer.stopping = false;
+            trainer.runs = false;
+            trainer.written = true;
+            Assertions::assertTrue(controls(offered(trainer)) == std::vector<std::string>{"the trainer:training", "new:training:use"} && lines(offered(trainer), GraphColours::storage) == 0 && lines(offered(trainer), GraphColours::trainer) == 3,
+                                   "what it wrote has a place, and a line goes to it");
+            options.weights = "elsewhere/old.safetensors";
+            Assertions::assertTrue(controls(offered(trainer, {.names = {"new.safetensors", "old.safetensors"}, .found = 2})) == std::vector<std::string>{"the trainer:training"}, "and only one, when it is a file of the folder");
+            // Its place is that of no other, wherever it is pressed.
+            const GraphOffers whole = offered(trainer);
+            const Area box = GraphGrid{where}.trainer();
+            const auto places = graphPlaces(where, whole);
+            for (const float down : {0.1F, 0.5F, 0.9F}) {
+                const auto place = graphPlaceAt(places, box.x + 0.5F * box.width, box.y + down * box.height);
+                Assertions::assertTrue(place && place->offer.words == "the trainer", "its place is its own");
+            }
+        })
+        .Execute();
+}};
+
 } // namespace

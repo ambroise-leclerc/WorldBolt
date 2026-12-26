@@ -373,4 +373,79 @@ const speclab::Register joinsWeightsInTheGraph{"Weights pressed in the graph of 
         .Execute();
 }};
 
+const speclab::Register trainsFromTheGraph{"A training is started from the graph of a session, and its weights are joined there", "app,integration", [] {
+    return speclab::Test("APP-WINDOW-023")
+        .Then("the trainer that is pressed trains beside the session, which goes on; pressed while it runs it is asked to stop and writes nothing; started again it writes its weights, which have a place, and pressed there they predict", [] {
+            const TempFile folder{"graph-training"};
+            std::filesystem::create_directories(folder.path());
+            const auto record = [&](std::string_view name, std::uint64_t seed) {
+                auto source = SyntheticUltrasoundSource::create({.geometry = {32, 32}, .frameCount = 16, .seed = seed});
+                Assertions::require(source.has_value(), "the synthetic source must be creatable");
+                auto writer = RecordingWriter::create(folder.path() / name, (*source)->description(), false);
+                Assertions::require(writer.has_value(), "the recording must be creatable");
+                for (auto frame = (*source)->next(); frame; frame = (*source)->next()) {
+                    Assertions::require(writer->write(*frame, nullptr).has_value(), "a frame must be written");
+                }
+                Assertions::require(writer->close().has_value(), "the recording must close");
+                return folder.path() / name;
+            };
+            TrainOptions asked;
+            asked.recordings = {record("first.wbrec", 1)};
+            asked.validation = record("apart.wbrec", 3);
+            asked.output = folder.path() / "trained.safetensors";
+            asked.steps = 200000; // far more than are run before it is stopped
+            asked.batch = 4;
+            asked.report = 10;
+            asked.threads = 2;
+            Options options;
+            options.geometry = {32, 32};
+            options.frames = 0;
+            const auto conductor = conducting(options);
+            if (!conductor) {
+                return;
+            }
+            const auto pressing = [&](const SessionScene& scene, const GraphTrainer& trainer, std::string_view words) {
+                const auto all = graphPlaces({120.0F, 240.0F, 840.0F, 480.0F}, graphOffers(conductor->assembled(), conductor->bricksPlaced(), {}, false, conductor->offered(), conductor->comparable(), weightsBeside(conductor->assembled().weights), trainer));
+                const auto place = std::ranges::find(all, words, [](const GraphPlace& one) -> std::string_view { return one.offer.words; });
+                Assertions::require(place != all.end(), "'{}' has a place", words);
+                scene.point("", static_cast<double>(place->box.x + 0.5F * place->box.width) / 1200.0, static_cast<double>(place->box.y + 0.5F * place->box.height) / 800.0);
+            };
+            const auto until = [](const TrainingWatch& watch, auto&& reached) {
+                for (int waited = 0; waited < 600 && !reached(watch.watched()); ++waited) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds{50});
+                }
+                return reached(watch.watched());
+            };
+            using State = TrainingWatched::State;
+            {
+                Places places{{}};
+                TrainingWatch training{asked};
+                const SessionScene scene{*conductor, places, nullptr, false, &training};
+                Assertions::require(scene.drawToHost("", 1200, 800).has_value(), "the scene must be drawn");
+                scene.placeInset("graph", true, 0.1, 0.3, 0.7, 0.6);
+                pressing(scene, {}, "the trainer");
+                Assertions::require(until(training, [](const TrainingWatched& now) { return now.step > 0; }), "it trains");
+                const std::uint64_t before = conductor->state().steps;
+                beats(*conductor, 3);
+                Assertions::assertTrue(conductor->state().steps == before + 3 && conductor->state().starts == 1, "the session goes on beside it");
+                Assertions::require(scene.drawToHost("", 1200, 800).has_value(), "the scene is drawn while it runs");
+                pressing(scene, {.runs = true}, "the trainer");
+                Assertions::assertTrue(until(training, [](const TrainingWatched& now) { return now.state == State::Stopped; }) && !std::filesystem::exists(asked.output), "stopped, it writes nothing");
+            }
+            asked.steps = 20;
+            Places places{{}};
+            TrainingWatch training{asked};
+            const SessionScene scene{*conductor, places, nullptr, false, &training};
+            Assertions::require(scene.drawToHost("", 1200, 800).has_value(), "the scene must be drawn");
+            scene.placeInset("graph", true, 0.1, 0.3, 0.7, 0.6);
+            pressing(scene, {}, "the trainer");
+            Assertions::require(until(training, [](const TrainingWatched& now) { return now.outputWritten || now.state == State::Failed; }) && training.watched().outputWritten, "it writes its weights: {}", training.watched().said);
+            pressing(scene, {.output = asked.output, .written = true}, "trained");
+            Assertions::assertTrue(conductor->state().kind == ModelKind::Learned && conductor->assembled().weights == asked.output && conductor->state().starts == 2, "pressed, they predict");
+            beats(*conductor, 3);
+            Assertions::assertTrue(conductor->state().steps == 3, "and the session goes on with them");
+        })
+        .Execute();
+}};
+
 } // namespace

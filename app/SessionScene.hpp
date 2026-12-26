@@ -1137,7 +1137,26 @@ private:
             }
             weights = weights_;
         }
-        return graphOffers(options, conductor_.bricksPlaced(), conductor_.state().recorder, conductor_.canRecord(), conductor_.offered(), conductor_.comparable(), weights);
+        return graphOffers(options, conductor_.bricksPlaced(), conductor_.state().recorder, conductor_.canRecord(), conductor_.offered(), conductor_.comparable(), weights, trainerNow());
+    }
+
+    /// The training of the window, as the graph shows it. Nothing without one.
+    [[nodiscard]] std::optional<GraphTrainer> trainerNow() const {
+        if (training_ == nullptr) {
+            return std::nullopt;
+        }
+        const TrainingWatched watched = training_->watched();
+        const bool runs = watched.state == TrainingWatched::State::Reading || watched.state == TrainingWatched::State::Training;
+        return GraphTrainer{.said = watched.stopAsked ? std::string{"stopping"}
+                                    : watched.state == TrainingWatched::State::Training ? std::format("step {} of {}", watched.step, watched.steps)
+                                    : watched.state == TrainingWatched::State::Written  ? std::string{"ended"}
+                                    : watched.state == TrainingWatched::State::Stopped  ? std::string{"stopped"}
+                                                                                        : std::string{toString(watched.state)},
+                            .runs = runs,
+                            .stopping = watched.stopAsked,
+                            .recordings = watched.recordings,
+                            .output = watched.output,
+                            .written = watched.outputWritten};
     }
 
     /// The graph of the session as it is now, in an area.
