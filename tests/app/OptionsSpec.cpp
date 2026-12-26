@@ -180,6 +180,9 @@ const speclab::Register everyOption{"Every option is read", "app,unit", [] {
             Assertions::assertTrue(anticipating->anticipateBy == Anticipation::GoesOn && parse({"--source", "simulated", "--robot", "--anticipate", "2", "--anticipate-by", "tracking"})->anticipateBy == Anticipation::Tracks,
                                    "the guidance expects a probe that goes on moving, unless it is told how to anticipate");
             Assertions::assertTrue(anticipating->commandDelay == 0 && parse({"--source", "simulated", "--robot", "--guide", "observed", "--command-delay", "5"})->commandDelay == 5, "a command reaches the arm at once, unless it is told to be late");
+            Assertions::assertTrue(!anticipating->outOfPlane && parse({"--source", "simulated", "--robot", "--out-of-plane", "10:5:resting"})->outOfPlane ==
+                                                                    TissueDrift{.amplitudeMetres = 0.010, .periodSeconds = 5.0, .pace = DriftPace::Resting},
+                                   "the tissue stays in the plane of the image, unless it is told to leave it");
             Assertions::require(anticipating.has_value() && anticipating->anticipate == 2 && parse({"--source", "simulated", "--robot"})->anticipate == 0,
                                 "the guidance of the arm can be told to look further than the frame being acquired");
             const auto sequence = parse({"--source", "mha", "--input", "loop.mha", "--modality", "ultrasound", "--origin", "synthetic", "--window", "0:255"});
@@ -355,6 +358,11 @@ const speclab::Register refusals{"A command line that cannot be honoured is refu
                 {"--source", "simulated", "--robot", "--anticipate", "0"},
                 {"--source", "simulated", "--robot", "--anticipate", "31"},
                 {"--source", "simulated", "--command-delay", "2"},
+                {"--source", "simulated", "--out-of-plane", "10:5"},
+                {"--source", "simulated", "--robot", "--out-of-plane", "0:5"},
+                {"--source", "simulated", "--robot", "--out-of-plane", "51:5"},
+                {"--source", "simulated", "--robot", "--out-of-plane", "10"},
+                {"--source", "simulated", "--robot", "--cavities", "2", "--out-of-plane", "10:5"},
                 {"--source", "simulated", "--robot", "--command-delay", "0"},
                 {"--source", "simulated", "--robot", "--command-delay", "31"},
                 {"--source", "simulated", "--robot", "--guide", "none", "--command-delay", "2"},

@@ -95,6 +95,15 @@ scatterers are now points at places of their own, and the same scenarios give th
     where tissue moves by up to 1.5 mm. A hole that the other pushes is no longer quite round. Tissue
     here has no stiffness: two cavities push each other by the area they gain, and by nothing else.
 
+13. *(added on 2026-12-26)* **The probe can be out of the plane of the cavity.** The cavity and its wall are then
+    spheres, and the frame shows the discs its plane cuts, at rest and at each instant; tissue keeps its area in
+    each plane, as in point 3, and not its volume: a sphere that swells would also push tissue across the plane, which
+    is left out. Every slice of 3 mm has scatterers of its own, at the same places, and between two slices what a scatterer returns turns
+    from the one to the other, so that tissue is as bright everywhere: half a slice away, 0.45 of the intensity is in common on the
+    frame tested, where 0.5 is expected; a slice away, nothing. The 3 mm are a choice: the thickness of the beam of no probe was
+    taken for it. The beam itself has no thickness: at the edge of the cavity the image does not mix what is
+    on both sides, as a real one does. With several cavities the probe stays in their plane.
+
 ## Alternatives Considered
 - **Making the synthetic source depend on a probe pose.** It would answer the robot's question
   with a pattern whose speckle obeys no law.
@@ -121,8 +130,8 @@ scatterers are now points at places of their own, and the same scenarios give th
   frames at 128 x 128, probe still: persistence 0.0040, linear extrapolation 0.0058, the patch
   predictor 0.0077 (mean squared error). With the probe sweeping 5 mm in 4 s: 0.0053, 0.0082,
   0.0090. The patch predictor was trained on the synthetic source only (ADR-013).
-- No shadow, no reverberation, no refraction, no change of the beam with depth, no elevation: the
-  image plane is the whole world.
+- No shadow, no reverberation, no refraction, no change of the beam with depth, no thickness of
+  the image plane (point 13).
 - 26 ms a frame at 256 x 256 and 72 ms at 512 x 512: below 30 frames a second there.
 - One scene, a cavity: no anatomy.
 

@@ -29,9 +29,9 @@ import worldbolt.app.options;
 export namespace worldbolt::app {
 
 /// The options that define an experiment: a command line that reads an experiment gives none of them.
-constexpr std::array<std::string_view, 26> experimentOptions{"--source", "--input",  "--modality", "--origin",     "--window", "--model", "--weights",
+constexpr std::array<std::string_view, 27> experimentOptions{"--source", "--input",  "--modality", "--origin",     "--window", "--model", "--weights",
                                                              "--backend", "--bricks", "--adapter", "--lane",     "--size",       "--probe-sweep", "--pulsation", "--scene", "--second-cavity", "--cavities", "--second-pulsates",
-                                                             "--robot",  "--guide",   "--anticipate", "--anticipate-by", "--command-delay", "--drift",    "--frames", "--seed"};
+                                                             "--robot",  "--guide",   "--anticipate", "--anticipate-by", "--command-delay", "--drift", "--out-of-plane",    "--frames", "--seed"};
 
 /// What a session measured when its experiment was saved.
 struct ExperimentMeasured {
@@ -135,6 +135,9 @@ struct Experiment {
             add("--robot");
             add("--guide", options.guide == GuideKind::Predicted ? "predicted" : options.guide == GuideKind::Observed ? "observed" : "none");
             add("--drift", asAsked(options.drift));
+            if (options.outOfPlane) {
+                add("--out-of-plane", asAsked(*options.outOfPlane));
+            }
             if (options.commandDelay != 0) {
                 add("--command-delay", std::to_string(options.commandDelay));
             }
@@ -185,7 +188,7 @@ struct Experiment {
     if (!back) {
         return fail(ErrorCode::InvalidArgument, std::format("this session cannot be saved as an experiment: {}", back.error().message));
     }
-    if (back->probeSweep != options.probeSweep || (options.robot && back->drift != options.drift) || back->pulsation != options.pulsation || back->window != options.window) {
+    if (back->probeSweep != options.probeSweep || (options.robot && (back->drift != options.drift || back->outOfPlane != options.outOfPlane)) || back->pulsation != options.pulsation || back->window != options.window) {
         return fail(ErrorCode::InvalidArgument, "this session cannot be saved as an experiment: one of its motions, its pulsation or its window is a number the command line "
                                                 "does not give back to its last digit");
     }

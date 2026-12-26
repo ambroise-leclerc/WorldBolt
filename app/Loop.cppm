@@ -36,6 +36,7 @@ struct LoopConditions {
     /// model predicts: 0, at that frame.
     std::uint32_t ahead{0};
     Anticipation by{Anticipation::GoesOn};     ///< And how it finds where the cavity will be then.
+    std::optional<TissueDrift> outOfPlane{};      ///< How the tissue also drifts across the plane of the image.
     std::uint32_t commandDelay{0};                ///< The frames a command takes to reach the arm.
     unsigned workers{1};                          ///< Threads: a run is computed alone, and the result does not depend on them.
 };
@@ -105,7 +106,7 @@ struct LoopDifference {
         const double column = config.widthMetres / static_cast<double>(config.geometry.width);
         TissueDrift drift = conditions.drift;
         drift.seed = config.seed;
-        const auto probe = std::make_shared<HeldProbe>(*arm, drift, config.framesPerSecond);
+        const auto probe = std::make_shared<HeldProbe>(*arm, drift, config.framesPerSecond, outOfPlaneOf(conditions.outOfPlane, config.seed));
         auto source = SimulatedUltrasoundSource::create(config, probe);
         if (!source) {
             return failed(source.error());
@@ -120,6 +121,7 @@ struct LoopDifference {
         GuidanceSink guidance{probe, conditions.look, column};
         guidance.lookAhead(**model, conditions.ahead, conditions.by);
         guidance.delayCommands(conditions.commandDelay);
+        guidance.knowCavity(config);
         session.attach(metrics);
         session.attach(guidance);
         if (const auto ran = session.run(); !ran) {
