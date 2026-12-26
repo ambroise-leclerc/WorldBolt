@@ -49,6 +49,7 @@ struct ArmShown {
     double cavityRadiusMetres{0.0}; ///< The radius of what the plane of the image cuts of it at this step: it pulsates, and can leave the plane. 0: not known, or not cut.
     double cavityAwayMetres{0.0};   ///< How far its centre is from the plane of the image, across it.
     bool cut{true};                 ///< The plane of the image cuts the cavity: there is something of it to see.
+    std::uint32_t commandDelay{0};  ///< How many frames a command takes to reach the arm.
     bool goneOn{false};             ///< The guidance did not find it, and commanded the arm by what it had learned.
     /// Where the guidance saw the cavity along the line in the last frame: where the tip was, plus
     /// how far from the centre of the image it estimated the cavity. Nothing when it did not find it.
@@ -157,7 +158,14 @@ struct ArmProjection {
         return {};
     }
     const std::string there = arm.cut ? std::string{} : std::format("{:.1f} mm out of the image: ", std::abs(arm.cavityAwayMetres) * 1e3);
-    return there + (!arm.guided ? "nothing commands the arm" : arm.goneOn ? "the arm goes on as it learned" : "the arm keeps its last command");
+    if (!arm.guided) {
+        return there + "nothing commands the arm";
+    }
+    if (arm.commandDelay != 0) {
+        // What the arm does now was asked before: what is said is what is asked of it now.
+        return there + (arm.goneOn ? std::format("commanded as it learned, {} frame{} late", arm.commandDelay, arm.commandDelay == 1 ? "" : "s") : std::string{"no new command is given"});
+    }
+    return there + (arm.goneOn ? "the arm goes on as it learned" : "the arm keeps its last command");
 }
 
 /// The lines that say more of the arm, whatever it is looked at from. `marks` explains its colours.

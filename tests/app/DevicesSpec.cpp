@@ -260,6 +260,12 @@ const speclab::Register drawsTheArm{"The simulated arm is drawn from what its si
             away.tracking.foreseen = 7;
             const DeviceDrawing goesOn = drawArm(area, away, ArmEye::Left);
             Assertions::assertTrue(wordsOf(goesOn, "tip ").ends_with("the arm goes on as it learned") && rowOf(goesOn, "Tracking").ends_with("in 12; gone on by what was learned in 7"), "one that goes on is said to, from any place it is looked at");
+            // A command that takes time is asked now and does nothing yet; one asked before can still arrive.
+            ArmShown late = away;
+            late.commandDelay = 4;
+            Assertions::assertTrue(rowOf(drawArm(area, late), "Not seen").ends_with(": commanded as it learned, 4 frames late"), "with a delay, what is said is what is asked");
+            late.goneOn = false;
+            Assertions::assertTrue(rowOf(drawArm(area, late), "Not seen").ends_with(": no new command is given"), "and the arm is not said to keep a command while others are on their way");
             away.cut = true;
             away.cavityRadiusMetres = 0.0031;
             Assertions::assertTrue(rowOf(drawArm(area, away), "Not seen") == "the arm goes on as it learned" && rowOf(drawArm(area, away), "Out of the plane").contains("which cuts a disc of 3.1 mm of radius"), "one that could be seen is not said to be away");
@@ -559,6 +565,7 @@ const speclab::Register conductsAnArm{"A conducted session keeps what its simula
                 leaving.anticipate = 1;
                 leaving.anticipateBy = Anticipation::Learns;
                 leaving.goOnUnseen = true;
+                leaving.commandDelay = 2;
                 auto gone = Conductor::create(leaving, nullptr);
                 Assertions::require(gone.has_value(), "the session must be ready: {}", gone ? "" : gone.error().message);
                 std::uint64_t uncut = 0;
@@ -569,6 +576,7 @@ const speclab::Register conductsAnArm{"A conducted session keeps what its simula
                     const double seconds = step / 30.0;
                     const double across = TissueDrift{0.010, 5.0}.at(seconds);
                     const double radius = rendered->cavityRadiusMetres * (1.0 + rendered->cavityPulsation * std::sin(2.0 * std::numbers::pi * (rendered->cyclesPerSecond * seconds + rendered->cyclePhase)));
+                    Assertions::assertEqual(2U, shown->commandDelay);
                     Assertions::assertNear(across, shown->cavityAwayMetres, 1e-9, "the cavity is as far from the plane as its drift puts it");
                     Assertions::assertNear(std::sqrt(std::max(0.0, radius * radius - across * across)), shown->cavityRadiusMetres, 1e-9, "and drawn as large as the plane cuts it");
                     Assertions::assertTrue(shown->cut == (radius > std::abs(across)) && shown->past.back().cut == shown->cut, "or not at all");
