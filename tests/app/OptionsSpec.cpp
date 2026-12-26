@@ -113,6 +113,14 @@ const speclab::Register everyOption{"Every option is read", "app,unit", [] {
                                        !parse({"--encoder-info", "e.safetensors", "--encoder-video", "16:256", "--backend", "vulkan", "--encoder-within", "40:avx2"}).has_value() &&
                                        !parse({"--encoder-info", "e.safetensors", "--encoder-video", "16:256", "--encoder-plan", "p.wbplan"}).has_value(),
                                    "it is said with an encoder, in full; the encoder may be split where it is told, not searched for nor run from a plan");
+            const auto phase = parse({"--encoder-info", "e.safetensors", "--encoder-heads", "12", "--backend", "vulkan", "--source", "simulated", "--encoder-phase", "60:24"});
+            Assertions::assertTrue(phase.has_value() && phase->encoderPhase == std::pair{std::size_t{60}, std::size_t{24}} && phase->encoderHeads == 12 && !phase->videoPhase, "an image encoder is asked for the phase");
+            Assertions::assertTrue(!parse({"--encoder-info", "e.safetensors", "--source", "simulated", "--encoder-phase", "60:24"}).has_value() &&
+                                       !parse({"--encoder-info", "e.safetensors", "--backend", "vulkan", "--encoder-phase", "60:24"}).has_value() &&
+                                       !parse({"--backend", "vulkan", "--source", "simulated", "--encoder-phase", "60:24"}).has_value() &&
+                                       !parse({"--encoder-info", "e.safetensors", "--backend", "vulkan", "--source", "simulated", "--encoder-phase", "1:24"}).has_value() &&
+                                       !parse({"--encoder-info", "e.safetensors", "--backend", "vulkan", "--source", "simulated", "--encoder-phase", "60:24", "--seed", "3"}).has_value(),
+                                   "with a backend that is named, on the source that knows it, and on clips it chooses");
             const auto ahead = parse({"--video-ahead", "v.safetensors", "--backend", "vulkan", "--source", "simulated", "--video-clip", "8:4:2", "--video-clips", "3"});
             Assertions::require(ahead.has_value() && ahead->videoAhead == "v.safetensors" && ahead->videoClip == std::array<std::size_t, 3>{8, 4, 2} && ahead->videoClips == 3,
                                 "a video model is scored on clips of a source, whose shape and number are said");

@@ -128,6 +128,8 @@ struct Options {
     std::filesystem::path eventsRead;           ///< Tell the run whose events this file holds, then stop; in a window, show it beside the session.
     std::optional<std::uint64_t> eventsStep;    ///< And of that run, this step only, event by event. Counted from 1.
     std::filesystem::path encoderInfo;
+    /// With `encoderInfo`, the clips a line is fitted on and those it is tried on to tell the phase of the simulated cavity.
+    std::optional<std::pair<std::size_t, std::size_t>> encoderPhase;
     std::size_t encoderHeads{6}; ///< The heads of each of its attentions, which its weights do not say.
     /// With --encoder-info: the weights are those of a video encoder, described for a video of this many frames, each a
     /// square of this side in pixels.
@@ -307,6 +309,9 @@ constexpr std::string_view usage =
     "                              --backend, on that one. An image encoder predicts nothing\n"
     "  --encoder-heads N           with --encoder-info, the heads of its attentions, which the weights do\n"
     "                              not say (default: 6, and 16 with --encoder-video)\n"
+    "  --encoder-phase FIT:TEST    with --encoder-info, --backend and --source simulated, ask instead whether\n"
+    "                              the phase of the cavity's cycle can be told from the tokens of an image,\n"
+    "                              and of two: by a straight line fitted on FIT clips and tried on TEST others\n"
     "  --encoder-video FRAMES:SIDE with --encoder-info, for the weights of a video encoder: what it is,\n"
     "                              what it asks for a video of FRAMES frames of SIDE x SIDE pixels, and the\n"
     "                              plan it is given, as for an image encoder\n"
@@ -482,7 +487,7 @@ template <typename Integer>
                 return fail(ErrorCode::InvalidArgument, std::format("'{}' is not three numbers from 1 to 128: frames seen, frames ahead, and one frame in so many", *text));
             }
             options.videoClip = {*parts[0], *parts[1], *parts[2]};
-        } else if (argument == "--video-phase") {
+        } else if (argument == "--video-phase" || argument == "--encoder-phase") {
             const auto text = value();
             if (!text) { return std::unexpected(text.error()); }
             const std::size_t colon = text->find(':');
@@ -491,7 +496,7 @@ template <typename Integer>
             if (!fit || !test || *fit < 2 || *test == 0 || *fit > 1000 || *test > 1000) {
                 return fail(ErrorCode::InvalidArgument, std::format("'{}' is not a number of clips to fit from 2 to 1000, a colon and a number to try from 1 to 1000", *text));
             }
-            options.videoPhase = std::pair{*fit, *test};
+            (argument == "--video-phase" ? options.videoPhase : options.encoderPhase) = std::pair{*fit, *test};
         } else if (argument == "--video-clips") {
             const auto text = value();
             if (!text) { return std::unexpected(text.error()); }
@@ -1053,7 +1058,18 @@ template <typename Integer>
             options.encoderHeads = 16;
         }
     }
-    if (!options.encoderInfo.empty()) {
+    if (options.encoderPhase) {
+        if (options.encoderInfo.empty() || options.backend == BackendKind::Fastest || options.source != SourceKind::Simulated) {
+            return fail(ErrorCode::InvalidArgument, "--encoder-phase is used with --encoder-info, with --backend, for nothing is measured to choose one, and with --source simulated, which knows the phase of its cavity");
+        }
+        constexpr std::array<std::string_view, 14> used{"--encoder-info", "--encoder-phase", "--encoder-heads", "--backend", "--adapter", "--by-parts", "--lane", "--source",
+                                                        "--size", "--scene", "--second-cavity", "--cavities", "--second-pulsates", "--pulsation"};
+        for (const std::string_view argument : arguments) {
+            if (argument.starts_with("--") && !std::ranges::contains(used, argument)) {
+                return fail(ErrorCode::InvalidArgument, std::format("--encoder-phase says its clips, each of a seed of its own under a probe that stays: it is not used with {}", argument));
+            }
+        }
+    } else if (!options.encoderInfo.empty()) {
         // It describes an encoder and stops: nothing of a session goes with it.
         for (const std::string_view argument : arguments) {
             if (argument.starts_with("--") && argument != "--encoder-info" && argument != "--encoder-heads" && argument != "--encoder-video" && argument != "--backend" && argument != "--adapter" &&

@@ -34,6 +34,7 @@ target_sources(worldbolt_app_support
             Loop.cppm
             Latents.cppm
             VideoPhase.cppm
+            EncoderPhase.cppm
             VideoView.cppm
             Train.cppm
             TrainingWatch.cppm

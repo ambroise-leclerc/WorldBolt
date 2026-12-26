@@ -19,6 +19,8 @@ import worldbolt.compute.plan;
 import worldbolt.compute.splitplan;
 import worldbolt.app.options;
 import worldbolt.app.encoder;
+import worldbolt.app.encoderphase;
+import worldbolt.sources.simulated;
 
 #include "../TempFile.hpp"
 #include "../models/SmallEncoder.hpp"
@@ -32,6 +34,8 @@ using speclab::core::Assertions;
 using worldbolt::test::asFile;
 using worldbolt::test::Sizes;
 using worldbolt::test::smallEncoder;
+using worldbolt::test::smallEncoderOfPlacesApart;
+using worldbolt::test::underBeitNames;
 using worldbolt::test::TempFile;
 using worldbolt::test::Tensors;
 
@@ -77,6 +81,42 @@ const speclab::Register saysTheLicenceItWasFetchedUnder{"Fetched weights that st
             write(record, std::string_view{"licence: free"});
             Assertions::assertTrue(!EncoderWeights::read(weights.path(), std::nullopt).has_value(), "and what is no record");
             std::filesystem::remove(record);
+        })
+        .Execute();
+}};
+
+const speclab::Register asksAnImageEncoderThePhase{"The tokens of an image encoder are asked for the phase of the cavity's cycle", "app,integration", [] {
+    return speclab::Test("APP-ENCODER-011")
+        .Then("two images tell the phase from their pixels and from the tokens of a small encoder of either kind, one tells it worse; it is the same twice; an encoder whose image is no square, and clips that serve both to fit and to try, are refused", [] {
+            const Sizes sizes{.width = 12, .heads = 3, .patch = 4, .across = 4, .down = 4, .hidden = 20, .blocks = 2};
+            SimulatedUltrasoundConfig config;
+            config.geometry = {32, 32};
+            const EncoderPhaseConditions conditions{.fitClips = 24, .testClips = 8, .ridge = 1e-3};
+            const auto backend = std::make_shared<const compute::ReferenceBackend>();
+            for (const Tensors& tensors : {smallEncoder(sizes), underBeitNames(smallEncoderOfPlacesApart(sizes))}) {
+                const compute::WeightsFile weights = asFile(tensors);
+                const auto ask = [&](const EncoderPhaseConditions& of) { return measureEncoderPhase(weights, {.heads = 3}, config, of, backend); };
+                const auto measured = ask(conditions);
+                Assertions::require(measured.has_value(), "the tokens must be asked: {}", measured ? "" : measured.error().message);
+                std::println("a small image encoder of made-up weights: one image {:.1f} degrees, its pixels {:.1f}; two {:.1f}, the whole {:.1f}, pixels {:.1f}", measured->patches.degrees,
+                             measured->pixels.degrees, measured->patchesOfTwo.degrees, measured->imagesOfTwo.degrees, measured->pixelsOfTwo.degrees);
+                Assertions::assertTrue(measured->side == 16 && measured->fitted == 24 * 4 && measured->tested == 8 * 4 && measured->patches.features == 12 && measured->pixels.features == 16 &&
+                                           measured->patchesOfTwo.features == 24 && measured->imagesOfTwo.features == 24 && measured->pixelsOfTwo.features == 32,
+                                       "a row for each pair, of the numbers of one token or patch, or of two");
+                Assertions::assertTrue(measured->pixelsOfTwo.degrees < 45.0 && measured->patchesOfTwo.degrees < 45.0, "two images say how large the cavity is and whether it grows");
+                Assertions::assertTrue(measured->patchesOfTwo.degrees < measured->patches.degrees && measured->pixelsOfTwo.degrees < measured->pixels.degrees, "one says less");
+                const auto again = ask(conditions);
+                Assertions::assertTrue(again.has_value() && again->patchesOfTwo.degrees == measured->patchesOfTwo.degrees && again->imagesOfTwo.degrees == measured->imagesOfTwo.degrees, "nothing in it is left to chance");
+                const std::string text = describeEncoderPhase(*measured, conditions, 30.0);
+                Assertions::assertTrue(text.contains("fitted on 24 clips and tried on 8 others, of other tissue: 96 pairs and 32") && text.contains("0.13 s from one to the next") &&
+                                           text.contains("a line that tells nothing is 90 degrees away"),
+                                       std::format("what was fitted, tried and told is said: {}", text));
+                for (const EncoderPhaseConditions& wrong : {EncoderPhaseConditions{.fitClips = 1}, EncoderPhaseConditions{.testClips = 0}, EncoderPhaseConditions{.fitClips = 10, .fitSeed = 1, .testSeed = 10}}) {
+                    Assertions::assertTrue(!ask(wrong).has_value(), "too few clips, or clips that serve both to fit and to try");
+                }
+            }
+            const auto oblong = measureEncoderPhase(asFile(smallEncoder(Sizes{})), {.heads = 2}, config, conditions, backend);
+            Assertions::assertTrue(!oblong.has_value() && oblong.error().code == ErrorCode::Unsupported, "an encoder of 2 x 3 patches is not asked");
         })
         .Execute();
 }};
