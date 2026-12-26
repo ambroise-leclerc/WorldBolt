@@ -905,6 +905,7 @@ private:
                      .cavityAwayMetres = away,
                      .cut = !section || *section > 0.0,
                      .commandDelay = run.guidance != nullptr ? run.guidance->commandDelay() : 0U,
+                     .unlooked = run.guidance != nullptr && run.guidance->last() && !run.guidance->last()->looked,
                      .goneOn = run.guidance != nullptr && run.guidance->last() && run.guidance->last()->goneOn,
                      .seenMetres = std::nullopt,
                      .looksAtPrediction = run.guidance == nullptr || run.guidance->look() == GuidanceFrame::Predicted,

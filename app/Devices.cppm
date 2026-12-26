@@ -50,6 +50,7 @@ struct ArmShown {
     double cavityAwayMetres{0.0};   ///< How far its centre is from the plane of the image, across it.
     bool cut{true};                 ///< The plane of the image cuts the cavity: there is something of it to see.
     std::uint32_t commandDelay{0};  ///< How many frames a command takes to reach the arm.
+    bool unlooked{false};           ///< The guidance had no frame to look at: the model has predicted none yet.
     bool goneOn{false};             ///< The guidance did not find it, and commanded the arm by what it had learned.
     /// Where the guidance saw the cavity along the line in the last frame: where the tip was, plus
     /// how far from the centre of the image it estimated the cavity. Nothing when it did not find it.
@@ -174,6 +175,9 @@ struct ArmProjection {
     if (arm.tracking.frames == 0) {
         return {};
     }
+    if (arm.unlooked) {
+        return "not looked for yet: the model has predicted no frame to look at";
+    }
     const std::string_view frame = arm.looksAtPrediction ? "predicted" : "observed";
     const std::string all = std::format("found in {} of {} frames", arm.tracking.guided, arm.tracking.frames);
     return arm.seenMetres ? std::format("found in the {} frame; {}", frame, all) : std::format("not found in the {} frame; {}; {}", frame, whyNotSeen(arm), all);
@@ -189,12 +193,12 @@ struct ArmProjection {
                                                     std::abs(arm.tissueMetres - arm.tipMetres) * 1e3,
                                                     arm.seenMetres ? std::format("seen at {}, {:.1f} mm from where it is", millimetres(*arm.seenMetres),
                                                                                  std::abs(*arm.seenMetres - arm.tissueMetres) * 1e3)
-                                                                   : std::string{"not seen in the last frame"}));
+                                                                   : std::string{arm.unlooked ? "not looked for yet" : "not seen in the last frame"}));
     if (arm.cavityAwayMetres != 0.0 || !arm.cut) {
         rows.emplace_back("Out of the plane", std::format("the centre of the cavity is {:.1f} mm from the plane of the image, which cuts {}: the truth of the simulation. The arm cannot follow there",
                                                           std::abs(arm.cavityAwayMetres) * 1e3, arm.cut ? std::format("a disc of {:.1f} mm of radius", arm.cavityRadiusMetres * 1e3) : std::string{"nothing of it"}));
     }
-    if (const std::string why = whyNotSeen(arm); !why.empty() && arm.tracking.frames > 0) {
+    if (const std::string why = whyNotSeen(arm); !why.empty() && arm.tracking.frames > 0 && !arm.unlooked) {
         rows.emplace_back("Not seen", why);
     }
     rows.emplace_back("Guidance",
@@ -388,6 +392,7 @@ struct ArmProjection {
     };
     words(std::format("tip {}, asked {}\ncavity {}, {}", millimetres(arm.tipMetres), millimetres(arm.commandedMetres), millimetres(arm.tissueMetres),
                       arm.seenMetres ? std::format("seen at {} in the {} frame", millimetres(*arm.seenMetres), arm.looksAtPrediction ? "predicted" : "observed")
+                                     : arm.unlooked ? std::string{"not looked for yet: no frame is predicted"}
                                      : std::format("not seen in the {} frame{}", arm.looksAtPrediction ? "predicted" : "observed", arm.tracking.frames > 0 ? std::format("\n{}", whyNotSeen(arm)) : std::string{})),
           where.x + pad, where.y + 8.0F, wide, head - 10.0F, CaptionPlace::Inside);
     words(std::format("under the probe, {:.1f} times larger{}", near.scale / all.scale,
@@ -488,6 +493,7 @@ struct ArmProjection {
     const std::string_view looked = arm.looksAtPrediction ? "predicted" : "observed";
     words(std::format("tip {}, asked {}\ncavity {}, {}", millimetres(arm.tipMetres), millimetres(arm.commandedMetres), millimetres(arm.tissueMetres),
                       arm.seenMetres ? std::format("seen at {} in the {} frame", millimetres(*arm.seenMetres), looked)
+                                     : arm.unlooked ? std::string{"not looked for yet: no frame is predicted"}
                                      : std::format("not seen in the {} frame{}", looked, arm.tracking.frames > 0 ? std::format("\n{}", whyNotSeen(arm)) : std::string{})),
           left, lineY + 18.0F, right, lineY + 76.0F, CaptionPlace::Inside);
 

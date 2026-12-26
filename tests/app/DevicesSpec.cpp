@@ -573,6 +573,11 @@ const speclab::Register conductsAnArm{"A conducted session keeps what its simula
                 for (int step = 0; step < 120; ++step) {
                     Assertions::require((*gone)->tick().has_value(), "step {} must run", step);
                     const auto shown = (*gone)->state().arm;
+                    // Persistence has a frame to give once it has seen one: at the first there is none to look at, and nothing is said not to be there.
+                    Assertions::assertTrue(shown->unlooked == (step == 0) && drawArm({0.0F, 0.0F, 620.0F, 400.0F}, *shown).rows.size() > 3, "whether there was a frame to look at");
+                    if (step == 0) {
+                        Assertions::assertTrue(std::ranges::none_of(drawArm({0.0F, 0.0F, 620.0F, 400.0F}, *shown).rows, [](const auto& line) { return line.first == "Not seen"; }), "nothing was looked for");
+                    }
                     const double seconds = step / 30.0;
                     const double across = TissueDrift{0.010, 5.0}.at(seconds);
                     const double radius = rendered->cavityRadiusMetres * (1.0 + rendered->cavityPulsation * std::sin(2.0 * std::numbers::pi * (rendered->cyclesPerSecond * seconds + rendered->cyclePhase)));

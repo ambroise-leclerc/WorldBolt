@@ -561,6 +561,7 @@ struct GuidanceLook {
     double tipMetres{0.0};                ///< Where the arm held the probe at that frame, along the line.
     double trueOffsetMetres{0.0};         ///< How far the cavity really was from the centre of the image, to the right when positive.
     std::optional<double> estimateMetres; ///< How far it estimated it to be, or nothing when it did not find it.
+    bool looked{false};                   ///< There was a frame to look for it in: a model that has not seen enough predicts none.
     bool goneOn{false};                   ///< It did not find it, and commanded the arm by what it had learned (`goOnUnseen`).
 };
 
@@ -647,6 +648,7 @@ public:
             expected = std::move(*predicted);
             looked = &*expected;
         }
+        last_->looked = true;
         const auto columns = cavityOffsetColumns(*looked);
         if (!columns && !goesOnUnseen()) {
             return {}; // the cavity is not in view: the arm keeps its command

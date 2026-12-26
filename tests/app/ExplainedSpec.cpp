@@ -177,6 +177,9 @@ const speclab::Register figuresAreTheSessions{"Every line of a session says wher
             Assertions::assertEqual(std::string{"not found in the predicted frame; 9.2 mm out of the image: the arm keeps its last command; found in 9 of 12 frames"},
                                     lineOf(explainedFigures(withArm, with, nullptr, Totals{}, ""), "Cavity").value);
 
+            withArm.arm->unlooked = true;
+            Assertions::assertEqual(std::string{"not looked for yet: the model has predicted no frame to look at"}, lineOf(explainedFigures(withArm, with, nullptr, Totals{}, ""), "Cavity").value);
+
             // What the engine published: listed from its stream, each line saying so.
             EventStream events;
             const std::uint32_t executor = events.name("processor (reference backend)");
