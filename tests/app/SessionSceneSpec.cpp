@@ -1290,6 +1290,9 @@ const speclab::Register offersTheVideoModel{"A window offers the view of a video
             Assertions::assertTrue(!conductor->video()->assembled && conductor->video()->refused.empty(), "closed, nothing is read");
             scene.placeInset("video", true, 0.1, 0.1, 0.6, 0.5);
             Assertions::assertTrue(!view().asked, "it is open: it is asked for no longer");
+            Assertions::require(controlOf(scene, "video:score").label == "Video model: score its predictions" && scene.act("video:score", "").has_value(), "its predictions can be scored");
+            Assertions::assertTrue(conductor->video()->scoring && controlOf(scene, "video:score").label == "Video model: stop scoring" && scene.act("video:score", "").has_value() && !conductor->video()->scoring,
+                                   "and no longer, by the same control");
             for (int waited = 0; waited < 500 && conductor->video()->refused.empty(); ++waited) {
                 std::this_thread::sleep_for(std::chrono::milliseconds{10});
             }
@@ -1326,7 +1329,7 @@ const speclab::Register offersTheVideoModel{"A window offers the view of a video
             Assertions::assertTrue(scene.latentsInFront(), "opened again");
 
             scene.placeInset("video", false, 0.0, 0.0, 0.0, 0.0);
-            Assertions::assertTrue(view().captions.empty(), "closed, it has no words");
+            Assertions::assertTrue(view().captions.empty() && !described(scene, "video:score") && !scene.act("video:score", "").has_value(), "closed, it has neither words nor its control");
         })
         .Execute();
 }};

@@ -69,6 +69,43 @@ void normaliseRow(std::span<const float> row, std::vector<double>& into) {
     }
 }
 
+/// The errors of one clip by time ahead: `given` are the tokens of every time that was seen, `guessed` those predicted,
+/// `follows` those of the times that came, each time of `each` tokens of `width` numbers. Fails when they are not all numbers.
+[[nodiscard]] Result<std::vector<AheadError>> errorsOf(std::span<const float> given, std::span<const float> guessed, std::span<const float> follows, std::size_t each, std::size_t width) {
+    const std::size_t timesSeen = given.size() / (each * width);
+    std::vector<AheadError> errors(follows.size() / (each * width));
+    std::vector<double> target;
+    std::vector<double> last;
+    std::vector<double> one;
+    std::vector<double> mean;
+    for (std::size_t time = 0; time < errors.size(); ++time) {
+        AheadError& here = errors[time];
+        const double share = 1.0 / static_cast<double>(each * width);
+        for (std::size_t place = 0; place < each; ++place) {
+            const std::size_t at = (time * each + place) * width;
+            normaliseRow(follows.subspan(at, width), target);
+            normaliseRow(given.subspan(((timesSeen - 1) * each + place) * width, width), last);
+            mean.assign(width, 0.0);
+            for (std::size_t past = 0; past < timesSeen; ++past) {
+                normaliseRow(given.subspan((past * each + place) * width, width), one);
+                for (std::size_t i = 0; i < width; ++i) {
+                    mean[i] += one[i] / static_cast<double>(timesSeen);
+                }
+            }
+            for (std::size_t i = 0; i < width; ++i) {
+                here.predicted += std::abs(static_cast<double>(guessed[at + i]) - target[i]) * share;
+                here.persistence += std::abs(last[i] - target[i]) * share;
+                here.mean += std::abs(mean[i] - target[i]) * share;
+            }
+        }
+        if (!std::isfinite(here.predicted) || !std::isfinite(here.persistence)) {
+            return fail(ErrorCode::Unsupported, "the tokens of a clip are not all numbers");
+        }
+        here.nearer = here.predicted < here.persistence && here.predicted < here.mean ? 1U : 0U;
+    }
+    return errors;
+}
+
 /// The predictor of the tokens that follow what `seeing` encodes, for a clip of `shape`. Fails with InvalidArgument when
 /// the frames ahead are no whole number of times.
 [[nodiscard]] Result<std::unique_ptr<VideoPredictor>> predictorOf(compute::WeightsSource weights, VideoPredictorConfig config, const VideoEncoder& seeing, const ClipShape& shape,
@@ -138,39 +175,18 @@ void normaliseRow(std::span<const float> row, std::vector<double>& into) {
         const auto given = *seen->tokens.floats();
         const auto guessed = *predicted->floats();
         const auto follows = came->tokens.floats()->subspan(timesSeen * each * width);
-        std::vector<double> target;
-        std::vector<double> last;
-        std::vector<double> one;
-        std::vector<double> mean;
+        const auto errors = errorsOf(given, guessed, follows, each, width);
+        if (!errors) {
+            return std::unexpected(errors.error());
+        }
         for (std::size_t time = 0; time < timesAhead; ++time) {
-            AheadError here;
-            const double share = 1.0 / static_cast<double>(each * width);
-            for (std::size_t place = 0; place < each; ++place) {
-                const std::size_t at = (time * each + place) * width;
-                normaliseRow(follows.subspan(at, width), target);
-                normaliseRow(given.subspan(((timesSeen - 1) * each + place) * width, width), last);
-                mean.assign(width, 0.0);
-                for (std::size_t past = 0; past < timesSeen; ++past) {
-                    normaliseRow(given.subspan((past * each + place) * width, width), one);
-                    for (std::size_t i = 0; i < width; ++i) {
-                        mean[i] += one[i] / static_cast<double>(timesSeen);
-                    }
-                }
-                for (std::size_t i = 0; i < width; ++i) {
-                    here.predicted += std::abs(static_cast<double>(guessed[at + i]) - target[i]) * share;
-                    here.persistence += std::abs(last[i] - target[i]) * share;
-                    here.mean += std::abs(mean[i] - target[i]) * share;
-                }
-            }
-            if (!std::isfinite(here.predicted) || !std::isfinite(here.persistence)) {
-                return fail(ErrorCode::Unsupported, "the tokens of a clip are not all numbers");
-            }
+            const AheadError& here = (*errors)[time];
             AheadError& sum = measured.ahead[time];
             const auto count = static_cast<double>(clips.size());
             sum.predicted += here.predicted / count;
             sum.persistence += here.persistence / count;
             sum.mean += here.mean / count;
-            sum.nearer += here.predicted < here.persistence && here.predicted < here.mean ? 1U : 0U;
+            sum.nearer += here.nearer;
         }
     }
     measured.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count() / static_cast<double>(clips.size());
