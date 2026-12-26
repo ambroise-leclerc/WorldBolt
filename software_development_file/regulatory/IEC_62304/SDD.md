@@ -58,6 +58,7 @@
 | `worldbolt.app.compared` | `app/Compared.cppm` | `app_spec` (APP-COMPARE-001, APP-COMPARE-002) |
 | `worldbolt.app.videoahead` | `app/VideoAhead.cppm` | `app_spec` (APP-VIDEO-001) |
 | `worldbolt.app.videophase` | `app/VideoPhase.cppm` | `app_spec` (APP-VIDEO-002) |
+| `worldbolt.app.encoderphase` | `app/EncoderPhase.cppm` | `app_spec` (APP-ENCODER-011) |
 | `worldbolt.app.encoder` | `app/Encoder.cppm` | `app_spec` (APP-ENCODER-001 to APP-ENCODER-009) |
 | `worldbolt.app.eventsread` | `app/EventsRead.cppm` | `app_spec` (APP-EVREAD-001, APP-EVREAD-002) |
 | `worldbolt.app.eventsview` | `app/EventsView.cppm` | `app_spec` (APP-EVVIEW-001, APP-WINDOW-013) |

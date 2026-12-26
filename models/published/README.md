@@ -117,6 +117,35 @@ build-gcc/app/worldbolt --encoder-info .cache/weights/huggingface/Larxel/USFM/0a
 - **One pattern, not an ultrasound image**, though it was trained on them.
 - What is compared is the engine with the library the port was made for, not with the authors' code.
 
+**What its tokens hold of the simulated cavity.** The question asked below of V-JEPA 2, on the same
+clips and at the same pace: a straight line is fitted from tokens to the phase of the cavity's
+cycle on 60 clips and tried on 24 others, of other tissue; one that tells nothing is 90 degrees
+away. An image encoder sees one image, so that it is asked from one and from two, 0.13 s apart. On
+2026-12-26, on the card:
+
+| From | USFM | DINOv2 small |
+|---|---|---|
+| The mean token of the patches of one image | 50.5 degrees | 45.6 degrees |
+| The mean patch of the same image, its pixels | 45.7 degrees | 45.5 degrees |
+| The mean tokens of two images | **1.7 degrees** | 6.7 degrees |
+| The tokens of the whole of the two images | 2.8 degrees | 7.8 degrees |
+| The mean patches of the two images | 4.3 degrees | 4.0 degrees |
+
+```bash
+build-gcc/app/worldbolt --encoder-info FILE --encoder-heads 12 --backend vulkan --source simulated --encoder-phase 60:24
+```
+
+- **From two images, the tokens of USFM tell the phase better than the pixels do**, the first of
+  the models asked here of which that is said: those of DINOv2 small and of V-JEPA 2 do not (4.6
+  degrees against 3.8). One set of 24 clips of one scene, and one way of fitting: how far this
+  goes on others was not looked at.
+- **Why is not known.** USFM was trained on ultrasound images; it also gives twice as many numbers
+  as DINOv2 small, sees the image at another size, and has other weights in every way. Nothing here
+  tells which of these counts.
+- From one image nothing tells more than about 45 degrees: it says how large the cavity is, and not
+  whether it grows.
+- The cavity is simulated, and is a disc. Nothing is said of a heart.
+
 ## V-JEPA 2: the encoder and the predictor of a video world model
 
 The example holds, for one video of 8 frames of 256 x 256, the tokens of six places (a time, a

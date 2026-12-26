@@ -23,6 +23,7 @@ import worldbolt.app.experiment;
 import worldbolt.app.encoder;
 import worldbolt.app.videoahead;
 import worldbolt.app.videophase;
+import worldbolt.app.encoderphase;
 import worldbolt.app.eventsread;
 import worldbolt.robot;
 
@@ -131,7 +132,8 @@ int main(int argc, char** argv) {
     if (!options->encoderInfo.empty()) {
         const auto byParts = options->encoderByParts ? std::optional{options->lane} : std::nullopt;
         const auto report =
-            options->encoderVideo ? worldbolt::app::videoEncoderReport(options->encoderInfo, options->encoderHeads,
+            options->encoderPhase ? worldbolt::app::encoderPhaseReport(*options)
+            : options->encoderVideo ? worldbolt::app::videoEncoderReport(options->encoderInfo, options->encoderHeads,
                                                                        {.frames = options->encoderVideo->first, .width = options->encoderVideo->second, .height = options->encoderVideo->second}, options->backend, options->adapter, byParts, options->encoderSplit)
             : !options->encoderPlan.empty() ? worldbolt::app::planReport(options->encoderInfo, options->encoderPlan, byParts)
                                            : worldbolt::app::encoderReport(options->encoderInfo, options->encoderHeads, options->backend, options->adapter, options->encoderSplit, options->encoderWithin,
