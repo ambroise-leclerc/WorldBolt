@@ -292,6 +292,7 @@ const speclab::Register drawsBricks{"The view of a model joins its bricks as the
             Assertions::assertTrue(row(weighed, "Its weights").contains("weigh -0.500 together, and those in the frame before +0.250") && row(weighed, "Its weights").ends_with("the brightest is 0.500") &&
                                        row(filtered, "Its weights").empty(),
                                    row(weighed, "Its weights"));
+            Assertions::assertTrue(row(weighed, "What this is").contains("The maps of the filter are of none: they are weights of the file") && !row(filtered, "What this is").contains("The maps of the filter"), "the weights are not said to be of a prediction");
             const DeviceDrawing low = drawModel({where.x, where.y, where.width, 224.0F}, started);
             Assertions::assertTrue(squares(low, ModelColours::nothing) == 0 && !row(low, "Its weights").empty(), "with no room for them they are not drawn over the words");
             const DeviceDrawing narrow = drawModel({where.x, where.y, 600.0F, 250.0F}, started);

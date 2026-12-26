@@ -454,8 +454,9 @@ struct ModelColours {
         drawing.rows.emplace_back("What passed", std::format("not known for frame {}: {}. The prediction of the session was made, and is not touched by it", passing->frame, passing->refused));
     }
     drawing.rows.emplace_back("What this is", "the sizes are those the weights and the stream state, and their products: they are not measured. A time, where one is shown, "
-                                              "is a measure, with what measured it; the boxes are as large as their place, not as their time. A map, where one is shown, is "
-                                              "of the last prediction, with one number for the 64 or so of a patch: two patches of one colour need not hold the same");
+                                              "is a measure, with what measured it; the boxes are as large as their place, not as their time. A map under a link, where one is shown, is "
+                                              "of the last prediction, with one number for the 64 or so of a patch: two patches of one colour need not hold the same"
+                                              + std::string{shown.filter.empty() ? "" : ". The maps of the filter are of none: they are weights of the file, a square for each pixel around the one predicted"});
 
     if (where.width < 520.0F || where.height < 220.0F) {
         words("this view is too small for the bricks of a model: enlarge it", where.x + 8.0F, where.y + 8.0F, where.x + where.width - 8.0F, where.y + where.height - 8.0F,
