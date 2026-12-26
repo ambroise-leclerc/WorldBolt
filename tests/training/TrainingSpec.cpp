@@ -480,6 +480,8 @@ const speclab::Register fitsTheFilter{"The filter a training starts from is fitt
             }
             Assertions::assertTrue(training->weights().filter == *found, "and does not move it");
             Assertions::assertTrue(!Training::create({.shape = {.filter = true}}, streams).has_value(), "a model told nothing starts from the last frame");
+            const auto further = Training::create({.shape = {.actions = true, .filter = true}, .latentSteps = 2}, streams);
+            Assertions::assertTrue(!further.has_value() && further.error().message.contains("next frame only"), "and is not trained further ahead than the next frame");
         })
         .Execute();
 }};

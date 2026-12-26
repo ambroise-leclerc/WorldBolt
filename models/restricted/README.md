@@ -79,11 +79,15 @@ Measured on 2026-12-26.
 | Probe swept 8 mm in 3 s, seed 100 | 0.008693 | 0.002583 | 0.002624 | **0.002560** |
 | Tissue that stays in place, probe swept, seed 100 | 0.002776 | 0.000929 | **0.000928** | 0.000944 |
 | Synthetic, seed 100 | 0.002837 | **0.002043** | 0.002199 | 0.002234 |
-| Three frames ahead, in the latent space | 0.010819 | **0.007224** | 0.007288 | 0.008250 |
+| Three frames ahead, in the latent space | 0.010819 | 0.007224 | 0.007288 | **0.006797** |
 | Three frames ahead, through its own images | 0.010819 | 0.007167 | 0.007340 | **0.006718** |
 | Simulated arm, 16 seeds: cavity off centre | 0.208 mm | 0.216 mm | 0.210 mm | **0.201 mm** |
 
-- **It does not look ahead in its latent space**: three frames ahead it is 14 % above version 6 there, and 6 % below it when it is given its own images.
+- **Three frames ahead it is 6 % below version 6**, in its latent space and through its own images, and never was trained for it. Until 2026-12-26 this
+  record said 0.008250 in the latent space, 14 % above version 6. The weights are the same: the workshop applied their filter to the first frame ahead only,
+  though the changes the model learned are those that are missing from the filter at every frame.
+  On the five sequences above, over 1,615 pairs of frames, it went from 0.001620 to 0.001506 there, where version 8 has 0.001605 and the last frame 0.001935.
+  Its own images remain the better way, by little: 0.001482.
 - As a guide of the simulated arm it is 0.007 mm better than persistence, give or take 0.001, as version 5 is.
 - The five streams under a seed are from the AVX2 backend.
 

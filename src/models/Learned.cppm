@@ -412,7 +412,9 @@ public:
     /// of `last`. The first is the frame `step` gives. The others are carried in the latent space:
     /// the latent the predictor gave stands for the latent of the frame it predicted, the
     /// predictor is asked again, and the changes the decoder gives are added one after the other
-    /// to the last frame; no frame is encoded after the first two.
+    /// to the last frame; no frame is encoded after the first two. A model that starts from a filter
+    /// adds each change to what the filter makes of the two frames before that one, themselves
+    /// predicted, for its changes are what is missing from the filter and not from the last frame.
     ///
     /// `after` is how the probe moves after the first of them, in columns: its first value is the
     /// motion between the first frame ahead and the second. Nothing is said to stay in place.
@@ -440,10 +442,27 @@ public:
         compute::Tensor changed = std::move(first->current); // the last frame and every change so far, not clamped
         frames.reserve(steps);
         double movedAfter = 0.0; // how far the probe is from where the first step left it, in columns
+        // The two frames a filter is given for the next one, both seen from where the first step leaves the probe.
+        std::optional<Frame> seenBefore;
+        std::optional<Frame> seenLast;
+        if (!filter_.empty()) {
+            seenLast = shiftedAcross(last, motion.toNext);
+        }
         for (std::size_t step = 0; step < steps; ++step) {
             const auto change = decoder_.apply(compute, toDecode);
             if (!change) {
                 return std::unexpected(change.error());
+            }
+            if (step != 0 && !filter_.empty()) {
+                auto filteredNext = patches(filtered<float>(*seenLast, *seenBefore, filter_), 0);
+                if (!filteredNext) {
+                    return std::unexpected(filteredNext.error());
+                }
+                auto placed = compute.place(std::move(*filteredNext));
+                if (!placed) {
+                    return std::unexpected(placed.error());
+                }
+                changed = std::move(*placed);
             }
             auto sum = compute.add(changed, *change);
             if (!sum) {
@@ -459,7 +478,8 @@ public:
                     return std::unexpected(seen.error());
                 }
                 frames.push_back(std::move(*seen));
-            } else {
+            }
+            if (movedAfter == 0.0 || (!filter_.empty() && step + 1 != steps)) {
                 auto bounded = compute.clamp(changed, 0.0F, 1.0F);
                 if (!bounded) {
                     return std::unexpected(bounded.error());
@@ -472,7 +492,13 @@ public:
                 if (!predicted) {
                     return std::unexpected(predicted.error());
                 }
-                frames.push_back(std::move(*predicted));
+                if (!filter_.empty()) {
+                    seenBefore = std::move(seenLast);
+                    seenLast = *predicted;
+                }
+                if (movedAfter == 0.0) {
+                    frames.push_back(std::move(*predicted));
+                }
             }
             if (step + 1 == steps) {
                 break;
