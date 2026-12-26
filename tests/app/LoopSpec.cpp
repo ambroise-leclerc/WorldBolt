@@ -269,6 +269,33 @@ const speclab::Register judgesOnDrifts{"Guides are judged on several drifts, one
         .Execute();
 }};
 
+const speclab::Register learnsAnUnevenDrift{"A guide that learns how the tissue moves does better than a line where the drift is uneven and fast", "app,integration", [] {
+    return speclab::Test("APP-LOOP-008")
+        .Then("over four seeds, with shifted persistence two frames further, the cavity is nearer the centre by how it moved so far than along a line, beyond what a seed changes", [] {
+            if (!hasTheArm()) {
+                return; // nothing guides anything in this build: APP-LOOP-002 covers the refusal
+            }
+            const ModelMaker shifted = [](double column) -> Result<std::unique_ptr<WorldModel>> {
+                auto model = ProbeShiftModel::create(column);
+                if (!model) {
+                    return std::unexpected(model.error());
+                }
+                return std::unique_ptr<WorldModel>{std::move(*model)};
+            };
+            LoopConditions conditions{.firstSeed = 131, .runs = 4, .frames = 240, .drift = {.amplitudeMetres = 0.004, .periodSeconds = 2.5, .pace = DriftPace::Uneven}, .ahead = 2,
+                                      .by = Anticipation::Tracks, .workers = std::max(1U, std::thread::hardware_concurrency())};
+            const auto line = measureLoop(shifted, conditions);
+            conditions.by = Anticipation::Learns;
+            const auto learned = measureLoop(shifted, conditions);
+            Assertions::require(line.has_value() && learned.has_value(), "both must be judged");
+            const LoopDifference apart = difference(*learned, *line);
+            std::println("four runs of 240 frames, an uneven drift of 2.5 s, seeds 131 to 134: {:.3f} mm along a line, {:.3f} mm by how it moved so far: {:+.3f} mm, give or take {:.3f}", line->offset * 1e3,
+                         learned->offset * 1e3, apart.mean * 1e3, apart.standardError * 1e3);
+            Assertions::assertTrue(apart.mean < -2.0 * apart.standardError && apart.mean < -2e-5, "it is nearer, beyond what a seed changes");
+        })
+        .Execute();
+}};
+
 const speclab::Register goesUnderTheFloor{"A guide that anticipates from where the arm is does better than the frame just acquired", "app,integration", [] {
     return speclab::Test("APP-LOOP-006")
         .Then("over four seeds, version 7 looking one frame further for a probe that stays, and shifted persistence followed along a line two frames further, each leave the cavity nearer the centre than guidance by the frame just acquired with no delay, beyond what a seed changes", [] {

@@ -270,6 +270,7 @@ const speclab::Register everyOption{"Every option is read", "app,unit", [] {
                                    "the arm, what guides it and the model told its motion");
             Assertions::assertNear(0.0025, robot->drift.amplitudeMetres, 1e-12, "2.5 mm of drift, kept in metres");
             Assertions::assertNear(3.0, robot->drift.periodSeconds, 1e-12, "in three seconds");
+            Assertions::assertTrue(parse({"--source", "simulated", "--robot", "--anticipate", "1", "--anticipate-by", "learning"})->anticipateBy == Anticipation::Learns, "a guide that learns is asked for");
             const auto plainRobot = parse({"--source", "simulated", "--robot"});
             Assertions::require(plainRobot.has_value(), "the arm alone is valid");
             Assertions::assertTrue(plainRobot->guide == GuideKind::Predicted && plainRobot->drift == TissueDrift{.amplitudeMetres = 0.004, .periodSeconds = 4.0},

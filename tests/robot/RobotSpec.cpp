@@ -124,6 +124,147 @@ const speclab::Register driftsAsBreathing{"The tissue can drift as breathing goe
         .Execute();
 }};
 
+const speclab::Register learnsHowItMoves{"Where a number goes is foreseen by how it moved so far", "robot,unit", [] {
+    return speclab::Test("ROB-FOLLOW-001")
+        .Then("nothing is foreseen until enough was seen; then a sine is, five frames ahead and where it turns too; one that never moves stays; and after a frame that was missed it is foreseen again once enough steps follow each other, with what was learned before", [] {
+            const auto place = [](std::uint64_t frame) { return 4.0 * std::sin(2.0 * std::numbers::pi * static_cast<double>(frame) / 60.0); };
+            StepsFollowed followed;
+            Assertions::assertTrue(!followed.expected(1).has_value(), "nothing was seen");
+            // A step needs two frames; a step to learn from needs `order` steps before it.
+            constexpr std::uint64_t enough = 1 + StepsFollowed::order + StepsFollowed::learnedFrom;
+            double largest = 0.0;
+            for (std::uint64_t frame = 0; frame < 240; ++frame) {
+                followed.see(frame, place(frame));
+                const auto expected = followed.expected(5);
+                Assertions::require(expected.has_value() == (frame + 1 >= enough), "at frame {} it is foreseen, or not yet", frame);
+                if (frame >= 120) {
+                    largest = std::max(largest, std::abs(*expected - (place(frame + 5) - place(frame))));
+                }
+            }
+            std::println("a sine of 4 in 60 frames, foreseen 5 frames ahead: the largest error is {:.4f}", largest);
+            Assertions::require(largest < 0.1, "a sine is foreseen: the largest error is {}", largest); // it goes 2.1 in five frames where it is fastest
+            Assertions::assertNear(0.0, *followed.expected(0), 1e-15, "no frame ahead is no motion");
+
+            followed.see(241, place(241)); // frame 240 was missed
+            Assertions::assertTrue(!followed.expected(1).has_value(), "the steps start again after a frame that was missed");
+            for (std::uint64_t frame = 242; frame <= 241 + StepsFollowed::order; ++frame) {
+                Assertions::assertTrue(!followed.expected(1).has_value(), "until enough of them follow each other");
+                followed.see(frame, place(frame));
+            }
+            constexpr std::uint64_t now = 241 + StepsFollowed::order;
+            Assertions::require(followed.expected(5).has_value(), "it is foreseen again");
+            Assertions::assertNear(place(now + 5) - place(now), *followed.expected(5), 0.1, "with what was learned before");
+
+            StepsFollowed still;
+            for (std::uint64_t frame = 0; frame < 60; ++frame) {
+                still.see(frame, 1.5);
+            }
+            Assertions::assertTrue(still.expected(4) == 0.0, "what never moved stays");
+        })
+        .Execute();
+}};
+
+/// Persistence whose prediction of one frame is blank: nothing dark is in it to be found.
+class Blinks final : public WorldModel {
+public:
+    explicit Blinks(std::uint64_t at) : at_{at} {}
+    [[nodiscard]] std::string_view name() const noexcept override { return "blinks"; }
+    [[nodiscard]] Result<void> observe(const Frame& frame) override { return inner_.observe(frame); }
+    [[nodiscard]] Result<Frame> predict(std::uint32_t horizon) const override {
+        auto frame = inner_.predict(horizon);
+        if (frame && frame->sequence() == at_) {
+            std::ranges::fill(frame->pixels(), 1.0F);
+        }
+        return frame;
+    }
+    void reset() noexcept override { inner_.reset(); }
+
+private:
+    std::uint64_t at_;
+    PersistenceModel inner_;
+};
+
+/// Keeps, after each frame, what the guidance estimated and how far beyond it the arm was asked to go.
+class WatchesGuidance final : public Sink {
+public:
+    WatchesGuidance(const GuidanceSink& guiding, const HeldProbe& probe) : guiding_{&guiding}, probe_{&probe} {}
+    [[nodiscard]] Result<void> consume(const Step&) override {
+        if (const auto& last = guiding_->last(); last && last->estimateMetres) {
+            const double place = last->tipMetres + *last->estimateMetres;
+            looks.push_back({.frame = last->frame, .place = place, .further = probe_->holder().commandedMetres() - place});
+        }
+        return {};
+    }
+    [[nodiscard]] Result<void> finish() override { return {}; }
+
+    struct Look {
+        std::uint64_t frame{0};
+        double place{0.0};
+        double further{0.0};
+    };
+    std::vector<Look> looks;
+
+private:
+    const GuidanceSink* guiding_;
+    const HeldProbe* probe_;
+};
+
+const speclab::Register fallsBackOnTheLastPlaces{"A guidance that learns goes along the last places when the cavity was lost", "robot,integration", [] {
+    return speclab::Test("ROB-GUIDE-003")
+        .Then("the cavity is lost at one frame, long after enough was learned: over the 12 frames after it, the arm is asked to go along the straight line through the last 8 places where it was found, and then by what was learned again", [] {
+            if (!ProbeHolder::create().has_value()) {
+                return; // this build has no arm: ROB-ARM-001 covers the refusal
+            }
+            auto arm = ProbeHolder::create();
+            SimulatedUltrasoundConfig config;
+            config.frameCount = 130;
+            constexpr std::uint64_t lost = 100;
+            const double column = config.widthMetres / config.geometry.width;
+            const auto probe = std::make_shared<HeldProbe>(*arm, TissueDrift{.amplitudeMetres = 0.004, .periodSeconds = 4.0}, config.framesPerSecond);
+            auto source = SimulatedUltrasoundSource::create(config, probe);
+            Assertions::require(source.has_value(), "the source must be creatable");
+            Blinks model{lost};
+            Session session{**source, model};
+            session.setActions(*probe);
+            GuidanceSink guiding{probe, GuidanceFrame::Predicted, column, 1.0};
+            guiding.lookAhead(model, 2, Anticipation::Learns);
+            WatchesGuidance watching{guiding, *probe};
+            session.attach(guiding);
+            session.attach(watching);
+            Assertions::require(session.run().has_value(), "the session must run");
+
+            const auto& looks = watching.looks;
+            const auto after = std::ranges::find(looks, lost + 1, &WatchesGuidance::Look::frame);
+            Assertions::require(after != looks.end() && after - looks.begin() > 60 && std::prev(after)->frame == lost - 1, "the cavity was found all along but at the frame {}", lost);
+            // How far the line through the last 8 places goes in two frames, computed here on its own.
+            const auto along = [&](std::size_t now) {
+                double frames = 0.0;
+                double places = 0.0;
+                for (std::size_t i = now - 7; i <= now; ++i) {
+                    frames += static_cast<double>(looks[i].frame) / 8.0;
+                    places += looks[i].place / 8.0;
+                }
+                double product = 0.0;
+                double square = 0.0;
+                for (std::size_t i = now - 7; i <= now; ++i) {
+                    const double from = static_cast<double>(looks[i].frame) - frames;
+                    product += from * (looks[i].place - places);
+                    square += from * from;
+                }
+                return 2.0 * product / square;
+            };
+            const auto first = static_cast<std::size_t>(after - looks.begin());
+            Assertions::require(looks.size() > first + StepsFollowed::order && looks[first + StepsFollowed::order].frame == lost + 1 + StepsFollowed::order,
+                                "and found at each of the 13 frames after it: {} frames after the one that was lost", looks.size() - first);
+            for (std::size_t i = first; i < first + StepsFollowed::order; ++i) {
+                Assertions::assertNear(along(i), looks[i].further, 1e-9, std::format("along the last places at the frame {}", looks[i].frame));
+            }
+            const std::size_t again = first + StepsFollowed::order;
+            Assertions::require(std::abs(looks[again].further - along(again)) > 1e-7 && std::abs(looks[first - 1].further - along(first - 1)) > 1e-7, "before it, and once 12 steps follow each other again, by what was learned");
+        })
+        .Execute();
+}};
+
 const speclab::Register findsTheCavity{"The cavity is found in a frame, or said not to be there", "robot,unit", [] {
     return speclab::Test("ROB-CAVITY-001")
         .Then("a dark block is found at its centre, the cavity of a simulated frame where the pose of the probe puts it, and a frame without one gives nothing", [] {
@@ -509,6 +650,16 @@ const speclab::Register anticipatesFromWhereTheArmIs{"The guidance anticipates f
             const Ran untoldLine = run(2, Anticipation::Tracks, false);
             std::println("persistence, told nothing: {:.3f} mm, {:.3f} mm along a line", untold.guidance.meanAbsoluteOffsetMetres * 1e3, untoldLine.guidance.meanAbsoluteOffsetMetres * 1e3);
             Assertions::assertTrue(untoldLine.guidance.meanAbsoluteOffsetMetres > 1.2 * untold.guidance.meanAbsoluteOffsetMetres, "with a model told nothing of the arm, a line is worse");
+            const Ran learning = run(2, Anticipation::Learns, true);
+            Assertions::assertTrue(learning.moving == 0 && learning.held.empty() && learning.guidance.meanAbsoluteOffsetMetres < 0.6 * plain.guidance.meanAbsoluteOffsetMetres,
+                                   "one that learns how the cavity moves asks the model for nothing further either, and keeps it nearer the centre");
+            // Told nothing of the arm, the motion that is learned is that of the arm, and commanded again: it runs away.
+            const Ran astray = run(1, Anticipation::Learns, false);
+            std::println("persistence, told nothing: {:.3f} mm by how it moved so far, one frame further", astray.guidance.meanAbsoluteOffsetMetres * 1e3);
+            Assertions::assertTrue(astray.guidance.meanAbsoluteOffsetMetres > 2.0 * run(1, Anticipation::Tracks, false).guidance.meanAbsoluteOffsetMetres,
+                                   "with a model told nothing of the arm, learning is far worse than a line");
+            const Ran quietToo = run(2, Anticipation::Learns, true, 0.0);
+            Assertions::assertTrue(quietToo.guidance.meanAbsoluteOffsetMetres < 1e-4, "nor is it carried away over tissue that stays");
             const Ran quiet = run(2, Anticipation::Tracks, true, 0.0);
             std::println("over tissue that stays: {:.4f} mm along a line", quiet.guidance.meanAbsoluteOffsetMetres * 1e3);
             Assertions::assertTrue(quiet.guidance.meanAbsoluteOffsetMetres < 1e-4, "over tissue that stays, the noise of what is seen does not carry the arm away");

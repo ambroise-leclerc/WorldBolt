@@ -335,26 +335,109 @@ enum class Anticipation : std::uint8_t {
     GoesOn, ///< In the frame the model predicts for a probe that goes on moving as it last did.
     Stays,  ///< In the frame the model predicts for a probe that stays: the arm is commanded from where it is.
     Tracks, ///< From where the cavity was seen in the frame of the arm over the last frames: a straight line in time.
+    Learns, ///< From the same places: by how each step followed from those before it so far, learned as the frames come.
 };
 
 /// The names of the ways to anticipate, as they are asked for.
 [[nodiscard]] constexpr std::string_view nameOf(Anticipation by) noexcept {
-    return by == Anticipation::GoesOn ? "moving" : by == Anticipation::Stays ? "staying" : "tracking";
+    return by == Anticipation::GoesOn ? "moving" : by == Anticipation::Stays ? "staying" : by == Anticipation::Tracks ? "tracking" : "learning";
 }
 [[nodiscard]] Result<Anticipation> anticipationNamed(std::string_view name) {
-    for (const Anticipation by : {Anticipation::GoesOn, Anticipation::Stays, Anticipation::Tracks}) {
+    for (const Anticipation by : {Anticipation::GoesOn, Anticipation::Stays, Anticipation::Tracks, Anticipation::Learns}) {
         if (name == nameOf(by)) {
             return by;
         }
     }
-    return fail(ErrorCode::InvalidArgument, std::format("'{}' is not a way to anticipate: moving, staying or tracking", name));
+    return fail(ErrorCode::InvalidArgument, std::format("'{}' is not a way to anticipate: moving, staying, tracking or learning", name));
 }
 /// The same, as a run says it.
 [[nodiscard]] constexpr std::string_view describe(Anticipation by) noexcept {
     return by == Anticipation::GoesOn  ? "in the frame predicted for a probe that goes on moving"
            : by == Anticipation::Stays ? "in the frame predicted for a probe that stays"
-                                       : "along a straight line through where it was over the last frames";
+           : by == Anticipation::Tracks ? "along a straight line through where it was over the last frames"
+                                       : "by how it moved so far, learned as the frames come";
 }
+/// Whether it goes by where the cavity was seen, and asks the model for no other frame.
+[[nodiscard]] constexpr bool followsPlaces(Anticipation by) noexcept { return by == Anticipation::Tracks || by == Anticipation::Learns; }
+
+/// Foresees a number seen again and again, by how each of its steps followed from the `order` steps before it so far:
+/// a weighted sum of them, whose weights are fitted by least squares on every step seen, held towards none.
+class StepsFollowed {
+public:
+    static constexpr std::size_t order = 12;
+    static constexpr std::size_t learnedFrom = 24; ///< Steps to fit on before anything is foreseen.
+
+    /// The number at `frame`. After a frame that was missed, its steps start again; what was learned stays.
+    void see(std::uint64_t frame, double value) {
+        if (last_ && frame == last_->first + 1) {
+            const double step = value - last_->second;
+            if (steps_.size() == order) {
+                for (std::size_t i = 0; i < order; ++i) {
+                    for (std::size_t j = 0; j < order; ++j) {
+                        products_[i * order + j] += steps_[i] * steps_[j];
+                    }
+                    targets_[i] += steps_[i] * step;
+                }
+                ++seen_;
+                steps_.erase(steps_.begin());
+            }
+            steps_.push_back(step);
+        } else {
+            steps_.clear();
+        }
+        last_ = std::pair{frame, value};
+    }
+
+    /// How far the number is expected to go in `ahead` more frames, or nothing until enough was seen.
+    [[nodiscard]] std::optional<double> expected(std::uint32_t ahead) const {
+        if (seen_ < learnedFrom || steps_.size() < order) {
+            return std::nullopt;
+        }
+        double diagonal = 0.0;
+        for (std::size_t i = 0; i < order; ++i) {
+            diagonal += products_[i * order + i];
+        }
+        if (!(diagonal > 0.0)) {
+            return 0.0; // it never moved
+        }
+        // Least squares by elimination, on a matrix that the hold keeps positive.
+        std::array<double, order * order> matrix = products_;
+        std::array<double, order> weights = targets_;
+        for (std::size_t i = 0; i < order; ++i) {
+            matrix[i * order + i] += 1e-3 * diagonal;
+        }
+        for (std::size_t pivot = 0; pivot < order; ++pivot) {
+            for (std::size_t row = pivot + 1; row < order; ++row) {
+                const double part = matrix[row * order + pivot] / matrix[pivot * order + pivot];
+                for (std::size_t column = pivot; column < order; ++column) {
+                    matrix[row * order + column] -= part * matrix[pivot * order + column];
+                }
+                weights[row] -= part * weights[pivot];
+            }
+        }
+        for (std::size_t row = order; row-- > 0;) {
+            for (std::size_t column = row + 1; column < order; ++column) {
+                weights[row] -= matrix[row * order + column] * weights[column];
+            }
+            weights[row] /= matrix[row * order + row];
+        }
+        std::vector<double> steps = steps_;
+        double gone = 0.0;
+        for (std::uint32_t frame = 0; frame < ahead; ++frame) {
+            const double next = std::inner_product(weights.begin(), weights.end(), steps.end() - static_cast<std::ptrdiff_t>(order), 0.0);
+            gone += next;
+            steps.push_back(next);
+        }
+        return gone;
+    }
+
+private:
+    std::optional<std::pair<std::uint64_t, double>> last_;
+    std::vector<double> steps_; ///< The last ones, the oldest first.
+    std::array<double, order * order> products_{};
+    std::array<double, order> targets_{};
+    std::size_t seen_{0};
+};
 
 struct GuidanceStatistics {
     std::uint64_t frames{0};          ///< Frames received.
@@ -419,7 +502,7 @@ public:
             return {}; // the model is not ready: the arm keeps its command
         }
         std::optional<Frame> expected;
-        if (ahead() != 0 && by_ != Anticipation::Tracks) {
+        if (ahead() != 0 && !followsPlaces(by_)) {
             // The frame expected so many frames after the one being acquired, which the model has not observed.
             auto predicted = by_ == Anticipation::Stays ? further_->predictHeld(1 + ahead_) : further_->predict(1 + ahead_);
             if (!predicted) {
@@ -441,7 +524,7 @@ public:
         estimateErrors_ += std::abs(estimate - trueOffset);
         statistics_.meanAbsoluteEstimateErrorMetres = estimateErrors_ / static_cast<double>(statistics_.guided);
         // The cavity seen to the right means the probe is too far left: go right by that much.
-        const double further = ahead() != 0 && by_ == Anticipation::Tracks ? expectedDrift(frame, probe_->tipAt(frame) + estimate) : 0.0;
+        const double further = ahead() != 0 && followsPlaces(by_) ? expectedDrift(frame, probe_->tipAt(frame) + estimate) : 0.0;
         const double target = std::clamp(probe_->tipAt(frame) + gain_ * (estimate + further), -ProbeHolder::reachMetres, ProbeHolder::reachMetres);
         return probe_->holder().command(target);
     }
@@ -462,9 +545,16 @@ private:
     /// How far the cavity is expected to go in the frames the guidance looks further, from where it
     /// was seen: `at` now, in the frame of the arm, where the motion of the arm is not in it.
     [[nodiscard]] double expectedDrift(std::uint64_t frame, double at) {
+        // The last places are kept whatever foresees: a line goes through them whenever what was learned cannot say.
         seen_.emplace_back(static_cast<double>(frame), at);
         if (seen_.size() > trackedFrames) {
             seen_.erase(seen_.begin());
+        }
+        if (by_ == Anticipation::Learns) {
+            followed_.see(frame, at);
+            if (const auto learned = followed_.expected(ahead_)) {
+                return *learned;
+            }
         }
         if (seen_.size() < trackedFrames) {
             return 0.0;
@@ -490,6 +580,7 @@ private:
     std::uint32_t ahead_{0};
     Anticipation by_{Anticipation::GoesOn};
     std::vector<std::pair<double, double>> seen_; ///< The last frames in which the cavity was found, and where it was along the line.
+    StepsFollowed followed_;                      ///< How it moved so far, for a guidance that learns it.
     double metresPerColumn_;
     double gain_;
     GuidanceStatistics statistics_{};

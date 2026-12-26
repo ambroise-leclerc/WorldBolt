@@ -150,9 +150,11 @@ constexpr std::string_view trainUsage =
     "                      says; given several times, each guide is judged on each\n"
     "  --anticipate N      also judge each guide looking N frames further than the frame being\n"
     "                      acquired; once for each N\n"
-    "  --anticipate-by moving|staying|tracking\n"
+    "  --anticipate-by moving|staying|tracking|learning\n"
     "                      how: in the frame predicted for a probe that goes on moving (default) or\n"
-    "                      that stays, or along a line through where the cavity was over 8 frames\n"
+    "                      that stays, or along a line through where the cavity was over 8 frames,\n"
+    "                      or by how it moved so far, learned as the frames come: only with a model told\n"
+    "                      what the arm did, or the arm learns its own motion and runs away\n"
     "\n"
     "       worldbolt-train --score WEIGHTS... --on RECORDING...\n"
     "\n"
@@ -752,8 +754,8 @@ struct OnUnseen {
     if (!options.anticipate.empty()) {
         out << std::format("            looking further, the cavity is expected {}\n", describe(options.anticipateBy));
     }
-    if (options.anticipateBy == Anticipation::Tracks) {
-        // Followed along a line, the cavity is expected elsewhere even by a model that repeats its last frame.
+    if (followsPlaces(options.anticipateBy)) {
+        // Followed from place to place, the cavity is expected elsewhere even by a model that repeats its last frame.
         if (const auto further = anticipating(persistence, *reference); !further) {
             return std::unexpected(further.error());
         }
