@@ -32,7 +32,7 @@ const speclab::Register placedWhereComputed{"The graph of a session draws each b
             const Area where{10.0F, 20.0F, 900.0F, 420.0F};
             ConductedWith with;
             with.stream.geometry = {128, 128};
-            with.bricks = BricksShown{.bricks = {.patch = 8, .pixels = 64, .latent = 32, .encoderHidden = 128, .predictorInputs = 128, .predictorHidden = 128, .decoderHidden = 128},
+            with.bricks = BricksShown{.bricks = {.patch = 8, .pixels = 64, .seen = 64, .latent = 32, .encoderHidden = 128, .predictorInputs = 128, .predictorHidden = 128, .decoderHidden = 128},
                                       .geometry = {128, 128},
                                       .computedBy = "what computes them"};
             const auto moved = [](const DeviceDrawing& drawn, std::string_view label) { return std::ranges::count(drawn.rows, label, [](const auto& row) -> std::string_view { return row.first; }); };
@@ -220,7 +220,7 @@ const speclab::Register offersTheOutputs{"The graph of a session offers what it 
                                     "the arm is reached by what guides it, and moves the probe");
             }
             // The same with the bricks of a learned model, and everything in the view.
-            with.bricks = BricksShown{.bricks = {.patch = 8, .pixels = 64, .latent = 32, .encoderHidden = 128, .predictorInputs = 128, .predictorHidden = 128, .decoderHidden = 128}, .geometry = {128, 128}, .computedBy = "what computes them"};
+            with.bricks = BricksShown{.bricks = {.patch = 8, .pixels = 64, .seen = 64, .latent = 32, .encoderHidden = 128, .predictorInputs = 128, .predictorHidden = 128, .decoderHidden = 128}, .geometry = {128, 128}, .computedBy = "what computes them"};
             options.guide = GuideKind::Predicted;
             options.model = ModelKind::Learned;
             options.compare = ModelKind::Shift;
@@ -254,7 +254,7 @@ const speclab::Register offersThePredictors{"The graph of a session offers the m
                     options.compare = other;
                     const bool learned = kind == ModelKind::Learned;
                     const std::optional<BricksPlaced> placed = learned ? std::optional{BricksPlaced{.on = {BackendKind::Avx2, BackendKind::Avx2, BackendKind::Avx2}}} : std::nullopt;
-                    with.bricks = learned ? std::optional{BricksShown{.bricks = {.patch = 8, .pixels = 64, .latent = 32, .encoderHidden = 128, .predictorInputs = 128, .predictorHidden = 128, .decoderHidden = 128}, .geometry = {128, 128}, .computedBy = "what computes them"}} : std::nullopt;
+                    with.bricks = learned ? std::optional{BricksShown{.bricks = {.patch = 8, .pixels = 64, .seen = 64, .latent = 32, .encoderHidden = 128, .predictorInputs = 128, .predictorHidden = 128, .decoderHidden = 128}, .geometry = {128, 128}, .computedBy = "what computes them"}} : std::nullopt;
                     const GraphOffers offers = graphOffers(options, placed, {}, false, all, comparable);
                     Assertions::require(offers.rules.size() == 4 && offers.compared.size() == comparable.size() && std::ranges::count(offers.rules, true, &GraphOffer::joined) == (learned ? 0 : 1) && offers.learned && offers.learned->joined == learned,
                                         "one model runs, and it is not compared with itself");
@@ -323,7 +323,7 @@ const speclab::Register offersTheWeights{"The graph of a session shows the files
             // The lines in the colour of the storage that end on the left of each brick.
             ConductedWith with;
             with.stream.geometry = {128, 128};
-            with.bricks = BricksShown{.bricks = {.patch = 8, .pixels = 64, .latent = 32, .encoderHidden = 128, .predictorInputs = 128, .predictorHidden = 128, .decoderHidden = 128}, .geometry = {128, 128}, .computedBy = "what computes them"};
+            with.bricks = BricksShown{.bricks = {.patch = 8, .pixels = 64, .seen = 64, .latent = 32, .encoderHidden = 128, .predictorInputs = 128, .predictorHidden = 128, .decoderHidden = 128}, .geometry = {128, 128}, .computedBy = "what computes them"};
             options.weights = "somewhere/patch-predictor-v2.safetensors";
             const auto drawnOf = [&](const GraphOffers& offers) { return drawGraph(where, with, "a model", offers); };
             const auto reaches = [](const DeviceDrawing& drawn, float x, float from, float to) {
@@ -424,7 +424,7 @@ const speclab::Register writesTheGraph{"The graph of a session is written as tex
             options.guide = GuideKind::Predicted;
             options.compare = ModelKind::Linear;
             const std::vector comparable{ModelKind::Persistence, ModelKind::Linear};
-            const BricksShown shown{.bricks = {.patch = 8, .pixels = 64, .latent = 32, .encoderHidden = 128, .predictorInputs = 128, .predictorHidden = 128, .decoderHidden = 128}, .geometry = {128, 128}, .computedBy = "what computes them"};
+            const BricksShown shown{.bricks = {.patch = 8, .pixels = 64, .seen = 64, .latent = 32, .encoderHidden = 128, .predictorInputs = 128, .predictorHidden = 128, .decoderHidden = 128}, .geometry = {128, 128}, .computedBy = "what computes them"};
             StreamDescription stream;
             stream.name = "a \"simulated\" source";
             stream.geometry = {128, 128};
@@ -459,6 +459,13 @@ const speclab::Register writesTheGraph{"The graph of a session is written as tex
     arm -->|"moves the probe"| source
 )";
             Assertions::assertEqual(std::string{expected}, graphText(offers, stream, "a model", shown));
+            // An encoder that sees around its patches is given more than them, and the decoder is given the last frame apart, even on one backend.
+            BricksShown around = shown;
+            around.bricks.margin = 4;
+            around.bricks.seen = 256;
+            const std::vector<GraphMove> moves = graphMoves({.on = {BackendKind::Avx2, BackendKind::Avx2, BackendKind::Avx2}}, around);
+            Assertions::assertTrue(moves.size() == 5 && moves[0].what.contains("65536 numbers each") && moves[3].what.contains("the last frame once more") && moves[3].what.contains("16384 numbers"),
+                                   "what the encoder sees goes to it, and the frame to the decoder");
 
             Options file;
             file.source = SourceKind::Replay;

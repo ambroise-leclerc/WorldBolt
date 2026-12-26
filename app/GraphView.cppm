@@ -356,13 +356,14 @@ struct GraphMove {
 [[nodiscard]] std::vector<GraphMove> graphMoves(const BricksPlaced& placed, const BricksShown& shown) {
     const auto& on = placed.on;
     const std::size_t frame = shown.patches() * shown.bricks.pixels;
+    const std::size_t seen = shown.patches() * shown.bricks.seen;
     const std::size_t latents = shown.patches() * shown.bricks.latent;
     std::vector<GraphMove> moves;
-    moves.push_back({GraphMove::source, 1, std::format("the two last frames to the encoder, {} numbers each", frame), computesOnACard(on[0])});
+    moves.push_back({GraphMove::source, 1, std::format("the two last frames to the encoder, {} numbers each", seen), computesOnACard(on[0])});
     moves.push_back({1, 2, std::format("their latents to the predictor, {} numbers each", latents), on[0] != on[1]});
     moves.push_back({2, 3, std::format("the latents predicted to the decoder, {} numbers", latents), on[1] != on[2]});
-    if (on[2] != on[0]) {
-        // Where both are on one backend the last frame is there already.
+    if (on[2] != on[0] || shown.bricks.margin != 0) {
+        // Where both are on one backend the last frame is there already, unless the encoder was given more than its patches.
         moves.push_back({GraphMove::source, 3, std::format("the last frame once more, to the decoder, which adds the change to it, {} numbers", frame), computesOnACard(on[2])});
     }
     moves.push_back({3, GraphMove::given, std::format("the frame predicted to the program, {} numbers", frame), computesOnACard(on[2])});

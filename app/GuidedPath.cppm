@@ -139,11 +139,11 @@ constexpr std::size_t pathStations = 5;
             const std::size_t pixels = static_cast<std::size_t>(shown.geometry.width) * shown.geometry.height;
             station.figure = std::format("{} numbers a patch", b.latent);
             station.text = std::format("This model does not predict pixels from pixels. A frame of {} x {} is cut into {} patches of {} x {}; one encoder turns the "
-                                       "{} numbers of each patch into {}: that is the latent of the patch, what the model holds of it. The predictor gives the latent "
+                                       "{} numbers of each patch{} into {}: that is the latent of the patch, what the model holds of it. The predictor gives the latent "
                                        "of each patch in the frame to come from its latents in the last two frames{}, and the decoder turns that back into pixels. A "
                                        "frame of {} numbers is {} x {} = {} once encoded. A latent has no unit and no meaning of its own: only what the "
                                        "decoder makes of it can be compared with an image.",
-                                       shown.geometry.width, shown.geometry.height, patches, b.patch, b.patch, b.pixels, b.latent,
+                                       shown.geometry.width, shown.geometry.height, patches, b.patch, b.patch, b.seen, b.margin != 0 ? std::format(", with the {} pixels around it,", b.margin) : std::string{}, b.latent,
                                        b.toldTheMotion ? " and from how far the probe was moved" : "", pixels, patches, b.latent, patches * b.latent);
             station.look = "The panel Model draws these bricks. The panel Latents shows the latents of this session projected on two axes: press a patch of an image "
                            "to follow its own.";

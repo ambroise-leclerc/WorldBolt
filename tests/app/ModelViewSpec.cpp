@@ -77,7 +77,7 @@ const speclab::Register drawsBricks{"The view of a model joins its bricks as the
     return speclab::Test("APP-MODELVIEW-002")
         .Then("seven boxes and six links, each link from the edge of a box to the edge of the next; the words of each give the sizes of what it is and of what passes; a model told nothing says nothing of a motion; a view too small says so", [] {
             BricksShown shown;
-            shown.bricks = {.patch = 4, .pixels = 16, .latent = 10, .encoderHidden = 20, .predictorInputs = 44, .predictorHidden = 30, .decoderHidden = 24,
+            shown.bricks = {.patch = 4, .pixels = 16, .seen = 16, .latent = 10, .encoderHidden = 20, .predictorInputs = 44, .predictorHidden = 30, .decoderHidden = 24,
                             .toldTheMotion = true, .motionFeatures = 4};
             shown.geometry = {32, 24};
             shown.computedBy = "the Vulkan backend, on a card";
@@ -322,7 +322,7 @@ const speclab::Register saysWhoComputesEachBrick{"The view of a model says who c
                                    row(drawn, "What crosses"));
 
             const DeviceDrawing decoder = drawModel(where, shownBy({reference, reference, half}));
-            Assertions::assertTrue(crossing(decoder) == 1 && row(decoder, "What crosses").contains("the last frame is placed twice, 16384 numbers each time"), row(decoder, "What crosses"));
+            Assertions::assertTrue(crossing(decoder) == 1 && row(decoder, "What crosses").contains("the last frame is placed twice, 16384 numbers for the encoder and 16384 for the decoder"), row(decoder, "What crosses"));
             // Two backends of one kind are two backends.
             Assertions::assertTrue(shownBy({reference, reference, std::make_shared<const compute::ReferenceBackend>()}).crosses(1, 2), "what is told apart is the backend, not its name");
 
@@ -363,7 +363,7 @@ const speclab::Register drawsWhatPasses{"What passes between the bricks is drawn
                                    "a change is the mean over the pixels, with its sign");
 
             BricksShown shown;
-            shown.bricks = {.patch = 8, .pixels = 64, .latent = 10, .encoderHidden = 20, .predictorInputs = 40, .predictorHidden = 30, .decoderHidden = 24};
+            shown.bricks = {.patch = 8, .pixels = 64, .seen = 64, .latent = 10, .encoderHidden = 20, .predictorInputs = 40, .predictorHidden = 30, .decoderHidden = 24};
             shown.geometry = {24, 16};
             shown.computedBy = "the reference backend";
             const Area where{50.0F, 20.0F, 900.0F, 360.0F};

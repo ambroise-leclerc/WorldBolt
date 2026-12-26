@@ -63,6 +63,7 @@ std::pair<Conducted, ConductedWith> learnedSessionWithArm() {
     bricks.geometry = with.stream.geometry;
     bricks.bricks.patch = 8;
     bricks.bricks.pixels = 64;
+    bricks.bricks.seen = 64;
     bricks.bricks.latent = 24;
     bricks.bricks.encoderHidden = 48;
     bricks.bricks.predictorInputs = 96;
