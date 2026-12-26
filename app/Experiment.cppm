@@ -138,7 +138,7 @@ struct Experiment {
             }
         }
     }
-    add("--model", options.model == ModelKind::Persistence ? "persistence" : options.model == ModelKind::Linear ? "linear" : options.model == ModelKind::Learned ? "learned" : "shift");
+    add("--model", options.model == ModelKind::Persistence ? "persistence" : options.model == ModelKind::Linear ? "linear" : options.model == ModelKind::Learned ? "learned" : options.model == ModelKind::Filter ? "filter" : "shift");
     // Weights are part of the experiment of a learned model only: a window is given some to offer that model, and a
     // session of another model read none.
     if (options.model == ModelKind::Learned && !options.weights.empty()) {

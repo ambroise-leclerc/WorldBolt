@@ -12,6 +12,7 @@ import std;
 import worldbolt.core;
 import worldbolt.sources;
 import worldbolt.models;
+import worldbolt.models.filter;
 import worldbolt.models.learned;
 import worldbolt.compute.backend;
 import worldbolt.compute.plan;
@@ -88,6 +89,8 @@ public:
             }
         } else if (kind == ModelKind::Linear) {
             model = std::make_unique<LinearExtrapolationModel>();
+        } else if (kind == ModelKind::Filter) {
+            model = std::make_unique<FittedFilterModel>();
         } else if (kind == ModelKind::Shift) {
             return fail(ErrorCode::Unsupported, "shifted persistence is not available in the page yet: use the command line");
         } else {

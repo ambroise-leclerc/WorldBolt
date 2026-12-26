@@ -65,6 +65,29 @@ Guided by the frame just acquired, with no delay, which no model can do better t
 that frame: 0.195 mm, -0.013 ± 0.001 against persistence. What follows a ± is the standard error
 of the mean difference over the 16 seeds.
 
+### Against a filter fitted as the stream goes
+
+Persistence repeats the noise of the last frame, so a model can be below it by averaging the noise away and predict
+nothing. The fitted filter (`--model filter`, REQ-MOD-56) says what that gives: the next pixel as a weighted sum of the
+7 x 7 around it in the last two frames, fitted on the frames of the stream already observed. The same streams, on the
+198 frames both had predicted (`--compare filter`), measured on 2026-12-26:
+
+| Stream | Fitted filter | v6 | v7 |
+|---|---|---|---|
+| Simulated, probe still, seed 100 | 0.003101 | 13 % under it | 11 % under it |
+| Simulated, probe swept 5 mm in 4 s, seed 101 | 0.003717 | 31 % under it | 29 % under it |
+| Simulated, probe swept 8 mm in 3 s, seed 100 | 0.004954 | 48 % under it | 46 % under it |
+| Simulated, tissue that stays in place, probe swept 5 mm in 4 s, seed 100 | 0.001862 | 50 % under it | 45 % under it |
+| Simulated, scene 401, probe still, seed 401 | 0.002257 | 11 % under it | 9 % under it |
+| Synthetic, seed 100 | 0.002119 | 4 % under it | 7 % under it |
+
+So on simulated images these versions do more than average the noise: on the first of them, about 0.7 of what they gain
+on persistence is within reach of the filter, and the rest is not. Under a probe that moves they are told the motion, which
+the filter is not. **On acquired images it is the other way round**: version 8 is above the filter on the four sequences
+it was measured on ([restricted](restricted/README.md)).
+
+### What the figures of the versions say
+
 What these figures say and do not say:
 - **Told how the probe moves, a learned model is below shifted persistence**, the reference of its
   kind: by 7 % on tissue that stays in place, where there is little left to predict once the

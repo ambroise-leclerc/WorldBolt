@@ -38,6 +38,7 @@
 | `worldbolt.sources.dicom` | `src/sources/Dicom.cppm` | `sources_spec` |
 | `worldbolt.sources.simulated` | `src/sources/Simulated.cppm` | `sources_spec`, `cli.simulated` |
 | `worldbolt.models` | `src/models/Models.cppm` | `models_spec` |
+| `worldbolt.models.filter` | `src/models/Filter.cppm` | `models_spec` (MOD-FILTER-001, MOD-FILTER-002) |
 | `worldbolt.models.learned` | `src/models/Learned.cppm` | `models_spec`, `cli.learned` |
 | `worldbolt.models.vision` | `src/models/Vision.cppm` | `models_spec` (MOD-VISION-001 to MOD-VISION-008) |
 | `worldbolt.models.video` | `src/models/Video.cppm` | `models_spec` (MOD-VIDEO-001 to MOD-VIDEO-008) |
@@ -167,6 +168,13 @@ Measured on the development machine, one core: 10 ms a frame at 128 x 128, 26 ms
 **Reference predictors.** Persistence keeps the last frame. Linear extrapolation keeps the last
 two and predicts `last + (last - previous) * horizon`, clamped to [0, 1]. Both give the predicted
 frame the sequence number `last + horizon` and a time extrapolated from the last period.
+
+**The fitted filter.** A third reference learns, from the session alone. Each frame that comes says, at
+4,096 of its pixels spread over it, what a pixel became and what the 98 around it were in the two frames
+before; the products are summed over the frames and the 99 weights solved for by Cholesky, held towards
+none by a hair. A session scores a model before it observes, so the weights were never fitted on the frame
+they predict. It is what averaging the noise and following a motion of a few pixels give: a learned model
+that is not below it on a stream has not shown more than that.
 
 **Actions.** An action says how far the probe was moved between two frames. The session asks its
 `ActionSource` for the action that led to the frame it has just taken from the source, and tells

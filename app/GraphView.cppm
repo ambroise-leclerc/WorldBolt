@@ -32,7 +32,7 @@ constexpr std::array<std::pair<BackendKind, std::string_view>, 5> graphRows{{{Ba
                                                                             {BackendKind::Vulkan, "card\nVulkan"},
                                                                             {BackendKind::VulkanHalf, "card, Vulkan\n16-bit floats"}}};
 constexpr std::array<std::string_view, 3> graphBricks{"encoder", "predictor", "decoder"};
-constexpr float graphLeastWidth = 640.0F;
+constexpr float graphLeastWidth = 760.0F;
 constexpr float graphLeastHeight = 400.0F;
 /// The row of the storage, under those of the backends, and how many weights files it shows at most.
 constexpr std::size_t graphStorageRow = graphRows.size() + 1;
@@ -73,8 +73,12 @@ struct GraphGrid {
     static constexpr float lanes = 17.0F; ///< Above them, where the frames go over.
     static constexpr float feed = 9.0F;     ///< Between them, where they are fed.
     static constexpr float foot = 22.0F; ///< Under them: a line of words, and what comes back.
+    static constexpr std::size_t rules = 4; ///< Side by side over the three columns of the bricks.
     [[nodiscard]] Area rule(std::size_t which, bool compared) const noexcept {
-        const Area all = box(0, 1 + which);
+        Area all = box(0, 1);
+        const float width = (3.0F * columnWidth() + 2.0F * gap - static_cast<float>(rules - 1) * gap) / static_cast<float>(rules);
+        all.x += static_cast<float>(which) * (width + gap);
+        all.width = width;
         const float each = 0.5F * (all.height - lanes - feed - foot);
         return {all.x, all.y + lanes + (compared ? each + feed : 0.0F), all.width, each};
     }
@@ -144,7 +148,7 @@ struct GraphTrainer {
 /// What the graph of a session offers: what is joined, and what can be in its place or beside it.
 struct GraphOffers {
     std::vector<GraphOffer> sources;
-    std::vector<GraphOffer> rules;    ///< The predictors that learn nothing, three at most: the one that predicts is joined, when one does.
+    std::vector<GraphOffer> rules;    ///< The predictors that need no weights: the one that predicts is joined, when one does.
     std::vector<GraphOffer> compared; ///< The same, under it: the one run on the same frames to compare with is joined.
     std::optional<GraphOffer> learned{}; ///< The learned model, when there are weights for one.
     std::vector<GraphOffer> outputs;
@@ -193,8 +197,8 @@ constexpr std::string_view firstFile = "first";
     return outputs;
 }
 
-/// The predictors that learn nothing, in the order of their columns, by the words of their places.
-constexpr std::array<std::pair<ModelKind, std::string_view>, 3> graphRules{{{ModelKind::Persistence, "persistence"}, {ModelKind::Linear, "linear"}, {ModelKind::Shift, "shifted"}}};
+/// The predictors that learn nothing, in the order of their places, by the words of their places.
+constexpr std::array<std::pair<ModelKind, std::string_view>, GraphGrid::rules> graphRules{{{ModelKind::Persistence, "persistence"}, {ModelKind::Linear, "linear"}, {ModelKind::Filter, "filter"}, {ModelKind::Shift, "shifted"}}};
 
 /// The weights files a session can be given from its graph, those of the folder of its own: `files` as `weightsBeside` tells them. Each has
 /// for words what tells its name from the others. When there are too many, those around the one in force are kept.
@@ -662,7 +666,7 @@ struct GraphMove {
             }
         }
     }
-    const Area lastRule = grid.rule(2, true);
+    const Area lastRule = grid.rule(GraphGrid::rules - 1, true);
     words("press a place to join it", grid.left(1), lastRule.y + lastRule.height + 1.0F, lastRule.x + lastRule.width, bottomOfAll);
     if (!bricks) {
         const Area all = grid.bricks();
