@@ -235,6 +235,9 @@ export namespace worldbolt::app {
             return fail(ErrorCode::InvalidArgument, std::format("scene {} has room for {} cavities clear of each other, not {}: take another scene, or fewer", options.scene, config.others.size() + 1,
                                                                 options.cavities));
         }
+        if (options.secondPulsates) {
+            config = withSecondPulsating(config);
+        }
     }
     return config;
 }

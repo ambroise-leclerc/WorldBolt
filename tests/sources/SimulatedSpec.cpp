@@ -618,6 +618,220 @@ const speclab::Register severalCavitiesAreCarried{"Several cavities are each car
         .Execute();
 }};
 
+const speclab::Register twoCavitiesPulsate{"Two cavities pulsate, each by its own cycle, in tissue that keeps its area", "sources,unit", [] {
+    return speclab::Test("SRC-SIM-012")
+        .Then("small pieces of tissue keep their area, each hole has the area of its radius at every instant whatever the other does, tissue is where it was when both cycles are where they were, and close to where the flow of two sources would take it; in the frames each is found where it is carried, with its area", [] {
+            SimulatedUltrasoundConfig config;
+            config.geometry = {256, 256};
+            config.attenuation = 0.0;
+            config.noiseDecibels = -200.0;
+            config.framesPerSecond = 48.0;
+            config.cavityRadiusMetres = 0.006;
+            config.cavityPulsation = 0.25;
+            config.cavityLateralMetres = -0.008;
+            config.cavityDepthMetres = 0.020;
+            config.cyclesPerSecond = 1.0;
+            config.others = {{.radiusMetres = 0.005, .lateralMetres = 0.0095, .depthMetres = 0.020, .pulsation = 0.2, .cyclesPerSecond = 1.5, .cyclePhase = 0.3}};
+            const CarriedCavity& second = config.others[0];
+            double worstPiece = 0.0;
+            double worstHole = 0.0;
+            for (int instant = 0; instant < 24; ++instant) {
+                const double seconds = static_cast<double>(instant) / 12.0; // over two seconds: two cycles of the first, three of the second
+                const auto moved = [&](double across, double depth) { return carried(config, seconds, across, depth); };
+                // The area a polygon encloses, by the sum of the triangles of its sides.
+                const auto areaOf = [](const std::vector<std::pair<double, double>>& points) {
+                    double twice = 0.0;
+                    for (std::size_t i = 0; i < points.size(); ++i) {
+                        const auto& [x, z] = points[i];
+                        const auto& [nextX, nextZ] = points[(i + 1) % points.size()];
+                        twice += x * nextZ - nextX * z;
+                    }
+                    return std::abs(twice) / 2.0;
+                };
+                // A small square of tissue, wherever it is out of the two holes.
+                for (int column = 0; column < 12; ++column) {
+                    for (int row = 0; row < 12; ++row) {
+                        const double across = -0.019 + 0.0034 * column;
+                        const double depth = 0.001 + 0.0034 * row;
+                        if (std::hypot(across + 0.008, depth - 0.020) < 0.0063 || std::hypot(across - 0.0095, depth - 0.020) < 0.0053) {
+                            continue;
+                        }
+                        constexpr double side = 2e-5;
+                        const double area = areaOf({moved(across, depth), moved(across + side, depth), moved(across + side, depth + side), moved(across, depth + side)});
+                        worstPiece = std::max(worstPiece, std::abs(area / (side * side) - 1.0));
+                    }
+                }
+                // The edge of each hole: a circle at rest, and what the tissue makes of it.
+                const auto holeOf = [&](double across, double depth, double radius) {
+                    std::vector<std::pair<double, double>> edge;
+                    for (int i = 0; i < 3600; ++i) {
+                        const double angle = 2.0 * std::numbers::pi * i / 3600.0;
+                        edge.push_back(moved(across + radius * (1.0 + 1e-9) * std::cos(angle), depth + radius * (1.0 + 1e-9) * std::sin(angle)));
+                    }
+                    return areaOf(edge);
+                };
+                // By hand, the radii at that instant.
+                const double firstNow = 0.006 * (1.0 + 0.25 * std::sin(2.0 * std::numbers::pi * seconds));
+                const double secondNow = 0.005 * (1.0 + 0.2 * std::sin(2.0 * std::numbers::pi * (1.5 * seconds + 0.3)));
+                worstHole = std::max({worstHole, std::abs(holeOf(-0.008, 0.020, 0.006) / (std::numbers::pi * firstNow * firstNow) - 1.0),
+                                      std::abs(holeOf(0.0095, 0.020, 0.005) / (std::numbers::pi * secondNow * secondNow) - 1.0)});
+            }
+            std::println("two cavities that pulsate: a square of tissue changes its area by {:.1e} of it at most, and a hole is that of its radius within {:.1e}", worstPiece, worstHole);
+            Assertions::require(worstPiece < 1e-4, "tissue keeps its area: {}", worstPiece);
+            Assertions::require(worstHole < 1e-5, "each hole has the area of its radius: {}", worstHole);
+            // Both cycles are back where they were after two seconds: so is the tissue. Nothing drifts.
+            const auto [early, earlyDepth] = carried(config, 0.2, 0.001, 0.012);
+            const auto [late, lateDepth] = carried(config, 2.2, 0.001, 0.012);
+            Assertions::assertTrue(std::hypot(early - late, earlyDepth - lateDepth) < 1e-12, "tissue comes back where it was");
+
+            // The flow of two sources in a plane, each giving out the area its cavity gains, integrated from rest to an instant:
+            // another way to move tissue that keeps its area, where neither cavity comes before the other.
+            const auto flowed = [&](double across, double depth, double firstGrows, double secondGrows) {
+                struct Point {
+                    double x, z;
+                };
+                std::array<Point, 3> points{{{-0.008, 0.020}, {0.0095, 0.020}, {across, depth}}};
+                const auto velocity = [&](const std::array<Point, 3>& at) {
+                    std::array<Point, 3> v{};
+                    for (std::size_t i = 0; i < 3; ++i) {
+                        for (std::size_t source = 0; source < 2; ++source) {
+                            if (i != source) {
+                                const double x = at[i].x - at[source].x;
+                                const double z = at[i].z - at[source].z;
+                                const double grows = (source == 0 ? firstGrows : secondGrows) / 2.0 / (x * x + z * z); // d(r^2)/ds is what the square of the radius gains
+                                v[i].x += grows * x;
+                                v[i].z += grows * z;
+                            }
+                        }
+                    }
+                    return v;
+                };
+                constexpr int steps = 400;
+                for (int step = 0; step < steps; ++step) {
+                    const auto start = velocity(points);
+                    std::array<Point, 3> middle = points;
+                    for (std::size_t i = 0; i < 3; ++i) {
+                        middle[i].x += start[i].x * 0.5 / steps;
+                        middle[i].z += start[i].z * 0.5 / steps;
+                    }
+                    const auto half = velocity(middle);
+                    for (std::size_t i = 0; i < 3; ++i) {
+                        points[i].x += half[i].x / steps;
+                        points[i].z += half[i].z / steps;
+                    }
+                }
+                return std::pair{points[2].x, points[2].z};
+            };
+            SimulatedUltrasoundConfig both = config; // the two at their largest at the first instant
+            both.cyclePhase = 0.25;
+            both.others[0].cyclePhase = 0.25;
+            double farthest = 0.0;
+            double moves = 0.0;
+            for (int column = 0; column < 14; ++column) {
+                for (int row = 0; row < 14; ++row) {
+                    const double across = -0.0195 + 0.003 * column;
+                    const double depth = 0.0005 + 0.003 * row;
+                    if (std::hypot(across + 0.008, depth - 0.020) < 0.0062 || std::hypot(across - 0.0095, depth - 0.020) < 0.0052) {
+                        continue;
+                    }
+                    const auto [x, z] = carried(both, 0.0, across, depth);
+                    const auto [flowX, flowZ] = flowed(across, depth, 0.0075 * 0.0075 - 0.006 * 0.006, 0.006 * 0.006 - 0.005 * 0.005);
+                    farthest = std::max(farthest, std::hypot(x - flowX, z - flowZ));
+                    moves = std::max(moves, std::hypot(x - across, z - depth));
+                }
+            }
+            std::println("one law after the other, against the flow of two sources: {:.3f} mm apart at most, where tissue moves by up to {:.2f} mm", farthest * 1e3, moves * 1e3);
+            Assertions::require(farthest < 0.00015, "the two ways put a point {} mm apart at most", farthest * 1e3);
+
+            // In the frames: each cavity where the other puts it, at the four corners of the two cycles.
+            const auto over = [&](SimulatedUltrasoundConfig of, double left, double right) {
+                Dark mean;
+                for (std::uint64_t seed = 1; seed <= 8; ++seed) {
+                    of.seed = seed;
+                    const Dark one = darkIn(of, 0, left, right, 0.008, 0.032);
+                    mean.area += one.area / 8.0;
+                    mean.across += one.across / 8.0;
+                    mean.depth += one.depth / 8.0;
+                }
+                return mean;
+            };
+            for (const double firstEnd : {0.25, 0.75}) {
+                for (const double secondEnd : {0.25, 0.75}) {
+                    SimulatedUltrasoundConfig of = config;
+                    of.cyclePhase = firstEnd;
+                    of.others[0].cyclePhase = secondEnd;
+                    const double firstNow = firstEnd == 0.25 ? 0.0075 : 0.0045;
+                    const double secondNow = secondEnd == 0.25 ? 0.006 : 0.004;
+                    // The second is carried by the first, 17.5 mm from it at rest; the first by the second, from there.
+                    const double apart = std::sqrt(0.0175 * 0.0175 - 0.006 * 0.006 + firstNow * firstNow);
+                    const double pushed = std::sqrt(apart * apart - 0.005 * 0.005 + secondNow * secondNow);
+                    const double secondAt = -0.008 + apart;
+                    const double firstAt = secondAt - pushed;
+                    const double between = 0.5 * (firstAt + firstNow + secondAt - secondNow);
+                    const Dark one = over(of, -0.0199, between);
+                    const Dark other = over(of, between, 0.0199);
+                    std::println("first at {:.1f} mm of radius, second at {:.1f}: found {:+.2f} and {:+.2f} mm across, for {:+.2f} and {:+.2f}; {:.0f} and {:.0f} mm2 for {:.0f} and {:.0f}", firstNow * 1e3, secondNow * 1e3,
+                                 one.across * 1e3, other.across * 1e3, firstAt * 1e3, secondAt * 1e3, one.area * 1e6, other.area * 1e6, std::numbers::pi * firstNow * firstNow * 1e6,
+                                 std::numbers::pi * secondNow * secondNow * 1e6);
+                    Assertions::assertNear(firstAt, one.across, 0.0003, "the first is where the second pushes or draws it");
+                    Assertions::assertNear(secondAt, other.across, 0.0003, "the second is where the first does");
+                    Assertions::assertNear(0.020, one.depth, 0.0003, "the first stays at its depth");
+                    Assertions::assertNear(0.020, other.depth, 0.0003, "and so does the second");
+                    Assertions::assertNear(std::numbers::pi * firstNow * firstNow, one.area, 2.0 * std::numbers::pi * firstNow * 0.0006, "the first has the area of its radius");
+                    Assertions::assertNear(std::numbers::pi * secondNow * secondNow, other.area, 2.0 * std::numbers::pi * secondNow * 0.0006, "and the second that of its own");
+                }
+            }
+
+            double worstDrawn = 0.0;
+            // Drawn from the number of the scene: its cavities stay where they were, and the second is whole at its largest.
+            for (std::uint64_t number = 1; number <= 200; ++number) {
+                const SimulatedUltrasoundConfig still = withCavities(sceneOf(number), 3);
+                const SimulatedUltrasoundConfig scene = withSecondPulsating(still);
+                Assertions::require(scene.others.size() == still.others.size(), "no cavity is added to scene {}", number);
+                if (scene.others.empty()) {
+                    continue;
+                }
+                const CarriedCavity& drawn = scene.others[0];
+                Assertions::require(drawn.radiusMetres == still.others[0].radiusMetres && drawn.lateralMetres == still.others[0].lateralMetres && drawn.depthMetres == still.others[0].depthMetres &&
+                                        drawn.pulsation >= 0.08 && drawn.pulsation <= 0.28 && drawn.radiusMetres * drawn.pulsation <= 0.001 + 1e-15 && drawn.cyclesPerSecond >= 0.8 &&
+                                        drawn.cyclesPerSecond <= 1.8 && (scene.others.size() < 2 || scene.others[1].pulsation == 0.0) && withSecondPulsating(still).others == scene.others,
+                                    "the second cavity of scene {} pulsates where it was, the same each time, and the third does not", number);
+                // Every hole of it keeps the area it must have, over the cycles.
+                for (int instant = 0; instant < 10; ++instant) {
+                    const double seconds = 0.17 * instant;
+                    const TissueMotion motion{scene, seconds};
+                    const auto holeOf = [&](double across, double depth, double radius) {
+                        double twice = 0.0;
+                        auto [x, z] = motion.forward(across + radius, depth);
+                        for (int i = 1; i <= 1440; ++i) {
+                            const double angle = 2.0 * std::numbers::pi * i / 1440.0;
+                            const auto [nextX, nextZ] = motion.forward(across + radius * std::cos(angle), depth + radius * std::sin(angle));
+                            twice += x * nextZ - nextX * z;
+                            x = nextX;
+                            z = nextZ;
+                        }
+                        return std::abs(twice) / 2.0;
+                    };
+                    const double firstNow = cavityRadiusAt(scene, seconds);
+                    worstDrawn = std::max(worstDrawn, std::abs(holeOf(scene.cavityLateralMetres, scene.cavityDepthMetres, scene.cavityRadiusMetres) / (std::numbers::pi * firstNow * firstNow) - 1.0));
+                    for (const CarriedCavity& other : scene.others) {
+                        const double now = cavityRadiusAt(other, seconds);
+                        worstDrawn = std::max(worstDrawn, std::abs(holeOf(other.lateralMetres, other.depthMetres, other.radiusMetres) / (std::numbers::pi * now * now) - 1.0));
+                    }
+                }
+                Assertions::require(SimulatedUltrasoundSource::create(scene).has_value(), "and scene {} can be rendered", number);
+            }
+            std::println("in the scenes 1 to 200, every hole is that of its radius within {:.1e}", worstDrawn);
+            Assertions::require(worstDrawn < 1e-4, "every hole of every scene has the area it must have: {}", worstDrawn);
+            const std::string words = describeScene(withSecondPulsating(withCavities(sceneOf(3), 2)));
+            Assertions::assertTrue(words.contains("the tissue carries each of the two as the other changes") && !words.contains("does not pulsate"), words);
+            SimulatedUltrasoundConfig wrong = config;
+            wrong.others[0].pulsation = 1.0;
+            Assertions::assertTrue(!SimulatedUltrasoundSource::create(wrong).has_value() && second.pulsation == 0.2, "a cavity that would close is refused");
+        })
+        .Execute();
+}};
+
 const speclab::Register scenesAreDrawn{"A scene is drawn from its number, the same each time, and holds its cavity whole", "sources,unit", [] {
     return speclab::Test("SRC-SIM-009")
         .Then("scene 0 is the scene of today; every other number gives one scene, different from the others, within the ranges stated, that the source accepts", [] {

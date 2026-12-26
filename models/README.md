@@ -255,6 +255,26 @@ of 128 x 128, on the AVX2 backend, against persistence only. Measured on 2026-12
 Version 6 holds on the seven. The scenes are not those of the table above, but for 103 and 106: the
 two say nothing of what a third and a fourth cavity add.
 
+### With a second that pulsates
+
+The second cavity given a cycle of its own (`--second-pulsates`, ADR-016, point 12). The unseen scenes
+102 to 108, the probe still, 200 frames of 128 x 128, each scene with its number as seed, on the
+reference backend, against persistence only. Measured on 2026-12-26.
+
+| Scene | 102 | 103 | 104 | 105 | 106 | 107 | 108 |
+|---|---|---|---|---|---|---|---|
+| Second carried: persistence | 0.003713 | 0.001492 | 0.005960 | 0.003279 | 0.001748 | 0.002109 | 0.004837 |
+| Second carried: v6 | 0.002628 | 0.001361 | 0.004153 | 0.002319 | 0.001633 | 0.001593 | 0.003472 |
+| Second pulsates: persistence | 0.003743 | 0.002052 | 0.006064 | 0.003326 | 0.002027 | 0.002400 | 0.005386 |
+| Second pulsates: v6 | 0.002646 | 0.001741 | 0.004214 | 0.002355 | 0.001840 | 0.001759 | 0.003788 |
+| Version 6 under it by, second carried | 29.2 % | 8.7 % | 30.3 % | 29.3 % | 6.6 % | 24.5 % | 28.2 % |
+| Version 6 under it by, second pulsates | 29.3 % | 15.1 % | 30.5 % | 29.2 % | 9.3 % | 26.7 % | 29.7 % |
+
+Version 6, which never saw two things that move by themselves, holds on the seven. Both errors grow
+when the second pulsates, and that of persistence by as much or more, but on scene 105, where the
+two grow alike. It predicts patch by patch, and a patch at the edge of a cavity looks the same
+whichever cavity it is of: that may be why, and it was not measured. The probe was not swept.
+
 ## The candidates of a training
 
 A training measures its weights every so many steps, and writes those of its last step, or with

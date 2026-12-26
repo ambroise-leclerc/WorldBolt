@@ -65,6 +65,8 @@ struct Options {
     /// With the simulated source: how many cavities the scene has, those beside the first drawn from
     /// its number. They do not pulsate, and are carried by the tissue.
     std::size_t cavities{1};
+    /// The second of them pulsates too, by a cycle drawn from the number of the scene.
+    bool secondPulsates{false};
     /// A second predictor, which learns nothing, run on the same frames beside the model of the
     /// session. It changes nothing of what the session measures: it is how it is run, and no part
     /// of an experiment.
@@ -270,6 +272,8 @@ constexpr std::string_view usage =
     "                              does. A scene with no room for one is refused\n"
     "  --cavities N                with --source simulated, the scene has N cavities, from 1 to 4: one that\n"
     "                              pulsates and others as that of --second-cavity, which is --cavities 2\n"
+    "  --second-pulsates           with --second-cavity or --cavities, the second cavity pulsates too, by a\n"
+    "                              cycle of its own drawn from the number of the scene\n"
     "  --pulsation FRACTION        with --source simulated, how much the radius of the cavity changes,\n"
     "                              from 0, tissue that stays in place, to 0.5 (default: 0.2, or what the\n"
     "                              scene draws)\n"
@@ -814,6 +818,8 @@ template <typename Integer>
             options.scene = *scene;
         } else if (argument == "--second-cavity") {
             options.cavities = 2;
+        } else if (argument == "--second-pulsates") {
+            options.secondPulsates = true;
         } else if (argument == "--cavities") {
             const auto text = value();
             if (!text) { return std::unexpected(text.error()); }
@@ -1004,8 +1010,8 @@ template <typename Integer>
         if (options.backend == BackendKind::Fastest) {
             return fail(ErrorCode::InvalidArgument, "--video-ahead is used with --backend: a clip takes seconds, and nothing is measured to choose for it; --encoder-info with --encoder-video measures it");
         }
-        constexpr std::array<std::string_view, 21> used{"--video-ahead", "--video-clip", "--video-clips", "--video-phase", "--backend", "--adapter", "--by-parts", "--lane", "--source", "--input", "--modality",
-                                                        "--origin", "--window", "--seed", "--size", "--scene", "--second-cavity", "--cavities", "--pulsation", "--probe-sweep", "--probe-period"};
+        constexpr std::array<std::string_view, 22> used{"--video-ahead", "--video-clip", "--video-clips", "--video-phase", "--backend", "--adapter", "--by-parts", "--lane", "--source", "--input", "--modality",
+                                                        "--origin", "--window", "--seed", "--size", "--scene", "--second-cavity", "--cavities", "--second-pulsates", "--pulsation", "--probe-sweep", "--probe-period"};
         for (const std::string_view argument : arguments) {
             if (argument.starts_with("--") && !std::ranges::contains(used, argument)) {
                 return fail(ErrorCode::InvalidArgument, std::format("--video-ahead runs no session: it is used with a source, a backend and how the weights are read, not with {}", argument));
@@ -1148,6 +1154,9 @@ template <typename Integer>
                 return fail(ErrorCode::InvalidArgument, std::format("{} is not used with --robot: the guidance of the arm looks for one cavity, and was never tried with more", argument));
             }
         }
+    }
+    if (options.secondPulsates && options.cavities < 2) {
+        return fail(ErrorCode::InvalidArgument, "--second-pulsates is used with --second-cavity, or with two --cavities or more");
     }
     if (std::ranges::contains(arguments, std::string_view{"--second-cavity"}) && std::ranges::contains(arguments, std::string_view{"--cavities"})) {
         return fail(ErrorCode::InvalidArgument, "--second-cavity and --cavities both say how many cavities the scene has: give one");

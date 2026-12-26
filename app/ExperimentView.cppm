@@ -44,7 +44,7 @@ constexpr std::pair<double, double> sweepOffered{0.005, 4.0};
 /// answers and the one in force. A choice that the options do not allow is not offered: the scene
 /// of a source that is no simulation, the backend of a model that learned nothing.
 struct ExperimentChoice {
-    std::string id;    ///< "source", "recording", "scene", "cavities", "probe", "arm", "guide", "weights", "backend".
+    std::string id;    ///< "source", "recording", "scene", "cavities", "second", "probe", "arm", "guide", "weights", "backend".
     std::string label;
     std::vector<std::pair<std::string, std::string>> answers; ///< The value sent back, and its words. Empty: a button.
     std::string value; ///< The answer in force.
@@ -309,8 +309,11 @@ struct ExperimentOpened {
         choices.push_back(std::move(scene));
         choices.push_back({.id = "cavities",
                            .label = "Cavities",
-                           .answers = {{"1", "one, which pulsates"}, {"2", "two, the second carried by the tissue"}, {"3", "three, two of them carried"}, {"4", "four, three of them carried"}},
+                           .answers = {{"1", "one, which pulsates"}, {"2", "two"}, {"3", "three"}, {"4", "four"}},
                            .value = std::to_string(options.cavities)});
+        if (options.cavities > 1) {
+            choices.push_back({.id = "second", .label = options.secondPulsates ? "Keep the second cavity from pulsating" : "Let the second cavity pulsate", .answers = {}, .value = {}});
+        }
         choices.push_back({.id = "probe", .label = options.probeSweep ? "Keep the probe still" : "Sweep the probe", .answers = {}, .value = {}});
     }
     if (options.source == SourceKind::Simulated) {
@@ -415,6 +418,7 @@ constexpr std::array<std::pair<std::string_view, std::string_view>, 5> brickAnsw
         const Options plain;
         options.scene = plain.scene;
         options.cavities = plain.cavities;
+        options.secondPulsates = plain.secondPulsates;
         options.pulsation = plain.pulsation;
         options.probeSweep = plain.probeSweep;
         options.robot = plain.robot;
@@ -480,6 +484,7 @@ constexpr std::array<std::pair<std::string_view, std::string_view>, 5> brickAnsw
         // The arm holds the probe over the scene of ADR-007, with one cavity: it moves the probe itself.
         options.scene = plain.scene;
         options.cavities = plain.cavities;
+        options.secondPulsates = plain.secondPulsates;
         options.pulsation = plain.pulsation;
         options.probeSweep = plain.probeSweep;
         if (!options.robot && options.model == ModelKind::Shift) {
@@ -505,6 +510,9 @@ constexpr std::array<std::pair<std::string_view, std::string_view>, 5> brickAnsw
         options.pulsation.reset(); // a pulsation given for another scene is not this scene's
     } else if (id == "cavities") {
         options.cavities = static_cast<std::size_t>(value[0] - '0'); // one of the answers offered, which are digits
+        options.secondPulsates = options.secondPulsates && options.cavities > 1;
+    } else if (id == "second") {
+        options.secondPulsates = !options.secondPulsates;
     } else if (id == "probe") {
         options.probeSweep = options.probeSweep ? std::optional<std::pair<double, double>>{} : std::optional{sweepOffered};
         // Shifted persistence is the predictor of a probe that moves: over one that stays still it is plain persistence.

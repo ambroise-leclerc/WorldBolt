@@ -198,6 +198,16 @@ const speclab::Register scenesHaveASecondCavity{"A scene is run with a second ca
             Assertions::require(drive(**with, 3).has_value(), "and it runs");
             Assertions::assertTrue((*with)->metrics.statistics().meanSquaredError != (*without)->metrics.statistics().meanSquaredError, "its frames are other frames than those without it");
 
+            // The same two, the second with a cycle of its own.
+            options.secondPulsates = true;
+            auto both = prepareRun(options, nullptr);
+            Assertions::require(both.has_value() && drive(**both, 3).has_value(), "a scene whose two cavities pulsate must run");
+            Assertions::assertTrue((*both)->scene.source->description().name.ends_with("scene 3, with a second cavity that pulsates too") &&
+                                       summary(**both, options).contains("a second cavity of 3.3 mm of radius, +14.8 mm across and 32.0 mm deep at rest, whose radius changes by") &&
+                                       (*both)->metrics.statistics().meanSquaredError != (*with)->metrics.statistics().meanSquaredError,
+                                   summary(**both, options));
+            options.secondPulsates = false;
+
             // Among the first scenes, one with no room for a second cavity: it is refused, and says to take another.
             std::optional<std::uint64_t> full;
             for (std::uint64_t number = 1; number <= 200 && !full; ++number) {
