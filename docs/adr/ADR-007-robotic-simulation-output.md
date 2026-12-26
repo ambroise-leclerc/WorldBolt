@@ -186,6 +186,27 @@ looks as many frames further as the delay, and one more:
 - The learned versions were not judged with a delay on both drifts. One, version 5, was in part (regular drift, 2 frames late, 6 runs, along a line):
   0.205 mm looking 3 frames further, where persistence has 0.214 mm.
 
+*(added on 2026-12-26)* **A cavity that leaves the plane of the image is lost, and the arm waits.** Tissue does not move along the
+line of the arm only. With `--out-of-plane MM:SECONDS` it also drifts across the plane of the image: the plane cuts less of the cavity, a
+sphere of 8 mm of radius that pulsates (ADR-016, point 13), then none of it. The arm has no axis to follow it there. Persistence, 8 runs of 300
+frames, seeds 101 to 108, the drift along the line regular (4 mm, 4 s), that across the plane regular in 5 s; a guide that looks further
+looks 1 frame further; off centre along the line, on average, and at worst:
+
+| Across the plane | Frames with no cavity | Not guided | No further | Along a line | Learning |
+|---|---|---|---|---|---|
+| none | 0 of 300 | 2.55 mm, 4.0 | 0.20 mm, 0.6 | 0.12 mm, 0.6 | 0.12 mm, 0.6 |
+| 6 mm | 0 of 300 | 2.55 mm, 4.0 | 0.21 mm, 0.7 | 0.12 mm, 0.6 | 0.12 mm, 0.6 |
+| 8 mm | 44 of 300 | 2.55 mm, 4.0 | 0.41 mm, 2.9 | 0.26 mm, 2.7 | 0.27 mm, 2.8 |
+| 10 mm | 132 of 300 | 2.55 mm, 4.0 | 1.49 mm, 6.6 | 1.16 mm, 6.3 | 1.19 mm, 6.4 |
+| 14 mm | 176 of 300 | 2.55 mm, 4.0 | 1.95 mm, 7.0 | 1.75 mm, 7.1 | 1.75 mm, 7.2 |
+
+- **As long as the plane cuts the cavity, a smaller disc in other tissue is as good to guide by**: 6 mm out changes the mean by 0.005 mm at most.
+- **What is lost is lost while nothing is seen.** The guidance finds no cavity where there is none, but for a few frames as it leaves, and
+  keeps the last command: at worst the arm is then farther from the cavity than one that never moved.
+- Looking further helps up to the frame where the cavity is lost, and no guide goes on from there. One that learned how the tissue moves could:
+  **that was not tried**.
+- Over the uneven drift along the line (4 mm, 2.5 s) the same holds: learning, 0.22, 0.23, 0.50, 1.28 and 1.82 mm on the five rows.
+
 Two things in it were not expected. Guiding by the predicted frame of the simplest model costs
 little against guiding with no delay: the arm takes about three frames to settle, and that, not
 the frame of delay, is what limits it. And the model that is told the arm's motion guides *worse*
@@ -200,7 +221,7 @@ for persistence.
   a run with the arm says that nothing real is moved.
 - **ISO 14971.** A result in simulation can be misread as evidence that a guidance is safe on a
   patient (hazard H-32). The simulation has no contact, no force on tissue, no patient who moves
-  otherwise than as a sine, and an image model with one degree of freedom.
+  otherwise than as a sine, and an image model with one degree of freedom the arm can act on.
 - **IEC 62304 (SOUP).** MuJoCo is a large SOUP item: a physics engine distributed as a binary. It
   is pinned by its version and by the digest of its archive, and it is linked, so a build that
   has the arm does not start without it.

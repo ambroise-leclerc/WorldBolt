@@ -16,7 +16,8 @@
 //
 // It is a first-order model: one scattering, a beam that does not change with depth, a straight
 // path, a linear array. It has no refraction, no shadow behind a structure, no reverberation, no
-// harmonics and no elevation. Its speckle is physical in kind, and nothing measured on it says
+// harmonics, and of elevation only that a plane away from the cavity cuts less of it, in other
+// tissue: the beam has no thickness. Its speckle is physical in kind, and nothing measured on it says
 // anything about a clinical image.
 
 export module worldbolt.sources.simulated;
@@ -56,6 +57,7 @@ export namespace worldbolt {
 /// tissue, in metres, in the frame of the tissue.
 struct ProbePose {
     double lateralMetres{0.0};
+    double outOfPlaneMetres{0.0}; ///< How far the plane of the image is from the centres of the cavities, across that plane.
     bool operator==(const ProbePose&) const = default;
 };
 
@@ -114,6 +116,8 @@ struct SimulatedUltrasoundConfig {
     double pulseCycles{2.0};
     /// The width at half maximum of the beam, across.
     double beamWidthMetres{0.0012};
+    /// How far out of its plane the probe has to go to see wholly other scatterers.
+    double sliceMetres{0.003};
     /// What tissue takes from the wave, in decibels per centimetre travelled and per megahertz.
     double attenuation{0.5};
     /// The part of that loss the receiver's depth gain gives back: 1 gives back all of it, and
@@ -154,6 +158,11 @@ struct SimulatedUltrasoundConfig {
 [[nodiscard]] double cavityRadiusAt(const CarriedCavity& cavity, double seconds) noexcept {
     return cavity.pulsation != 0.0 ? cavity.radiusMetres * (1.0 + cavity.pulsation * std::sin(2.0 * std::numbers::pi * (cavity.cyclesPerSecond * seconds + cavity.cyclePhase)))
                                    : cavity.radiusMetres;
+}
+
+/// The radius of the disc a plane cuts in a sphere, `outOfPlane` from its centre: 0 when it does not reach it.
+[[nodiscard]] double sectionOf(double radius, double outOfPlane) noexcept {
+    return outOfPlane == 0.0 ? radius : std::sqrt(std::max(0.0, radius * radius - outOfPlane * outOfPlane));
 }
 
 /// The scene of a number: what `base` describes for 0, and for any other number a scene drawn
@@ -199,8 +208,11 @@ struct SimulatedUltrasoundConfig {
 /// other order, the two laws put a point elsewhere, by a little: the order is a choice of the model.
 class TissueMotion {
 public:
-    TissueMotion(const SimulatedUltrasoundConfig& config, double seconds) {
-        pulses_[count_++] = {.cavity = 0, .across = config.cavityLateralMetres, .depth = config.cavityDepthMetres, .rest = config.cavityRadiusMetres, .now = cavityRadiusAt(config, seconds)};
+    /// `outOfPlane` is how far the plane is from the centre of the first cavity, a sphere: what is said above is then of the
+    /// discs it cuts, at rest and now.
+    TissueMotion(const SimulatedUltrasoundConfig& config, double seconds, double outOfPlane = 0.0) {
+        pulses_[count_++] = {.cavity = 0, .across = config.cavityLateralMetres, .depth = config.cavityDepthMetres, .rest = sectionOf(config.cavityRadiusMetres, outOfPlane),
+                             .now = sectionOf(cavityRadiusAt(config, seconds), outOfPlane)};
         for (std::size_t i = 0; i < config.others.size() && count_ < pulses_.size(); ++i) {
             const CarriedCavity& other = config.others[i];
             if (other.pulsation != 0.0) {
@@ -381,6 +393,8 @@ class SimulatedUltrasoundSource final : public Source {
 public:
     /// The most samples the simulation takes in depth for one row of the image.
     static constexpr std::uint32_t maxSamplesPerRow = 64;
+    /// The farthest a probe is taken out of the plane of the cavities.
+    static constexpr double farthestOutOfPlane = 0.1;
 
     /// `motion` says where the probe is at each frame; without one the probe stays over the cavity.
     [[nodiscard]] static Result<std::unique_ptr<SimulatedUltrasoundSource>> create(const SimulatedUltrasoundConfig& config,
@@ -440,6 +454,12 @@ public:
                                                                    ProbePose pose) {
         if (auto checked = check(config); !checked) {
             return std::unexpected(checked.error());
+        }
+        if (!std::isfinite(pose.lateralMetres) || !std::isfinite(pose.outOfPlaneMetres) || std::abs(pose.outOfPlaneMetres) > farthestOutOfPlane) {
+            return fail(ErrorCode::InvalidArgument, "the probe is not at a place that can be seen from");
+        }
+        if (pose.outOfPlaneMetres != 0.0 && !config.others.empty()) {
+            return fail(ErrorCode::InvalidArgument, "out of the plane of its cavities, a scene has one: how several change together there is not modelled");
         }
         const std::size_t width = config.geometry.width;
         const std::size_t height = config.geometry.height;
@@ -512,7 +532,7 @@ public:
             field[(c + 1) * samples + k] += value * fx * (1.0 - fz);
             field[(c + 1) * samples + k + 1] += value * fx * fz;
         };
-        const Tissue tissue{config, time, index, dx, dz};
+        const Tissue tissue{config, time, index, dx, dz, pose.outOfPlaneMetres};
         tissue.scatterers(firstX, firstX + static_cast<double>(columns) * dx, firstZ, firstZ + static_cast<double>(samples) * dz, place);
 
         // Across: every column of the image receives the scatterers its beam covers.
@@ -586,11 +606,17 @@ private:
     /// The tissue at one instant: where each of its points came from, and what it returns.
     class Tissue {
     public:
-        Tissue(const SimulatedUltrasoundConfig& config, double time, std::uint64_t frame, double dx, double dz)
+        Tissue(const SimulatedUltrasoundConfig& config, double time, std::uint64_t frame, double dx, double dz, double outOfPlane)
             : seed_{config.seed}, frame_{frame}, dx_{dx}, dz_{dz}, centreAcross_{config.cavityLateralMetres},
-              centreDepth_{config.cavityDepthMetres}, rest_{config.cavityRadiusMetres}, radius_{cavityRadiusAt(config, time)},
-              wall_{config.wallThicknessMetres}, wallGain_{std::pow(10.0, config.wallDecibels / 20.0)},
-              cavityGain_{std::pow(10.0, config.cavityDecibels / 20.0)}, others_{config.others}, motion_{config, time} {}
+              centreDepth_{config.cavityDepthMetres}, rest_{sectionOf(config.cavityRadiusMetres, outOfPlane)}, radius_{sectionOf(cavityRadiusAt(config, time), outOfPlane)},
+              wall_{config.wallThicknessMetres}, walled_{sectionOf(config.cavityRadiusMetres + config.wallThicknessMetres, outOfPlane)}, wallGain_{std::pow(10.0, config.wallDecibels / 20.0)},
+              cavityGain_{std::pow(10.0, config.cavityDecibels / 20.0)}, others_{config.others}, motion_{config, time, outOfPlane} {
+            const double slices = outOfPlane / config.sliceMetres;
+            slice_ = static_cast<std::int64_t>(std::floor(slices));
+            const double turned = (slices - std::floor(slices)) * std::numbers::pi / 2.0;
+            ofThis_ = std::cos(turned);
+            ofNext_ = outOfPlane == 0.0 ? 0.0 : std::sin(turned);
+        }
 
         /// Gives `place(x, z, strength)` every scatterer that is now inside the rectangle, in the
         /// frame of the tissue: `x` across from its origin and `z` under its surface.
@@ -622,7 +648,7 @@ private:
                     }
                     // Another cavity is a hole of the tissue at rest, with its wall: the tissue carries both.
                     bool inAnother = false;
-                    bool inAWall = atRest < rest_ + wall_;
+                    bool inAWall = atRest < walled_;
                     for (const CarriedCavity& other : others_) {
                         const double fromOther = std::hypot(restX - other.lateralMetres, restZ - other.depthMetres);
                         inAnother = inAnother || fromOther < other.radiusMetres;
@@ -633,7 +659,7 @@ private:
                     }
                     const double gain = inAWall ? wallGain_ : 1.0;
                     const auto [across, depth] = motion_.forward(restX, restZ);
-                    place(across, depth, gain * strength(seed_, i, j, 0));
+                    place(across, depth, gain * echoOf(i, j));
                 }
             }
             // What fills the cavity, in the cells of the same grid that are inside it now.
@@ -658,6 +684,13 @@ private:
         }
 
     private:
+        /// What the scatterer of a cell returns, seen from this plane. Every slice has scatterers of its own; between two, what
+        /// is seen turns from those of one to those of the other, so that its variance is the same everywhere.
+        [[nodiscard]] double echoOf(std::int64_t i, std::int64_t j) const noexcept {
+            const auto of = [&](std::int64_t slice) { return strength(slice == 0 ? seed_ : seed_ ^ scramble(0x511CEULL ^ static_cast<std::uint64_t>(slice)), i, j, 0); };
+            return ofNext_ == 0.0 ? of(slice_) : ofThis_ * of(slice_) + ofNext_ * of(slice_ + 1);
+        }
+
         /// A place inside a cell, from 0 to 1 along one axis, that depends only on its arguments.
         [[nodiscard]] static double within(std::uint64_t seed, std::int64_t a, std::int64_t b, std::uint64_t c) noexcept {
             return strength(seed ^ 0x9A7EULL, a, b, c) / 3.4641016151377544 + 0.5;
@@ -693,10 +726,14 @@ private:
         double rest_;
         double radius_;
         double wall_;
+        double walled_; ///< The radius of the first cavity with its wall, at rest, as the plane cuts it.
         double wallGain_;
         double cavityGain_;
         const std::vector<CarriedCavity>& others_; ///< Of the configuration, which outlives the frame that is rendered.
         TissueMotion motion_;
+        std::int64_t slice_{0};
+        double ofThis_{1.0};
+        double ofNext_{0.0};
     };
 
     SimulatedUltrasoundSource(const SimulatedUltrasoundConfig& config, std::shared_ptr<const ProbeMotion> motion)
@@ -712,8 +749,8 @@ private:
             return fail(ErrorCode::InvalidArgument, "the field of view and the frame rate of the simulated source must be positive");
         }
         if (!positive(config.centreFrequencyHertz) || !positive(config.speedOfSoundMetresPerSecond) || !positive(config.pulseCycles) ||
-            !positive(config.beamWidthMetres)) {
-            return fail(ErrorCode::InvalidArgument, "the frequency, the speed of sound, the pulse and the beam of the probe must be positive");
+            !positive(config.beamWidthMetres) || !positive(config.sliceMetres)) {
+            return fail(ErrorCode::InvalidArgument, "the frequency, the speed of sound, the pulse, the beam and the slice of the probe must be positive");
         }
         if (!std::isfinite(config.attenuation) || config.attenuation < 0.0 || !std::isfinite(config.depthGain) || config.depthGain < 0.0 ||
             config.depthGain > 1.0 || !std::isfinite(config.noiseDecibels) || !positive(config.dynamicRangeDecibels)) {

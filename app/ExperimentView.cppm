@@ -50,7 +50,7 @@ constexpr std::string_view noFurther = "0"; ///< The answer of a guidance that l
 /// answers and the one in force. A choice that the options do not allow is not offered: the scene
 /// of a source that is no simulation, the backend of a model that learned nothing.
 struct ExperimentChoice {
-    std::string id;    ///< "source", "recording", "scene", "cavities", "second", "probe", "arm", "drift", "guide", "ahead", "late", "weights", "backend".
+    std::string id;    ///< "source", "recording", "scene", "cavities", "second", "probe", "arm", "drift", "out", "guide", "ahead", "late", "weights", "backend".
     std::string label;
     std::vector<std::pair<std::string, std::string>> answers; ///< The value sent back, and its words. Empty: a button.
     std::string value; ///< The answer in force.
@@ -62,6 +62,10 @@ struct ExperimentChoice {
 [[nodiscard]] std::string aheadInWords(std::uint32_t frames, Anticipation by) {
     return frames == 0 ? std::string{"no further than the frame being acquired"} : std::format("{} frame{} further, {}", frames, frames == 1 ? "" : "s", describe(by));
 }
+
+/// The drifts across the plane of the image a window offers, as `--out-of-plane` takes them: the cavity, a sphere of 8 mm of
+/// radius that pulsates, is cut nearer to its edge, or left for a part of each cycle.
+constexpr std::array<std::string_view, 3> outOfPlaneOffered{"6:5", "10:5", "14:5"};
 
 /// How long a command takes to reach the arm, in words.
 [[nodiscard]] std::string lateInWords(std::uint32_t frames) {
@@ -359,6 +363,16 @@ struct ExperimentOpened {
                 drift.answers.emplace_back(drift.value, std::format("{}, as the command line asked", driftInBrief(options.drift)));
             }
             choices.push_back(std::move(drift));
+            if (options.cavities == 1) {
+                ExperimentChoice out{.id = "out", .label = "Out of the image plane", .answers = {{"none", "it stays in it"}}, .value = options.outOfPlane ? asAsked(*options.outOfPlane) : "none"};
+                for (const std::string_view name : outOfPlaneOffered) {
+                    out.answers.emplace_back(name, driftInBrief(driftNamed(name).value_or(TissueDrift{})));
+                }
+                if (!std::ranges::contains(out.answers, out.value, [](const auto& answer) { return answer.first; })) {
+                    out.answers.emplace_back(out.value, std::format("{}, as the command line asked", driftInBrief(*options.outOfPlane)));
+                }
+                choices.push_back(std::move(out));
+            }
             choices.push_back({.id = "guide",
                                .label = "Guided by",
                                .answers = {{"predicted", "the frame predicted"}, {"observed", "the frame just acquired"}, {"none", "nothing"}},
@@ -489,6 +503,7 @@ constexpr std::array<std::pair<std::string_view, std::string_view>, 5> brickAnsw
         options.anticipateBy = plain.anticipateBy;
         options.commandDelay = plain.commandDelay;
         options.drift = plain.drift;
+        options.outOfPlane = plain.outOfPlane;
     };
     // What was said of a file is said of that file only.
     const auto withoutFile = [&] {
@@ -547,6 +562,7 @@ constexpr std::array<std::pair<std::string_view, std::string_view>, 5> brickAnsw
         options.anticipateBy = plain.anticipateBy;
         options.commandDelay = plain.commandDelay;
         options.drift = plain.drift;
+        options.outOfPlane = plain.outOfPlane;
         // The arm holds the probe over the scene of ADR-007, with one cavity: it moves the probe itself.
         options.scene = plain.scene;
         options.cavities = plain.cavities;
@@ -574,6 +590,15 @@ constexpr std::array<std::pair<std::string_view, std::string_view>, 5> brickAnsw
             return std::unexpected(drift.error());
         }
         options.drift = *drift;
+    } else if (id == "out") {
+        options.outOfPlane.reset();
+        if (value != "none") {
+            const auto drift = outOfPlaneNamed(value);
+            if (!drift) {
+                return std::unexpected(drift.error());
+            }
+            options.outOfPlane = *drift;
+        }
     } else if (id == "ahead") {
         const std::size_t colon = value.find(':');
         std::uint32_t frames = 0;
@@ -671,7 +696,8 @@ constexpr std::array<std::pair<std::string_view, std::string_view>, 5> brickAnsw
     const StreamDescription& stream = with.stream;
     std::string source = std::format("the source\n{}\n\n{} x {}, {} data", stream.name, stream.geometry.width, stream.geometry.height, toString(stream.origin));
     if (options.source == SourceKind::Simulated) {
-        source += options.robot           ? std::format("\n\nits probe is held by the simulated arm; the tissue {}{}", describe(options.drift),
+        source += options.robot           ? std::format("\n\nits probe is held by the simulated arm; the tissue {}{}{}", describe(options.drift),
+                                                        options.outOfPlane ? std::format(", and across the plane of the image it {}", describe(*options.outOfPlane)) : std::string{},
                                                         options.commandDelay == 0 ? std::string{} : std::format("; a command reaches the arm {}", lateInWords(options.commandDelay)))
                   : options.probeSweep    ? std::format("\n\nits probe is swept {:g} mm to each side in {:g} s", options.probeSweep->first * 1e3, options.probeSweep->second)
                                           : std::string{"\n\nits probe stays still"};

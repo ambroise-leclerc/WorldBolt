@@ -304,6 +304,9 @@ struct Run {
             run->guidance->lookAhead(*run->chosen.model, options.anticipate, options.anticipateBy);
         }
         run->guidance->delayCommands(options.commandDelay);
+        if (run->scene.simulated) {
+            run->guidance->knowCavity(*run->scene.simulated);
+        }
         session.attach(*run->guidance);
     }
     if (!options.record.empty()) {
@@ -473,6 +476,11 @@ struct Run {
         const GuidanceStatistics& tracked = run.guidance->statistics();
         text += std::format("robot       {} (simulated: nothing real is moved)\n", run.scene.held->holder().description());
         text += std::format("tissue      {}\n", describe(options.drift));
+        if (options.outOfPlane) {
+            text += std::format("            and across the plane of the image it {}, where the arm cannot follow: the plane cut nothing of the cavity in {} of {} frames, "
+                                "and the guidance found one in {} of these\n",
+                                describe(*options.outOfPlane), tracked.uncut, tracked.frames, tracked.mistaken);
+        }
         if (options.commandDelay != 0) {
             text += std::format("commands    each reaches the arm {} frame{} after it is given\n", options.commandDelay, options.commandDelay == 1 ? "" : "s");
         }

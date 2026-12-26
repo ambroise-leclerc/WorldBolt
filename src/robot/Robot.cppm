@@ -296,13 +296,20 @@ private:
 /// lets the simulated time pass until that frame.
 class HeldProbe final : public ProbeMotion, public ActionSource {
 public:
-    HeldProbe(std::shared_ptr<ProbeHolder> holder, TissueDrift drift, double framesPerSecond)
-        : holder_{std::move(holder)}, drift_{drift}, framesPerSecond_{framesPerSecond} {}
+    /// `outOfPlane` is how the tissue drifts across the plane of the image, which the arm cannot follow: by default it does not.
+    HeldProbe(std::shared_ptr<ProbeHolder> holder, TissueDrift drift, double framesPerSecond, TissueDrift outOfPlane = {.amplitudeMetres = 0.0})
+        : holder_{std::move(holder)}, drift_{drift}, outOfPlane_{outOfPlane}, framesPerSecond_{framesPerSecond} {}
 
     /// The pose of the probe in the frame of the tissue: where the arm holds it, less where the
     /// tissue has drifted to.
     [[nodiscard]] ProbePose poseAt(std::uint64_t frame, double seconds) const override {
-        return {.lateralMetres = tipAt(frame) - tissueAt(seconds)};
+        return {.lateralMetres = tipAt(frame) - tissueAt(seconds), .outOfPlaneMetres = tissueOutOfPlaneAt(seconds)};
+    }
+
+    /// How far the tissue has drifted out of the plane of the image. The arm's own few hundredths of a millimetre are not in it.
+    [[nodiscard]] double tissueOutOfPlaneAt(double seconds) const {
+        const std::lock_guard lock{mutex_};
+        return outOfPlane_.drift().amplitudeMetres == 0.0 ? 0.0 : outOfPlane_.at(seconds);
     }
 
     /// Where the tissue has drifted to.
@@ -354,6 +361,7 @@ public:
 private:
     std::shared_ptr<ProbeHolder> holder_;
     mutable DriftFollowed drift_;
+    mutable DriftFollowed outOfPlane_;
     double framesPerSecond_;
     mutable std::mutex mutex_;
     mutable std::vector<double> tips_;
@@ -478,11 +486,30 @@ private:
     std::size_t seen_{0};
 };
 
+/// The drift across the plane of the image as a probe is given it: none when nothing was asked, with the seed of the session.
+/// An uneven one goes by the same cycles as the drift along the line when both have the same period, as one breath moves both.
+[[nodiscard]] TissueDrift outOfPlaneOf(const std::optional<TissueDrift>& asked, std::uint64_t seed) {
+    TissueDrift drift = asked.value_or(TissueDrift{.amplitudeMetres = 0.0});
+    drift.seed = seed;
+    return drift;
+}
+
+/// Reads a drift across the plane of the image, as `driftNamed` does: between 0, not included, and 50 mm to each side.
+[[nodiscard]] Result<TissueDrift> outOfPlaneNamed(std::string_view text) {
+    auto drift = driftNamed(text);
+    if (drift && !(drift->amplitudeMetres > 0.0 && drift->amplitudeMetres <= 0.05)) {
+        return fail(ErrorCode::InvalidArgument, std::format("'{}' does not take the cavity out of the plane by more than 0 mm and 50 mm at most", text));
+    }
+    return drift;
+}
+
 struct GuidanceStatistics {
     std::uint64_t frames{0};          ///< Frames received.
     std::uint64_t guided{0};          ///< Frames in which the cavity was found and the arm commanded.
     double meanAbsoluteOffsetMetres{0.0};  ///< Of the cavity from the centre of the image, over all frames: the truth, not the estimate.
     double worstAbsoluteOffsetMetres{0.0};
+    std::uint64_t uncut{0};           ///< Frames whose plane cut nothing of the cavity (`knowCavity`).
+    std::uint64_t mistaken{0};        ///< Of these, those in which a cavity was found all the same.
     double meanAbsoluteEstimateErrorMetres{0.0}; ///< Of the estimated offset against the true one of the same frame, over guided frames.
 };
 
@@ -520,6 +547,8 @@ public:
     /// Has every command reach the arm so many frames after the guidance gave it, as over a link and a controller that take
     /// time. 0, as it is without a word: at once. The guidance is not told: it still goes by where the arm is.
     void delayCommands(std::uint32_t frames) noexcept { late_ = frames; }
+    /// Tells what counts the frames, and not the guidance, which cavity the source shows: whether the plane of a frame cut it.
+    void knowCavity(const SimulatedUltrasoundConfig& config) { cavity_ = config; }
     [[nodiscard]] std::uint32_t commandDelay() const noexcept { return late_; }
 
     /// How many frames further than the one being acquired the guidance looks. 0: at that frame.
@@ -540,6 +569,9 @@ public:
         absoluteOffsets_ += std::abs(trueOffset);
         statistics_.meanAbsoluteOffsetMetres = absoluteOffsets_ / static_cast<double>(statistics_.frames);
         statistics_.worstAbsoluteOffsetMetres = std::max(statistics_.worstAbsoluteOffsetMetres, std::abs(trueOffset));
+
+        const bool uncut = cavity_ && sectionOf(cavityRadiusAt(*cavity_, seconds), probe_->tissueOutOfPlaneAt(seconds)) <= 0.0;
+        statistics_.uncut += uncut ? 1 : 0;
 
         // What was commanded so many frames ago reaches the arm now, whatever this frame shows.
         while (!onTheirWay_.empty() && onTheirWay_.front().first <= frame) {
@@ -582,6 +614,7 @@ public:
         const double estimate = before == 0 ? *columns * metresPerColumn_ : place - tip;
         last_->estimateMetres = estimate;
         ++statistics_.guided;
+        statistics_.mistaken += uncut ? 1 : 0;
         estimateErrors_ += std::abs(estimate - trueOffset);
         statistics_.meanAbsoluteEstimateErrorMetres = estimateErrors_ / static_cast<double>(statistics_.guided);
         // The cavity seen to the right means the probe is too far left: go right by that much.
@@ -639,6 +672,7 @@ private:
         return along / squares * static_cast<double>(ahead);
     }
 
+    std::optional<SimulatedUltrasoundConfig> cavity_;
     std::shared_ptr<HeldProbe> probe_;
     GuidanceFrame look_;
     const WorldModel* further_{nullptr};

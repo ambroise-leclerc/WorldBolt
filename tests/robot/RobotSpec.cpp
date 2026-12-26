@@ -765,4 +765,73 @@ const speclab::Register commandsComeLate{"A command that reaches the arm late le
         .Execute();
 }};
 
+const speclab::Register cavityLeavesThePlane{"A cavity that leaves the image plane is lost, and the arm keeps its last command until it is back", "robot,integration", [] {
+    return speclab::Test("ROB-GUIDE-005")
+        .Then("the probe is where the tissue is not, across the plane too; the plane cuts nothing of the cavity in the frames geometry says; the guidance finds it in almost none of these and asks nothing of the arm; and a tissue that stays in the plane is as it was", [] {
+            if (!ProbeHolder::create().has_value()) {
+                return; // this build has no arm: ROB-ARM-001 covers the refusal
+            }
+            struct Ran {
+                GuidanceStatistics statistics;
+                std::uint64_t uncut{0};      ///< By the geometry, frame by frame.
+                std::uint64_t movedBlind{0}; ///< Frames without a cavity found after which the arm was asked something else.
+                double farthest{0.0};
+            };
+            const auto run = [](std::optional<TissueDrift> away) {
+                auto arm = ProbeHolder::create();
+                Assertions::require(arm.has_value(), "the arm must be creatable");
+                SimulatedUltrasoundConfig config;
+                config.frameCount = 150; // one cycle of 5 seconds
+                const auto probe = std::make_shared<HeldProbe>(*arm, TissueDrift{}, config.framesPerSecond, outOfPlaneOf(away, 1));
+                auto source = SimulatedUltrasoundSource::create(config, probe);
+                Assertions::require(source.has_value(), "the source must be creatable");
+                PersistenceModel model;
+                Session session{**source, model};
+                session.setActions(*probe);
+                GuidanceSink guiding{probe, GuidanceFrame::Predicted, config.widthMetres / config.geometry.width, 1.0};
+                guiding.knowCavity(config);
+                Ran ran;
+                /// Looks at what the arm is asked before and after each frame.
+                class Watching final : public Sink {
+                public:
+                    Watching(GuidanceSink& guided, std::shared_ptr<HeldProbe> held, Ran& into) : guided_{guided}, held_{std::move(held)}, into_{into} {}
+                    Result<void> consume(const Step& step) override {
+                        const double before = held_->holder().commandedMetres();
+                        if (auto done = guided_.consume(step); !done) {
+                            return done;
+                        }
+                        const double seconds = static_cast<double>(step.observed.sequence()) / 30.0;
+                        const double across = held_->poseAt(step.observed.sequence(), seconds).outOfPlaneMetres;
+                        into_.farthest = std::max(into_.farthest, std::abs(across));
+                        into_.uncut += std::abs(across) >= 0.008 * (1.0 + 0.2 * std::sin(2.0 * std::numbers::pi * 1.2 * seconds)) ? 1U : 0U;
+                        into_.movedBlind += !guided_.last()->estimateMetres && held_->holder().commandedMetres() != before ? 1U : 0U;
+                        return {};
+                    }
+                    Result<void> finish() override { return {}; }
+
+                private:
+                    GuidanceSink& guided_;
+                    std::shared_ptr<HeldProbe> held_;
+                    Ran& into_;
+                } watching{guiding, probe, ran};
+                session.attach(watching);
+                Assertions::require(session.run().has_value(), "the session must run");
+                ran.statistics = guiding.statistics();
+                return ran;
+            };
+            const Ran within = run(std::nullopt);
+            const Ran away = run(TissueDrift{.amplitudeMetres = 0.010, .periodSeconds = 5.0});
+            std::println("150 frames, persistence: {:.3f} mm off centre in the plane; out of it by 10 mm to each side, {:.3f} mm, {} frames that cut no cavity, found in {} of these", within.statistics.meanAbsoluteOffsetMetres * 1e3,
+                         away.statistics.meanAbsoluteOffsetMetres * 1e3, away.statistics.uncut, away.statistics.mistaken);
+            Assertions::assertTrue(within.farthest == 0.0 && within.statistics.uncut == 0 && within.statistics.guided == 149, "in the plane, it is found in every frame there is a prediction for");
+            Assertions::assertNear(0.010, away.farthest, 1e-4, "out of it as far as was asked");
+            Assertions::assertEqual(away.uncut, away.statistics.uncut);
+            Assertions::assertTrue(away.uncut > 40, "for a good part of the cycle there is nothing to see");
+            Assertions::assertTrue(away.statistics.mistaken <= 4, "and next to nothing is found there: the frame predicted is one late");
+            Assertions::assertEqual(std::uint64_t{0}, away.movedBlind);
+            Assertions::assertTrue(away.statistics.meanAbsoluteOffsetMetres > 3.0 * within.statistics.meanAbsoluteOffsetMetres, "the arm that waits loses the cavity along its line too");
+        })
+        .Execute();
+}};
+
 } // namespace

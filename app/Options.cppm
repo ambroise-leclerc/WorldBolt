@@ -89,6 +89,7 @@ struct Options {
     Anticipation anticipateBy{Anticipation::GoesOn}; ///< And how it finds where the cavity will be then.
     std::uint32_t commandDelay{0}; ///< With the arm guided: the frames a command takes to reach it.
     TissueDrift drift{}; ///< With the arm: how the tissue drifts under it. Its seed is that of the session.
+    std::optional<TissueDrift> outOfPlane{}; ///< With the arm: how the tissue also drifts across the plane of the image. Nothing: it stays in it.
     std::uint64_t frames{300};    ///< Steps to run; 0: until the source ends.
     std::uint64_t seed{1};
     bool ui{false};        ///< Serve the interface instead of printing a summary.
@@ -231,6 +232,10 @@ constexpr std::string_view usage =
     "                              with --robot, the tissue drifts MM millimetres to each side and back\n"
     "                              in SECONDS (default: 4:4), regularly (default), resting on one side as\n"
     "                              breathing does, or so with no two cycles alike\n"
+    "  --out-of-plane MM:SECONDS[:regular|resting|uneven]\n"
+    "                              with --robot, the tissue also drifts so across the plane of the\n"
+    "                              image, 50 mm at most: the plane cuts less of the cavity, a sphere of\n"
+    "                              8 mm of radius, then none of it. The arm cannot follow there\n"
     "  --backend fastest|reference|avx2|vulkan|half|vulkan-half\n"
     "                              what computes the learned predictor (default: fastest, the one on\n"
     "                              which a step is measured to be the fastest when the workshop starts)\n"
@@ -697,6 +702,12 @@ template <typename Integer>
             if (!drift) { return std::unexpected(drift.error()); }
             options.drift = *drift;
             driftGiven = true;
+        } else if (argument == "--out-of-plane") {
+            const auto text = value();
+            if (!text) { return std::unexpected(text.error()); }
+            const auto drift = outOfPlaneNamed(*text);
+            if (!drift) { return std::unexpected(drift.error()); }
+            options.outOfPlane = *drift;
         } else if (argument == "--probe-sweep") {
             const auto text = value();
             if (!text) { return std::unexpected(text.error()); }
@@ -1193,6 +1204,9 @@ template <typename Integer>
     }
     if ((driftGiven || guideGiven) && !options.robot) {
         return fail(ErrorCode::InvalidArgument, "--guide and --drift are only used with --robot");
+    }
+    if (options.outOfPlane && (!options.robot || options.cavities > 1)) {
+        return fail(ErrorCode::InvalidArgument, "--out-of-plane is only used with --robot, and with one cavity");
     }
     if (options.anticipate != 0 && (!options.robot || options.guide != GuideKind::Predicted)) {
         return fail(ErrorCode::InvalidArgument, "--anticipate is only used with --robot guided by what the model predicts");

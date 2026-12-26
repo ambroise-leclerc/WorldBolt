@@ -734,6 +734,9 @@ const speclab::Register scoresOnRecordings{"Weights are scored on recordings, be
                                        !parse({"--judge", "a.safetensors", "--anticipate-by", "staying"}).has_value() &&
                                        !parse({"--judge", "a.safetensors", "--anticipate", "1", "--anticipate-by", "guessing"}).has_value(),
                                    "--anticipate-by says how, and is only used with it");
+            Assertions::assertTrue(parse({"--judge", "a.safetensors", "--out-of-plane", "10:5"})->outOfPlane == TissueDrift{.amplitudeMetres = 0.010, .periodSeconds = 5.0} && !parse({"--judge", "a.safetensors"})->outOfPlane &&
+                                       !parse({"--judge", "a.safetensors", "--out-of-plane", "51:5"}).has_value() && !parse({"--score", "a.safetensors", "--on", "x.wbrec", "--out-of-plane", "10:5"}).has_value(),
+                                   "--out-of-plane is asked with a judging");
             Assertions::assertTrue(parse({"--judge", "a.safetensors", "--command-delay", "4"})->commandDelay == 4 && parse({"--judge", "a.safetensors"})->commandDelay == 0 &&
                                        !parse({"--judge", "a.safetensors", "--command-delay", "0"}).has_value() && !parse({"--judge", "a.safetensors", "--command-delay", "31"}).has_value() &&
                                        !parse({"--score", "a.safetensors", "--on", "x.wbrec", "--command-delay", "2"}).has_value(),

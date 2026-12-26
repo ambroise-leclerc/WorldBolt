@@ -122,7 +122,7 @@ const speclab::Register choicesAreCommandLines{"What a window offers of an exper
             Options replayed;
             replayed.source = SourceKind::Replay;
             replayed.input = "run.wbrec";
-            Assertions::assertTrue(ids(held) == std::vector<std::string>{"source", "arm", "drift", "guide", "ahead", "late"} && ids(replayed).empty() && !chosenIn(held, "scene", "3").has_value(), "the arm is guided over one scene, and a recording is what it is");
+            Assertions::assertTrue(ids(held) == std::vector<std::string>{"source", "arm", "drift", "out", "guide", "ahead", "late"} && ids(replayed).empty() && !chosenIn(held, "scene", "3").has_value(), "the arm is guided over one scene, and a recording is what it is");
 
             // The source: what only the simulated one has goes when it does.
             Options full = swept;
@@ -168,6 +168,14 @@ const speclab::Register choicesAreCommandLines{"What a window offers of an exper
             Assertions::assertTrue(chosen(ahead, "guide", "observed").guide == GuideKind::Observed && chosen(ahead, "guide", "observed").anticipate == 0 && chosen(ahead, "guide", "observed").anticipateBy == Anticipation::GoesOn &&
                                        chosen(ahead, "guide", "none").guide == GuideKind::None && chosen(ahead, "guide", "predicted").anticipate == 2,
                                    "only a guide that looks at a prediction looks further ahead");
+            // The tissue leaves the plane of the image, under an arm.
+            const Options away = chosen(arm, "out", "10:5");
+            Assertions::assertTrue(answer(arm, "out").value == "none" && away.outOfPlane == TissueDrift{.amplitudeMetres = 0.010, .periodSeconds = 5.0} && answer(away, "out").value == "10:5" &&
+                                       !chosen(away, "out", "none").outOfPlane && chosen(away, "guide", "none").outOfPlane.has_value() && !chosen(away, "arm", "").outOfPlane,
+                                   "how the tissue leaves the plane is chosen, and goes with the arm");
+            Options further = arm;
+            further.outOfPlane = TissueDrift{.amplitudeMetres = 0.012, .periodSeconds = 3.0, .pace = DriftPace::Uneven};
+            Assertions::assertTrue(answer(further, "out").answers.back().first == "12:3:uneven" && answer(further, "out").value == "12:3:uneven", "one the command line asked is among the answers");
             // A command takes time to reach an arm that is guided, whatever by.
             const Options late = chosen(arm, "late", "4");
             Assertions::assertTrue(answer(arm, "late").value == "0" && late.commandDelay == 4 && answer(late, "late").value == "4" && chosen(late, "late", "0").commandDelay == 0 && chosen(late, "guide", "observed").commandDelay == 4 &&

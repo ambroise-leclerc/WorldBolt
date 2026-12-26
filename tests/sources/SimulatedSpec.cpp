@@ -1001,6 +1001,80 @@ const speclab::Register scenesAreDrawn{"A scene is drawn from its number, the sa
         .Execute();
 }};
 
+const speclab::Register leavesThePlane{"A probe out of the plane of the cavity cuts less of it, then none, in other tissue", "sources,unit", [] {
+    return speclab::Test("SRC-SIM-014")
+        .Then("the disc that is seen has the area a plane cuts in a sphere; past its radius there is uniform tissue as bright as any; the tissue of a probe one slice away is other tissue, that of one half as far has half of its intensity in common; and what cannot be seen from is refused", [] {
+            // The area that is dark: the cavity returns 30 dB less than the tissue, and each pixel says which it is by its mean over eight seeds.
+            const auto radiusSeen = [](double away) {
+                SimulatedUltrasoundConfig config;
+                config.geometry = {256, 256};
+                config.cavityPulsation = 0.0;
+                config.wallThicknessMetres = 0.0;
+                config.attenuation = 0.0;
+                config.noiseDecibels = -200.0;
+                std::vector<double> mean(256 * 256);
+                for (std::uint64_t seed = 1; seed <= 8; ++seed) {
+                    config.seed = seed;
+                    const auto envelope = envelopeOf(config, 0, {.outOfPlaneMetres = away});
+                    for (std::size_t i = 0; i < mean.size(); ++i) {
+                        mean[i] += static_cast<double>(envelope[i]) / 8.0;
+                    }
+                }
+                const double half = std::sqrt(std::numbers::pi / 2.0) / 2.0;
+                const double pixel = config.widthMetres / 256.0 * config.depthMetres / 256.0;
+                return std::sqrt(static_cast<double>(std::ranges::count_if(mean, [&](double value) { return value < half; })) * pixel / std::numbers::pi);
+            };
+            const double whole = radiusSeen(0.0);
+            const double cut = radiusSeen(0.005);
+            const double other = radiusSeen(-0.005);
+            const double small = radiusSeen(0.007);
+            const double none = radiusSeen(0.0085);
+            std::println("a sphere of 8 mm seen with a radius of {:.2f} mm, {:.2f} mm from 5 mm away, {:.2f} mm from 7 mm, {:.2f} mm from 8.5 mm", whole * 1e3, cut * 1e3, small * 1e3, none * 1e3);
+            Assertions::assertNear(0.008, whole, 0.0004, "in the plane of its centre, its radius");
+            Assertions::assertNear(std::sqrt(0.008 * 0.008 - 0.005 * 0.005), cut, 0.0004, "5 mm away, that of the disc the plane cuts");
+            Assertions::assertNear(cut, other, 0.0004, "as much on the other side");
+            Assertions::assertNear(std::sqrt(0.008 * 0.008 - 0.007 * 0.007), small, 0.0004, "and 7 mm away");
+            Assertions::assertTrue(none < 0.0010, "past its radius nothing is seen of it");
+
+            // Tissue: as bright from everywhere, and other tissue from a slice away.
+            const SimulatedUltrasoundConfig tissue = uniformTissue();
+            const auto here = envelopeOf(tissue);
+            const auto alike = [&](double away) {
+                const auto there = envelopeOf(tissue, 0, {.outOfPlaneMetres = away});
+                Assertions::assertNear(std::sqrt(std::numbers::pi / 2.0), meanOver(there, 256, 0, 0, 256, 256), 0.04, "tissue is as bright from there");
+                std::array<double, 5> sums{};
+                for (std::size_t i = 0; i < here.size(); ++i) {
+                    const double a = static_cast<double>(here[i]) * static_cast<double>(here[i]);
+                    const double b = static_cast<double>(there[i]) * static_cast<double>(there[i]);
+                    sums[0] += a;
+                    sums[1] += b;
+                    sums[2] += a * a;
+                    sums[3] += b * b;
+                    sums[4] += a * b;
+                }
+                const double n = static_cast<double>(here.size());
+                return (sums[4] / n - sums[0] / n * sums[1] / n) / std::sqrt((sums[2] / n - sums[0] / n * sums[0] / n) * (sums[3] / n - sums[1] / n * sums[1] / n));
+            };
+            const double halfway = alike(tissue.sliceMetres / 2.0);
+            const double apart = alike(tissue.sliceMetres);
+            const double farther = alike(2.5 * tissue.sliceMetres);
+            std::println("intensity in common with the plane of the cavity: {:.3f} from half a slice away, {:.3f} from one, {:.3f} from two and a half", halfway, apart, farther);
+            // The echo keeps cos(45 degrees) of its amplitude at half a slice, and the intensity of speckle correlates as the square of it.
+            Assertions::assertNear(0.5, halfway, 0.08, "half of the intensity is in common");
+            Assertions::assertNear(0.0, apart, 0.08, "nothing is, from a slice away");
+            Assertions::assertNear(0.0, farther, 0.08, "nor from further");
+
+            SimulatedUltrasoundConfig two;
+            two.others.push_back({.radiusMetres = 0.003, .lateralMetres = 0.0155, .depthMetres = 0.034});
+            Assertions::assertTrue(SimulatedUltrasoundSource::render(two, 0).has_value() && !SimulatedUltrasoundSource::render(two, 0, {.outOfPlaneMetres = 0.001}).has_value(), "with two cavities a probe stays in their plane");
+            Assertions::assertTrue(!SimulatedUltrasoundSource::render({}, 0, {.outOfPlaneMetres = 0.2}).has_value() &&
+                                       !SimulatedUltrasoundSource::render({}, 0, {.outOfPlaneMetres = std::numeric_limits<double>::quiet_NaN()}).has_value() &&
+                                       !SimulatedUltrasoundSource::render({.sliceMetres = 0.0}, 0).has_value(),
+                                   "a place too far, one that is not a number and a slice of nothing are refused");
+        })
+        .Execute();
+}};
+
 const speclab::Register followsTheProbe{"What the probe sees depends on where it is", "sources,unit", [] {
     return speclab::Test("SRC-SIM-006")
         .Then("a probe moved by ten columns sees the same tissue ten columns away, and a source follows the motion it is given", [] {

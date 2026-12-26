@@ -42,6 +42,9 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
 - Version 8 of the patch predictor, the first trained on acquired images as well as simulated ones, in `models/restricted/`
   with the credit its licence asks for. On four volunteers it never saw it is below persistence, by 11 to 22 %; a linear filter
   fitted on the same images does better than it, and the document says so.
+- The tissue under the simulated arm can leave the plane of the image: `--out-of-plane MM:SECONDS`, in a session, in `worldbolt-train --judge`, in an
+  experiment and from the window. The plane cuts less of the cavity, then none of it, in other tissue (ADR-016); the arm, which cannot follow
+  there, keeps its last command until the cavity is back (ADR-007).
 - The commands of the simulated arm can reach it late: `--command-delay N`, in a session, in `worldbolt-train --judge`, in an experiment and from the
   window. A guide that learns how the tissue moves makes up for a part of it, and for none of 8 frames over an uneven drift (ADR-007).
 - The recent filter no longer goes astray several frames ahead: six frames ahead, on five volunteers it was not chosen on, its error goes from 0.0078 to

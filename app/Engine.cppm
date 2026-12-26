@@ -344,7 +344,7 @@ struct Scene {
         }
         TissueDrift drift = options.drift;
         drift.seed = options.seed;
-        scene.held = std::make_shared<HeldProbe>(std::move(*arm), drift, config.framesPerSecond);
+        scene.held = std::make_shared<HeldProbe>(std::move(*arm), drift, config.framesPerSecond, outOfPlaneOf(options.outOfPlane, options.seed));
         motion = scene.held;
     } else if (options.probeSweep) {
         const auto sweep = std::make_shared<SweepingProbe>(options.probeSweep->first, options.probeSweep->second);
