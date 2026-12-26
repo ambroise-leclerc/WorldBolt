@@ -891,7 +891,7 @@ private:
                      .tipMetres = holder.lateralMetres(),
                      .commandedMetres = holder.commandedMetres(),
                      .outOfPlaneMetres = holder.outOfPlaneMetres(),
-                     .tissueMetres = held.drift().at(frames > 0 ? static_cast<double>(frames - 1) / held.framesPerSecond() : 0.0),
+                     .tissueMetres = held.tissueAt(frames > 0 ? static_cast<double>(frames - 1) / held.framesPerSecond() : 0.0),
                      .reachMetres = ProbeHolder::reachMetres,
                      .imageMetres = run.scene.metresPerColumn * static_cast<double>(run.scene.source->description().geometry.width),
                      .imageDepthMetres = run.scene.simulated ? run.scene.simulated->depthMetres : 0.0,

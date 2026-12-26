@@ -124,6 +124,32 @@ const speclab::Register driftsAsBreathing{"The tissue can drift as breathing goe
         .Execute();
 }};
 
+const speclab::Register driftIsFollowed{"A drift followed over a session is where it is, early or late", "robot,unit", [] {
+    return speclab::Test("ROB-DRIFT-002")
+        .Then("at each pace, whatever the order of the times, before the start, and after a day, it gives what the drift gives to the last bit", [] {
+            for (const DriftPace pace : {DriftPace::Regular, DriftPace::Resting, DriftPace::Uneven}) {
+                const TissueDrift drift{.amplitudeMetres = 0.004, .periodSeconds = 2.5, .pace = pace, .seed = 7};
+                DriftFollowed followed{drift};
+                Assertions::assertTrue(followed.drift() == drift, "it is that drift");
+                for (int i = 0; i < 6000; ++i) {
+                    const double seconds = static_cast<double>(i) / 30.0;
+                    Assertions::require(followed.at(seconds) == drift.at(seconds), "in order, at {} s", seconds);
+                }
+                double at = 0.0; // the start of a cycle belongs to it
+                for (std::uint64_t cycle = 0; cycle < 40; ++cycle) {
+                    Assertions::require(followed.at(at) == drift.at(at), "where cycle {} starts", cycle);
+                    at += drift.lasting(cycle);
+                }
+                for (const double seconds : {86'400.0, 3.0, -1.0, 40'000.7, 0.0, 86'399.99}) {
+                    Assertions::require(followed.at(seconds) == drift.at(seconds), "in no order, at {} s", seconds);
+                }
+            }
+            DriftFollowed none{TissueDrift{.amplitudeMetres = 0.004, .periodSeconds = 1e-20, .pace = DriftPace::Uneven}};
+            Assertions::assertTrue(none.at(1.0) == 0.0 && TissueDrift{.pace = DriftPace::Uneven}.at(std::numeric_limits<double>::infinity()) == 0.0, "a period too short is no drift, and no time ends");
+        })
+        .Execute();
+}};
+
 const speclab::Register learnsHowItMoves{"Where a number goes is foreseen by how it moved so far", "robot,unit", [] {
     return speclab::Test("ROB-FOLLOW-001")
         .Then("nothing is foreseen until enough was seen; then a sine is, five frames ahead and where it turns too; one that never moves stays; and after a frame that was missed it is foreseen again once enough steps follow each other, with what was learned before", [] {
