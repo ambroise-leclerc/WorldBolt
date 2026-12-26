@@ -650,6 +650,10 @@ private:
     /// What a session is made of, as options of the command line: two that give the same are the same session started again.
     [[nodiscard]] static std::vector<std::pair<std::string, std::string>> madeOf(const Options& options) {
         auto made = experimentArguments(options);
+        if (options.model == ModelKind::Learned && options.planned()) {
+            // An experiment holds its plan beside its options: here it is one of them, whole when it is held, for two plans to be told apart.
+            made.emplace_back("--model-plan", options.modelPlanText.empty() ? options.modelPlan.string() : options.modelPlanText);
+        }
         if (options.compare) {
             made.emplace_back("--compare", std::string{toString(*options.compare)});
         }
@@ -667,7 +671,7 @@ private:
                     continue;
                 }
                 const auto& [option, value] = argument;
-                text += std::format("{}{}{}{}", text.empty() ? "" : " ", option, value.empty() ? "" : " ", value.contains('/') ? std::filesystem::path{value}.filename().string() : value);
+                text += std::format("{}{}{}{}", text.empty() ? "" : " ", option, value.empty() ? "" : " ", value.contains('\n') ? std::string{"of another experiment"} : value.contains('/') ? std::filesystem::path{value}.filename().string() : value);
             }
             return text.empty() ? std::string{"nothing"} : text;
         };

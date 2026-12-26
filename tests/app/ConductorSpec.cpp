@@ -479,6 +479,41 @@ const speclab::Register undoesWhatWasChanged{"What was changed in a conducted se
             Assertions::assertTrue(!refused.has_value() && refused.error().code == ErrorCode::Unsupported && conductor->state().kind == ModelKind::Linear, "a session that is recorded is not changed");
             Assertions::assertTrue(beat(*conductor) && conductor->endRecording().has_value() && conductor->undo().has_value(), "and is once its recording ended");
         })
+        .Then("the plan that says who computes the learned model is part of what a session is made of: another plan is a change, and is undone", [] {
+            const TempFile folder{"undone-plans"};
+            std::filesystem::create_directories(folder.path());
+            Options options;
+            options.source = SourceKind::Simulated;
+            options.geometry = {64, 64};
+            options.frames = 0;
+            options.model = ModelKind::Learned;
+            options.weights = weights;
+            // Two plans of one model, as two experiments would hold them.
+            std::array<std::string, 2> plans;
+            for (std::size_t at = 0; at < plans.size(); ++at) {
+                Options kept = options;
+                kept.bricks = at == 0 ? std::array{BackendKind::Reference, BackendKind::Half, BackendKind::Half} : std::array{BackendKind::Reference, BackendKind::Reference, BackendKind::Half};
+                kept.savePlan = folder.path() / std::format("{}.wbplan", at);
+                if (!prepareRun(kept, nullptr)) {
+                    return; // a backend this processor does not have
+                }
+                std::ifstream file{kept.savePlan};
+                plans[at].assign(std::istreambuf_iterator<char>{file}, {});
+            }
+            Assertions::require(!plans[0].empty() && plans[0] != plans[1], "two plans");
+            options.modelPlanText = plans[0];
+            const auto conductor = conducting(options);
+            if (!conductor) {
+                return;
+            }
+            const auto placed = [&] { return conductor->bricksPlaced()->on; };
+            const auto first = placed();
+            Options other = conductor->assembled();
+            other.modelPlanText = plans[1];
+            Assertions::require(conductor->open(other).has_value(), "an experiment that differs by its plan alone is opened");
+            Assertions::assertTrue(placed() != first && conductor->changes().toUndo == 1 && conductor->changes().undoes == "--model-plan of another experiment becomes --model-plan of another experiment", conductor->changes().undoes);
+            Assertions::assertTrue(conductor->undo().has_value() && placed() == first && conductor->redo().has_value() && placed() != first, "undone, and made again");
+        })
         .Execute();
 }};
 
