@@ -518,14 +518,22 @@ public:
         if (!columns) {
             return {}; // the cavity is not in view: the arm keeps its command
         }
-        const double estimate = *columns * metresPerColumn_;
+        const double tip = probe_->tipAt(frame);
+        // A model told nothing of the arm shows the cavity from where the probe was one frame before: that is where it
+        // was then, in the frame of the arm, and one more frame is to be foreseen. Taken as seen from where the probe
+        // is, the arm's own motion would be followed, and commanded again.
+        const bool byPlaces = ahead() != 0 && followsPlaces(by_);
+        const std::uint64_t before = !byPlaces || further_->usesActions() || frame == 0 ? 0 : 1;
+        const double place = probe_->tipAt(frame - before) + *columns * metresPerColumn_;
+        // What it goes by is what it says: how far the cavity is from the centre of the image, seen from where the probe is.
+        const double estimate = before == 0 ? *columns * metresPerColumn_ : place - tip;
         last_->estimateMetres = estimate;
         ++statistics_.guided;
         estimateErrors_ += std::abs(estimate - trueOffset);
         statistics_.meanAbsoluteEstimateErrorMetres = estimateErrors_ / static_cast<double>(statistics_.guided);
         // The cavity seen to the right means the probe is too far left: go right by that much.
-        const double further = ahead() != 0 && followsPlaces(by_) ? expectedDrift(frame, probe_->tipAt(frame) + estimate) : 0.0;
-        const double target = std::clamp(probe_->tipAt(frame) + gain_ * (estimate + further), -ProbeHolder::reachMetres, ProbeHolder::reachMetres);
+        const double offset = byPlaces ? place + expectedDrift(frame - before, place, ahead_ + static_cast<std::uint32_t>(before)) - tip : estimate;
+        const double target = std::clamp(tip + gain_ * offset, -ProbeHolder::reachMetres, ProbeHolder::reachMetres);
         return probe_->holder().command(target);
     }
 
@@ -542,9 +550,9 @@ private:
     /// How many of the last frames in which the cavity was found say where it is going.
     static constexpr std::size_t trackedFrames = 8;
 
-    /// How far the cavity is expected to go in the frames the guidance looks further, from where it
-    /// was seen: `at` now, in the frame of the arm, where the motion of the arm is not in it.
-    [[nodiscard]] double expectedDrift(std::uint64_t frame, double at) {
+    /// How far the cavity is expected to go in `ahead` frames from where it was seen at `frame`: `at`, in the frame of the
+    /// arm, where the motion of the arm is not in it.
+    [[nodiscard]] double expectedDrift(std::uint64_t frame, double at, std::uint32_t ahead) {
         // The last places are kept whatever foresees: a line goes through them whenever what was learned cannot say.
         seen_.emplace_back(static_cast<double>(frame), at);
         if (seen_.size() > trackedFrames) {
@@ -552,7 +560,7 @@ private:
         }
         if (by_ == Anticipation::Learns) {
             followed_.see(frame, at);
-            if (const auto learned = followed_.expected(ahead_)) {
+            if (const auto learned = followed_.expected(ahead)) {
                 return *learned;
             }
         }
@@ -571,7 +579,7 @@ private:
             along += (when - meanFrame) * (place - meanPlace);
             squares += (when - meanFrame) * (when - meanFrame);
         }
-        return along / squares * static_cast<double>(ahead_);
+        return along / squares * static_cast<double>(ahead);
     }
 
     std::shared_ptr<HeldProbe> probe_;

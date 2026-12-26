@@ -142,8 +142,30 @@ Same guides, same 16 seeds, 201 to 216:
 - **It runs away with a model that is not told the motion of the arm.** Persistence repeats a frame seen from where the arm
   was: the arm's own motion is taken for that of the tissue, then learned, and commanded again. It ends 5.6, 5.7, 6.3 and
   7.0 mm off centre on the four drifts one frame further, and 6 to 24 mm two frames further, where a line leaves 0.145 to 0.255 mm one frame
-  further. Nothing in the program refuses it: this is for a model that is told what the arm did.
+  further. *(corrected on the same day)* The guide was wrong, not the model: see below.
 - The worst frame is early, before anything was learned: 1.43 mm on the fastest drift.
+
+*(added on 2026-12-26)* **A model told nothing of the arm guides it too, once the guide knows from where it saw.** Such a
+model shows the cavity as it was seen from where the probe was one frame before. The guide took it as seen from where the
+probe is: the arm's own motion became that of the tissue. A model now says whether it uses what it is told
+(`WorldModel::usesActions`); for one that does not, the guide that follows places takes the cavity as where it was one frame before, and
+foresees one frame more. The other guides are as they were. Persistence, 16 runs, seeds 201 to 216, one frame further:
+
+| Persistence | Regular, 4 s | Resting, 4 s | Uneven, 4 s | Uneven, 2.5 s |
+|---|---|---|---|---|
+| Along a line, before | 0.145 mm | 0.162 mm | 0.172 mm | 0.255 mm |
+| Along a line, now | 0.121 mm | 0.165 mm | 0.180 mm | 0.348 mm |
+| Learning, before | 5.6 mm | 5.7 mm | 6.3 mm | 7.0 mm |
+| Learning, now | 0.121 mm | 0.141 mm | 0.154 mm | 0.226 mm |
+
+- **It is now what shifted persistence gives two frames further**, on the four drifts, to 0.001 mm: the two hold the same frame, and
+  differ only in who takes the arm's motion out. That is what says the guide is right.
+- **Along a line, persistence does worse than before where the drift is uneven and fast**: the mistake made it look less far, and a line
+  is wrong where the motion turns. It was right for a reason that was not one.
+- So what is said above, that a model has to be told the motion of the arm, held for this guide and not for the task. The figures above of persistence and
+  of linear extrapolation along a line are those of the guide as it was.
+- Linear extrapolation and the versions told nothing (1 to 3) predict part of the motion of the arm with that of the tissue: for
+  them one frame before is not quite where they saw from. None runs away, and version 2 left the cavity 0.3 mm off centre on the fastest drift, 4.4 mm at worst.
 
 Two things in it were not expected. Guiding by the predicted frame of the simplest model costs
 little against guiding with no delay: the arm takes about three frames to settle, and that, not

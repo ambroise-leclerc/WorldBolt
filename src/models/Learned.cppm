@@ -201,7 +201,7 @@ public:
     }
 
     /// Whether these weights are of the model that is told how the probe moves.
-    [[nodiscard]] bool usesActions() const noexcept { return withActions_; }
+    [[nodiscard]] bool usesActions() const noexcept override { return withActions_; }
     /// What one column covers across, as the model was last told. 0: not known.
     [[nodiscard]] double metresPerColumn() const noexcept { return metresPerColumn_; }
     /// Tells the model what one column of the stream it is given covers across. A number that is
