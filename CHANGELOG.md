@@ -42,6 +42,8 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
 - Version 8 of the patch predictor, the first trained on acquired images as well as simulated ones, in `models/restricted/`
   with the credit its licence asks for. On four volunteers it never saw it is below persistence, by 11 to 22 %; a linear filter
   fitted on the same images does better than it, and the document says so.
+- `worldbolt-train --judge` compares each guide that looks further with persistence that looks as far, seed by seed. On 32 seeds, versions 7 and 9 are nearer than
+  persistence with late commands, by 16 to 23 %, and farther out of the plane on a regular drift (ADR-007).
 - Versions 5, 7 and 9 judged as guides with commands that come late and with a cavity that leaves the image plane (ADR-007): 23 % nearer than persistence for
   version 9 in the first case, nothing clear in the second.
 - The view of the simulated arm says why the cavity is not seen and what the arm does meanwhile, and draws the cavity as the plane of the image cuts

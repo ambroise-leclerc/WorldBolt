@@ -245,6 +245,23 @@ of 240 frames, seeds 201 to 208 (`worldbolt-train --judge`). Off centre on avera
 - **Linear extrapolation runs away out of the plane**: 57 mm at worst on the regular drift, 41 mm on the uneven one. Why was not
   traced. The bound on what is foreseen is that of where the cavity was seen, truly or not: it does not hold a guide that sees it where it is not.
 
+*(added on 2026-12-26)* **Seed by seed, on 32 other seeds.** `worldbolt-train --judge` now says of each guide that looks further how it differs from persistence
+that looks as far, on the same seeds: the mean of the differences, give or take its standard error. Seeds 301 to 332, 240 frames, the conditions of the table above;
+a negative figure is nearer than persistence:
+
+| Condition | Persistence | Shifted persistence | Version 5 | Version 7 | Version 9 |
+|---|---|---|---|---|---|
+| Commands 4 frames late, regular drift | 0.287 mm | +0.043 ± 0.001 | +0.008 ± 0.003 | -0.047 ± 0.002 | **-0.061 ± 0.003** |
+| Commands 4 frames late, uneven drift of 2.5 s | 0.702 mm | -0.015 ± 0.004 | -0.078 ± 0.006 | -0.137 ± 0.005 | **-0.159 ± 0.005** |
+| 10 mm out of the plane, regular drift | **0.792 mm** | +0.043 ± 0.017 | +0.142 ± 0.027 | +0.075 ± 0.029 | +0.081 ± 0.025 |
+| 10 mm out of the plane, uneven drift of 2.5 s | 1.213 mm | +0.002 ± 0.016 | -0.084 ± 0.037 | -0.074 ± 0.035 | **-0.090 ± 0.030** |
+
+- **With late commands versions 7 and 9 are nearer than persistence on both drifts**, by 16 to 23 %, and by more than ten standard errors: what eight seeds left open on
+  the uneven drift is settled.
+- **Out of the plane, on the regular drift, the learned versions are farther than persistence**, by 9 to 18 %, by two and a half standard errors at least. Eight seeds did not tell it.
+- Out of the plane on the uneven drift they are nearer by 6 to 7 %, by two to three standard errors: that is little, with this many comparisons made.
+- Linear extrapolation out of the plane is at 10 to 11 mm on average.
+
 Two things in it were not expected. Guiding by the predicted frame of the simplest model costs
 little against guiding with no delay: the arm takes about three frames to settle, and that, not
 the frame of delay, is what limits it. And the model that is told the arm's motion guides *worse*
