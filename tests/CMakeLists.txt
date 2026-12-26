@@ -49,7 +49,7 @@ worldbolt_add_spec(compute_spec
     compute/EngineSpec.cpp)
 worldbolt_add_spec(recording_spec recording/RecordingSpec.cpp)
 worldbolt_add_spec(sources_spec sources/SourcesSpec.cpp sources/NiftiSpec.cpp sources/MetaImageSpec.cpp sources/InflateSpec.cpp sources/DicomSpec.cpp sources/PngSpec.cpp
-    sources/SimulatedSpec.cpp)
+    sources/SimulatedSpec.cpp sources/CameraSpec.cpp)
 worldbolt_add_spec(models_spec models/ModelsSpec.cpp models/FilterSpec.cpp models/LearnedSpec.cpp models/VisionSpec.cpp models/VideoSpec.cpp models/TermsSpec.cpp)
 target_compile_definitions(models_spec PRIVATE WORLDBOLT_MODELS_DIR="${PROJECT_SOURCE_DIR}/models"
                                              WORLDBOLT_FETCHED_WEIGHTS_DIR="${PROJECT_SOURCE_DIR}/.cache/weights")

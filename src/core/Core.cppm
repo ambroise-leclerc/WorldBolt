@@ -63,6 +63,7 @@ enum class Modality : std::uint8_t {
     Radiograph = 2,
     ComputedTomography = 3,
     MagneticResonance = 4,
+    Camera = 5, ///< What a camera sees by visible light: no medical image.
 };
 
 [[nodiscard]] constexpr std::string_view toString(Modality modality) noexcept {
@@ -72,6 +73,7 @@ enum class Modality : std::uint8_t {
     case Modality::Radiograph: return "radiograph";
     case Modality::ComputedTomography: return "computed tomography";
     case Modality::MagneticResonance: return "magnetic resonance";
+    case Modality::Camera: return "camera";
     }
     return "unknown";
 }

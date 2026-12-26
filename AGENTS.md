@@ -103,6 +103,8 @@ Warnings are errors.
 - **A simulated source is tested against what its physics predicts**, not against its own output
   ([ADR-016](docs/adr/ADR-016-simulated-ultrasound.md)): an image that looks right proved wrong by
   a factor of 1.85 once. Its data is `Simulated`, never `Synthetic` and never `Real`.
+- **Only `src/sources/CameraLinux.cpp` includes the video interface of the kernel.** A camera is opened only when its device is
+  named, and no image of one is committed or put in a document ([ADR-024](docs/adr/ADR-024-a-camera-as-a-source.md)).
 - **Only `src/robot/RobotMujoco.cpp` includes MuJoCo.** The arm is simulated: never describe a
   result of it as evidence about a real robot or a patient, and keep "nothing real is moved" in
   what a run prints ([ADR-007](docs/adr/ADR-007-robotic-simulation-output.md)).

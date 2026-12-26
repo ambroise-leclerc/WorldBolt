@@ -195,6 +195,8 @@ const speclab::Register everyOption{"Every option is read", "app,unit", [] {
             Assertions::require(stills.has_value() && stills->source == SourceKind::Png && stills->input == "loop/" && stills->modality == Modality::Ultrasound && stills->origin == Provenance::Simulated &&
                                     stills->window == std::pair{0.0, 100.0},
                                 "PNG images are a source, with the same");
+            const auto camera = parse({"--source", "camera", "--input", "/dev/video0", "--size", "64x48", "--record", "seen.wbrec"});
+            Assertions::require(camera.has_value() && camera->source == SourceKind::Camera && camera->input == "/dev/video0" && camera->geometry == FrameGeometry{64, 48}, "a camera is a source, named by its device");
             const auto plain = parse({"--source", "nifti", "--input", "head.nii"});
             Assertions::require(plain.has_value(), "a volume alone is valid");
             Assertions::assertTrue(plain->origin == Provenance::Real && plain->modality == Modality::Unknown && !plain->window,
@@ -372,6 +374,11 @@ const speclab::Register refusals{"A command line that cannot be honoured is refu
                 {"--source", "simulated", "--robot", "--guide", "none", "--command-delay", "2"},
                 {"--source", "mha"},
                 {"--source", "png"},
+                {"--source", "camera"},
+                {"--source", "camera", "--input", "/dev/video0", "--save-experiment", "e.wbexp"},
+                {"--source", "camera", "--input", "/dev/video0", "--modality", "ultrasound"},
+                {"--source", "camera", "--input", "/dev/video0", "--origin", "simulated"},
+                {"--source", "camera", "--input", "/dev/video0", "--robot"},
                 {"--source", "simulated", "--modality", "ultrasound"},
                 {"--encoder-heads", "6"},
                 {"--encoder-info", "e.safetensors", "--encoder-heads", "0"},

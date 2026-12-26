@@ -273,7 +273,7 @@ public:
         }
         const auto modality = static_cast<unsigned char>(fixed[16]);
         const auto origin = static_cast<unsigned char>(fixed[17]);
-        if (modality > static_cast<unsigned char>(Modality::MagneticResonance)) {
+        if (modality > static_cast<unsigned char>(Modality::Camera)) {
             return fail(ErrorCode::Format, std::format("'{}' declares an unknown modality {}", path.string(), modality));
         }
         if (origin > static_cast<unsigned char>(Provenance::Simulated)) {

@@ -44,6 +44,9 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   fitted on the same images does better than it, and the document says so.
 - `worldbolt-train --judge` compares each guide that looks further with persistence that looks as far, seed by seed. On 32 seeds, versions 7 and 9 are nearer than
   persistence with late commands, by 16 to 23 %, and farther out of the plane on a regular drift (ADR-007).
+- A camera joined to the machine as a source, on Linux: `--source camera --input /dev/video0` (ADR-024). Grey frames of the middle of its images, always the
+  newest, with its own numbers and times; no library is added.
+- A track of the roadmap for devices that are there: a camera, then a desktop arm, with the decision to take before anything is moved.
 - The panel of a session with the simulated arm says whether the cavity was found in the last frame, and what the arm does when it was not: until
   then only the view of the arm said it, which can be closed.
 - Versions 5, 7 and 9 judged as guides with commands that come late and with a cavity that leaves the image plane (ADR-007): 23 % nearer than persistence for
