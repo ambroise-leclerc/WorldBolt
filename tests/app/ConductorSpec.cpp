@@ -327,7 +327,7 @@ const speclab::Register restarts{"A conducted session is started again, with the
             if (!conductor) {
                 return;
             }
-            Assertions::assertTrue(conductor->offered() == std::vector{ModelKind::Persistence, ModelKind::Linear, ModelKind::Learned},
+            Assertions::assertTrue(conductor->offered() == std::vector{ModelKind::Persistence, ModelKind::Linear, ModelKind::Filter, ModelKind::Learned},
                                    "with weights the learned model can be chosen; shifted persistence needs a source that says how far a pixel is");
             Assertions::assertTrue(beat(*conductor), "the first frame");
             const auto firstFrame = conductor->pixels(View::Source, 128 + 2 * ShownSession::gap, 128 + 2 * ShownSession::gap);
@@ -395,7 +395,7 @@ const speclab::Register restarts{"A conducted session is started again, with the
             Options simulated;
             simulated.source = SourceKind::Simulated;
             if (const auto conductor = conducting(simulated)) {
-                Assertions::assertTrue(conductor->offered() == std::vector{ModelKind::Persistence, ModelKind::Linear, ModelKind::Shift},
+                Assertions::assertTrue(conductor->offered() == std::vector{ModelKind::Persistence, ModelKind::Linear, ModelKind::Filter, ModelKind::Shift},
                                        "the simulated source says how far a pixel is");
                 Assertions::assertTrue(conductor->restart(ModelKind::Shift).has_value() && conductor->state().kind == ModelKind::Shift,
                                        "shifted persistence is chosen");

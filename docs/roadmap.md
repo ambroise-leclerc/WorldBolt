@@ -23,7 +23,7 @@ judged by whether it brings that application closer, or gives it something true 
 | | Exists today | Shown to the user as |
 |---|---|---|
 | Sources | Synthetic pattern, simulated ultrasound in many scenes with a probe that moves, recordings, NIfTI, DICOM, MetaImage sequences, PNG images | Three images in the native window, the source in a window of its own |
-| Models | Persistence, linear extrapolation, shifted persistence, a patch predictor in eight versions | A choice in the window, its error with where it comes from, its bricks, its latents |
+| Models | Persistence, linear extrapolation, shifted persistence, a filter fitted as the stream goes, a patch predictor in eight versions | A choice in the window, its error with where it comes from, its bricks, its latents |
 | Engine | Its own: reference, AVX2, Vulkan and half-precision backends; the inventory of the machine, measured links, a plan of one executor, read lanes, a stream of events | A view of the machine in the window; a file of events |
 | Outputs | Measures, recordings, a simulated arm guided by the frames, an experiment as a file | A view of the arm in the window, and a window of its own |
 | Training | The workshop's own trainer, `worldbolt-train`, on the processor; a Python script for the first three versions | Started and followed from the window |

@@ -15,6 +15,7 @@ import worldbolt.terms;
 import worldbolt.events.file;
 import worldbolt.sources;
 import worldbolt.models;
+import worldbolt.models.filter;
 import worldbolt.models.learned;
 import worldbolt.compute.backend;
 import worldbolt.compute.tensor;
@@ -213,6 +214,9 @@ struct ChosenModel {
                          .accelerator = executor == "Vulkan" ? prepared->plan.executor.accelerator : std::nullopt,
                          .plan = prepared->kept};
         return ChosenModel{std::move(prepared->model), std::move(engine), learned, std::move(keep)};
+    }
+    if (options.model == ModelKind::Filter) {
+        return ChosenModel{std::make_unique<FittedFilterModel>(), {}, nullptr, std::nullopt};
     }
     if (options.model == ModelKind::Linear) {
         return ChosenModel{std::make_unique<LinearExtrapolationModel>(), {}, nullptr, std::nullopt};

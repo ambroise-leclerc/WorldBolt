@@ -28,6 +28,7 @@ inline std::string_view labelOf(ModelKind kind) {
     case ModelKind::Persistence: return "Persistence (the last frame)";
     case ModelKind::Linear: return "Linear extrapolation";
     case ModelKind::Learned: return "Learned patch predictor";
+    case ModelKind::Filter: return "Filter, fitted as the frames come";
     case ModelKind::Shift: return "Persistence, shifted by the probe's motion";
     }
     return "unknown";

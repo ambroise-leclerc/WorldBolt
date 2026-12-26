@@ -106,6 +106,11 @@ const speclab::Register restartStartsAgain{"A restart goes back to the first fra
             const StepView third = advance(*workbench);
             Assertions::assertTrue(third.hasPrediction, "the third step is scored");
             Assertions::assertEqual(1, third.scored);
+            Assertions::require(workbench->restart(ModelKind::Filter).has_value() && workbench->modelKind() == ModelKind::Filter, "the fitted filter can be chosen too");
+            Assertions::assertEqual("fitted filter", workbench->modelName());
+            (void)advance(*workbench);
+            (void)advance(*workbench);
+            Assertions::assertTrue(advance(*workbench).hasPrediction, "it predicts from the third step on, from two frames");
         })
         .Execute();
 }};

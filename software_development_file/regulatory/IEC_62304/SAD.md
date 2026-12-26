@@ -31,6 +31,7 @@ flowchart TB
         sources["worldbolt.sources"]
         recording["worldbolt.recording"]
         learned["worldbolt.models.learned"]
+        filter["worldbolt.models.filter"]
         vision["worldbolt.models.vision"]
         video["worldbolt.models.video"]
         transformer["worldbolt.models.transformer"]
@@ -43,6 +44,7 @@ flowchart TB
     main --> probe
     probe --> compute
     learned --> models
+    filter --> models
     learned --> compute
     learned --> terms
     terms --> core
@@ -102,6 +104,7 @@ flowchart TB
 | `worldbolt.sources.dicom` | A DICOM multi-frame image, or a folder of one series, as a stream (ADR-015) | core, sources |
 | `worldbolt.sources.simulated` | Ultrasound frames from a physical model: point scatterers, a pulse, a receiver; the pose of the probe as an input (ADR-016) | core, sources |
 | `worldbolt.models` | `WorldModel`; persistence; linear extrapolation; what a model may be told of an action, and shifted persistence, which uses one | core |
+| `worldbolt.models.filter` | A reference predictor fitted as the stream goes: the next pixel as a weighted sum of those around it in the last two frames | core, models |
 | `worldbolt.sources.metaimage` | A source that reads a MetaImage file frame by frame: elements that follow a header of text, compressed or not (ADR-019) | core, sources, sources.inflate |
 | `worldbolt.sources.png` | A source that reads a PNG image, or a folder of them as a series; greys only (ADR-023) | core, sources, sources.inflate |
 | `worldbolt.sources.inflate` | The decoder of the zlib format, for compressed MetaImage files and PNG images; it only reads (ADR-019, ADR-023) | core |

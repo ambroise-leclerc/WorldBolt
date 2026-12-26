@@ -242,12 +242,12 @@ const speclab::Register offersThePredictors{"The graph of a session offers the m
             with.stream.geometry = {128, 128};
             Options options;
             options.source = SourceKind::Simulated;
-            const std::array all{ModelKind::Persistence, ModelKind::Linear, ModelKind::Learned, ModelKind::Shift};
+            const std::array all{ModelKind::Persistence, ModelKind::Linear, ModelKind::Filter, ModelKind::Learned, ModelKind::Shift};
             const auto ends = [&](const DeviceDrawing& drawn, float x, Area box, std::uint32_t colour) {
                 return std::ranges::count_if(drawn.shapes, [&](const Shape& shape) { return shape.kind == Shape::Kind::Line && shape.colour == colour && shape.y0 == shape.y1 && shape.x1 == x && shape.y1 > box.y && shape.y1 < box.y + box.height; });
             };
             for (const ModelKind kind : all) {
-                std::vector<ModelKind> comparable{ModelKind::Persistence, ModelKind::Linear, ModelKind::Shift};
+                std::vector<ModelKind> comparable{ModelKind::Persistence, ModelKind::Linear, ModelKind::Filter, ModelKind::Shift};
                 std::erase(comparable, kind);
                 for (const std::optional<ModelKind> other : {std::optional<ModelKind>{}, std::optional{comparable.back()}}) {
                     options.model = kind;
@@ -256,7 +256,7 @@ const speclab::Register offersThePredictors{"The graph of a session offers the m
                     const std::optional<BricksPlaced> placed = learned ? std::optional{BricksPlaced{.on = {BackendKind::Avx2, BackendKind::Avx2, BackendKind::Avx2}}} : std::nullopt;
                     with.bricks = learned ? std::optional{BricksShown{.bricks = {.patch = 8, .pixels = 64, .latent = 32, .encoderHidden = 128, .predictorInputs = 128, .predictorHidden = 128, .decoderHidden = 128}, .geometry = {128, 128}, .computedBy = "what computes them"}} : std::nullopt;
                     const GraphOffers offers = graphOffers(options, placed, {}, false, all, comparable);
-                    Assertions::require(offers.rules.size() == 3 && offers.compared.size() == comparable.size() && std::ranges::count(offers.rules, true, &GraphOffer::joined) == (learned ? 0 : 1) && offers.learned && offers.learned->joined == learned,
+                    Assertions::require(offers.rules.size() == 4 && offers.compared.size() == comparable.size() && std::ranges::count(offers.rules, true, &GraphOffer::joined) == (learned ? 0 : 1) && offers.learned && offers.learned->joined == learned,
                                         "one model runs, and it is not compared with itself");
                     const std::vector<GraphPlace> places = graphPlaces(where, offers);
                     Assertions::require(std::ranges::count(places, std::string{"the learned model"}, [](const GraphPlace& place) { return place.offer.words; }) == (learned ? 0 : 1), "the learned model has a place until it runs: its bricks have theirs then");

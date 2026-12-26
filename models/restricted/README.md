@@ -61,6 +61,9 @@ Measured on 2026-12-26.
   the four, 0.78 on average, where version 8 has 0.78 to 0.88, 0.82 on average, on the same frames; with 5 x 5 pixels, 0.80; with 3 x 3, 0.84. This was computed by hand,
   outside the workshop, on one pair of frames in four. So what version 8 learned of these images is no more than
   what averaging the noise away gives: **nothing here shows that it predicts what the tissue does.**
+- **The workshop has that filter since**, fitted on the frames of the sequence itself as they come (`--model filter`): 0.74,
+  0.80, 0.73 and 0.82 of the error of persistence, in the order of the table, and version 8, told nothing of the motion, is
+  6 to 8 % above it on each; told the motion recorded, 16 to 28 % above (`--compare filter`, on the frames both had predicted, AVX2 backend).
 - On the whole images of the same sequences, black border included, it has 0.85, 0.93, 0.86 and 0.97 of the error of
   persistence, where version 6 has 5.4 to 6.4 times it (Vulkan backend).
 - **Told how the probe moves, it is worse than persistence**, 1.2 to 1.6 times its error on those whole images. The acquired

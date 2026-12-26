@@ -34,7 +34,9 @@ evaluation; VLA-JEPA names the specific fault, information leakage, and avoids i
    and its time since the start of the stream.
 5. Two **reference predictors** are part of the workshop and are not optional: persistence (the
    next frame is the last one) and linear extrapolation. A learned model's figures are reported
-   next to theirs on the same stream.
+   next to theirs on the same stream. *(added on 2026-12-26)* A third is fitted on the session
+   itself, a filter of the pixels around each in the last two frames: persistence repeats the
+   noise of a frame, so a model can be below it by averaging that noise and nothing else.
 6. New kinds of source, model or sink implement these interfaces. A change to an interface is a
    new ADR.
 
