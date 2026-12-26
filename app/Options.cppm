@@ -41,6 +41,9 @@ constexpr std::size_t mostCavitiesAsked = 4;
 struct Options {
     SourceKind source{SourceKind::Synthetic};
     ModelKind model{ModelKind::Persistence};
+    /// With a recording that tells how the probe moved: the session is told nothing of it. It is how `worldbolt-train --score`
+    /// measures what telling it changes; no option of `worldbolt` sets it, and an experiment does not hold it.
+    bool untold{false};
     std::filesystem::path input;  ///< Recording to replay, volume to read, or DICOM image or folder of one series.
     Modality modality{Modality::Unknown}; ///< Of a volume, which does not say it itself.
     Provenance origin{Provenance::Real};  ///< Of a volume: what its data was when it was produced.

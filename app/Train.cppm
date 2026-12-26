@@ -63,6 +63,8 @@ struct TrainOptions {
     /// With `--score` or `--judge`: each weights file is also computed with every tensor kept in
     /// 16-bit floats, and the two are compared (roadmap, E4).
     bool half{false};
+    /// With `--score`: each weights file is also scored told nothing of the motion the recordings tell.
+    bool untold{false};
     /// With `--judge`: each guide is also judged looking so many frames further than the one being
     /// acquired, against itself looking at that frame (ADR-007). Empty: none.
     std::vector<std::uint32_t> anticipate;
@@ -135,6 +137,7 @@ constexpr std::string_view trainUsage =
     "the actions it carries, beside those of persistence and of shifted persistence, and on how\n"
     "many recordings each is below both. The recordings are to be ones no training used.\n"
     "With --half, each weights file is also computed with every tensor kept in 16-bit floats.\n"
+    "With --untold, each is also told nothing of how the probe moved, on the recordings that tell it.\n"
     "\n"
     "       worldbolt-train --ahead WEIGHTS... --on RECORDING... [--horizon N]\n"
     "\n"
@@ -183,6 +186,8 @@ constexpr std::string_view trainUsage =
             options.keepCandidates = true;
         } else if (argument == "--half") {
             options.half = true;
+        } else if (argument == "--untold") {
+            options.untold = true;
         } else if (argument == "--judge") {
             judging = true;
         } else if (argument == "--latents") {
@@ -290,6 +295,9 @@ constexpr std::string_view trainUsage =
     }
     if (options.help) {
         return options;
+    }
+    if (options.untold && !scoring) {
+        return fail(ErrorCode::InvalidArgument, "--untold is only used with --score");
     }
     if (options.half && !scoring && !judging) {
         return fail(ErrorCode::InvalidArgument, "--half is only used with --score or --judge");
@@ -666,6 +674,7 @@ struct Scored {
         std::optional<double> shifted;
         std::vector<double> learned;
         std::vector<double> learnedInHalf; ///< The same weights with every tensor kept in 16-bit floats. Empty unless asked.
+        std::vector<double> learnedUntold; ///< The same weights told nothing of the motion. Empty unless asked, and on a recording that tells none.
     };
     std::vector<OnOne> recordings;
     /// For each weights file: on how many recordings it is below persistence and below shifted
@@ -678,7 +687,7 @@ struct Scored {
 /// weights file computed by the reference backend. The recordings are scored on several threads;
 /// the result does not depend on how many.
 [[nodiscard]] Result<Scored> score(std::span<const std::filesystem::path> weights, std::span<const std::filesystem::path> recordings, unsigned workers,
-                                   bool half = false) {
+                                   bool half = false, bool untold = false) {
     if (weights.empty() || recordings.empty()) {
         return fail(ErrorCode::InvalidArgument, "weights are scored on one recording at least");
     }
@@ -746,6 +755,16 @@ struct Scored {
                 return;
             }
             on.learned.push_back(learned->error);
+            if (untold && persistence->tellsMotion) {
+                options.untold = true;
+                const auto without = replay(options);
+                options.untold = false;
+                if (!without) {
+                    errors[index] = without.error();
+                    return;
+                }
+                on.learnedUntold.push_back(without->error);
+            }
             if (half) {
                 options.backend = BackendKind::Half;
                 const auto inHalf = replay(options);
@@ -790,7 +809,7 @@ struct Scored {
         return said;
     }
     const unsigned threads = options.threads != 0 ? options.threads : std::max(1U, std::thread::hardware_concurrency());
-    const auto scored = score(options.score, options.scoreOn, threads, options.half);
+    const auto scored = score(options.score, options.scoreOn, threads, options.half, options.untold);
     if (!scored) {
         return std::unexpected(scored.error());
     }
@@ -819,6 +838,35 @@ struct Scored {
         below += std::format(" {:>30}", scored->belowBoth[file]);
     }
     out << mean << '\n' << below << '\n';
+    if (options.untold) {
+        // What telling the motion changes, on the recordings that tell one.
+        out << "told nothing of the motion the recordings tell: the mean squared error of the same weights\n" << heading << '\n';
+        std::vector<double> told(options.score.size(), 0.0);
+        std::vector<double> without(options.score.size(), 0.0);
+        std::vector<std::size_t> helped(options.score.size(), 0);
+        std::size_t telling = 0;
+        for (const Scored::OnOne& on : scored->recordings) {
+            if (!on.shifted) {
+                continue;
+            }
+            ++telling;
+            std::string line = std::format("  {:<26} {:>12.6f} {:>12.6f}", on.recording, on.persistence, *on.shifted);
+            for (std::size_t file = 0; file < on.learnedUntold.size(); ++file) {
+                line += std::format(" {:>30.6f}", on.learnedUntold[file]);
+                told[file] += on.learned[file];
+                without[file] += on.learnedUntold[file];
+                helped[file] += on.learned[file] < on.learnedUntold[file] ? 1U : 0U;
+            }
+            out << line << '\n';
+        }
+        if (telling == 0) {
+            out << "  no recording tells a motion: nothing was compared\n";
+        }
+        for (std::size_t file = 0; telling != 0 && file < options.score.size(); ++file) {
+            out << std::format("  {:<34} mean error {:.6f} told, {:.6f} told nothing: telling it lowers the error on {} of {}\n", options.score[file].filename().string(),
+                               told[file] / static_cast<double>(telling), without[file] / static_cast<double>(telling), helped[file], telling);
+        }
+    }
     if (options.half) {
         // What keeping every tensor in 16-bit floats changes, weights file by weights file: the error at 16 bits less
         // the error at 32, recording by recording.

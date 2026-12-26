@@ -516,7 +516,7 @@ const speclab::Register measuresAhead{"Weights are measured several frames ahead
 
 const speclab::Register scoresOnRecordings{"Weights are scored on recordings, beside the two persistences", "app,integration", [] {
     return speclab::Test("APP-SCORE-001")
-        .Then("each recording is replayed with its actions to the references and to each weights file; a recording that tells no motion has no shifted persistence; and the count of those below both is that of the figures", [] {
+        .Then("each recording is replayed with its actions to the references and to each weights file; a recording that tells no motion has no shifted persistence; the count of those below both is that of the figures; and told nothing of the motion, weights do as on the same frames of a recording that tells none", [] {
             const TempFile told{"told.wbrec"};
             const TempFile untold{"untold.wbrec"};
             record(told.path(), 11, true);
@@ -554,6 +554,33 @@ const speclab::Register scoresOnRecordings{"Weights are scored on recordings, be
                 Assertions::assertTrue(single == first.learned[file] && inHalf != single && std::abs(inHalf - single) < 1e-2 * single,
                                        std::format("the two precisions are near and not the same: {} and {}", single, inHalf));
             }
+            // Told nothing of the motion: as the same frames in a recording that tells none.
+            {
+                Assertions::assertTrue(first.learnedUntold.empty() && second.learnedUntold.empty(), "which is computed only when asked");
+                const TempFile same{"same-frames.wbrec"};
+                record(same.path(), 11, false);
+                const std::vector<std::filesystem::path> three{told.path(), untold.path(), same.path()};
+                const auto without = score(weights, three, 2, false, true);
+                Assertions::require(without.has_value(), "the weights must be scored told nothing: {}", without ? "" : without.error().message);
+                const auto& on = without->recordings;
+                Assertions::assertTrue(on[0].learned == first.learned && on[0].learnedUntold.size() == 2 && on[1].learnedUntold.empty() && on[2].learnedUntold.empty(),
+                                       "each is scored told and untold where a motion is told, and once elsewhere");
+                Assertions::assertTrue(on[0].learnedUntold == on[2].learned, "told nothing, the error is that on the same frames with no motion");
+                Assertions::assertTrue(on[0].learnedUntold[0] == on[0].learned[0] && on[0].learnedUntold[1] != on[0].learned[1],
+                                       "version 3 has no use for the motion, and version 4 has");
+                TrainOptions asked;
+                asked.score = weights;
+                asked.scoreOn = three;
+                asked.untold = true;
+                std::ostringstream out;
+                Assertions::require(runScoring(asked, out).has_value(), "the scoring must run from the options");
+                Assertions::assertTrue(out.str().contains(std::format("{:.6f} told, {:.6f} told nothing: telling it lowers the error on {} of 1", on[0].learned[1], on[0].learnedUntold[1],
+                                                                      on[0].learned[1] < on[0].learnedUntold[1] ? 1 : 0)),
+                                       out.str());
+                asked.scoreOn = {untold.path()};
+                std::ostringstream none;
+                Assertions::assertTrue(runScoring(asked, none).has_value() && none.str().contains("no recording tells a motion"), none.str());
+            }
             const auto again = score(weights, recordings, 1);
             Assertions::require(again.has_value(), "the same must be scored on one thread");
             Assertions::assertTrue(again->recordings[0].learned == first.learned && again->recordings[1].persistence == second.persistence,
@@ -576,6 +603,9 @@ const speclab::Register scoresOnRecordings{"Weights are scored on recordings, be
                                        !parse({"x.wbrec", "--validation", "v.wbrec", "--output", "o.safetensors", "--half"}).has_value() &&
                                        !parse({"--latents", "a.safetensors", "--half"}).has_value(),
                                    "--half is asked with a scoring or a judging, and with nothing else");
+            Assertions::assertTrue(parse({"--score", "a.safetensors", "--on", "x.wbrec", "--untold"})->untold && !parse({"--judge", "a.safetensors", "--untold"}).has_value() &&
+                                       !parse({"x.wbrec", "--validation", "v.wbrec", "--output", "o.safetensors", "--untold"}).has_value(),
+                                   "--untold is asked with a scoring, and with nothing else");
             Assertions::assertTrue(parse({"--judge", "a.safetensors", "--anticipate", "1", "--anticipate", "3"})->anticipate == std::vector<std::uint32_t>{1, 3} &&
                                        !parse({"--judge", "a.safetensors", "--anticipate", "0"}).has_value() && !parse({"--judge", "a.safetensors", "--anticipate", "31"}).has_value() &&
                                        !parse({"--score", "a.safetensors", "--on", "x.wbrec", "--anticipate", "2"}).has_value(),
