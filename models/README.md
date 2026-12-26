@@ -374,6 +374,50 @@ calibration was compared with the images for its direction and its delay, not fo
 twelve frames of two of the sequences, version 5 has the same errors by it as on the Vulkan backend, to
 the sixth decimal; the table is from the Vulkan backend, the reference being too slow for images of this size.
 
+### Why version 5 is the nearest
+
+Two things were found, by hand and outside the scenarios, on 2026-12-26: it was stopped early, and what the
+others get wrong first is the black around the image.
+
+**It is step 2,000 of a training of 24,000.** The training of version 5 was run again without the arm, keeping a
+candidate every 500 steps: its step 2,000 holds the very tensors of version 5. The errors below are
+multiples of that of persistence, geometric means, the models told nothing of the motion.
+
+| Step | Validation error, simulated | Whole images (6 sequences) | Cut to the sector (14) |
+|---|---|---|---|
+| 500 | 0.003512 | 1.03 | 0.93 |
+| 1,000 | 0.003297 | 1.11 | 0.98 |
+| 2,000 | 0.003071 | 1.30 | 1.22 |
+| 4,000 | 0.002823 | 1.44 | 1.58 |
+| 8,000 | 0.002686 | 2.01 | 1.45 |
+| 12,000 | 0.002585 | 4.14 | 1.65 |
+| 16,000 | 0.002553 | 12.3 | 1.93 |
+| 24,000 | 0.002519 | 17.1 | 2.17 |
+
+While the error on simulated images goes down, the error on whole acquired ones goes up, from the first
+candidate on. The rule that chose version 5, how it guides the simulated arm, stopped it at step 2,000 for another reason.
+
+**The black around the sector is what goes most wrong.** Nearly a third of each of these images is exactly black, outside
+the sector the probe sees. None of the 52 recordings of the training has one patch that is black: the darkest mean of a patch is 0.09
+on simulated frames and 0.01 on synthetic ones. On three sequences, at step 24,000:
+- the model gives light to the black patches, which are 31 to 35 % of its error;
+- every patch is predicted with the mean of the latents of its frame, and the black patches are in that mean. With the
+  mean of the other patches in its place, and nothing else changed, the error on those other patches is 3 to 6 times smaller.
+
+The same fourteen sequences, cut to 352 x 312 pixels where all of them have an image, tell the same:
+
+| | v1 | v2 | v3 | v4 | v5 | v6 | v7 |
+|---|---|---|---|---|---|---|---|
+| Whole images | 32.2 | 457 | 21.3 | 4.59 | 1.35 | 6.53 | 3.96 |
+| Cut to the sector | 1.63 | 191 | 2.10 | 1.55 | 1.22 | 1.61 | 1.41 |
+
+Why version 2 stays far was not looked for: it learned from the simulated source alone. Told nothing, none is below persistence there either. Told the motion, versions 4 to 7 are still worse than told nothing.
+
+**The first candidate is below persistence once the black is cut away** (0.93 on average, 0.90 to 0.98, on
+all fourteen), having seen simulated and synthetic images only. This is not a model that predicts: the last frame smoothed over 3 x 3 pixels
+has 0.92 (0.90 to 0.93). Below persistence, on acquired images, is a low bar: noise that
+is smoothed passes it. That candidate was also picked by looking at these sequences, and it is not a version.
+
 ## The candidates of a training
 
 A training measures its weights every so many steps, and writes those of its last step, or with
