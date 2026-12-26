@@ -48,6 +48,7 @@ import worldbolt.app.trainingwatch;
 
 #include "../../app/SessionScene.hpp"
 #include "../TempFile.hpp"
+#include "SceneAsked.hpp"
 #include "StatedWeights.hpp"
 #include "../sources/DicomBytes.hpp"
 
@@ -57,40 +58,7 @@ using namespace worldbolt;
 using namespace worldbolt::app;
 using speclab::core::Assertions;
 using worldbolt::test::TempFile;
-
-const std::filesystem::path sixth = std::filesystem::path{WORLDBOLT_MODELS_DIR} / "patch-predictor-v6.safetensors";
-
-/// The conductor of `options`, or nothing where the machine lacks what it needs, a card to draw
-/// or the simulator of the arm: the refusal was then checked.
-std::unique_ptr<Conductor> conducting(const Options& options) {
-    auto conductor = Conductor::create(options, std::make_shared<EventStream>());
-    if (!conductor) {
-        Assertions::require(conductor.error().code == ErrorCode::Unsupported && !conductor.error().message.empty(),
-                            "only what the machine lacks refuses, with its reason: {}", conductor.error().message);
-        return nullptr;
-    }
-    return std::move(*conductor);
-}
-
-void beats(Conductor& conductor, int steps) {
-    for (int step = 0; step < steps; ++step) {
-        const auto done = conductor.tick();
-        Assertions::require(done.has_value(), "a beat must not fail: {}", done ? "" : done.error().message);
-    }
-}
-
-/// The control of a name, which has to be described once.
-window::Control controlOf(const window::Scene& scene, std::string_view id) {
-    const auto controls = scene.controls();
-    const auto found = std::ranges::find(controls, id, [](const window::Control& control) { return std::string_view{control.id}; });
-    Assertions::require(found != controls.end() && std::ranges::count(controls, id, [](const window::Control& control) { return std::string_view{control.id}; }) == 1,
-                        "the control '{}' is described once", id);
-    return *found;
-}
-
-bool described(const window::Scene& scene, std::string_view id) {
-    return std::ranges::contains(scene.controls(), id, [](const window::Control& control) { return std::string_view{control.id}; });
-}
+using namespace worldbolt::test;
 
 std::vector<std::string> insetIds(const window::Scene& scene) {
     std::vector<std::string> ids;
@@ -554,85 +522,6 @@ const speclab::Register placesABrickFromItsView{"A brick of the learned model is
             Assertions::assertTrue(!refused.has_value() && refused.error().contains("'abacus' is not a backend") && conductor->state().steps == 3, "an answer that is not offered is refused, and the session goes on");
             Assertions::require(scene.act("model:predictor", "reference").has_value(), "the predictor is put back");
             Assertions::assertTrue(!conductor->with().bricks->sharedOut && conductor->assembled().backend == BackendKind::Reference && !conductor->assembled().bricks, "one backend computes the model again");
-        })
-        .Execute();
-}};
-
-const speclab::Register placesABrickInTheGraph{"A place pressed in the graph of a session takes the brick of its column", "app,integration", [] {
-    return speclab::Test("APP-WINDOW-018")
-        .Then("closed, the graph takes no press; open, a place that is pressed starts the session again with the brick of its column there, which the graph, the choices and the engine then say, and which a saved experiment holds; a place that is taken already changes nothing, nor does a point between two places; a session that cannot start again so goes on as it was, and the graph says why; another model has no place", [] {
-            const TempFile file{"graph.wbexp"};
-            const TempFile weights{"graph.safetensors"};
-            std::filesystem::copy_file(sixth, weights.path(), std::filesystem::copy_options::overwrite_existing);
-            Options options;
-            options.source = SourceKind::Simulated;
-            options.geometry = {64, 64};
-            options.frames = 0;
-            options.model = ModelKind::Learned;
-            options.weights = weights.path();
-            options.backend = BackendKind::Reference;
-            options.saveExperiment = file.path();
-            const auto conductor = conducting(options);
-            if (!conductor) {
-                return;
-            }
-            Places places{{}};
-            const SessionScene scene{*conductor, places, nullptr, false, nullptr, file.path()};
-            beats(*conductor, 4);
-            constexpr float width = 1200.0F;
-            constexpr float height = 800.0F;
-            const auto drawn = [&] { Assertions::require(scene.drawToHost("", 1200, 800).has_value(), "the scene must be drawn"); };
-            const Area where{0.1F * width, 0.3F * height, 0.7F * width, 0.6F * height};
-            const auto press = [&](std::size_t brick, BackendKind on) {
-                const auto row = graphRowOf(on);
-                Assertions::require(row.has_value(), "the backend has a row");
-                const Area box = GraphGrid{where}.box(*row, brick + 1);
-                scene.point("", static_cast<double>((box.x + 0.5F * box.width) / width), static_cast<double>((box.y + 0.5F * box.height) / height));
-            };
-            const auto rowOf = [&](std::string_view label) {
-                for (const window::Inset& inset : scene.insets()) {
-                    if (inset.id == "graph") {
-                        const auto found = std::ranges::find(inset.rows, label, [](const window::Row& row) -> std::string_view { return row.label; });
-                        return found != inset.rows.end() ? found->value : std::string{};
-                    }
-                }
-                return std::string{};
-            };
-            drawn();
-            press(1, BackendKind::Half);
-            Assertions::assertTrue(conductor->state().starts == 1 && !described(scene, "model:predictor"), "closed, the graph takes nothing");
-            scene.placeInset("graph", true, 0.1, 0.3, 0.7, 0.6);
-            drawn();
-            press(1, BackendKind::Reference);
-            scene.point("", 0.101, 0.301);
-            Assertions::assertTrue(conductor->state().starts == 1 && conductor->state().steps == 4, "where the brick is already, and between two places, nothing starts again");
-            press(1, BackendKind::Half);
-            Assertions::assertTrue(conductor->state().starts == 2 && conductor->state().steps == 0 && controlOf(scene, "model:encoder").value == "reference" && controlOf(scene, "model:predictor").value == "half",
-                                   "the predictor alone moved, and the session starts again");
-            Assertions::assertTrue(rowOf("Placed") == "the encoder on reference, the predictor on half, the decoder on reference" && conductor->with().engine.contains("predictor on the half-precision backend"),
-                                   "the graph and the engine say it");
-            beats(*conductor, 3);
-            Assertions::require(scene.act("experiment:save", "").has_value(), "the session can be saved");
-            const auto read = readExperiment(file.path());
-            Assertions::assertTrue(read.has_value() && std::ranges::contains(read->options, std::pair<std::string, std::string>{"--bricks", "reference:half:reference"}), "with where each brick is");
-
-            // The file of the weights is gone: the session cannot start again, and goes on.
-            std::filesystem::remove(weights.path());
-            press(0, BackendKind::Half);
-            Assertions::assertTrue(conductor->state().starts == 2 && conductor->state().steps == 3 && controlOf(scene, "model:encoder").value == "reference", "the session is left as it was");
-            Assertions::require(rowOf("Refused").starts_with("the place that was pressed last did not take its brick: ") && rowOf("Placed").starts_with("the encoder on reference, the predictor on half"),
-                                "the graph says why, and where the bricks still are: {}", rowOf("Refused"));
-            beats(*conductor, 1);
-            Assertions::assertEqual(4U, conductor->state().steps);
-            std::filesystem::copy_file(sixth, weights.path());
-            press(1, BackendKind::Reference);
-            Assertions::assertTrue(!conductor->assembled().bricks && rowOf("Refused").empty(), "one backend computes the model again, and nothing was refused");
-            drawn();
-            Assertions::require(scene.act("model", "persistence").has_value(), "another model is taken");
-            drawn();
-            const std::uint64_t starts = conductor->state().starts;
-            press(1, BackendKind::Half);
-            Assertions::assertTrue(conductor->state().starts == starts && rowOf("Placed").contains("no backend computes it"), "a rule has no place to press");
         })
         .Execute();
 }};

@@ -56,6 +56,9 @@ its bricks in the order they compute, the view of the machine draws its devices:
 other. The graph has a row for each backend and a column for each brick, and a press puts a brick where
 it is pressed. Its ends do not move: a source is read and a prediction scored by the program. What can
 be joined is what the engine can compute, so nothing is drawn that a session could not run.
+What can be joined then grew, by the same gesture: a source first, each with its place in the band of the
+program. A place is a control of the window under another form, so that what the graph joins is what the
+command line takes, and a place that cannot be joined says why.
 
 ## Medical Device Considerations
 - **Scope.** A richer display invites more trust. The workshop stays a research tool (ADR-009):

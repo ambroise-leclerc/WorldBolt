@@ -1,0 +1,215 @@
+// SPDX-License-Identifier: EUPL-1.2
+// Author: Ambroise Leclerc
+//
+// WorldBolt - tests/app
+// Role: scenarios for the graph of a session in the scene of a window: that what is pressed in it
+//       is joined to the session, or placed, and that the session goes on when it cannot be.
+
+#include "../../app/NativeWindow.hpp"
+
+import std;
+import speclab;
+import worldbolt.core;
+import worldbolt.events;
+import worldbolt.sinks;
+import worldbolt.recording;
+import worldbolt.sources;
+import worldbolt.sources.simulated;
+import worldbolt.app.run;
+import worldbolt.compute.vulkan.backend;
+import worldbolt.compute.measures;
+import worldbolt.compute.safetensors;
+import worldbolt.app.options;
+import worldbolt.app.engine;
+import worldbolt.app.compared;
+import worldbolt.app.shown;
+import worldbolt.app.devices;
+import worldbolt.app.latentview;
+import worldbolt.app.videoview;
+import worldbolt.app.modelview;
+import worldbolt.app.conductor;
+import worldbolt.app.explained;
+import worldbolt.app.guided;
+import worldbolt.app.eventsread;
+import worldbolt.app.eventsview;
+import worldbolt.app.experiment;
+import worldbolt.app.experimentview;
+import worldbolt.app.graphview;
+import worldbolt.app.places;
+import worldbolt.app.machineview;
+import worldbolt.app.linksview;
+import worldbolt.compute.inventory;
+import worldbolt.compute.links;
+import worldbolt.compute.vulkan;
+import worldbolt.compute.machine;
+import worldbolt.app.train;
+import worldbolt.app.trainingwatch;
+
+#include "../../app/SessionScene.hpp"
+#include "../TempFile.hpp"
+#include "SceneAsked.hpp"
+
+namespace {
+
+using namespace worldbolt;
+using namespace worldbolt::app;
+using namespace worldbolt::test;
+using speclab::core::Assertions;
+
+const speclab::Register placesABrickInTheGraph{"A place pressed in the graph of a session takes the brick of its column", "app,integration", [] {
+    return speclab::Test("APP-WINDOW-018")
+        .Then("closed, the graph takes no press; open, a place that is pressed starts the session again with the brick of its column there, which the graph, the choices and the engine then say, and which a saved experiment holds; a place that is taken already changes nothing, nor does a point between two places; a session that cannot start again so goes on as it was, and the graph says why; another model has no place", [] {
+            const TempFile file{"graph.wbexp"};
+            const TempFile weights{"graph.safetensors"};
+            std::filesystem::copy_file(sixth, weights.path(), std::filesystem::copy_options::overwrite_existing);
+            Options options;
+            options.source = SourceKind::Simulated;
+            options.geometry = {64, 64};
+            options.frames = 0;
+            options.model = ModelKind::Learned;
+            options.weights = weights.path();
+            options.backend = BackendKind::Reference;
+            options.saveExperiment = file.path();
+            const auto conductor = conducting(options);
+            if (!conductor) {
+                return;
+            }
+            Places places{{}};
+            const SessionScene scene{*conductor, places, nullptr, false, nullptr, file.path()};
+            beats(*conductor, 4);
+            constexpr float width = 1200.0F;
+            constexpr float height = 800.0F;
+            const auto drawn = [&] { Assertions::require(scene.drawToHost("", 1200, 800).has_value(), "the scene must be drawn"); };
+            const Area where{0.1F * width, 0.3F * height, 0.7F * width, 0.6F * height};
+            const auto press = [&](std::size_t brick, BackendKind on) {
+                const auto row = graphRowOf(on);
+                Assertions::require(row.has_value(), "the backend has a row");
+                const Area box = GraphGrid{where}.box(*row, brick + 1);
+                scene.point("", static_cast<double>((box.x + 0.5F * box.width) / width), static_cast<double>((box.y + 0.5F * box.height) / height));
+            };
+            const auto rowOf = [&](std::string_view label) {
+                for (const window::Inset& inset : scene.insets()) {
+                    if (inset.id == "graph") {
+                        const auto found = std::ranges::find(inset.rows, label, [](const window::Row& row) -> std::string_view { return row.label; });
+                        return found != inset.rows.end() ? found->value : std::string{};
+                    }
+                }
+                return std::string{};
+            };
+            drawn();
+            press(1, BackendKind::Half);
+            Assertions::assertTrue(conductor->state().starts == 1 && !described(scene, "model:predictor"), "closed, the graph takes nothing");
+            scene.placeInset("graph", true, 0.1, 0.3, 0.7, 0.6);
+            drawn();
+            press(1, BackendKind::Reference);
+            scene.point("", 0.101, 0.301);
+            Assertions::assertTrue(conductor->state().starts == 1 && conductor->state().steps == 4, "where the brick is already, and between two places, nothing starts again");
+            press(1, BackendKind::Half);
+            Assertions::assertTrue(conductor->state().starts == 2 && conductor->state().steps == 0 && controlOf(scene, "model:encoder").value == "reference" && controlOf(scene, "model:predictor").value == "half",
+                                   "the predictor alone moved, and the session starts again");
+            Assertions::assertTrue(rowOf("Placed") == "the encoder on reference, the predictor on half, the decoder on reference" && conductor->with().engine.contains("predictor on the half-precision backend"),
+                                   "the graph and the engine say it");
+            beats(*conductor, 3);
+            Assertions::require(scene.act("experiment:save", "").has_value(), "the session can be saved");
+            const auto read = readExperiment(file.path());
+            Assertions::assertTrue(read.has_value() && std::ranges::contains(read->options, std::pair<std::string, std::string>{"--bricks", "reference:half:reference"}), "with where each brick is");
+
+            // The file of the weights is gone: the session cannot start again, and goes on.
+            std::filesystem::remove(weights.path());
+            press(0, BackendKind::Half);
+            Assertions::assertTrue(conductor->state().starts == 2 && conductor->state().steps == 3 && controlOf(scene, "model:encoder").value == "reference", "the session is left as it was");
+            Assertions::require(rowOf("Refused").starts_with("the place that was pressed last was not joined: ") && rowOf("Placed").starts_with("the encoder on reference, the predictor on half"),
+                                "the graph says why, and where the bricks still are: {}", rowOf("Refused"));
+            beats(*conductor, 1);
+            Assertions::assertEqual(4U, conductor->state().steps);
+            std::filesystem::copy_file(sixth, weights.path());
+            press(1, BackendKind::Reference);
+            Assertions::assertTrue(!conductor->assembled().bricks && rowOf("Refused").empty(), "one backend computes the model again, and nothing was refused");
+            drawn();
+            Assertions::require(scene.act("model", "persistence").has_value(), "another model is taken");
+            drawn();
+            const std::uint64_t starts = conductor->state().starts;
+            press(1, BackendKind::Half);
+            Assertions::assertTrue(conductor->state().starts == starts && rowOf("Placed").contains("no backend computes it"), "a rule has no place to press");
+        })
+        .Execute();
+}};
+
+const speclab::Register joinsASourceInTheGraph{"A source pressed in the graph of a session is joined to it", "app,integration", [] {
+    return speclab::Test("APP-WINDOW-019")
+        .Then("a source that is pressed takes the place of the one in force, by the choice the panel offers under it: the session starts again on it with its model, and what was chosen for the other source only is left out; the source in force takes no press; a file is the first of the folder, and one that cannot be read leaves the session as it was, with the reason in the graph; what is saved then holds the source that was joined", [] {
+            const TempFile file{"joined.wbexp"};
+            const TempFile folder{"joined-folder"};
+            std::filesystem::create_directories(folder.path());
+            {
+                Options swept;
+                swept.source = SourceKind::Simulated;
+                swept.geometry = {64, 64};
+                swept.frames = 5;
+                swept.record = folder.path() / "b-swept.wbrec";
+                auto run = prepareRun(swept, nullptr);
+                Assertions::require(run.has_value() && drive(**run, swept.frames).has_value(), "a recording is made");
+            }
+            Options options;
+            options.source = SourceKind::Simulated;
+            options.scene = 3;
+            options.geometry = {64, 64};
+            options.frames = 0;
+            options.model = ModelKind::Learned;
+            options.weights = sixth;
+            options.backend = BackendKind::Reference;
+            options.recordings = folder.path();
+            options.saveExperiment = file.path();
+            const auto conductor = conducting(options);
+            if (!conductor) {
+                return;
+            }
+            Places places{{}};
+            const SessionScene scene{*conductor, places, nullptr, false, nullptr, file.path()};
+            beats(*conductor, 3);
+            Assertions::require(scene.drawToHost("", 1200, 800).has_value(), "the scene must be drawn");
+            const auto press = [&](std::string_view words) {
+                const auto all = graphPlaces({120.0F, 240.0F, 840.0F, 480.0F}, graphSources(conductor->assembled()), conductor->bricksPlaced());
+                const auto place = std::ranges::find(all, words, [](const GraphPlace& one) -> std::string_view { return one.offer.words; });
+                Assertions::require(place != all.end(), "'{}' has a place", words);
+                scene.point("", static_cast<double>(place->box.x + 0.5F * place->box.width) / 1200.0, static_cast<double>(place->box.y + 0.5F * place->box.height) / 800.0);
+            };
+            const auto rowOf = [&](std::string_view label) {
+                for (const window::Inset& inset : scene.insets()) {
+                    if (inset.id == "graph") {
+                        const auto found = std::ranges::find(inset.rows, label, [](const window::Row& row) -> std::string_view { return row.label; });
+                        return found != inset.rows.end() ? found->value : std::string{};
+                    }
+                }
+                return std::string{};
+            };
+            Assertions::assertTrue(!described(scene, "experiment:source") && !scene.act("experiment:source", "synthetic").has_value(), "closed, the graph offers no source");
+            scene.placeInset("graph", true, 0.1, 0.3, 0.7, 0.6);
+            Assertions::assertTrue(described(scene, "experiment:source") && described(scene, "experiment:recording") && !described(scene, "experiment:scene") && !scene.act("experiment:scene", "1").has_value(),
+                                   "open, the panel offers what its places stand for, and no other choice of the experiment");
+            press("simulated");
+            Assertions::assertTrue(conductor->state().starts == 1 && conductor->assembled().scene == 3, "the source in force stays, with its scene");
+            press("synthetic");
+            Assertions::assertTrue(conductor->state().starts == 2 && conductor->assembled().source == SourceKind::Synthetic && conductor->assembled().scene == 0 && conductor->state().kind == ModelKind::Learned &&
+                                       controlOf(scene, "experiment:source").value == "synthetic" && scene.origin() == "synthetic",
+                                   "the other is joined, with the model that ran, and the window says what its data is");
+            press("a file");
+            Assertions::assertTrue(conductor->state().starts == 3 && conductor->assembled().source == SourceKind::Replay && conductor->assembled().input.filename() == "b-swept.wbrec", "the first file of the folder is joined");
+            beats(*conductor, 2);
+            Assertions::require(scene.act("experiment:save", "").has_value(), "and saved");
+            const auto read = readExperiment(file.path());
+            Assertions::assertTrue(read.has_value() && std::ranges::contains(read->options, std::pair<std::string, std::string>{"--source", "replay"}), "the experiment holds the source that was joined");
+
+            // The folder now starts with a file that is no recording.
+            press("simulated");
+            Assertions::assertTrue(conductor->state().starts == 4 && rowOf("Refused").empty(), "back on the simulation");
+            std::ofstream{folder.path() / "a-broken.wbrec"} << "no recording";
+            beats(*conductor, 2);
+            press("a file");
+            Assertions::assertTrue(conductor->state().starts == 4 && conductor->state().steps == 2 && conductor->assembled().source == SourceKind::Simulated && rowOf("Refused").starts_with("the place that was pressed last was not joined: "),
+                                   "a file that is not read leaves the session as it was, and the graph says why");
+        })
+        .Execute();
+}};
+
+} // namespace
