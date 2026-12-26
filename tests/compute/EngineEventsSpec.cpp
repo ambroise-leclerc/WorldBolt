@@ -350,6 +350,8 @@ const speclab::Register processorIsWatched{"A backend in host memory is told of 
                                    "the normalisation of rows is the reference's");
             Assertions::assertTrue(same(watched.attention(*hidden, *hidden, *hidden, 2), reference->attention(*hidden, *hidden, *hidden, 2)), "the attention is the reference's");
             Assertions::assertTrue(same(watched.turnPairs(*hidden, *hidden, *hidden), reference->turnPairs(*hidden, *hidden, *hidden)), "the turned pairs are the reference's");
+            const Tensor apart = *Tensor::create({2, 6, 6});
+            Assertions::assertTrue(same(watched.biasedAttention(*hidden, *hidden, *hidden, apart), reference->biasedAttention(*hidden, *hidden, *hidden, apart)), "the attention with a bias is the reference's");
             Assertions::assertTrue(!watched.attention(*hidden, *hidden, *hidden, 3).has_value(), "and what it refuses is refused");
             // Refused: not an operation, and not published.
             Assertions::assertTrue(!watched.add(input, weight).has_value() && !watched.clamp(input, 1.0F, 0.0F).has_value(),
@@ -359,7 +361,7 @@ const speclab::Register processorIsWatched{"A backend in host memory is told of 
             std::erase_if(published, [](const Event& event) { return event.kind != EventKind::Kernel; });
             const std::vector<std::pair<std::string, std::uint64_t>> expected{
                 {"linear", 24},      {"gelu", 24},       {"add", 24},  {"concatenate_columns", 48}, {"mean_of_rows", 4},
-                {"repeat_row", 12},  {"clamp", 24},      {"normalise_rows", 24}, {"attention", 24},   {"turn_pairs", 24}};
+                {"repeat_row", 12},  {"clamp", 24},      {"normalise_rows", 24}, {"attention", 24},   {"turn_pairs", 24}, {"biased_attention", 24}};
             Assertions::assertEqual(expected.size(), published.size());
             for (std::size_t i = 0; i < published.size(); ++i) {
                 Assertions::assertTrue(published[i].kind == EventKind::Kernel && published[i].executor == watched.executor(),
@@ -368,7 +370,7 @@ const speclab::Register processorIsWatched{"A backend in host memory is told of 
                 Assertions::assertEqual(expected[i].second, published[i].count);
             }
             const Totals totals = events->totals();
-            Assertions::assertEqual(10U, totals.executors.at(watched.executor()).kernels);
+            Assertions::assertEqual(11U, totals.executors.at(watched.executor()).kernels);
             // What is still held is what the scenario still holds: the layer, 6 x 4 floats, and the mean, 1 x 4.
             Assertions::assertEqual(std::int64_t{(24 + 4) * 4}, totals.held.at(hostDomain.value));
         })

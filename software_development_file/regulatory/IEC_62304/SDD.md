@@ -339,6 +339,12 @@ two columns of a pair two angles, which is not a rotation. Written with one angl
 compute another model. `PlaceTurns` makes the cosines and the sines in 64-bit floats and rounds
 them once; they are placed once, and serve every block.
 
+**A bias in an attention.** `Backend::biasedAttention` adds its number after the product is divided by
+the root of the columns of a head and before the softmax, as BEiT does; both processor backends have
+one function for an attention with a bias and without, where the number is added in 64-bit floats.
+`PlacesApart` reads the table of the weights for every pair of tokens once, where a publisher's code
+keeps an index: for 197 tokens and 12 heads it is 1.8 MB for each block that has its own table.
+
 **What the video predictor does otherwise than its publisher's code.** That code sorts the tokens
 by their places before the blocks and puts them back after; `VideoPredictor` does not, since an
 attention gives a token the same sum whatever the order of the others, up to rounding. It also

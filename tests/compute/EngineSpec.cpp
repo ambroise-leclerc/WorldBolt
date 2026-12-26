@@ -46,6 +46,12 @@ Tensor vector(std::initializer_list<float> values) {
     return *tensor;
 }
 
+Tensor shaped(std::vector<std::size_t> shape, const std::vector<float>& values) {
+    auto tensor = Tensor::fromFloats(std::move(shape), values);
+    Assertions::require(tensor.has_value(), "the tensor must be creatable");
+    return *tensor;
+}
+
 std::vector<float> elements(const Result<Tensor>& tensor) {
     Assertions::require(tensor.has_value(), "the operation must succeed");
     const auto values = tensor->floats();
@@ -641,6 +647,60 @@ const speclab::Register avx2AgreesWithReference{"The AVX2 linear layer agrees wi
         .Execute();
 }};
 
+const speclab::Register attendsWithBias{"An attention adds to its products what its bias says of two places", "compute,unit", [] {
+    return speclab::Test("CMP-OP-008")
+        .Then("done by hand, the number of a head, a query and a key is added to their product once it is divided, before the softmax; a bias of zeros changes no bit; the bias of places apart is the number of its table for every pair of tokens; what does not fit is refused", [] {
+            const ReferenceBackend backend;
+            const auto ln3 = static_cast<float>(std::log(3.0));
+            const auto ln2 = static_cast<float>(std::numbers::ln2);
+            // One head of four columns: a product of 2 ln 2 is halved to ln 2, and ln 3 is added to the other key: weights 2/5 and 3/5.
+            const std::vector<float> one = elements(backend.biasedAttention(matrix(1, 4, {2.0F, 0.0F, 0.0F, 0.0F}), matrix(2, 4, {ln2, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F}),
+                                                                           matrix(2, 4, {5.0F, 0.0F, 1.0F, -5.0F, 10.0F, 5.0F, 1.0F, 5.0F}), shaped({1, 1, 2}, {0.0F, ln3})));
+            for (const auto& [expected, at] : {std::pair{8.0, 0U}, std::pair{3.0, 1U}, std::pair{1.0, 2U}, std::pair{1.0, 3U}}) {
+                Assertions::assertNear(expected, static_cast<double>(one[at]), 1e-5, "the bias is added after the division, and before the softmax");
+            }
+            // Two heads, two queries, two keys that say nothing: the weights are those of the bias alone, each at its place.
+            const Tensor nothing = matrix(2, 2, {0.0F, 0.0F, 0.0F, 0.0F});
+            const std::vector<float> placed = elements(backend.biasedAttention(nothing, nothing, matrix(2, 2, {4.0F, 12.0F, 8.0F, 24.0F}), shaped({2, 2, 2}, {0.0F, ln3, ln3, 0.0F, 0.0F, 0.0F, 0.0F, ln2})));
+            for (const auto& [expected, at] : {std::pair{7.0, 0U}, std::pair{18.0, 1U}, std::pair{5.0, 2U}, std::pair{20.0, 3U}}) {
+                Assertions::assertNear(expected, static_cast<double>(placed[at]), 1e-5, "a number for each head, then each query, then each key");
+            }
+            const Tensor queries = patternedTensor({5, 12}, 41);
+            const Tensor keys = patternedTensor({7, 12}, 42);
+            const Tensor values = patternedTensor({7, 12}, 43);
+            Assertions::assertTrue(elements(backend.biasedAttention(queries, keys, values, shaped({3, 5, 7}, std::vector<float>(105, 0.0F)))) == elements(backend.attention(queries, keys, values, 3)), "zeros change nothing");
+            requireError(backend.biasedAttention(queries, keys, values, shaped({3, 7, 5}, std::vector<float>(105, 0.0F))), ErrorCode::ShapeMismatch, "a bias turned the other way");
+            requireError(backend.biasedAttention(queries, keys, values, shaped({5, 7}, std::vector<float>(35, 0.0F))), ErrorCode::ShapeMismatch, "a bias of no head");
+            requireError(backend.biasedAttention(queries, keys, values, shaped({5, 5, 7}, std::vector<float>(175, 0.0F))), ErrorCode::InvalidArgument, "heads that do not divide the columns");
+
+            // The places of 3 x 2 patches: each row of the table holds its own number, in two heads.
+            const std::size_t across = 3;
+            const std::size_t down = 2;
+            std::vector<float> table;
+            for (std::size_t row = 0; row < 3 * 5 + 3; ++row) {
+                table.push_back(static_cast<float>(row));
+                table.push_back(static_cast<float>(100 + row));
+            }
+            const auto apart = PlacesApart::bias(shaped({18, 2}, table), across, down);
+            Assertions::require(apart.has_value() && std::ranges::equal(apart->shape(), std::vector<std::size_t>{2, 7, 7}), "a number for each head and each pair of tokens");
+            const auto numbers = *apart->floats();
+            for (std::size_t head = 0; head < 2; ++head) {
+                for (int asking = -1; asking < 6; ++asking) {
+                    for (int asked = -1; asked < 6; ++asked) {
+                        // Written as the paper has it: the row and the column of the one less those of the other, brought from 0 up.
+                        const int below = asking / 3 - asked / 3;
+                        const int right = asking % 3 - asked % 3;
+                        const int row = asking < 0 && asked < 0 ? 17 : asking < 0 ? 15 : asked < 0 ? 16 : (below + 1) * 5 + right + 2;
+                        Assertions::require(numbers[(head * 7 + static_cast<std::size_t>(asking + 1)) * 7 + static_cast<std::size_t>(asked + 1)] == static_cast<float>(100 * static_cast<int>(head) + row),
+                                            "head {}, token {} looking at token {} takes the row {}", head, asking + 1, asked + 1, row);
+                    }
+                }
+            }
+            Assertions::assertTrue(!PlacesApart::bias(shaped({18, 2}, table), 2, 2).has_value() && !PlacesApart::bias(shaped({18, 2}, table), 0, 2).has_value(), "a table of other places is refused");
+        })
+        .Execute();
+}};
+
 const speclab::Register avx2Attends{"The AVX2 backend computes attention within its stated tolerance, and normalises rows as the reference does", "compute,unit", [] {
     return speclab::Test("CMP-AVX-003")
         .Then("for heads whose columns are around every lane boundary, each output of an attention is within the tolerance times the largest value it weighs; rows are normalised bit for bit as the reference normalises them; what the reference refuses is refused", [] {
@@ -675,6 +735,19 @@ const speclab::Register avx2Attends{"The AVX2 backend computes attention within 
                                 largestRatio = std::max(largestRatio, magnitude > 0.0 ? difference / magnitude : 0.0);
                             }
                         }
+                        // With a bias, within the same tolerance.
+                        const Tensor bias = patternedTensor({heads, asking, asked}, 14);
+                        const auto moved = elements(reference.biasedAttention(queries, keys, values, bias));
+                        const auto movedFast = elements(fast.biasedAttention(queries, keys, values, bias));
+                        Assertions::require(movedFast.size() == moved.size(), "as many outputs with a bias");
+                        for (std::size_t i = 0; i < moved.size(); ++i) {
+                            double magnitude = 0.0;
+                            for (std::size_t s = 0; s < asked; ++s) {
+                                magnitude = std::max(magnitude, std::abs(static_cast<double>(v[s * n + i % n])));
+                            }
+                            Assertions::require(std::abs(static_cast<double>(movedFast[i]) - static_cast<double>(moved[i])) <= Avx2Backend::attentionTolerance * magnitude,
+                                                "{} heads of {} columns with a bias: an output differs by more than the tolerance", heads, width);
+                        }
                     }
                 }
             }
@@ -698,6 +771,10 @@ const speclab::Register avx2Attends{"The AVX2 backend computes attention within 
             Assertions::assertTrue(elements(fast.normaliseRows(rows, weight, bias, 1e-6F)) == elements(reference.normaliseRows(rows, weight, bias, 1e-6F)),
                                    "rows are normalised as the reference normalises them, bit for bit");
             requireError(fast.attention(rows, rows, rows, 2), ErrorCode::InvalidArgument, "33 columns for 2 heads");
+            requireError(fast.biasedAttention(rows, rows, rows, patternedTensor({2, 7, 7}, 1)), ErrorCode::InvalidArgument, "and with a bias of 2 heads");
+            requireError(fast.biasedAttention(rows, rows, rows, patternedTensor({1, 7, 6}, 1)), ErrorCode::ShapeMismatch, "a bias for other keys");
+            const Tensor hugeBias = shaped({1, 2, 3}, {0.0F, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F});
+            Assertions::assertTrue(elements(fast.biasedAttention(hugeQueries, hugeKeys, someValues, hugeBias)) == huge, "products beyond a 32-bit float with a bias too");
             requireError(fast.attention(rows, patternedTensor({7, 32}, 1), rows, 1), ErrorCode::ShapeMismatch, "keys of another width");
             requireError(fast.normaliseRows(rows, bias, patternedTensor({3}, 1), 0.0F), ErrorCode::ShapeMismatch, "a bias of another size");
         })
@@ -801,6 +878,9 @@ const speclab::Register keepsTensorsInHalf{"The half-precision backend gives the
                                        rounded(reference.normaliseRows(input, patternedTensor({12}, 84), patternedTensor({12}, 85), 1e-6F)),
                                    "a normalisation of rows");
             Assertions::assertTrue(elements(half.attention(input, input, input, 3)) == rounded(reference.attention(input, input, input, 3)), "an attention");
+            const std::size_t tokens = input.shape()[0];
+            Assertions::assertTrue(elements(half.biasedAttention(input, input, input, patternedTensor({3, tokens, tokens}, 86))) == rounded(reference.biasedAttention(input, input, input, patternedTensor({3, tokens, tokens}, 86))),
+                                   "and one with a bias");
             // Every value it gives is a half: rounding it again changes nothing.
             for (const float value : elements(hidden)) {
                 Assertions::require(keptInHalf(value) == value, "{} is a 16-bit float", value);

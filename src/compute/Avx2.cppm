@@ -112,16 +112,37 @@ public:
     /// values added with their weights a linear layer whose weights are the values turned. The
     /// softmax between them is computed in 64-bit floats, as the reference computes it.
     [[nodiscard]] Result<Tensor> attention(const Tensor& queries, const Tensor& keys, const Tensor& values, std::size_t heads) const override {
+        return attended(queries, keys, values, heads, nullptr);
+    }
+    /// The same with a number added to each product before its softmax, in 64-bit floats: the tolerance is the same.
+    [[nodiscard]] Result<Tensor> biasedAttention(const Tensor& queries, const Tensor& keys, const Tensor& values, const Tensor& bias) const override {
+        if (const auto fits = biasFits(queries, keys, bias); !fits) {
+            return std::unexpected(fits.error());
+        }
+        return attended(queries, keys, values, bias.shape()[0], &bias);
+    }
+
+private:
+    /// Attention, with `bias` [heads, queries, keys] or with none.
+    [[nodiscard]] Result<Tensor> attended(const Tensor& queries, const Tensor& keys, const Tensor& values, std::size_t heads, const Tensor* bias) const {
 #if defined(__x86_64__)
         if (queries.rank() != 2 || keys.rank() != 2 || values.rank() != 2 || heads == 0 || queries.shape()[1] == 0 || queries.shape()[1] % heads != 0 ||
             keys.shape()[1] != queries.shape()[1] || values.shape()[1] != queries.shape()[1] || values.shape()[0] != keys.shape()[0] || keys.shape()[0] == 0) {
-            return reference_.attention(queries, keys, values, heads); // the reference says what is wrong
+            return byReference(queries, keys, values, heads, bias); // the reference says what is wrong
         }
         const auto q = queries.floats();
         const auto k = keys.floats();
         const auto v = values.floats();
         if (!q || !k || !v) {
             return std::unexpected(!q ? q.error() : !k ? k.error() : v.error());
+        }
+        std::span<const float> moved;
+        if (bias != nullptr) {
+            const auto b = bias->floats();
+            if (!b) {
+                return std::unexpected(b.error());
+            }
+            moved = *b;
         }
         const std::size_t asking = queries.shape()[0];
         const std::size_t asked = keys.shape()[0];
@@ -167,7 +188,7 @@ public:
                             product += static_cast<double>(ofQueries[t * width + c]) * static_cast<double>(ofKeys[s * width + c]);
                         }
                     }
-                    exact[s] = product * scale;
+                    exact[s] = product * scale + (moved.empty() ? 0.0 : static_cast<double>(moved[(head * asking + t) * asked + s]));
                     largest = std::max(largest, exact[s]);
                 }
                 double sum = 0.0;
@@ -186,11 +207,13 @@ public:
         }
         return result;
 #else
-        return reference_.attention(queries, keys, values, heads);
+        return byReference(queries, keys, values, heads, bias);
 #endif
     }
+    [[nodiscard]] Result<Tensor> byReference(const Tensor& queries, const Tensor& keys, const Tensor& values, std::size_t heads, const Tensor* bias) const {
+        return bias != nullptr ? reference_.biasedAttention(queries, keys, values, *bias) : reference_.attention(queries, keys, values, heads);
+    }
 
-private:
     Avx2Backend() = default;
 
     ReferenceBackend reference_;
