@@ -169,7 +169,7 @@ const speclab::Register joinsASourceInTheGraph{"A source pressed in the graph of
             beats(*conductor, 3);
             Assertions::require(scene.drawToHost("", 1200, 800).has_value(), "the scene must be drawn");
             const auto press = [&](std::string_view words) {
-                const auto all = graphPlaces({120.0F, 240.0F, 840.0F, 480.0F}, graphSources(conductor->assembled()), conductor->bricksPlaced());
+                const auto all = graphPlaces({120.0F, 240.0F, 840.0F, 480.0F}, graphOffers(conductor->assembled(), conductor->bricksPlaced()));
                 const auto place = std::ranges::find(all, words, [](const GraphPlace& one) -> std::string_view { return one.offer.words; });
                 Assertions::require(place != all.end(), "'{}' has a place", words);
                 scene.point("", static_cast<double>(place->box.x + 0.5F * place->box.width) / 1200.0, static_cast<double>(place->box.y + 0.5F * place->box.height) / 800.0);
@@ -208,6 +208,65 @@ const speclab::Register joinsASourceInTheGraph{"A source pressed in the graph of
             press("a file");
             Assertions::assertTrue(conductor->state().starts == 4 && conductor->state().steps == 2 && conductor->assembled().source == SourceKind::Simulated && rowOf("Refused").starts_with("the place that was pressed last was not joined: "),
                                    "a file that is not read leaves the session as it was, and the graph says why");
+        })
+        .Execute();
+}};
+
+const speclab::Register joinsAnOutputInTheGraph{"What a session gives is joined and taken away in its graph", "app,integration", [] {
+    return speclab::Test("APP-WINDOW-020")
+        .Then("the recorder that is pressed records from there without starting the session again, and until it is pressed again nothing else is joined; the arm that is pressed holds the probe of the source, and the session starts again; pressed once more it is taken away, with the window it was in; where the machine has no simulator of the arm the graph says so and the session goes on", [] {
+            const TempFile folder{"outputs-folder"};
+            std::filesystem::create_directories(folder.path());
+            Options options;
+            options.source = SourceKind::Simulated;
+            options.geometry = {128, 128};
+            options.frames = 0;
+            options.recordAs = folder.path() / "loop.wbrec";
+            const auto conductor = conducting(options);
+            if (!conductor) {
+                return;
+            }
+            Places places{{}};
+            const SessionScene scene{*conductor, places, nullptr, false};
+            beats(*conductor, 3);
+            Assertions::require(scene.drawToHost("", 1200, 800).has_value(), "the scene must be drawn");
+            scene.placeInset("graph", true, 0.1, 0.3, 0.7, 0.6);
+            const auto press = [&](std::string_view words) {
+                const auto all = graphPlaces({120.0F, 240.0F, 840.0F, 480.0F}, graphOffers(conductor->assembled(), conductor->bricksPlaced(), conductor->state().recorder, conductor->canRecord()));
+                const auto place = std::ranges::find(all, words, [](const GraphPlace& one) -> std::string_view { return one.offer.words; });
+                Assertions::require(place != all.end(), "'{}' has a place", words);
+                scene.point("", static_cast<double>(place->box.x + 0.5F * place->box.width) / 1200.0, static_cast<double>(place->box.y + 0.5F * place->box.height) / 800.0);
+            };
+            const auto refused = [&] {
+                for (const window::Inset& inset : scene.insets()) {
+                    if (inset.id == "graph") {
+                        const auto found = std::ranges::find(inset.rows, std::string{"Refused"}, &window::Row::label);
+                        return found != inset.rows.end() ? found->value : std::string{};
+                    }
+                }
+                return std::string{};
+            };
+            press("its error");
+            press("the recorder");
+            Assertions::assertTrue(conductor->state().starts == 1 && conductor->state().steps == 3 && conductor->state().recorder->is == RecorderIs::Writing, "a recording starts, and the session goes on");
+            beats(*conductor, 4);
+            press("synthetic");
+            press("the arm");
+            Assertions::assertTrue(conductor->state().starts == 1 && !conductor->assembled().robot && conductor->assembled().source == SourceKind::Simulated && refused().contains("end the recording first"), "nothing else is joined while it writes");
+            press("the recorder");
+            const auto ended = conductor->recordingsEnded();
+            Assertions::assertTrue(conductor->state().steps == 7 && ended.size() == 1 && ended[0].frames == 4 && refused().empty(), "pressed again, it has its four frames");
+
+            press("the arm");
+            if (!conductor->assembled().robot) {
+                Assertions::assertTrue(refused().starts_with("the place that was pressed last was not joined: ") && conductor->state().starts == 1 && conductor->state().steps == 7, "without a simulator, the session goes on and the graph says why");
+                return;
+            }
+            Assertions::assertTrue(conductor->state().starts == 2 && conductor->state().arm && described(scene, "experiment:guide"), "the arm holds the probe, and what guides it is chosen in the panel");
+            Assertions::require(scene.act("takeout:arm", "").has_value() && scene.detached().size() == 1, "it can be in a window of its own");
+            beats(*conductor, 2);
+            press("the arm");
+            Assertions::assertTrue(conductor->state().starts == 3 && !conductor->state().arm && !conductor->assembled().robot && scene.detached().empty(), "pressed again it is taken away, and its window with it");
         })
         .Execute();
 }};

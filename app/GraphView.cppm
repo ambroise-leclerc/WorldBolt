@@ -88,6 +88,15 @@ struct GraphOffer {
     std::string control;
     std::string value{};
     bool joined{false};
+    bool leaves{false}; ///< Joined, a press takes it away.
+};
+
+/// What the graph of a session offers: what is joined, and what can be in its place or beside it.
+struct GraphOffers {
+    std::vector<GraphOffer> sources;
+    std::vector<GraphOffer> outputs;
+    std::optional<BricksPlaced> bricks{}; ///< Who computes each brick of a learned model. Nothing for another model.
+    GuideKind guide{GuideKind::None};     ///< What guides the simulated arm, when it is joined.
 };
 
 /// The value of the place of a file: whichever the folder offers first, found when the place is pressed.
@@ -109,6 +118,24 @@ constexpr std::string_view firstFile = "first";
     return sources;
 }
 
+/// What a session gives, as places: the error of the model always; the simulated arm over the simulated
+/// source, the only one it can move the probe of; the recorder when the session has one. `canRecord`
+/// is whether the window starts and ends a recording.
+[[nodiscard]] std::vector<GraphOffer> graphOutputs(const Options& options, const std::optional<RecorderShown>& recorder, bool canRecord) {
+    std::vector<GraphOffer> outputs{{.words = "its error", .control = {}, .joined = true}};
+    if (options.source == SourceKind::Simulated) {
+        outputs.push_back({.words = "the arm", .control = "experiment:arm", .joined = options.robot, .leaves = true});
+    }
+    if (recorder) {
+        outputs.push_back({.words = "the recorder", .control = canRecord ? "record" : "", .joined = recorder->is == RecorderIs::Writing, .leaves = true});
+    }
+    return outputs;
+}
+
+[[nodiscard]] GraphOffers graphOffers(const Options& options, std::optional<BricksPlaced> bricks, const std::optional<RecorderShown>& recorder = {}, bool canRecord = false) {
+    return {.sources = graphSources(options), .outputs = graphOutputs(options, recorder, canRecord), .bricks = std::move(bricks), .guide = options.robot ? options.guide : GuideKind::None};
+}
+
 /// The file the place of a file joins: the one the window was opened on, or the first of its folder.
 /// Fails when there is none.
 [[nodiscard]] Result<std::string> graphFileToJoin(const Options& options) {
@@ -123,21 +150,26 @@ constexpr std::string_view firstFile = "first";
     return fail(ErrorCode::NotReady, std::format("the folder {} holds no file the workshop reads", options.recordings.string()));
 }
 
-/// A place of the view that is drawn, and can be pressed when it is not joined.
+/// A place of the view that is drawn. A press joins it, or takes away one that leaves.
 struct GraphPlace {
     Area box{};
     GraphOffer offer;
+
+    [[nodiscard]] bool answers() const noexcept { return !offer.control.empty() && (!offer.joined || offer.leaves); }
 };
 
-/// Every place of the view: the sources, and each brick of a learned model on each backend. None in a view too small to have any.
-[[nodiscard]] std::vector<GraphPlace> graphPlaces(Area where, std::span<const GraphOffer> sources, const std::optional<BricksPlaced>& placed) {
+/// Every place of the view: the sources, each brick of a learned model on each backend, and what the session gives. None in a view too small to have any.
+[[nodiscard]] std::vector<GraphPlace> graphPlaces(Area where, const GraphOffers& offers) {
+    const std::optional<BricksPlaced>& placed = offers.bricks;
     const GraphGrid grid{where};
     std::vector<GraphPlace> places;
     if (!grid.fits()) {
         return places;
     }
-    for (std::size_t at = 0; at < sources.size(); ++at) {
-        places.push_back({.box = grid.part(0, at, sources.size()), .offer = sources[at]});
+    for (const auto& [column, offered] : {std::pair{0U, &offers.sources}, std::pair{4U, &offers.outputs}}) {
+        for (std::size_t at = 0; at < offered->size(); ++at) {
+            places.push_back({.box = grid.part(column, at, offered->size()), .offer = (*offered)[at]});
+        }
     }
     for (std::size_t row = 0; placed && row < graphRows.size(); ++row) {
         for (std::size_t brick = 0; brick < graphBricks.size(); ++brick) {
@@ -150,11 +182,11 @@ struct GraphPlace {
 }
 
 /// The place under a point of the scene. Nothing between the places.
-[[nodiscard]] std::optional<GraphOffer> graphPlaceAt(std::span<const GraphPlace> places, float x, float y) {
+[[nodiscard]] std::optional<GraphPlace> graphPlaceAt(std::span<const GraphPlace> places, float x, float y) {
     const auto under = std::ranges::find_if(places, [&](const GraphPlace& place) {
         return x >= place.box.x && x < place.box.x + place.box.width && y >= place.box.y && y < place.box.y + place.box.height;
     });
-    return under != places.end() ? std::optional{under->offer} : std::nullopt;
+    return under != places.end() ? std::optional{*under} : std::nullopt;
 }
 
 /// What is moved for a prediction from one end of the graph to the other: from and to the program,
@@ -185,12 +217,13 @@ struct GraphMove {
     return moves;
 }
 
-/// The graph of a session in an area of a scene. `sources` are those that can be joined; `placed` says who computes each brick of a learned
-/// model, and is nothing for another model; `refused` is why the last place that was pressed was not
+/// The graph of a session in an area of a scene. `offers` is what is joined and what can be; `refused` is why the last place that was pressed was not
 /// joined, when it was not.
-[[nodiscard]] DeviceDrawing drawGraph(Area where, const ConductedWith& with, std::string_view model, std::span<const GraphOffer> sources, const std::optional<BricksPlaced>& placed, const BrickTimes* times = nullptr,
+[[nodiscard]] DeviceDrawing drawGraph(Area where, const ConductedWith& with, std::string_view model, const GraphOffers& offers, const BrickTimes* times = nullptr,
                                       std::string_view refused = {}) {
     using Shape = compute::VulkanBackend::Shape;
+    const std::vector<GraphOffer>& sources = offers.sources;
+    const std::optional<BricksPlaced>& placed = offers.bricks;
     DeviceDrawing drawing;
     if (where.width <= 0.0F || where.height <= 0.0F) {
         return drawing;
@@ -229,6 +262,20 @@ struct GraphMove {
                                                       "where each brick is");
     } else {
         drawing.rows.emplace_back("Placed", "this model is a rule written in the code: the program follows it, and no backend computes it. A learned model has three bricks to place");
+    }
+    const auto output = [&](std::string_view name) { return std::ranges::find(offers.outputs, name, &GraphOffer::words); };
+    drawing.rows.emplace_back("Gives", "the error of each frame predicted, scored against the frame observed before the model is shown it");
+    if (const auto arm = output("the arm"); arm != offers.outputs.end()) {
+        drawing.rows.emplace_back("The arm", !arm->joined ? "not joined: a press lets the simulated arm hold the probe of the simulated source, over the scene of ADR-007, and starts the session again. Nothing real is moved"
+                                             : offers.guide == GuideKind::None
+                                                 ? "holds the probe of the source, and nothing guides it. A press takes it away. Nothing real is moved"
+                                                 : std::format("guided by the frame {}, it moves the probe of the source: what is seen next depends on what was predicted or seen. A press takes it away. Nothing real is moved",
+                                                               offers.guide == GuideKind::Observed ? "observed" : "predicted"));
+    }
+    if (const auto recorder = output("the recorder"); recorder != offers.outputs.end()) {
+        drawing.rows.emplace_back("The recorder", recorder->control.empty() ? "the frames of the whole session, written as they are observed: it was asked on the command line, and is not taken away here"
+                                                  : recorder->joined        ? "writes the frames observed. A press ends the recording; until then nothing else can be joined"
+                                                                            : "not joined: a press records from the next frame on, and starts nothing again. It is no part of an experiment");
     }
     drawing.rows.emplace_back("What this is", "the session as what is joined, and where each part is computed. The numbers moved are sizes the weights and the stream state, not measures; the time of "
                                               "a brick, where one is shown, is a measure of its operations, on the clock of the card for a brick there: what is moved, and the wait for it, are not in it. The training of a "
@@ -269,25 +316,70 @@ struct GraphMove {
         inMiddle(std::string{graphRows[row].second}, where.x + 10.0F, grid.top(row + 1), grid.left(0) - 4.0F, grid.top(row + 1) + grid.rowHeight());
     }
 
-    // The sources on top of each other, the one in force with the size of its frames where there is room for two lines.
-    Area source = grid.box(0, 0);
-    for (std::size_t at = 0; at < sources.size(); ++at) {
-        const Area box = grid.part(0, at, sources.size());
-        if (sources[at].joined) {
-            source = box;
-            node(box, GraphColours::source, box.height < 30.0F ? sources[at].words : std::format("{}\n{} x {}", sources[at].words, with.stream.geometry.width, with.stream.geometry.height));
-        } else {
-            outlined(box, GraphColours::place, 1.0F);
-            inMiddle(sources[at].words, box.x + 3.0F, box.y, box.x + box.width - 3.0F, box.y + box.height);
+    // Places on top of each other in a column of the program; what is joined has its colour, and gives where its box is.
+    const auto stacked = [&](std::size_t column, std::span<const GraphOffer> offered, std::uint32_t colour) {
+        std::vector<Area> boxes;
+        for (std::size_t at = 0; at < offered.size(); ++at) {
+            const Area box = grid.part(column, at, offered.size());
+            boxes.push_back(box);
+            outlined(box, offered[at].joined ? colour : GraphColours::place, offered[at].joined ? 1.8F : 1.0F);
+            const bool two = column == 0 && offered[at].joined && box.height >= 30.0F; // the source in force says the size of its frames where there is room for it
+            inMiddle(two ? std::format("{}\n{} x {}", offered[at].words, with.stream.geometry.width, with.stream.geometry.height) : offered[at].words, box.x + 3.0F, box.y, box.x + box.width - 3.0F, box.y + box.height);
         }
+        return boxes;
+    };
+    const std::vector<Area> ofSources = stacked(0, sources, GraphColours::source);
+    const std::vector<Area> ofOutputs = stacked(4, offers.outputs, GraphColours::given);
+    const auto inForce = std::ranges::find(sources, true, &GraphOffer::joined);
+    if (inForce == sources.end() || ofOutputs.empty()) {
+        return drawing; // no session is without a source, nor gives nothing
     }
-    if (std::ranges::none_of(sources, &GraphOffer::joined)) {
-        node(source, GraphColours::source, "the source");
-    }
-    node(grid.box(0, 4), GraphColours::given, with.robot.empty() ? std::string{"what it gives\nits error"} : std::string{"what it gives\nerror, arm"});
+    const Area source = ofSources[static_cast<std::size_t>(inForce - sources.begin())];
     const auto line = [&](float x0, float y0, float x1, float y1, std::uint32_t colour) {
         drawing.shapes.push_back({.kind = Shape::Kind::Line, .x0 = x0, .y0 = y0, .x1 = x1, .y1 = y1, .radius = 1.2F, .colour = colour});
     };
+    const auto arrow = [&](float x, float y, float back, std::uint32_t colour) {
+        line(x - back, y - 3.5F, x, y, colour);
+        line(x - back, y + 3.5F, x, y, colour);
+    };
+    // The frame observed goes over the program to what is given: it is what a prediction is scored against, what is
+    // recorded, and what the arm may be guided by.
+    const float before = grid.left(4) - 0.5F * GraphGrid::gap;
+    const float besideSource = source.x + source.width + 0.5F * GraphGrid::gap;
+    const float bottomOfAll = grid.top(0) + grid.heightOf(0);
+    const float over = grid.top(0) + 12.0F;
+    line(source.x + source.width, source.y + 0.45F * source.height, besideSource + 1.0F, source.y + 0.45F * source.height, GraphColours::source);
+    line(besideSource + 1.0F, source.y + 0.45F * source.height, besideSource + 1.0F, over, GraphColours::source);
+    line(besideSource + 1.0F, over, before + 5.0F, over, GraphColours::source);
+    const auto arm = output("the arm");
+    const auto recorder = output("the recorder");
+    const auto boxOf = [&](auto one) { return ofOutputs[static_cast<std::size_t>(one - offers.outputs.begin())]; };
+    const bool holds = arm != offers.outputs.end() && arm->joined;
+    const auto observedTo = [&](Area box) {
+        const float y = box.y + 0.3F * box.height;
+        line(before + 5.0F, over, before + 5.0F, y, GraphColours::source);
+        line(before + 5.0F, y, box.x, y, GraphColours::source);
+        arrow(box.x, y, 5.0F, GraphColours::source);
+    };
+    observedTo(ofOutputs[0]);
+    if (recorder != offers.outputs.end() && recorder->joined) {
+        observedTo(boxOf(recorder));
+    }
+    if (holds && offers.guide == GuideKind::Observed) {
+        observedTo(boxOf(arm));
+    }
+    if (holds) {
+        // The arm moves the probe: back under everything to the source, which it closes the loop with.
+        const Area box = boxOf(arm);
+        const float under = bottomOfAll - 5.0F;
+        const float back = source.y + 0.85F * source.height;
+        line(box.x, box.y + 0.85F * box.height, before - 9.0F, box.y + 0.85F * box.height, GraphColours::given);
+        line(before - 9.0F, box.y + 0.85F * box.height, before - 9.0F, under, GraphColours::given);
+        line(before - 9.0F, under, besideSource - 9.0F, under, GraphColours::given);
+        line(besideSource - 9.0F, under, besideSource - 9.0F, back, GraphColours::given);
+        line(besideSource - 9.0F, back, source.x + source.width, back, GraphColours::given);
+        arrow(source.x + source.width, back, -5.0F, GraphColours::given);
+    }
     // From the right of a box along, down or up in the space before the box it goes to, and into it.
     const auto joined = [&](Area from, Area to, float leaves, float enters, float aside, std::uint32_t colour) {
         const float y0 = from.y + leaves * from.height;
@@ -299,18 +391,25 @@ struct GraphMove {
         line(to.x - 5.0F, y1 - 3.5F, to.x, y1, colour);
         line(to.x - 5.0F, y1 + 3.5F, to.x, y1, colour);
     };
+    // The frame predicted goes to the arm too, when it is what guides it.
+    const auto predictedToTheArm = [&](Area predicted, float aside, std::uint32_t colour) {
+        if (holds && offers.guide == GuideKind::Predicted) {
+            joined(predicted, boxOf(arm), 0.5F, 0.55F, aside, colour);
+        }
+    };
     if (!bricks) {
         const Area first = grid.box(0, 1);
         const Area last = grid.box(0, 3);
         const Area rule{first.x, first.y, last.x + last.width - first.x, first.height};
         joined(source, rule, 0.5F, 0.5F, 0.0F, ModelColours::link);
-        joined(rule, grid.box(0, 4), 0.5F, 0.5F, 0.0F, ModelColours::link);
+        joined(rule, ofOutputs[0], 0.5F, 0.7F, 0.0F, ModelColours::link);
+        predictedToTheArm(rule, 0.0F, ModelColours::link);
         node(rule, ModelColours::predictor, std::format("{}\na rule: no backend computes it", model));
         return drawing;
     }
 
     constexpr std::array<std::uint32_t, 3> colours{ModelColours::encoder, ModelColours::predictor, ModelColours::decoder};
-    std::array<Area, 5> ends{source, Area{}, Area{}, Area{}, grid.box(0, 4)};
+    std::array<Area, 5> ends{source, Area{}, Area{}, Area{}, ofOutputs[0]};
     const bool timed = times != nullptr && times->runs > 0;
     for (std::size_t brick = 0; brick < graphBricks.size(); ++brick) {
         for (std::size_t row = 0; row < graphRows.size(); ++row) {
@@ -326,7 +425,10 @@ struct GraphMove {
     for (const GraphMove& move : moves) {
         const std::uint32_t colour = move.crosses ? ModelColours::crossing : ModelColours::link;
         if (move.from != GraphMove::source || move.to != 3) {
-            joined(ends[move.from], ends[move.to], move.from == GraphMove::source ? 0.6F : 0.5F, 0.5F, -3.0F, colour);
+            joined(ends[move.from], ends[move.to], move.from == GraphMove::source ? 0.6F : 0.5F, move.to == GraphMove::given ? 0.7F : 0.5F, -3.0F, colour);
+            if (move.to == GraphMove::given) {
+                predictedToTheArm(ends[move.from], -3.0F, move.crosses ? ModelColours::crossing : ModelColours::link);
+            }
             continue;
         }
         // The last frame goes to the decoder too: over the top of the program, where nothing else is, then down beside what the predictor gives.
