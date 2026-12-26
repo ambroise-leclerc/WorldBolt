@@ -300,7 +300,9 @@ const speclab::Register drawsBricks{"The view of a model joins its bricks as the
             // Where they are drawn the words of the box end above them.
             const auto words = std::ranges::find_if(weighed.captions, [](const Caption& caption) { return caption.text.starts_with("the frame predicted"); });
             const auto named = std::ranges::find_if(weighed.captions, [](const Caption& caption) { return caption.text.starts_with("the filter, on"); });
-            Assertions::assertTrue(words != weighed.captions.end() && named != weighed.captions.end() && words->y + words->height <= named->y + 0.01 && named->y + named->height <= static_cast<double>(taken->y0), "the words of the box, those of the maps, the maps");
+            // A caption is placed in parts of the area, a shape in pixels.
+            const float topOfTheMaps = taken->y0 - static_cast<float>(PixelFilter::reach) * (taken->y1 - taken->y0);
+            Assertions::assertTrue(words != weighed.captions.end() && named != weighed.captions.end() && words->y + words->height <= named->y + 1e-6 && static_cast<double>(where.y) + (named->y + named->height) * static_cast<double>(where.height) <= static_cast<double>(topOfTheMaps), "the words of the box, those of the maps, the maps");
             // A predictor that is not given four latents is not this model: nothing is joined.
             BricksShown other = shown;
             other.bricks.predictorInputs = 50;
