@@ -78,6 +78,7 @@ const speclab::Register goesToTheCommandLineAndBack{"What defines an experiment 
                 held.guide = GuideKind::Predicted;
                 held.anticipate = 2;
                 held.anticipateBy = Anticipation::Stays;
+                held.commandDelay = 3;
                 held.drift.pace = DriftPace::Uneven;
                 held.model = ModelKind::Learned;
                 held.weights = third;
@@ -127,7 +128,7 @@ const speclab::Register goesToTheCommandLineAndBack{"What defines an experiment 
                 Assertions::assertTrue(back.source == options.source && back.model == options.model && back.frames == options.frames && back.scene == options.scene && back.cavities == options.cavities && back.secondPulsates == options.secondPulsates &&
                                            back.pulsation == options.pulsation && back.probeSweep == options.probeSweep && back.robot == options.robot &&
                                            back.window == options.window && back.modality == options.modality && back.backend == options.backend &&
-                                           back.adapter == options.adapter && back.lane == options.lane && back.anticipate == options.anticipate && back.anticipateBy == options.anticipateBy &&
+                                           back.adapter == options.adapter && back.lane == options.lane && back.anticipate == options.anticipate && back.anticipateBy == options.anticipateBy && back.commandDelay == options.commandDelay &&
                                            back.input == options.input && back.weights == options.weights,
                                        "and give the same experiment");
                 if (options.robot) {

@@ -303,6 +303,7 @@ struct Run {
         if (options.guide == GuideKind::Predicted) {
             run->guidance->lookAhead(*run->chosen.model, options.anticipate, options.anticipateBy);
         }
+        run->guidance->delayCommands(options.commandDelay);
         session.attach(*run->guidance);
     }
     if (!options.record.empty()) {
@@ -472,6 +473,9 @@ struct Run {
         const GuidanceStatistics& tracked = run.guidance->statistics();
         text += std::format("robot       {} (simulated: nothing real is moved)\n", run.scene.held->holder().description());
         text += std::format("tissue      {}\n", describe(options.drift));
+        if (options.commandDelay != 0) {
+            text += std::format("commands    each reaches the arm {} frame{} after it is given\n", options.commandDelay, options.commandDelay == 1 ? "" : "s");
+        }
         text += std::format("guidance    {}\n", options.guide == GuideKind::None       ? "none: the arm is left where it is"
                                        : options.guide == GuideKind::Observed ? "by the frame just acquired, with no delay"
                                        : run.guidance != nullptr && run.guidance->ahead() != 0

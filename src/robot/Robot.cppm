@@ -517,6 +517,11 @@ public:
         ahead_ = frames;
         by_ = by;
     }
+    /// Has every command reach the arm so many frames after the guidance gave it, as over a link and a controller that take
+    /// time. 0, as it is without a word: at once. The guidance is not told: it still goes by where the arm is.
+    void delayCommands(std::uint32_t frames) noexcept { late_ = frames; }
+    [[nodiscard]] std::uint32_t commandDelay() const noexcept { return late_; }
+
     /// How many frames further than the one being acquired the guidance looks. 0: at that frame.
     [[nodiscard]] std::uint32_t ahead() const noexcept { return look_ == GuidanceFrame::Predicted && further_ != nullptr ? ahead_ : 0; }
 
@@ -535,6 +540,15 @@ public:
         absoluteOffsets_ += std::abs(trueOffset);
         statistics_.meanAbsoluteOffsetMetres = absoluteOffsets_ / static_cast<double>(statistics_.frames);
         statistics_.worstAbsoluteOffsetMetres = std::max(statistics_.worstAbsoluteOffsetMetres, std::abs(trueOffset));
+
+        // What was commanded so many frames ago reaches the arm now, whatever this frame shows.
+        while (!onTheirWay_.empty() && onTheirWay_.front().first <= frame) {
+            const auto reached = probe_->holder().command(onTheirWay_.front().second);
+            onTheirWay_.pop_front();
+            if (!reached) {
+                return reached;
+            }
+        }
 
         const Frame* looked = look_ == GuidanceFrame::Observed ? &step.observed : step.predicted;
         if (looked == nullptr) {
@@ -573,6 +587,10 @@ public:
         // The cavity seen to the right means the probe is too far left: go right by that much.
         const double offset = byPlaces ? place + expectedDrift(frame - before, place, ahead_ + static_cast<std::uint32_t>(before)) - tip : estimate;
         const double target = std::clamp(tip + gain_ * offset, -ProbeHolder::reachMetres, ProbeHolder::reachMetres);
+        if (late_ != 0) {
+            onTheirWay_.emplace_back(frame + late_, target);
+            return {};
+        }
         return probe_->holder().command(target);
     }
 
@@ -628,6 +646,8 @@ private:
     Anticipation by_{Anticipation::GoesOn};
     std::vector<std::pair<double, double>> seen_; ///< The last frames in which the cavity was found, and where it was along the line.
     StepsFollowed followed_;                      ///< How it moved so far, for a guidance that learns it.
+    std::uint32_t late_{0};
+    std::deque<std::pair<std::uint64_t, double>> onTheirWay_; ///< The commands that have not reached the arm: at which frame each will, and where to.
     double metresPerColumn_;
     double gain_;
     GuidanceStatistics statistics_{};

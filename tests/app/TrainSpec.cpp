@@ -734,6 +734,10 @@ const speclab::Register scoresOnRecordings{"Weights are scored on recordings, be
                                        !parse({"--judge", "a.safetensors", "--anticipate-by", "staying"}).has_value() &&
                                        !parse({"--judge", "a.safetensors", "--anticipate", "1", "--anticipate-by", "guessing"}).has_value(),
                                    "--anticipate-by says how, and is only used with it");
+            Assertions::assertTrue(parse({"--judge", "a.safetensors", "--command-delay", "4"})->commandDelay == 4 && parse({"--judge", "a.safetensors"})->commandDelay == 0 &&
+                                       !parse({"--judge", "a.safetensors", "--command-delay", "0"}).has_value() && !parse({"--judge", "a.safetensors", "--command-delay", "31"}).has_value() &&
+                                       !parse({"--score", "a.safetensors", "--on", "x.wbrec", "--command-delay", "2"}).has_value(),
+                                   "--command-delay is asked with a judging, from 1 to 30 frames");
             const auto parsed = parse({"--score", "a.safetensors", "b.safetensors", "--on", "x.wbrec", "y.wbrec", "z.wbrec"});
             Assertions::require(parsed.has_value() && parsed->score.size() == 2 && parsed->scoreOn.size() == 3 && parsed->recordings.empty(), "weights, then the recordings to score them on");
             Assertions::assertTrue(!parse({"--score", "a.safetensors"}).has_value() && !parse({"--score", "--on", "x.wbrec"}).has_value() &&

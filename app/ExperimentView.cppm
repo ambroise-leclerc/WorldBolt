@@ -50,7 +50,7 @@ constexpr std::string_view noFurther = "0"; ///< The answer of a guidance that l
 /// answers and the one in force. A choice that the options do not allow is not offered: the scene
 /// of a source that is no simulation, the backend of a model that learned nothing.
 struct ExperimentChoice {
-    std::string id;    ///< "source", "recording", "scene", "cavities", "second", "probe", "arm", "drift", "guide", "ahead", "weights", "backend".
+    std::string id;    ///< "source", "recording", "scene", "cavities", "second", "probe", "arm", "drift", "guide", "ahead", "late", "weights", "backend".
     std::string label;
     std::vector<std::pair<std::string, std::string>> answers; ///< The value sent back, and its words. Empty: a button.
     std::string value; ///< The answer in force.
@@ -62,6 +62,13 @@ struct ExperimentChoice {
 [[nodiscard]] std::string aheadInWords(std::uint32_t frames, Anticipation by) {
     return frames == 0 ? std::string{"no further than the frame being acquired"} : std::format("{} frame{} further, {}", frames, frames == 1 ? "" : "s", describe(by));
 }
+
+/// How long a command takes to reach the arm, in words.
+[[nodiscard]] std::string lateInWords(std::uint32_t frames) {
+    return frames == 0 ? std::string{"at once"} : std::format("{} frame{} later", frames, frames == 1 ? "" : "s");
+}
+/// Those a window offers.
+constexpr std::array<std::uint32_t, 5> delaysOffered{0, 1, 2, 4, 8};
 
 /// A drift in the few words an answer has room for.
 [[nodiscard]] std::string driftInBrief(const TissueDrift& drift) {
@@ -368,6 +375,16 @@ struct ExperimentOpened {
                 }
                 choices.push_back(std::move(ahead));
             }
+            if (options.guide != GuideKind::None) { // an arm that is not guided is given no command
+                ExperimentChoice late{.id = "late", .label = "A command reaches the arm", .answers = {}, .value = std::to_string(options.commandDelay)};
+                for (const std::uint32_t frames : delaysOffered) {
+                    late.answers.emplace_back(std::to_string(frames), lateInWords(frames));
+                }
+                if (!std::ranges::contains(delaysOffered, options.commandDelay)) {
+                    late.answers.emplace_back(late.value, std::format("{}, as the command line asked", lateInWords(options.commandDelay)));
+                }
+                choices.push_back(std::move(late));
+            }
         }
     }
     if (const FilesOffered files = weightsBeside(options.weights); !files.names.empty()) {
@@ -470,6 +487,7 @@ constexpr std::array<std::pair<std::string_view, std::string_view>, 5> brickAnsw
         options.guide = plain.guide;
         options.anticipate = plain.anticipate;
         options.anticipateBy = plain.anticipateBy;
+        options.commandDelay = plain.commandDelay;
         options.drift = plain.drift;
     };
     // What was said of a file is said of that file only.
@@ -527,6 +545,7 @@ constexpr std::array<std::pair<std::string_view, std::string_view>, 5> brickAnsw
         options.guide = plain.guide;
         options.anticipate = plain.anticipate;
         options.anticipateBy = plain.anticipateBy;
+        options.commandDelay = plain.commandDelay;
         options.drift = plain.drift;
         // The arm holds the probe over the scene of ADR-007, with one cavity: it moves the probe itself.
         options.scene = plain.scene;
@@ -543,6 +562,12 @@ constexpr std::array<std::pair<std::string_view, std::string_view>, 5> brickAnsw
             options.anticipate = 0; // only a guide that looks at a prediction looks further ahead
             options.anticipateBy = Options{}.anticipateBy;
         }
+        if (options.guide == GuideKind::None) {
+            options.commandDelay = 0;
+        }
+    } else if (id == "late") {
+        options.commandDelay = 0;
+        std::from_chars(value.data(), value.data() + value.size(), options.commandDelay); // one of the answers offered, which are numbers
     } else if (id == "drift") {
         const auto drift = driftNamed(value);
         if (!drift) {
@@ -646,7 +671,8 @@ constexpr std::array<std::pair<std::string_view, std::string_view>, 5> brickAnsw
     const StreamDescription& stream = with.stream;
     std::string source = std::format("the source\n{}\n\n{} x {}, {} data", stream.name, stream.geometry.width, stream.geometry.height, toString(stream.origin));
     if (options.source == SourceKind::Simulated) {
-        source += options.robot           ? std::format("\n\nits probe is held by the simulated arm; the tissue {}", describe(options.drift))
+        source += options.robot           ? std::format("\n\nits probe is held by the simulated arm; the tissue {}{}", describe(options.drift),
+                                                        options.commandDelay == 0 ? std::string{} : std::format("; a command reaches the arm {}", lateInWords(options.commandDelay)))
                   : options.probeSweep    ? std::format("\n\nits probe is swept {:g} mm to each side in {:g} s", options.probeSweep->first * 1e3, options.probeSweep->second)
                                           : std::string{"\n\nits probe stays still"};
     }
