@@ -321,7 +321,7 @@ public:
         }
         {
             // The same as a graph placed on the hardware: where each brick of a learned model is computed, and where it can be put.
-            window::Inset graph{.id = "graph", .title = "Graph", .note = "this session placed on the hardware: press a place to join it, or to put a brick there"};
+            window::Inset graph{.id = "graph", .title = "Graph", .note = "this session placed on the hardware: press a place to join it, or to put a brick there", .width = 860, .height = 560};
             if (floatingAt("graph").open) {
                 DeviceDrawing drawn = graphDrawn(drawnIn("graph", {0.0F, 0.0F, 720.0F, 340.0F}), state.model);
                 for (Caption& caption : drawn.captions) {

@@ -220,7 +220,20 @@
             new ResizeObserver(() => { if (panels.has(name)) { keep(); changed(); } }).observe(panel);
         }
         setFolded(folded);
-        fold.addEventListener("click", () => { setFolded(!panel.classList.contains("folded")); keep(); requestAnimationFrame(changed); });
+        fold.addEventListener("click", () => {
+            const opens = panel.classList.contains("folded");
+            setFolded(!opens);
+            if (opens && over) {
+                // What is opened is read: it comes above the others. A view that needs room, and whose heading was never moved,
+                // opens on the other side of the window than the headings, which would show through it.
+                panel.style.zIndex = String(++above);
+                if (place.aside && Math.round(panel.getBoundingClientRect().left) === place.left) {
+                    panel.style.left = `${Math.max(0, innerWidth - panel.getBoundingClientRect().width - 16)}px`;
+                }
+            }
+            keep();
+            requestAnimationFrame(changed);
+        });
         // Unfolded when the scene asks for it, at the place it is given, and brought above the others.
         panel.unfold = (at) => {
             if (!panel.classList.contains("folded")) return;
@@ -292,7 +305,7 @@
     const floating = new Map();
     const showInsets = (text) => {
         const given = fields(text);
-        for (const [, id, title, small] of given.filter(([kind]) => kind === "I")) {
+        for (const [, id, title, small, , width, height] of given.filter(([kind]) => kind === "I")) {
             if (floating.has(id)) continue;
             const stage = element("div", { className: "stage" });
             const listed = element("dl", { className: "rows" });
@@ -312,7 +325,7 @@
             };
             // Folded, the views are one under the other, each heading in sight; unfolded, a view is brought whole into the window.
             const panel = makePanel(`floating-${id}`, title, small,
-                { left: 16, top: Math.min(250 + 46 * floating.size, Math.max(16, innerHeight - 60)), width: 640, height: 400, folded: true, changed: tell }, stage, more);
+                { left: 16, top: Math.min(250 + 46 * floating.size, Math.max(16, innerHeight - 60)), width: Math.min(Number(width) || 640, innerWidth - 32), height: Math.min(Number(height) || 400, innerHeight), folded: true, aside: Number(width) > 640, changed: tell }, stage, more);
             panel.classList.add("floating");
             if (!over) stage.style.display = "none";
             more.addEventListener("toggle", tell);

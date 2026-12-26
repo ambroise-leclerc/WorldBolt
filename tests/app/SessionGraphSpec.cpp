@@ -297,6 +297,10 @@ const speclab::Register joinsAModelInTheGraph{"A model pressed in the graph of a
                 Assertions::require(place != all.end(), "'{}' has a place", words);
                 scene.point("", static_cast<double>(place->box.x + 0.5F * place->box.width) / 1200.0, static_cast<double>(place->box.y + 0.5F * place->box.height) / 800.0);
             };
+            const auto insets = scene.insets();
+            const auto graph = std::ranges::find(insets, std::string{"graph"}, &window::Inset::id);
+            Assertions::require(graph != insets.end() && static_cast<float>(graph->width) >= graphLeastWidth + 20.0F && static_cast<float>(graph->height) >= graphLeastHeight + 100.0F,
+                                "its panel opens large enough for it, with its heading and what is folded under it");
             press("linear");
             Assertions::assertTrue(conductor->state().starts == 2 && conductor->state().kind == ModelKind::Linear && controlOf(scene, "model").value == "linear" && !conductor->bricksPlaced(), "the rule predicts, and the session starts again");
             press("linear");
