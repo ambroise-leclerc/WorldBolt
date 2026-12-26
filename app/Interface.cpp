@@ -27,7 +27,7 @@ constexpr std::string_view key(ModelKind kind) {
     case ModelKind::Linear: return "linear";
     case ModelKind::Learned: return "learned";
     case ModelKind::Shift: return "shift"; // not offered by the page
-    case ModelKind::Filter: return "filter"; // nor is this one
+    case ModelKind::Filter: return "filter";
     }
     return "persistence";
 }
@@ -72,7 +72,7 @@ public:
 
     [[nodiscard]] bridge::Outcome restart(const std::string& model) override {
         std::optional<ModelKind> kind;
-        for (const ModelKind candidate : {ModelKind::Persistence, ModelKind::Linear, ModelKind::Learned}) {
+        for (const ModelKind candidate : {ModelKind::Persistence, ModelKind::Linear, ModelKind::Filter, ModelKind::Learned}) {
             if (model == key(candidate)) {
                 kind = candidate;
             }
