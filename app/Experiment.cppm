@@ -29,9 +29,9 @@ import worldbolt.app.options;
 export namespace worldbolt::app {
 
 /// The options that define an experiment: a command line that reads an experiment gives none of them.
-constexpr std::array<std::string_view, 25> experimentOptions{"--source", "--input",  "--modality", "--origin",     "--window", "--model", "--weights",
+constexpr std::array<std::string_view, 26> experimentOptions{"--source", "--input",  "--modality", "--origin",     "--window", "--model", "--weights",
                                                              "--backend", "--bricks", "--adapter", "--lane",     "--size",       "--probe-sweep", "--pulsation", "--scene", "--second-cavity", "--cavities", "--second-pulsates",
-                                                             "--robot",  "--guide",   "--anticipate", "--anticipate-by", "--drift",    "--frames", "--seed"};
+                                                             "--robot",  "--guide",   "--anticipate", "--anticipate-by", "--command-delay", "--drift",    "--frames", "--seed"};
 
 /// What a session measured when its experiment was saved.
 struct ExperimentMeasured {
@@ -135,6 +135,9 @@ struct Experiment {
             add("--robot");
             add("--guide", options.guide == GuideKind::Predicted ? "predicted" : options.guide == GuideKind::Observed ? "observed" : "none");
             add("--drift", asAsked(options.drift));
+            if (options.commandDelay != 0) {
+                add("--command-delay", std::to_string(options.commandDelay));
+            }
             if (options.anticipate != 0) {
                 add("--anticipate", std::to_string(options.anticipate));
                 if (options.anticipateBy != Anticipation::GoesOn) {
@@ -186,7 +189,7 @@ struct Experiment {
         return fail(ErrorCode::InvalidArgument, "this session cannot be saved as an experiment: one of its motions, its pulsation or its window is a number the command line "
                                                 "does not give back to its last digit");
     }
-    if (back->source != options.source || back->model != options.model || back->frames != options.frames || back->scene != options.scene || back->cavities != options.cavities || back->secondPulsates != options.secondPulsates || back->robot != options.robot || back->anticipate != options.anticipate || back->anticipateBy != options.anticipateBy) {
+    if (back->source != options.source || back->model != options.model || back->frames != options.frames || back->scene != options.scene || back->cavities != options.cavities || back->secondPulsates != options.secondPulsates || back->robot != options.robot || back->anticipate != options.anticipate || back->anticipateBy != options.anticipateBy || back->commandDelay != options.commandDelay) {
         return fail(ErrorCode::InvalidArgument, "this session cannot be saved as an experiment: the command line does not give it back");
     }
     // What computes a learned model is of a session that has one: a window that took another model keeps it for the day the learned one is back.

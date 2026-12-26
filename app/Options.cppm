@@ -87,6 +87,7 @@ struct Options {
     /// acquired the guidance looks. 0: at that frame.
     std::uint32_t anticipate{0};
     Anticipation anticipateBy{Anticipation::GoesOn}; ///< And how it finds where the cavity will be then.
+    std::uint32_t commandDelay{0}; ///< With the arm guided: the frames a command takes to reach it.
     TissueDrift drift{}; ///< With the arm: how the tissue drifts under it. Its seed is that of the session.
     std::uint64_t frames{300};    ///< Steps to run; 0: until the source ends.
     std::uint64_t seed{1};
@@ -224,6 +225,8 @@ constexpr std::string_view usage =
     "                              moving as it last did (default), or that stays where it is; or from a\n"
     "                              straight line through where the cavity was over the last 8 frames;\n"
     "                              or by how it moved so far, learned as the frames come\n"
+    "  --command-delay N           with --robot guided: a command reaches the arm N frames after it is\n"
+    "                              given, 1 to 30, as over a link that takes time (default: at once)\n"
     "  --drift MM:SECONDS[:regular|resting|uneven]\n"
     "                              with --robot, the tissue drifts MM millimetres to each side and back\n"
     "                              in SECONDS (default: 4:4), regularly (default), resting on one side as\n"
@@ -719,6 +722,14 @@ template <typename Integer>
                 return fail(ErrorCode::InvalidArgument, std::format("'{}' is not a number of frames between 1 and 30", *text));
             }
             options.anticipate = *frames;
+        } else if (argument == "--command-delay") {
+            const auto text = value();
+            if (!text) { return std::unexpected(text.error()); }
+            const auto frames = parseInteger<std::uint32_t>(*text);
+            if (!frames || *frames == 0 || *frames > 30) {
+                return fail(ErrorCode::InvalidArgument, std::format("'{}' is not a number of frames between 1 and 30", *text));
+            }
+            options.commandDelay = *frames;
         } else if (argument == "--anticipate-by") {
             const auto text = value();
             if (!text) { return std::unexpected(text.error()); }
@@ -1185,6 +1196,9 @@ template <typename Integer>
     }
     if (options.anticipate != 0 && (!options.robot || options.guide != GuideKind::Predicted)) {
         return fail(ErrorCode::InvalidArgument, "--anticipate is only used with --robot guided by what the model predicts");
+    }
+    if (options.commandDelay != 0 && (!options.robot || options.guide == GuideKind::None)) {
+        return fail(ErrorCode::InvalidArgument, "--command-delay is only used with --robot and a guide: an arm that is not guided is given no command");
     }
     if (options.anticipateBy != Anticipation::GoesOn && options.anticipate == 0) {
         return fail(ErrorCode::InvalidArgument, "--anticipate-by is only used with --anticipate");

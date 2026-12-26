@@ -122,7 +122,7 @@ const speclab::Register choicesAreCommandLines{"What a window offers of an exper
             Options replayed;
             replayed.source = SourceKind::Replay;
             replayed.input = "run.wbrec";
-            Assertions::assertTrue(ids(held) == std::vector<std::string>{"source", "arm", "drift", "guide", "ahead"} && ids(replayed).empty() && !chosenIn(held, "scene", "3").has_value(), "the arm is guided over one scene, and a recording is what it is");
+            Assertions::assertTrue(ids(held) == std::vector<std::string>{"source", "arm", "drift", "guide", "ahead", "late"} && ids(replayed).empty() && !chosenIn(held, "scene", "3").has_value(), "the arm is guided over one scene, and a recording is what it is");
 
             // The source: what only the simulated one has goes when it does.
             Options full = swept;
@@ -168,6 +168,16 @@ const speclab::Register choicesAreCommandLines{"What a window offers of an exper
             Assertions::assertTrue(chosen(ahead, "guide", "observed").guide == GuideKind::Observed && chosen(ahead, "guide", "observed").anticipate == 0 && chosen(ahead, "guide", "observed").anticipateBy == Anticipation::GoesOn &&
                                        chosen(ahead, "guide", "none").guide == GuideKind::None && chosen(ahead, "guide", "predicted").anticipate == 2,
                                    "only a guide that looks at a prediction looks further ahead");
+            // A command takes time to reach an arm that is guided, whatever by.
+            const Options late = chosen(arm, "late", "4");
+            Assertions::assertTrue(answer(arm, "late").value == "0" && late.commandDelay == 4 && answer(late, "late").value == "4" && chosen(late, "late", "0").commandDelay == 0 && chosen(late, "guide", "observed").commandDelay == 4 &&
+                                       chosen(late, "guide", "none").commandDelay == 0 && !std::ranges::contains(ids(chosen(arm, "guide", "none")), std::string{"late"}) && chosen(late, "arm", "").commandDelay == 0,
+                                   "the delay of a command is chosen, and goes with the guide");
+            Assertions::assertTrue(std::ranges::any_of(experimentArguments(late), [](const auto& argument) { return argument.first == "--command-delay" && argument.second == "4"; }) && lateInWords(1) == "1 frame later" && lateInWords(0) == "at once",
+                                   "and is of the experiment that is saved");
+            Options asked = arm;
+            asked.commandDelay = 7;
+            Assertions::assertTrue(answer(asked, "late").answers.back().first == "7" && answer(asked, "late").value == "7" && !chosenIn(arm, "late", "7").has_value(), "one the command line asked is offered to no other session");
             // The weights: those of the folder of the session's, the one in force among them.
             const std::vector<std::string> files = weightsBeside(options.weights).names;
             Assertions::assertTrue(files.size() >= 7 && std::ranges::is_sorted(files) && std::ranges::contains(files, std::string{"patch-predictor-v7.safetensors"}) &&

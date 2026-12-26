@@ -167,6 +167,25 @@ foresees one frame more. The other guides are as they were. Persistence, 16 runs
 - Linear extrapolation and the versions told nothing (1 to 3) predict part of the motion of the arm with that of the tissue: for
   them one frame before is not quite where they saw from. None runs away, and version 2 left the cavity 0.3 mm off centre on the fastest drift, 4.4 mm at worst.
 
+*(added on 2026-12-26)* **When a command takes time to reach the arm, foreseeing is worth more, up to a point.** Until here a
+command reached the arm as soon as it was given. With `--command-delay N` it does N frames later, as over a link and a controller
+that take time; the guide is not told. Persistence, 8 runs of 240 frames, seeds 101 to 108, frames 1/30 s apart, a guide that
+looks as many frames further as the delay, and one more:
+
+| Commands late by | Regular, 4 s: no further | along a line | learning | Uneven, 2.5 s: no further | along a line | learning |
+|---|---|---|---|---|---|---|
+| 0 frames | 0.21 mm | 0.12 mm | 0.12 mm | 0.33 mm | 0.31 mm | 0.21 mm |
+| 1 frame | 0.33 mm | 0.16 mm | 0.16 mm | 0.52 mm | 0.47 mm | 0.30 mm |
+| 2 frames | 0.46 mm | 0.22 mm | 0.20 mm | 0.73 mm | 0.65 mm | 0.41 mm |
+| 4 frames | 0.74 mm | 0.35 mm | 0.29 mm | 1.19 mm | 1.05 mm | 0.69 mm |
+| 8 frames | 1.25 mm | 0.70 mm | 0.58 mm | 1.96 mm | 2.00 mm | 1.91 mm |
+
+- **Learning how the tissue moves takes off 42 to 61 % at every delay of the regular drift, and 35 to 44 % of the uneven one up to 4 frames.**
+- **Eight frames late over the uneven drift, nothing tried here helps**: a quarter of a second is a tenth of a cycle that no two of are alike.
+- How far to look was not chosen on these runs: it is the delay and one frame, as above without a delay. Another distance may do better.
+- The learned versions were not judged with a delay on both drifts. One, version 5, was in part (regular drift, 2 frames late, 6 runs, along a line):
+  0.205 mm looking 3 frames further, where persistence has 0.214 mm.
+
 Two things in it were not expected. Guiding by the predicted frame of the simplest model costs
 little against guiding with no delay: the arm takes about three frames to settle, and that, not
 the frame of delay, is what limits it. And the model that is told the arm's motion guides *worse*

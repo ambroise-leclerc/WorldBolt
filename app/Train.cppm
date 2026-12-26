@@ -76,6 +76,7 @@ struct TrainOptions {
     /// acquired, against itself looking at that frame (ADR-007). Empty: none.
     std::vector<std::uint32_t> anticipate;
     Anticipation anticipateBy{Anticipation::GoesOn}; ///< And how.
+    std::uint32_t commandDelay{0};   ///< With `--judge`: the frames a command takes to reach the arm.
     std::vector<TissueDrift> drifts; ///< With `--judge`: how the tissue drifts, one after the other. None: the drift of ADR-007.
     /// The frames ahead a prediction is trained on: 1, the next frame; more, the frames after it
     /// too, each predicted in the latent space from the latent predicted before it (roadmap, T5).
@@ -279,6 +280,19 @@ constexpr std::string_view trainUsage =
                 return fail(ErrorCode::InvalidArgument, std::format("--anticipate is 30 frames at most, not {}", *parsed));
             }
             options.anticipate.push_back(static_cast<std::uint32_t>(*parsed));
+        } else if (argument == "--command-delay") {
+            const auto text = value();
+            if (!text) {
+                return std::unexpected(text.error());
+            }
+            const auto parsed = number(argument, *text, 1);
+            if (!parsed) {
+                return std::unexpected(parsed.error());
+            }
+            if (*parsed > 30) {
+                return fail(ErrorCode::InvalidArgument, std::format("--command-delay is 30 frames at most, not {}", *parsed));
+            }
+            options.commandDelay = static_cast<std::uint32_t>(*parsed);
         } else if (argument == "--drift") {
             const auto text = value();
             if (!text) {
@@ -398,6 +412,9 @@ constexpr std::string_view trainUsage =
     }
     if (!options.drifts.empty() && !judging) {
         return fail(ErrorCode::InvalidArgument, "--drift is only used with --judge");
+    }
+    if (options.commandDelay != 0 && !judging) {
+        return fail(ErrorCode::InvalidArgument, "--command-delay is only used with --judge");
     }
     if (!options.anticipate.empty() && !judging) {
         return fail(ErrorCode::InvalidArgument, "--anticipate is only used with --judge");
@@ -714,6 +731,9 @@ struct OnUnseen {
     out << std::format("judged      as guides of the simulated arm (nothing real is moved): {} runs of {} frames, seeds {} to {}; the tissue {}\n",
                        conditions.runs, conditions.frames, conditions.firstSeed, conditions.firstSeed + conditions.runs - 1,
                        describe(conditions.drift));
+    if (conditions.commandDelay != 0) {
+        out << std::format("            each command reaches the arm {} frame{} after it is given\n", conditions.commandDelay, conditions.commandDelay == 1 ? "" : "s");
+    }
     out << "            the cavity off the centre of the frames, on average: the truth of the simulation\n";
     LoopConditions noDelay = conditions;
     noDelay.look = GuidanceFrame::Observed;
@@ -722,7 +742,7 @@ struct OnUnseen {
     if (!reference || !acquired) {
         return std::unexpected(!reference ? reference.error() : acquired.error());
     }
-    out << describeGuide("the frame just acquired, with no delay", *acquired, &*reference);
+    out << describeGuide(conditions.commandDelay == 0 ? "the frame just acquired, with no delay" : "the frame just acquired", *acquired, &*reference);
     out << describeGuide("persistence", *reference, nullptr);
     const std::array<std::pair<std::string_view, ModelMaker>, 2> others{
         {{"shifted persistence",
@@ -820,7 +840,7 @@ struct OnUnseen {
     // The drifts are one after the other: what is measured on one does not depend on the others.
     const std::vector<TissueDrift> drifts = options.drifts.empty() ? std::vector{TissueDrift{}} : options.drifts;
     for (const TissueDrift& drift : drifts) {
-        if (const auto judged = judgeIn({.firstSeed = options.loopSeed, .runs = options.loopRuns, .frames = options.loopFrames, .drift = drift, .workers = threads}, guides, options, out); !judged) {
+        if (const auto judged = judgeIn({.firstSeed = options.loopSeed, .runs = options.loopRuns, .frames = options.loopFrames, .drift = drift, .commandDelay = options.commandDelay, .workers = threads}, guides, options, out); !judged) {
             return judged;
         }
     }

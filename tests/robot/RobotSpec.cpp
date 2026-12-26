@@ -699,4 +699,70 @@ const speclab::Register anticipatesFromWhereTheArmIs{"The guidance anticipates f
         .Execute();
 }};
 
+const speclab::Register commandsComeLate{"A command that reaches the arm late leaves the cavity farther off, and looking as much further makes up for it", "robot,integration", [] {
+    return speclab::Test("ROB-GUIDE-004")
+        .Then("a command is what the arm is asked so many frames after it was given and not before; one given at once is what it was; the cavity is left farther from the centre the later they come; and a guidance along a line that looks one frame further than the delay takes a third of that away at least", [] {
+            if (!ProbeHolder::create().has_value()) {
+                return; // this build has no arm: ROB-ARM-001 covers the refusal
+            }
+            /// What the arm is asked once the guidance has seen each frame.
+            class CommandsAsked final : public Sink {
+            public:
+                explicit CommandsAsked(std::shared_ptr<HeldProbe> probe) : probe_{std::move(probe)} {}
+                Result<void> consume(const Step&) override {
+                    asked.push_back(probe_->holder().commandedMetres());
+                    return {};
+                }
+                Result<void> finish() override { return {}; }
+                std::vector<double> asked;
+
+            private:
+                std::shared_ptr<HeldProbe> probe_;
+            };
+            struct Ran {
+                std::vector<double> asked;
+                double offset{0.0};
+            };
+            const auto run = [](std::optional<std::uint32_t> late, std::uint32_t further) {
+                auto arm = ProbeHolder::create();
+                Assertions::require(arm.has_value(), "the arm must be creatable");
+                SimulatedUltrasoundConfig config;
+                config.frameCount = 160;
+                const auto probe = std::make_shared<HeldProbe>(*arm, TissueDrift{}, config.framesPerSecond);
+                auto source = SimulatedUltrasoundSource::create(config, probe);
+                Assertions::require(source.has_value(), "the source must be creatable");
+                PersistenceModel model;
+                Session session{**source, model};
+                session.setActions(*probe);
+                GuidanceSink guiding{probe, GuidanceFrame::Predicted, config.widthMetres / config.geometry.width, 1.0};
+                guiding.lookAhead(model, further, Anticipation::Tracks);
+                if (late) {
+                    guiding.delayCommands(*late);
+                }
+                Assertions::assertEqual(late.value_or(0), guiding.commandDelay());
+                CommandsAsked asked{probe};
+                session.attach(guiding);
+                session.attach(asked);
+                Assertions::require(session.run().has_value(), "the session must run");
+                return Ran{.asked = std::move(asked.asked), .offset = guiding.statistics().meanAbsoluteOffsetMetres};
+            };
+            const Ran plain = run(std::nullopt, 0);
+            const Ran atOnce = run(0, 0);
+            Assertions::assertTrue(plain.asked == atOnce.asked && plain.offset == atOnce.offset, "at once is as it was");
+            const auto firstMoved = [](const Ran& ran) { return static_cast<std::size_t>(std::ranges::find_if(ran.asked, [&](double place) { return place != ran.asked.front(); }) - ran.asked.begin()); };
+            const Ran late = run(5, 0);
+            const std::size_t first = firstMoved(plain);
+            Assertions::assertEqual(first + 5, firstMoved(late));
+            // Until the first command reaches it the arm rests, and both guidances see the same: the same command, five frames later.
+            Assertions::assertEqual(plain.asked[first], late.asked[first + 5]);
+            const Ran later = run(8, 0);
+            const Ran made = run(5, 6);
+            std::println("160 frames, persistence: {:.3f} mm off centre at once, {:.3f} mm with commands 5 frames late, {:.3f} mm with 8; along a line 6 frames further, 5 frames late, {:.3f} mm", plain.offset * 1e3,
+                         late.offset * 1e3, later.offset * 1e3, made.offset * 1e3);
+            Assertions::assertTrue(plain.offset < late.offset && late.offset < later.offset, "the later, the farther");
+            Assertions::assertTrue(made.offset - plain.offset < 2.0 / 3.0 * (late.offset - plain.offset), "looking further than the delay makes up for a part of it");
+        })
+        .Execute();
+}};
+
 } // namespace

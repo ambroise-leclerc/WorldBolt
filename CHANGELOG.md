@@ -42,6 +42,8 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
 - Version 8 of the patch predictor, the first trained on acquired images as well as simulated ones, in `models/restricted/`
   with the credit its licence asks for. On four volunteers it never saw it is below persistence, by 11 to 22 %; a linear filter
   fitted on the same images does better than it, and the document says so.
+- The commands of the simulated arm can reach it late: `--command-delay N`, in a session, in `worldbolt-train --judge`, in an experiment and from the
+  window. A guide that learns how the tissue moves makes up for a part of it, and for none of 8 frames over an uneven drift (ADR-007).
 - The recent filter no longer goes astray several frames ahead: six frames ahead, on five volunteers it was not chosen on, its error goes from 0.0078 to
   0.0021, where the last frame has 0.0037. `worldbolt-train --ahead` says it beside the weights it measures.
 - A model that starts from a filter applies it at each frame when it looks ahead in its latent space, and not at the first only: three frames ahead, on
