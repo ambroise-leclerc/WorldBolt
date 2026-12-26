@@ -247,6 +247,9 @@ const speclab::Register streamsSeries{"A PNG image, or a folder of them, is a st
                 Assertions::assertNear(value / 255.0F, cut->pixels()[static_cast<std::size_t>(i)], 1e-6F, "each pixel is that of the image at its place");
             }
             Assertions::assertTrue(!PngSource::openSeries({whole.path()}, "", {.region = ImageRegion{3, 0, {2, 2}}}).has_value() && !PngSource::openSeries({}, "").has_value(), "a part that is not inside the image, and no image at all, are refused");
+            Assertions::assertTrue(!PngSource::openSeries({whole.path()}, "", {.origin = Provenance::Replayed}).has_value() &&
+                                       !PngSource::openSeries({whole.path()}, "", {.window = std::pair{9.0, 9.0}}).has_value(),
+                                   "nor is an origin that is not one, or a window with no width, however the images are given");
             auto one = PngSource::open(at("f10.png"));
             Assertions::assertTrue(one.has_value() && (*one)->frameCount() == 1 && (*one)->description().provenance == Provenance::Real, "one image is a stream of one frame, real unless it is said otherwise");
             for (const auto& [width, bits] : {std::pair<std::uint32_t, std::uint8_t>{3, 8}, {2, 16}}) {

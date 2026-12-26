@@ -343,12 +343,6 @@ public:
     /// The first image is decoded, and of the others what they say of themselves is read: images of another size or of another
     /// number of bits are refused. The other pixels are decoded, and refused if they must be, when their frame is asked.
     [[nodiscard]] static Result<std::unique_ptr<PngSource>> open(const std::filesystem::path& path, const PngOptions& options = {}) {
-        if (options.origin == Provenance::Replayed) {
-            return fail(ErrorCode::InvalidArgument, "the origin of an image cannot be 'replayed'");
-        }
-        if (options.window && !(options.window->first < options.window->second)) {
-            return fail(ErrorCode::InvalidArgument, "the window of an image needs a low value below its high value");
-        }
         std::error_code statusError;
         const bool folder = std::filesystem::is_directory(path, statusError);
         std::vector<std::filesystem::path> images{path};
@@ -364,6 +358,12 @@ public:
 
     /// Opens the images given as one series, in the order they are given: one image at least. `name` is that of the stream.
     [[nodiscard]] static Result<std::unique_ptr<PngSource>> openSeries(std::vector<std::filesystem::path> images, std::string name, const PngOptions& options = {}) {
+        if (options.origin == Provenance::Replayed) {
+            return fail(ErrorCode::InvalidArgument, "the origin of an image cannot be 'replayed'");
+        }
+        if (options.window && !(options.window->first < options.window->second)) {
+            return fail(ErrorCode::InvalidArgument, "the window of an image needs a low value below its high value");
+        }
         if (images.empty()) {
             return fail(ErrorCode::InvalidArgument, "a series has an image at least");
         }
