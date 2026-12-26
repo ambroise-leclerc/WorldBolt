@@ -177,11 +177,11 @@
         status.classList.toggle("error", isError);
     };
 
-    let running = false, ended = false, busy = false;
+    let running = false, ended = false, busy = false, starting = false;
     const refreshControls = () => {
         runButton.textContent = running ? "Pause" : "Run";
-        runButton.disabled = ended;
-        stepButton.disabled = running || ended;
+        runButton.disabled = ended || starting;
+        stepButton.disabled = running || ended || starting;
     };
 
     // A call that failed: the session waits, and nothing is sent again, since what the program did of it is not known.
@@ -253,16 +253,18 @@
         // Asked twice, a session starts again twice and ends the same: when the link is lost before the answer, it is asked again.
         let answer;
         let interrupted = false;
-        busy = true; // no step is asked meanwhile
+        busy = starting = true; // no step is asked meanwhile, and none can be
+        refreshControls();
         while (answer === undefined) {
             try { answer = await call("workshop.restart", modelSelect.value); } catch (error) {
                 stopped(error);
-                if (error?.code !== "webfront.disconnected") { busy = false; return; }
+                if (error?.code !== "webfront.disconnected") { busy = starting = false; refreshControls(); return; }
                 interrupted = true;
                 await new Promise((later) => setTimeout(later, 250));
             }
         }
-        busy = false;
+        busy = starting = false;
+        refreshControls();
         const [ok, error] = answer;
         if (!ok) {
             say(error, true);
