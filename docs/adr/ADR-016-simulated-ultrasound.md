@@ -110,7 +110,7 @@ scatterers are now points at places of their own, and the same scenarios give th
 
 ## Consequences
 ### Positive
-- Speckle with the statistics, the size and the motion of real speckle, from a model small enough
+- Speckle with the statistics and the size that theory gives it, and that moves with the tissue, from a model small enough
   to be read and checked.
 - The image follows the probe exactly, to any fraction of a pixel.
 - Fast enough to be a live source at the default size: about 10 ms a frame at 128 x 128 on the
@@ -126,6 +126,11 @@ scatterers are now points at places of their own, and the same scenarios give th
 - 26 ms a frame at 256 x 256 and 72 ms at 512 x 512: below 30 frames a second there.
 - One scene, a cavity: no anatomy.
 
+- **The images have less contrast than fully developed speckle, the more so the smaller they are**
+  *(measured on 2026-12-26)*. A pixel is the mean of the envelope over the height of its row, several
+  samples of it at 2.5 MHz. The table is under Verification. A model trained at 64 x 64 learned from
+  smoother speckle than one that sees 256 x 256.
+
 ### Risks
 - Results on this source are quoted as results "on ultrasound". They are results on a first-order
   model of one cavity (hazard H-31).
@@ -138,3 +143,22 @@ mean of 1.258 for the 1.2533 of a Rayleigh law and a mean over deviation of 1.91
 speckle is 0.60 mm across for half a beam of 0.60 mm and 0.66 mm in depth for half a pulse of
 0.62 mm; the cavity returns 30.3 dB less than tissue for 30 configured; a probe moved by ten
 columns sees the same image ten columns away to 2.4e-7.
+
+`SRC-SIM-013`, the whole law and not its first moments only (2026-12-26). With one sample a pixel, the
+distribution of the envelope is within 0.003 of that of Rayleigh, the second and the third moment of
+the intensity are 1.99 and 5.90 for 2 and 6, and the deviation in decibels is 5.56 for 5.57. At the
+2.5 MHz of the source a pixel averages its samples, and its contrast is compared with the one computed
+from the correlation of the pulse for that average:
+
+| Image | Samples a pixel | Mean over deviation | Computed | Deviation in decibels |
+|---|---|---|---|---|
+| 32 x 32 | 17 | 2.959 | 2.932 | 3.05 |
+| 64 x 64 | 9 | 2.322 | 2.306 | 3.98 |
+| 128 x 128 | 5 | 2.036 | 2.028 | 4.75 |
+| 256 x 256 | 3 | 1.950 | 1.942 | 5.22 |
+| No average | 1 | | 1.913 | 5.57 |
+
+This is the source against theory. It was not compared with the signal of a real probe: that needs raw
+channel data and a step that forms images from it (roadmap, D5). The acquired sequences that were read
+(ADR-020) do not serve: their publisher says that a level of speckle reduction was applied, and the
+curve that brought the echo to grey levels is not known.

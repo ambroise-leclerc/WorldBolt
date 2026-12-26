@@ -39,6 +39,8 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   panel with the figures of the session; `--detach-source` opens a second window for the source,
   `--beside` lays the panel beside the scene. A prediction computed on the card is drawn from
   where it was computed.
+- The speckle of the simulated source is compared with the whole law theory gives it. The record of the source says how much contrast its
+  images lose because a pixel averages several samples.
 - `worldbolt-data --describe` writes the manifest of a published set from the folder it was fetched to. Two sequences of a published set were
   imported with it, the first acquired images the workshop read: no version of the patch predictor is below persistence on them.
 - Compressed MetaImage sequences (`.mha`) are read, by a decoder of the zlib format written here: no dependency is added. A damaged file is
