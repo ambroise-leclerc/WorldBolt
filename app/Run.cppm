@@ -468,7 +468,7 @@ struct Run {
     if (run.guidance) {
         const GuidanceStatistics& tracked = run.guidance->statistics();
         text += std::format("robot       {} (simulated: nothing real is moved)\n", run.scene.held->holder().description());
-        text += std::format("tissue      drifts {:.1f} mm to each side in {:.1f} s\n", options.drift.first * 1e3, options.drift.second);
+        text += std::format("tissue      {}\n", describe(options.drift));
         text += std::format("guidance    {}\n", options.guide == GuideKind::None       ? "none: the arm is left where it is"
                                        : options.guide == GuideKind::Observed ? "by the frame just acquired, with no delay"
                                        : run.guidance != nullptr && run.guidance->ahead() != 0

@@ -30,7 +30,7 @@ struct LoopConditions {
     std::uint64_t firstSeed{101}; ///< The runs are of this seed and of those that follow it.
     std::size_t runs{8};
     std::uint64_t frames{240};
-    TissueDrift drift{.amplitudeMetres = 0.004, .periodSeconds = 4.0};
+    TissueDrift drift{}; ///< Its seed is that of each run: an uneven drift has other cycles in each.
     GuidanceFrame look{GuidanceFrame::Predicted}; ///< What guides the arm: the frame the model predicts, or the one just acquired.
     /// How many frames further than the one being acquired the guidance looks, with a frame the
     /// model predicts: 0, at that frame.
@@ -102,7 +102,9 @@ struct LoopDifference {
         config.frameCount = conditions.frames;
         config.seed = conditions.firstSeed + index;
         const double column = config.widthMetres / static_cast<double>(config.geometry.width);
-        const auto probe = std::make_shared<HeldProbe>(*arm, conditions.drift, config.framesPerSecond);
+        TissueDrift drift = conditions.drift;
+        drift.seed = config.seed;
+        const auto probe = std::make_shared<HeldProbe>(*arm, drift, config.framesPerSecond);
         auto source = SimulatedUltrasoundSource::create(config, probe);
         if (!source) {
             return failed(source.error());

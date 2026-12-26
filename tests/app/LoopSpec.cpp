@@ -228,6 +228,47 @@ const speclab::Register anticipatingDoesNotHelp{"Looking further ahead does not 
         .Execute();
 }};
 
+const speclab::Register judgesOnDrifts{"Guides are judged on several drifts, one after the other", "app,integration", [] {
+    return speclab::Test("APP-LOOP-007")
+        .Then("each drift is said with what each guide did on it, the same as when it is asked alone; an uneven drift has other cycles in each run; and a drift is asked of a judgement only", [] {
+            const std::string weights = (std::filesystem::path{WORLDBOLT_MODELS_DIR} / "patch-predictor-v5.safetensors").string();
+            const auto asked = [&](std::initializer_list<std::string_view> drifts) {
+                std::vector<std::string_view> arguments{"--judge", weights, "--loop-runs", "2", "--loop-frames", "60"};
+                for (const std::string_view drift : drifts) {
+                    arguments.insert(arguments.end(), {"--drift", drift});
+                }
+                return parseTrainOptions(arguments);
+            };
+            const auto both = asked({"4:4", "3:2:uneven"});
+            Assertions::require(both.has_value() && both->drifts.size() == 2 && both->drifts[1].pace == DriftPace::Uneven, "two drifts are read: {}", both ? "" : both.error().message);
+            Assertions::assertTrue(!asked({"4"}).has_value() && !parseTrainOptions(std::vector<std::string_view>{"x.wbrec", "--validation", "v.wbrec", "--output", "o.safetensors", "--drift", "4:4"}).has_value(),
+                                   "a drift that is not one, or without --judge, is refused");
+            if (!hasTheArm()) {
+                return; // nothing guides anything in this build: APP-LOOP-002 covers the refusal
+            }
+            const auto judged = [](const TrainOptions& options) {
+                std::ostringstream out;
+                const auto ran = runJudging(options, out);
+                Assertions::require(ran.has_value(), "the guides must be judged: {}", ran ? "" : ran.error().message);
+                return out.str();
+            };
+            const std::string together = judged(*both);
+            const std::string alone = judged(*asked({"3:2:uneven"}));
+            const auto fromJudged = [](const std::string& text) { return text.substr(text.rfind("judged      ")); };
+            Assertions::assertTrue(together.contains("the tissue drifts 4.0 mm to each side in 4.0 s\n") && together.contains("the tissue drifts 3.0 mm to each side in 2.0 s, resting on one side, each cycle"), together);
+            Assertions::assertEqual(fromJudged(alone), fromJudged(together));
+
+            // Left where it is, the arm sees the drift itself: two runs of an uneven one do not see the same.
+            LoopConditions conditions{.firstSeed = 5, .runs = 2, .frames = 120, .drift = both->drifts[1], .look = GuidanceFrame::Observed};
+            const auto uneven = measureLoop(persistence, conditions);
+            conditions.drift.pace = DriftPace::Resting;
+            const auto resting = measureLoop(persistence, conditions);
+            Assertions::require(uneven.has_value() && resting.has_value(), "both must be judged");
+            Assertions::assertTrue(std::abs(uneven->offsets[0] - uneven->offsets[1]) > 3.0 * std::abs(resting->offsets[0] - resting->offsets[1]), "what a seed changes is the drift too");
+        })
+        .Execute();
+}};
+
 const speclab::Register goesUnderTheFloor{"A guide that anticipates from where the arm is does better than the frame just acquired", "app,integration", [] {
     return speclab::Test("APP-LOOP-006")
         .Then("over four seeds, version 7 looking one frame further for a probe that stays, and shifted persistence followed along a line two frames further, each leave the cavity nearer the centre than guidance by the frame just acquired with no delay, beyond what a seed changes", [] {

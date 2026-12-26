@@ -342,9 +342,9 @@ struct Scene {
         if (!arm) {
             return std::unexpected(arm.error());
         }
-        scene.held = std::make_shared<HeldProbe>(std::move(*arm),
-                                                 TissueDrift{.amplitudeMetres = options.drift.first, .periodSeconds = options.drift.second},
-                                                 config.framesPerSecond);
+        TissueDrift drift = options.drift;
+        drift.seed = options.seed;
+        scene.held = std::make_shared<HeldProbe>(std::move(*arm), drift, config.framesPerSecond);
         motion = scene.held;
     } else if (options.probeSweep) {
         const auto sweep = std::make_shared<SweepingProbe>(options.probeSweep->first, options.probeSweep->second);

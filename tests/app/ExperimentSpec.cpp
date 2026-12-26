@@ -78,6 +78,7 @@ const speclab::Register goesToTheCommandLineAndBack{"What defines an experiment 
                 held.guide = GuideKind::Predicted;
                 held.anticipate = 2;
                 held.anticipateBy = Anticipation::Stays;
+                held.drift.pace = DriftPace::Uneven;
                 held.model = ModelKind::Learned;
                 held.weights = third;
                 held.backend = BackendKind::Half;

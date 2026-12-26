@@ -268,11 +268,11 @@ const speclab::Register everyOption{"Every option is read", "app,unit", [] {
             Assertions::require(robot.has_value(), "the simulated arm with its options is valid");
             Assertions::assertTrue(robot->robot && robot->guide == GuideKind::Observed && robot->model == ModelKind::Shift,
                                    "the arm, what guides it and the model told its motion");
-            Assertions::assertNear(0.0025, robot->drift.first, 1e-12, "2.5 mm of drift, kept in metres");
-            Assertions::assertNear(3.0, robot->drift.second, 1e-12, "in three seconds");
+            Assertions::assertNear(0.0025, robot->drift.amplitudeMetres, 1e-12, "2.5 mm of drift, kept in metres");
+            Assertions::assertNear(3.0, robot->drift.periodSeconds, 1e-12, "in three seconds");
             const auto plainRobot = parse({"--source", "simulated", "--robot"});
             Assertions::require(plainRobot.has_value(), "the arm alone is valid");
-            Assertions::assertTrue(plainRobot->guide == GuideKind::Predicted && plainRobot->drift == std::pair{0.004, 4.0},
+            Assertions::assertTrue(plainRobot->guide == GuideKind::Predicted && plainRobot->drift == TissueDrift{.amplitudeMetres = 0.004, .periodSeconds = 4.0},
                                    "guided by the predicted frame over tissue that drifts 4 mm in 4 s, unless told otherwise");
             Assertions::assertTrue(parse({"--source", "simulated", "--robot", "--guide", "none"})->guide == GuideKind::None, "or by nothing");
             Assertions::assertTrue(!simulated->robot, "and no arm unless asked");
