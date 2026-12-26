@@ -651,6 +651,11 @@ const speclab::Register anticipatesFromWhereTheArmIs{"The guidance anticipates f
             const Ran learning = run(2, Anticipation::Learns, true);
             Assertions::assertTrue(learning.moving == 0 && learning.held.empty() && learning.guidance.meanAbsoluteOffsetMetres < 0.6 * plain.guidance.meanAbsoluteOffsetMetres,
                                    "one that learns how the cavity moves asks the model for nothing further either, and keeps it nearer the centre");
+            // Told nothing of the arm, the motion that is learned is that of the arm, and commanded again: it runs away.
+            const Ran astray = run(1, Anticipation::Learns, false);
+            std::println("persistence, told nothing: {:.3f} mm by how it moved so far, one frame further", astray.guidance.meanAbsoluteOffsetMetres * 1e3);
+            Assertions::assertTrue(astray.guidance.meanAbsoluteOffsetMetres > 2.0 * run(1, Anticipation::Tracks, false).guidance.meanAbsoluteOffsetMetres,
+                                   "with a model told nothing of the arm, learning is far worse than a line");
             const Ran quietToo = run(2, Anticipation::Learns, true, 0.0);
             Assertions::assertTrue(quietToo.guidance.meanAbsoluteOffsetMetres < 1e-4, "nor is it carried away over tissue that stays");
             const Ran quiet = run(2, Anticipation::Tracks, true, 0.0);

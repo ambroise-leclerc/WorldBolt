@@ -139,6 +139,10 @@ Same guides, same 16 seeds, 201 to 216:
   regular one it is no better, and worse by 0.007 mm for version 5: a line has nothing to learn.
 - **What the learned model brings shrinks**: 0.103 mm on the fastest drift along a line, 0.033 mm when the motion is learned.
   Part of what version 5 knew better was how the tissue was going, which twelve weights fitted on the run also say.
+- **It runs away with a model that is not told the motion of the arm.** Persistence repeats a frame seen from where the arm
+  was: the arm's own motion is taken for that of the tissue, then learned, and commanded again. It ends 5.6, 5.7, 6.3 and
+  7.0 mm off centre on the four drifts one frame further, and 6 to 24 mm two frames further, where a line leaves 0.145 to 0.255 mm one frame
+  further. Nothing in the program refuses it: this is for a model that is told what the arm did.
 - The worst frame is early, before anything was learned: 1.43 mm on the fastest drift.
 
 Two things in it were not expected. Guiding by the predicted frame of the simplest model costs
