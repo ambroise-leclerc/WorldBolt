@@ -448,4 +448,49 @@ const speclab::Register trainsFromTheGraph{"A training is started from the graph
         .Execute();
 }};
 
+const speclab::Register undoesInTheGraph{"What was joined in the graph of a session is undone there", "app,integration", [] {
+    return speclab::Test("APP-WINDOW-024")
+        .Then("nothing is offered before a change, nor while the graph is closed; after one, a press undoes it and the graph says what it changes, and another makes it again; the window offers the same by its buttons", [] {
+            Options options;
+            options.source = SourceKind::Simulated;
+            options.geometry = {64, 64};
+            options.frames = 0;
+            const auto conductor = conducting(options);
+            if (!conductor) {
+                return;
+            }
+            Places places{{}};
+            const SessionScene scene{*conductor, places, nullptr, false};
+            beats(*conductor, 2);
+            Assertions::require(scene.drawToHost("", 1200, 800).has_value(), "the scene must be drawn");
+            scene.placeInset("graph", true, 0.1, 0.3, 0.7, 0.6);
+            const auto press = [&](bool forward) {
+                const Area box = GraphGrid{{120.0F, 240.0F, 840.0F, 480.0F}}.step(forward);
+                scene.point("", static_cast<double>(box.x + 0.5F * box.width) / 1200.0, static_cast<double>(box.y + 0.5F * box.height) / 800.0);
+            };
+            const auto rowOf = [&](std::string_view label) {
+                for (const window::Inset& inset : scene.insets()) {
+                    if (inset.id == "graph") {
+                        const auto found = std::ranges::find(inset.rows, label, [](const window::Row& row) -> std::string_view { return row.label; });
+                        return found != inset.rows.end() ? found->value : std::string{};
+                    }
+                }
+                return std::string{};
+            };
+            press(false);
+            Assertions::assertTrue(!described(scene, "undo") && rowOf("Undo").empty() && conductor->state().starts == 1, "nothing was changed");
+            Assertions::require(scene.act("model", "linear").has_value(), "a change made from the panel is one too");
+            Assertions::assertTrue(controlOf(scene, "undo").enabled && !controlOf(scene, "redo").enabled && rowOf("Undo") == "1 change can be undone. The last: --model linear becomes --model persistence", rowOf("Undo"));
+            press(true);
+            Assertions::assertTrue(conductor->state().kind == ModelKind::Linear, "nothing was undone yet");
+            press(false);
+            Assertions::assertTrue(conductor->state().kind == ModelKind::Persistence && !controlOf(scene, "undo").enabled && rowOf("Redo").starts_with("1 change undone can be made again"), "undone in the graph");
+            press(true);
+            Assertions::assertTrue(conductor->state().kind == ModelKind::Linear && scene.act("undo", "").has_value() && conductor->state().kind == ModelKind::Persistence, "made again there, and undone by the button");
+            scene.placeInset("graph", false, 0.0, 0.0, 0.0, 0.0);
+            Assertions::assertTrue(!described(scene, "redo") && !scene.act("redo", "").has_value(), "closed, the graph offers neither");
+        })
+        .Execute();
+}};
+
 } // namespace

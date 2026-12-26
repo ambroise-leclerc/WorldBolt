@@ -409,6 +409,28 @@ public:
         return assembleFor(std::move(options), frames);
     }
 
+    /// What was changed in the session from its window, that can be undone, and what was undone that can be done again.
+    struct Changes {
+        std::size_t toUndo{0};
+        std::size_t toRedo{0};
+        std::string undoes{}; ///< What undoing the last one changes, as options of the command line. Empty without any.
+        std::string redoes{};
+    };
+    [[nodiscard]] Changes changes() const {
+        const std::lock_guard session{session_};
+        return {.toUndo = changed_.size(),
+                .toRedo = undone_.size(),
+                .undoes = changed_.empty() ? std::string{} : changedBetween(options_, changed_.back()),
+                .redoes = undone_.empty() ? std::string{} : changedBetween(options_, undone_.back())};
+    }
+
+    /// Makes the session again what it was made of before its last change, from its first frame. The
+    /// session that runs goes on when that one cannot be made any more, and the reason is given: a
+    /// file it read is gone, for one. A session that is being recorded is not changed.
+    [[nodiscard]] Result<void> undo() { return step(changed_, undone_, "nothing was changed in this session that can be undone"); }
+    /// Makes the change again that was undone last. Another change made since forgets those.
+    [[nodiscard]] Result<void> redo() { return step(undone_, changed_, "nothing was undone in this session that can be done again"); }
+
     /// Starts the stream again from its first frame with the learned model of other weights: those
     /// a training just wrote, for one. The weights become those of the session: the learned model
     /// is then among the models a restart can choose. The session that was running goes on when
@@ -625,6 +647,51 @@ public:
     }
 
 private:
+    /// What a session is made of, as options of the command line: two that give the same are the same session started again.
+    [[nodiscard]] static std::vector<std::pair<std::string, std::string>> madeOf(const Options& options) {
+        auto made = experimentArguments(options);
+        if (options.compare) {
+            made.emplace_back("--compare", std::string{toString(*options.compare)});
+        }
+        return made;
+    }
+
+    /// What goes and what comes from one to the other, a file by its name alone.
+    [[nodiscard]] static std::string changedBetween(const Options& before, const Options& after) {
+        const auto was = madeOf(before);
+        const auto becomes = madeOf(after);
+        const auto said = [](const auto& all, const auto& other) {
+            std::string text;
+            for (const auto& argument : all) {
+                if (std::ranges::contains(other, argument)) {
+                    continue;
+                }
+                const auto& [option, value] = argument;
+                text += std::format("{}{}{}{}", text.empty() ? "" : " ", option, value.empty() ? "" : " ", value.contains('/') ? std::filesystem::path{value}.filename().string() : value);
+            }
+            return text.empty() ? std::string{"nothing"} : text;
+        };
+        return std::format("{} becomes {}", said(was, becomes), said(becomes, was));
+    }
+
+    /// Takes the last of `from` as what the session is made of, and leaves what it was in `to`.
+    [[nodiscard]] Result<void> step(std::deque<Options>& from, std::deque<Options>& to, std::string_view none) {
+        if (recorded_) {
+            return std::unexpected(recordedRefusal("changed"));
+        }
+        const std::lock_guard session{session_};
+        if (from.empty()) {
+            return fail(ErrorCode::NotReady, std::string{none});
+        }
+        const Options left = options_;
+        if (auto started = startAs(from.back(), false, false); !started) {
+            return started;
+        }
+        from.pop_back();
+        to.push_back(left);
+        return {};
+    }
+
     /// `assemble` and `open`, for `frames` frames; 0: no limit.
     [[nodiscard]] Result<void> assembleFor(Options options, std::uint64_t frames) {
         if (recorded_) {
@@ -686,8 +753,9 @@ private:
     /// when the new one cannot be made. With `sameEngine`, a learned model is made of what was
     /// kept for the session: the same weights on the same backend. Without, it is prepared anew,
     /// and what was kept is forgotten: another source, another backend or other weights may not
-    /// fit it. Under the lock of the session.
-    [[nodiscard]] Result<void> startAs(Options options, bool sameEngine) {
+    /// fit it. With `isChange`, what the session was made of is kept when it is not what it becomes,
+    /// for it to be undone. Under the lock of the session.
+    [[nodiscard]] Result<void> startAs(Options options, bool sameEngine, bool isChange = true) {
         if (run_ != nullptr && run_->recording != nullptr) {
             return std::unexpected(recordedRefusal()); // a recording was started since it was asked whether there was one
         }
@@ -778,6 +846,13 @@ private:
         }
         state_.hasLatents = latents != nullptr;
         single_ = false;
+        if (!first && isChange && madeOf(options_) != madeOf(options)) {
+            changed_.push_back(options_);
+            if (changed_.size() > changesKept) {
+                changed_.pop_front();
+            }
+            undone_.clear();
+        }
         options_ = options;
         readAtStart_ = std::move(read);
         // The session that ran goes first: its sinks point to what is replaced next.
@@ -915,6 +990,9 @@ private:
     std::atomic<bool> recorded_{false};
     bool recordAsGiven_{false}; ///< Whether the window can record: said once, when the conductor is made.
     std::vector<RecordingEnded> recordingsEnded_; ///< Those the window started and ended. Under the mutex.
+    static constexpr std::size_t changesKept = 64;
+    std::deque<Options> changed_; ///< What the session was made of before each change, the last at the end. Under the lock of the session.
+    std::deque<Options> undone_;  ///< What it was made of before each step back, the last at the end. The same.
     std::uint64_t framesAsked_{0}; ///< The frames the window was asked for: an experiment that is opened runs for its own.
     /// What the session reads, hashed when it was last started. Nothing unless an experiment may be saved.
     std::optional<Result<Experiment>> readAtStart_;

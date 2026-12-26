@@ -42,6 +42,8 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
 - Version 8 of the patch predictor, the first trained on acquired images as well as simulated ones, in `models/restricted/`
   with the credit its licence asks for. On four volunteers it never saw it is below persistence, by 11 to 22 %; a linear filter
   fitted on the same images does better than it, and the document says so.
+- What was changed in a session from its window can be undone and made again, from the graph or by a button, and the graph
+  says what each would change.
 - The graph of a session shows the training the window was given, on the processor: it is started and stopped by a press,
   and the weights it writes are joined to the session there.
 - The graph of a session has a row for the storage: the file its source reads, and the weights files beside its own, which
