@@ -160,6 +160,26 @@ const speclab::Register figuresAreTheSessions{"Every line of a session says wher
             }
             Assertions::assertTrue(explainedFacts(withArm, with, "arm")[0].value == "a simulator (simulated: nothing real is moved)", "the arm is named by its simulator");
 
+            // The panel of the session says whether the cavity is found, as the view of the arm can be closed; nothing before a frame was looked at.
+            const auto labelled = [](const std::vector<Explained>& lines) { return std::ranges::count(lines, std::string{"Cavity"}, &Explained::label); };
+            Assertions::assertTrue(labelled(explainedFigures(withArm, with, nullptr, Totals{}, "")) == 0 && labelled(figures) == 0, "no frame was looked at, or there is no arm");
+            withArm.arm->guided = true;
+            withArm.arm->looksAtPrediction = true;
+            withArm.arm->seenMetres = 0.001;
+            withArm.arm->tracking.frames = 12;
+            withArm.arm->tracking.guided = 9;
+            const Explained found = lineOf(explainedFigures(withArm, with, nullptr, Totals{}, ""), "Cavity");
+            Assertions::assertEqual(std::string{"found in the predicted frame; found in 9 of 12 frames"}, found.value);
+            Assertions::assertTrue(!found.detail && found.from.contains("othing real is moved"), "it is watched, and said to be of a simulation");
+            withArm.arm->seenMetres.reset();
+            withArm.arm->cut = false;
+            withArm.arm->cavityAwayMetres = -0.0092;
+            Assertions::assertEqual(std::string{"not found in the predicted frame; 9.2 mm out of the image: the arm keeps its last command; found in 9 of 12 frames"},
+                                    lineOf(explainedFigures(withArm, with, nullptr, Totals{}, ""), "Cavity").value);
+
+            withArm.arm->unlooked = true;
+            Assertions::assertEqual(std::string{"not looked for yet: the model has predicted no frame to look at"}, lineOf(explainedFigures(withArm, with, nullptr, Totals{}, ""), "Cavity").value);
+
             // What the engine published: listed from its stream, each line saying so.
             EventStream events;
             const std::uint32_t executor = events.name("processor (reference backend)");
