@@ -32,25 +32,27 @@ constexpr std::array<std::pair<BackendKind, std::string_view>, 5> graphRows{{{Ba
                                                                             {BackendKind::Vulkan, "card\nVulkan"},
                                                                             {BackendKind::VulkanHalf, "card, Vulkan\n16-bit floats"}}};
 constexpr std::array<std::string_view, 3> graphBricks{"encoder", "predictor", "decoder"};
-constexpr float graphLeastWidth = 560.0F;
-constexpr float graphLeastHeight = 320.0F;
+constexpr float graphLeastWidth = 640.0F;
+constexpr float graphLeastHeight = 360.0F;
 
 /// The colours of this view, as a word reads: opacity, red, green, blue. The ends are those of the view of an experiment.
 struct GraphColours {
     static constexpr std::uint32_t source = 0xFF7EE787U;
     static constexpr std::uint32_t given = 0xFF58A6FFU;
+    static constexpr std::uint32_t predicts = 0xFF58A6FFU; ///< A predictor that learns nothing, and the one it is compared with: as their lines in the chart of the errors.
+    static constexpr std::uint32_t compared = 0xFFF2CC60U;
     static constexpr std::uint32_t place = 0xFF2F3B48U;  ///< A place a brick can take: faint.
     static constexpr std::uint32_t device = 0xFF55626FU; ///< Around the rows of a device.
 };
 
-/// The rows and columns of the view in its area. Row 0 is the program, as high as two others, column 0
+/// The rows and columns of the view in its area. Row 0 is the program, as high as three others, column 0
 /// the source and column 4 what the session gives.
 struct GraphGrid {
     static constexpr float pad = 14.0F;
     static constexpr float told = 104.0F; ///< The words of the rows.
     static constexpr float gap = 30.0F;   ///< Between two columns, where the lines go.
     static constexpr float apart = 12.0F; ///< Between the program, the processor and the card.
-    static constexpr std::size_t programRows = 2;
+    static constexpr std::size_t programRows = 3;
     Area where{};
 
     [[nodiscard]] float rowHeight() const noexcept { return (where.height - 2.0F * pad - 2.0F * apart) / static_cast<float>(graphRows.size() + programRows); }
@@ -62,6 +64,21 @@ struct GraphGrid {
     }
     [[nodiscard]] float left(std::size_t column) const noexcept { return where.x + pad + told + static_cast<float>(column) * (columnWidth() + gap); }
     [[nodiscard]] Area box(std::size_t row, std::size_t column) const noexcept { return {left(column), top(row) + 3.0F, columnWidth(), heightOf(row) - 6.0F}; }
+    /// The two rows of the predictors that learn nothing, over the bricks: the one that predicts, and under it the one it is compared with.
+    static constexpr float lanes = 17.0F; ///< Above them, where the frames go over.
+    static constexpr float feed = 9.0F;     ///< Between them, where they are fed.
+    static constexpr float foot = 22.0F; ///< Under them: a line of words, and what comes back.
+    [[nodiscard]] Area rule(std::size_t which, bool compared) const noexcept {
+        const Area all = box(0, 1 + which);
+        const float each = 0.5F * (all.height - lanes - feed - foot);
+        return {all.x, all.y + lanes + (compared ? each + feed : 0.0F), all.width, each};
+    }
+    /// All the places of the bricks together.
+    [[nodiscard]] Area bricks() const noexcept {
+        const Area first = box(1, 1);
+        const Area last = box(graphRows.size(), 3);
+        return {first.x, first.y, last.x + last.width - first.x, last.y + last.height - first.y};
+    }
     /// One of `of` places on top of each other in a column of the program.
     [[nodiscard]] Area part(std::size_t column, std::size_t at, std::size_t of) const noexcept {
         const Area all = box(0, column);
@@ -94,6 +111,9 @@ struct GraphOffer {
 /// What the graph of a session offers: what is joined, and what can be in its place or beside it.
 struct GraphOffers {
     std::vector<GraphOffer> sources;
+    std::vector<GraphOffer> rules;    ///< The predictors that learn nothing, three at most: the one that predicts is joined, when one does.
+    std::vector<GraphOffer> compared; ///< The same, under it: the one run on the same frames to compare with is joined.
+    std::optional<GraphOffer> learned{}; ///< The learned model, when there are weights for one.
     std::vector<GraphOffer> outputs;
     std::optional<BricksPlaced> bricks{}; ///< Who computes each brick of a learned model. Nothing for another model.
     GuideKind guide{GuideKind::None};     ///< What guides the simulated arm, when it is joined.
@@ -132,8 +152,26 @@ constexpr std::string_view firstFile = "first";
     return outputs;
 }
 
-[[nodiscard]] GraphOffers graphOffers(const Options& options, std::optional<BricksPlaced> bricks, const std::optional<RecorderShown>& recorder = {}, bool canRecord = false) {
-    return {.sources = graphSources(options), .outputs = graphOutputs(options, recorder, canRecord), .bricks = std::move(bricks), .guide = options.robot ? options.guide : GuideKind::None};
+/// The predictors that learn nothing, in the order of their columns, by the words of their places.
+constexpr std::array<std::pair<ModelKind, std::string_view>, 3> graphRules{{{ModelKind::Persistence, "persistence"}, {ModelKind::Linear, "linear"}, {ModelKind::Shift, "shifted"}}};
+
+/// What the graph offers of a session made of `options`. `models` are those the session offers, and `comparable` those it can be
+/// compared with; what is in force is a place in any case.
+[[nodiscard]] GraphOffers graphOffers(const Options& options, std::optional<BricksPlaced> bricks, const std::optional<RecorderShown>& recorder = {}, bool canRecord = false,
+                                      std::span<const ModelKind> models = {}, std::span<const ModelKind> comparable = {}) {
+    GraphOffers offers{.sources = graphSources(options), .rules = {}, .compared = {}, .outputs = graphOutputs(options, recorder, canRecord), .bricks = std::move(bricks), .guide = options.robot ? options.guide : GuideKind::None};
+    for (const auto& [kind, words] : graphRules) {
+        if (options.model == kind || std::ranges::contains(models, kind)) {
+            offers.rules.push_back({.words = std::string{words}, .control = "model", .value = std::string{toString(kind)}, .joined = options.model == kind});
+        }
+        if (options.compare == kind || std::ranges::contains(comparable, kind)) {
+            offers.compared.push_back({.words = std::format("vs {}", words), .control = "compare", .value = std::string{toString(kind)}, .joined = options.compare == kind, .leaves = true});
+        }
+    }
+    if (options.model == ModelKind::Learned || std::ranges::contains(models, ModelKind::Learned)) {
+        offers.learned = GraphOffer{.words = "the learned model", .control = "model", .value = std::string{toString(ModelKind::Learned)}, .joined = options.model == ModelKind::Learned};
+    }
+    return offers;
 }
 
 /// The file the place of a file joins: the one the window was opened on, or the first of its folder.
@@ -158,7 +196,13 @@ struct GraphPlace {
     [[nodiscard]] bool answers() const noexcept { return !offer.control.empty() && (!offer.joined || offer.leaves); }
 };
 
-/// Every place of the view: the sources, each brick of a learned model on each backend, and what the session gives. None in a view too small to have any.
+/// The column of a predictor that learns nothing, from the value its place gives.
+[[nodiscard]] std::size_t graphRuleColumn(const GraphOffer& offer) {
+    const auto found = std::ranges::find_if(graphRules, [&](const auto& rule) { return toString(rule.first) == offer.value; });
+    return static_cast<std::size_t>(found - graphRules.begin());
+}
+
+/// Every place of the view: the sources, the predictors, each brick of a learned model on each backend, and what the session gives. None in a view too small to have any.
 [[nodiscard]] std::vector<GraphPlace> graphPlaces(Area where, const GraphOffers& offers) {
     const std::optional<BricksPlaced>& placed = offers.bricks;
     const GraphGrid grid{where};
@@ -170,6 +214,14 @@ struct GraphPlace {
         for (std::size_t at = 0; at < offered->size(); ++at) {
             places.push_back({.box = grid.part(column, at, offered->size()), .offer = (*offered)[at]});
         }
+    }
+    for (const bool compared : {false, true}) {
+        for (const GraphOffer& offer : compared ? offers.compared : offers.rules) {
+            places.push_back({.box = grid.rule(graphRuleColumn(offer), compared), .offer = offer});
+        }
+    }
+    if (offers.learned && !offers.learned->joined) {
+        places.push_back({.box = grid.bricks(), .offer = *offers.learned}); // its bricks have no place until it is joined
     }
     for (std::size_t row = 0; placed && row < graphRows.size(); ++row) {
         for (std::size_t brick = 0; brick < graphBricks.size(); ++brick) {
@@ -263,6 +315,14 @@ struct GraphMove {
     } else {
         drawing.rows.emplace_back("Placed", "this model is a rule written in the code: the program follows it, and no backend computes it. A learned model has three bricks to place");
     }
+    const auto compared = std::ranges::find(offers.compared, true, &GraphOffer::joined);
+    drawing.rows.emplace_back("Model", std::format("{}. A press joins another in its place, and the session starts again{}", model,
+                                                   offers.learned ? "" : ". No weights were given: there is no learned model to join"));
+    if (!offers.compared.empty()) {
+        drawing.rows.emplace_back("Compared with", compared == offers.compared.end() ? "nothing: a press runs a predictor that learns nothing on the same frames, beside the model"
+                                                                                     : std::format("{}, run on the same frames beside the model: it changes nothing the session measures, and is no part of an experiment. A press takes it away",
+                                                                                                   graphRules[graphRuleColumn(*compared)].second));
+    }
     const auto output = [&](std::string_view name) { return std::ranges::find(offers.outputs, name, &GraphOffer::words); };
     drawing.rows.emplace_back("Gives", "the error of each frame predicted, scored against the frame observed before the model is shown it");
     if (const auto arm = output("the arm"); arm != offers.outputs.end()) {
@@ -278,7 +338,7 @@ struct GraphMove {
                                                                             : "not joined: a press records from the next frame on, and starts nothing again. It is no part of an experiment");
     }
     drawing.rows.emplace_back("What this is", "the session as what is joined, and where each part is computed. The numbers moved are sizes the weights and the stream state, not measures; the time of "
-                                              "a brick, where one is shown, is a measure of its operations, on the clock of the card for a brick there: what is moved, and the wait for it, are not in it. The training of a "
+                                              "a brick, where one is shown, is a measure of its operations, on the clock of the card for a brick there: what is moved, and the wait for it, are not in it. A red line goes to another backend or to a card. The training of a "
                                               "model is not in this graph");
     const GraphGrid grid{where};
     if (!grid.fits()) {
@@ -397,14 +457,51 @@ struct GraphMove {
             joined(predicted, boxOf(arm), 0.5F, 0.55F, aside, colour);
         }
     };
+    // The predictors that learn nothing: a row for the one that predicts, and one for the one it is compared with. They are
+    // fed between the two rows; what the first gives goes over everything, and what the second gives under it.
+    const auto path = [&](std::initializer_list<std::pair<float, float>> points, std::uint32_t colour) {
+        for (auto to = points.begin() + 1; to < points.end(); ++to) {
+            line((to - 1)->first, (to - 1)->second, to->first, to->second, colour);
+        }
+        arrow(points.end()[-1].first, points.end()[-1].second, 5.0F, colour);
+    };
+    for (const bool beside : {false, true}) {
+        for (const GraphOffer& offer : beside ? offers.compared : offers.rules) {
+            const Area box = grid.rule(graphRuleColumn(offer), beside);
+            const std::uint32_t colour = beside ? GraphColours::compared : GraphColours::predicts;
+            outlined(box, offer.joined ? colour : GraphColours::place, offer.joined ? 1.8F : 1.0F);
+            inMiddle(offer.words, box.x + 3.0F, box.y, box.x + box.width - 3.0F, box.y + box.height);
+            if (!offer.joined) {
+                continue;
+            }
+            const float feed = grid.rule(0, true).y - 0.5F * GraphGrid::feed;
+            const float middle = box.y + 0.5F * box.height;
+            const float leaves = source.y + 0.6F * source.height;
+            const float in = box.x - 0.5F * GraphGrid::gap - 3.0F;
+            const float outside = box.x + box.width + 0.5F * GraphGrid::gap;
+            path({{source.x + source.width, leaves}, {besideSource - 3.0F, leaves}, {besideSource - 3.0F, feed}, {in, feed}, {in, middle}, {box.x, middle}}, ModelColours::link);
+            const auto gives = [&](Area to, float enters) {
+                const float at = to.y + enters * to.height;
+                if (beside) {
+                    const float under = bottomOfAll - 11.0F;
+                    path({{box.x + box.width, middle}, {outside + 6.0F, middle}, {outside + 6.0F, under}, {before - 12.0F, under}, {before - 12.0F, at}, {to.x, at}}, colour);
+                } else {
+                    const float along = grid.top(0) + 5.0F;
+                    path({{box.x + box.width, middle}, {outside, middle}, {outside, along}, {before - 3.0F, along}, {before - 3.0F, at}, {to.x, at}}, ModelColours::link);
+                }
+            };
+            gives(ofOutputs[0], beside ? 0.88F : 0.7F);
+            if (!beside && holds && offers.guide == GuideKind::Predicted) {
+                gives(boxOf(arm), 0.55F);
+            }
+        }
+    }
+    const Area lastRule = grid.rule(2, true);
+    words("press a place to join it", grid.left(1), lastRule.y + lastRule.height + 1.0F, lastRule.x + lastRule.width, bottomOfAll);
     if (!bricks) {
-        const Area first = grid.box(0, 1);
-        const Area last = grid.box(0, 3);
-        const Area rule{first.x, first.y, last.x + last.width - first.x, first.height};
-        joined(source, rule, 0.5F, 0.5F, 0.0F, ModelColours::link);
-        joined(rule, ofOutputs[0], 0.5F, 0.7F, 0.0F, ModelColours::link);
-        predictedToTheArm(rule, 0.0F, ModelColours::link);
-        node(rule, ModelColours::predictor, std::format("{}\na rule: no backend computes it", model));
+        const Area all = grid.bricks();
+        outlined(all, GraphColours::place, 1.0F);
+        inMiddle(offers.learned ? "the learned model\npress here to join it: its bricks go where they last were" : "no weights were given:\nthere is no learned model to join", all.x + 3.0F, all.y, all.x + all.width - 3.0F, all.y + all.height);
         return drawing;
     }
 
@@ -446,9 +543,6 @@ struct GraphMove {
         line(to.x - 5.0F, enters - 3.5F, to.x, enters, colour);
         line(to.x - 5.0F, enters + 3.5F, to.x, enters, colour);
     }
-    const Area first = grid.box(0, 1);
-    const Area last = grid.box(0, 2);
-    words("press a place to join it, or to put a brick there\nred: it goes to another backend, or a card", first.x, first.y + 0.3F * first.height, last.x + last.width + 0.2F * GraphGrid::gap, first.y + first.height + 4.0F);
     return drawing;
 }
 

@@ -123,6 +123,10 @@ struct Inset {
     /// The scene asks that the view be opened: a page unfolds its panel, once, and tells the scene
     /// where it is, which ends the asking. The user folds it again as any other.
     bool asked{false};
+    /// The size its panel has when it is first unfolded, in pixels of the page, no larger than the window: what the
+    /// view needs to be drawn whole.
+    std::uint32_t width{640};
+    std::uint32_t height{400};
     std::vector<Caption> captions{};
     std::vector<Row> rows{}; ///< What says more than the picture, folded under it.
 };

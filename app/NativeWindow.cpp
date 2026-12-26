@@ -111,7 +111,7 @@ std::string lines(const std::vector<Inset>& insets) {
     std::string text;
     for (const Inset& inset : insets) {
         const std::string id = plain(inset.id);
-        text += "I\t" + id + '\t' + plain(inset.title) + '\t' + plain(inset.note) + '\t' + (inset.asked ? '1' : '0') + '\n';
+        text += "I\t" + id + '\t' + plain(inset.title) + '\t' + plain(inset.note) + '\t' + (inset.asked ? '1' : '0') + '\t' + std::to_string(inset.width) + '\t' + std::to_string(inset.height) + '\n';
         std::istringstream captions{lines(inset.captions)};
         for (std::string caption; std::getline(captions, caption);) {
             text += "C\t" + id + '\t' + caption + '\n';

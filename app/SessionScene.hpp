@@ -321,7 +321,7 @@ public:
         }
         {
             // The same as a graph placed on the hardware: where each brick of a learned model is computed, and where it can be put.
-            window::Inset graph{.id = "graph", .title = "Graph", .note = "this session placed on the hardware: press a place to join it, or to put a brick there"};
+            window::Inset graph{.id = "graph", .title = "Graph", .note = "this session placed on the hardware: press a place to join it, or to put a brick there", .width = 860, .height = 560};
             if (floatingAt("graph").open) {
                 DeviceDrawing drawn = graphDrawn(drawnIn("graph", {0.0F, 0.0F, 720.0F, 340.0F}), state.model);
                 for (Caption& caption : drawn.captions) {
@@ -886,7 +886,7 @@ public:
                 const auto place = graphPlaceAt(graphPlaces(where, graphOffered()), atX, atY);
                 if (place && place->answers()) {
                     const Result<std::string> value = place->offer.value == firstFile ? graphFileToJoin(conductor_.assembled()) : Result<std::string>{place->offer.value};
-                    const auto done = value ? act(place->offer.control, *value) : std::unexpected(value.error().message);
+                    const auto done = value ? act(place->offer.control, place->offer.joined ? std::string{} : *value) : std::unexpected(value.error().message);
                     const std::lock_guard lock{mutex_};
                     graphRefused_ = done ? std::string{} : done.error();
                 }
@@ -1123,7 +1123,7 @@ private:
     [[nodiscard]] static Area graphCorner(float width, float height) { return {8.0F, 0.5F * height - 8.0F, 0.6F * width, 0.5F * height}; }
 
     /// What the graph offers of the session as it stands.
-    [[nodiscard]] GraphOffers graphOffered() const { return graphOffers(conductor_.assembled(), conductor_.bricksPlaced(), conductor_.state().recorder, conductor_.canRecord()); }
+    [[nodiscard]] GraphOffers graphOffered() const { return graphOffers(conductor_.assembled(), conductor_.bricksPlaced(), conductor_.state().recorder, conductor_.canRecord(), conductor_.offered(), conductor_.comparable()); }
 
     /// The graph of the session as it is now, in an area.
     [[nodiscard]] DeviceDrawing graphDrawn(Area where, std::string_view model) const {

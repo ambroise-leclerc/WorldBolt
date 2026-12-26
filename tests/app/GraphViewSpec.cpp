@@ -40,7 +40,11 @@ const speclab::Register placedWhereComputed{"The graph of a session draws each b
             };
             Options simulated;
             simulated.source = SourceKind::Simulated;
-            const auto offers = [&](const std::optional<BricksPlaced>& placed) { return graphOffers(simulated, placed); };
+            const auto offers = [&](const std::optional<BricksPlaced>& placed) {
+                Options options = simulated;
+                options.model = placed ? ModelKind::Learned : ModelKind::Persistence;
+                return graphOffers(options, placed);
+            };
             // The words of a brick, and the place of the view they are written in.
             const auto placeOf = [&](const DeviceDrawing& drawn, const std::optional<BricksPlaced>& placed, std::string_view brick) {
                 const auto found = std::ranges::find_if(drawn.captions, [&](const Caption& caption) { return caption.text.starts_with(brick); });
@@ -88,11 +92,11 @@ const speclab::Register placedWhereComputed{"The graph of a session draws each b
             Assertions::assertTrue(timed.rows[0].first == "Refused" && timed.rows[0].second.ends_with("no card is here") && moved(apart, "Refused") == 0, "why a place was refused is said first");
 
             const DeviceDrawing rule = drawGraph(where, with, "persistence", offers(std::nullopt), &times);
-            Assertions::assertTrue(says(rule, "persistence\na rule") && !says(rule, "encoder") && red(rule) == 0 && moved(rule, "Moved") == 0, "a rule is followed by the program");
+            Assertions::assertTrue(says(rule, "persistence") && says(rule, "no weights were given") && !says(rule, "encoder") && red(rule) == 0 && moved(rule, "Moved") == 0, "a rule is followed by the program");
 
             const auto places = graphPlaces(where, offers(all));
-            Assertions::assertTrue(places.size() == 2 + 15 + 2 && !graphPlaceAt(places, where.x + 2.0F, where.y + 2.0F) && !graphPlaceAt(places, where.x + 0.5F * where.width, where.y + 20.0F), "the edge and the middle of the program are no place");
-            Assertions::assertTrue(graphPlaces(where, offers(std::nullopt)).size() == 2 + 2, "a rule has no brick to place");
+            Assertions::assertTrue(std::ranges::count_if(places, [](const GraphPlace& place) { return place.offer.control.starts_with("model:"); }) == 15 && !graphPlaceAt(places, where.x + 2.0F, where.y + 2.0F) && !graphPlaceAt(places, where.x + 0.5F * where.width, where.y + 20.0F), "the edge and where the frames go over are no place");
+            Assertions::assertTrue(std::ranges::none_of(graphPlaces(where, offers(std::nullopt)), [](const GraphPlace& place) { return place.offer.control.starts_with("model:"); }), "a rule has no brick to place");
             const Area small{0.0F, 0.0F, graphLeastWidth - 1.0F, 420.0F};
             Assertions::assertTrue(says(drawGraph(small, with, "a model", offers(all)), "too small") && graphPlaces(small, offers(all)).empty(), "too small, the view says so, and has no place to press");
             // What is drawn stays in its area.
@@ -217,12 +221,69 @@ const speclab::Register offersTheOutputs{"The graph of a session offers what it 
             // The same with the bricks of a learned model, and everything in the view.
             with.bricks = BricksShown{.bricks = {.patch = 8, .pixels = 64, .latent = 32, .encoderHidden = 128, .predictorInputs = 128, .predictorHidden = 128, .decoderHidden = 128}, .geometry = {128, 128}, .computedBy = "what computes them"};
             options.guide = GuideKind::Predicted;
+            options.model = ModelKind::Learned;
+            options.compare = ModelKind::Shift;
             const DeviceDrawing learned = drawGraph(where, with, "a model", graphOffers(options, BricksPlaced{.on = {BackendKind::Avx2, BackendKind::Avx2, BackendKind::Vulkan}}, writing, true));
             for (const Shape& shape : learned.shapes) {
                 Assertions::require(std::min(shape.x0, shape.x1) >= where.x && std::max(shape.x0, shape.x1) <= where.x + where.width && std::min(shape.y0, shape.y1) >= where.y && std::max(shape.y0, shape.y1) <= where.y + where.height,
                                     "a shape is in the view");
             }
             Assertions::assertTrue(std::ranges::any_of(learned.rows, [](const auto& row) { return row.first == "The arm" && row.second.contains("guided by the frame predicted") && row.second.ends_with("Nothing real is moved"); }), "and the view says that nothing real is moved");
+        })
+        .Execute();
+}};
+
+const speclab::Register offersThePredictors{"The graph of a session offers the models it can run, and the one it is compared with", "app,unit", [] {
+    return speclab::Test("APP-GRAPH-004")
+        .Then("each predictor that learns nothing has its place, the same in both rows, and the learned model one over all its bricks when there are weights and it does not run; the one in force is fed by the source and reaches the error, and so does the one it is compared with, in the colours of the chart; the one that runs is not offered to be compared with itself, and a press takes a comparison away; no place covers another", [] {
+            const Area where{5.0F, 6.0F, graphLeastWidth, graphLeastHeight};
+            ConductedWith with;
+            with.stream.geometry = {128, 128};
+            Options options;
+            options.source = SourceKind::Simulated;
+            const std::array all{ModelKind::Persistence, ModelKind::Linear, ModelKind::Learned, ModelKind::Shift};
+            const auto ends = [&](const DeviceDrawing& drawn, float x, Area box, std::uint32_t colour) {
+                return std::ranges::count_if(drawn.shapes, [&](const Shape& shape) { return shape.kind == Shape::Kind::Line && shape.colour == colour && shape.y0 == shape.y1 && shape.x1 == x && shape.y1 > box.y && shape.y1 < box.y + box.height; });
+            };
+            for (const ModelKind kind : all) {
+                std::vector<ModelKind> comparable{ModelKind::Persistence, ModelKind::Linear, ModelKind::Shift};
+                std::erase(comparable, kind);
+                for (const std::optional<ModelKind> other : {std::optional<ModelKind>{}, std::optional{comparable.back()}}) {
+                    options.model = kind;
+                    options.compare = other;
+                    const bool learned = kind == ModelKind::Learned;
+                    const std::optional<BricksPlaced> placed = learned ? std::optional{BricksPlaced{.on = {BackendKind::Avx2, BackendKind::Avx2, BackendKind::Avx2}}} : std::nullopt;
+                    with.bricks = learned ? std::optional{BricksShown{.bricks = {.patch = 8, .pixels = 64, .latent = 32, .encoderHidden = 128, .predictorInputs = 128, .predictorHidden = 128, .decoderHidden = 128}, .geometry = {128, 128}, .computedBy = "what computes them"}} : std::nullopt;
+                    const GraphOffers offers = graphOffers(options, placed, {}, false, all, comparable);
+                    Assertions::require(offers.rules.size() == 3 && offers.compared.size() == comparable.size() && std::ranges::count(offers.rules, true, &GraphOffer::joined) == (learned ? 0 : 1) && offers.learned && offers.learned->joined == learned,
+                                        "one model runs, and it is not compared with itself");
+                    const std::vector<GraphPlace> places = graphPlaces(where, offers);
+                    Assertions::require(std::ranges::count(places, std::string{"the learned model"}, [](const GraphPlace& place) { return place.offer.words; }) == (learned ? 0 : 1), "the learned model has a place until it runs: its bricks have theirs then");
+                    for (std::size_t a = 0; a < places.size(); ++a) {
+                        for (std::size_t b = a + 1; b < places.size(); ++b) {
+                            const Area& one = places[a].box;
+                            const Area& two = places[b].box;
+                            Assertions::require(one.x + one.width <= two.x || two.x + two.width <= one.x || one.y + one.height <= two.y || two.y + two.height <= one.y, "'{}' and '{}' are apart", places[a].offer.words, places[b].offer.words);
+                        }
+                        Assertions::require(places[a].box.height >= 14.0F, "a place has room for its words");
+                    }
+                    const DeviceDrawing drawn = drawGraph(where, with, "a model", offers);
+                    const Area error = GraphGrid{where}.part(4, 0, offers.outputs.size());
+                    Assertions::require(ends(drawn, error.x, error, ModelColours::link) == 1 && ends(drawn, error.x, error, GraphColours::compared) == (other ? 1 : 0), "the error is reached by the model, and by the one it is compared with");
+                    for (const GraphPlace& place : places) {
+                        if (place.offer.control == "model" || place.offer.control == "compare") {
+                            const bool fed = ends(drawn, place.box.x, place.box, ModelColours::link) == 1;
+                            Assertions::require(fed == place.offer.joined, "'{}' is fed when it runs, and only then", place.offer.words);
+                            Assertions::require(place.answers() == (!place.offer.joined || place.offer.control == "compare"), "a model is changed for another, a comparison is taken away");
+                        }
+                    }
+                }
+            }
+            options.model = ModelKind::Linear;
+            options.compare.reset();
+            const GraphOffers alone = graphOffers(options, std::nullopt);
+            Assertions::assertTrue(alone.rules.size() == 1 && alone.rules[0].joined && !alone.learned && std::ranges::any_of(drawGraph(where, with, "linear", alone).captions, [](const Caption& caption) { return caption.text.contains("no learned model to join"); }),
+                                   "without weights the view says that there is no learned model");
         })
         .Execute();
 }};

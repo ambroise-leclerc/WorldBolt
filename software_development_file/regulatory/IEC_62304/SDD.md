@@ -55,7 +55,7 @@
 | `worldbolt.app.modelview` | `app/ModelView.cppm` | `app_spec` (APP-MODELVIEW-001 to APP-MODELVIEW-004) |
 | `worldbolt.app.guided` | `app/GuidedPath.cppm` | `app_spec` (APP-PATH-001 to APP-PATH-003) |
 | `worldbolt.app.experimentview` | `app/ExperimentView.cppm` | `app_spec` (APP-EXPVIEW-001, APP-EXPVIEW-002, APP-EXPVIEW-003, APP-EXPVIEW-004, APP-WINDOW-006, APP-WINDOW-007, APP-WINDOW-012) |
-| `worldbolt.app.graphview` | `app/GraphView.cppm` | `app_spec` (APP-GRAPH-001 to 003, APP-WINDOW-018 to 020) |
+| `worldbolt.app.graphview` | `app/GraphView.cppm` | `app_spec` (APP-GRAPH-001 to 004, APP-WINDOW-018 to 021) |
 | `worldbolt.app.compared` | `app/Compared.cppm` | `app_spec` (APP-COMPARE-001, APP-COMPARE-002) |
 | `worldbolt.app.videoahead` | `app/VideoAhead.cppm` | `app_spec` (APP-VIDEO-001) |
 | `worldbolt.app.videophase` | `app/VideoPhase.cppm` | `app_spec` (APP-VIDEO-002) |
