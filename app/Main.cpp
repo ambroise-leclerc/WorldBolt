@@ -25,6 +25,7 @@ import worldbolt.app.videoahead;
 import worldbolt.app.videophase;
 import worldbolt.app.encoderphase;
 import worldbolt.app.eventsread;
+import worldbolt.app.graphtext;
 import worldbolt.robot;
 
 namespace worldbolt::app {
@@ -113,6 +114,15 @@ int main(int argc, char** argv) {
     }
     if (!options->weightsInfo.empty()) {
         const auto report = worldbolt::app::weightsReport(options->weightsInfo);
+        if (!report) {
+            std::println(std::cerr, "worldbolt: {}: {}", worldbolt::toString(report.error().code), report.error().message);
+            return 1;
+        }
+        std::print("{}", *report);
+        return 0;
+    }
+    if (options->graph) {
+        const auto report = worldbolt::app::graphReport(*options);
         if (!report) {
             std::println(std::cerr, "worldbolt: {}: {}", worldbolt::toString(report.error().code), report.error().message);
             return 1;

@@ -136,6 +136,11 @@ if(WORLDBOLT_BUILD_APP)
                 --backend reference --frames 12 --events)
     set_tests_properties(cli.events PROPERTIES
         PASS_REGULAR_EXPRESSION "events      [0-9]+ published by the engine during the run.*processor \\(reference backend\\).*computed  190 kernels in [0-9.]+ ms.*source +[0-9.]+ ms over 12 times.*predict +[0-9.]+ ms over 10 times")
+    # The graph of a session, as text.
+    add_test(NAME cli.graph
+        COMMAND worldbolt_app --graph --source simulated --model learned --weights ${PROJECT_SOURCE_DIR}/models/patch-predictor-v7.safetensors --backend reference)
+    set_tests_properties(cli.graph PROPERTIES
+        PASS_REGULAR_EXPRESSION "flowchart LR.*processor reference.*patch-predictor-v7.*source -->.*encoder")
     # What a weights file holds, from its header alone.
     add_test(NAME cli.weights_info
         COMMAND worldbolt_app --weights-info ${PROJECT_SOURCE_DIR}/models/patch-predictor-v3.safetensors)
