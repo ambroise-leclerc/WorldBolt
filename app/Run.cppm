@@ -218,6 +218,9 @@ struct ChosenModel {
     if (options.model == ModelKind::Filter) {
         return ChosenModel{std::make_unique<FittedFilterModel>(), {}, nullptr, std::nullopt};
     }
+    if (options.model == ModelKind::Recent) {
+        return ChosenModel{std::make_unique<RecentFilterModel>(), {}, nullptr, std::nullopt};
+    }
     if (options.model == ModelKind::Linear) {
         return ChosenModel{std::make_unique<LinearExtrapolationModel>(), {}, nullptr, std::nullopt};
     }

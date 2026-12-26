@@ -30,9 +30,9 @@ Frame frameOf(FrameGeometry geometry, std::uint64_t sequence, Value&& value) {
 }
 
 /// The error of the filter over that of persistence, on the frames of a stream after the first `skipped`.
-template <typename Stream>
+template <typename Filter = FittedFilterModel, typename Stream>
 double againstPersistence(Stream&& stream, std::uint64_t frames, std::uint64_t skipped, std::uint32_t horizon = 1) {
-    FittedFilterModel filter;
+    Filter filter;
     PersistenceModel persistence;
     const auto errorOf = [&](const WorldModel& model, const Frame& truth) {
         const auto predicted = model.predict(horizon);
@@ -143,6 +143,72 @@ const speclab::Register filterStartsAsPersistence{"A filter fitted as the stream
             fit.learnFrom(stream(0), stream(1), stream(2));
             same.learnFrom(stream(0), stream(1), stream(2));
             Assertions::assertTrue(fit.solved().has_value() && fit.solved() == same.solved(), "frames of two sizes teach nothing");
+        })
+        .Execute();
+}};
+
+const speclab::Register filterGoesByNow{"A filter fitted on the last frames follows a motion that changes, and one that is not the same everywhere", "models,unit", [] {
+    return speclab::Test("MOD-FILTER-003")
+        .Then("a texture that turns back is followed again after a few frames where the filter that forgets nothing is not; two halves that go opposite ways are too; what changes as it always did is better predicted by the other; it is persistence until a third frame, stays in [0, 1], and forgets all when it is reset", [] {
+            constexpr FrameGeometry geometry{120, 90};
+            constexpr std::uint64_t round = 512;
+            std::vector<double> texture(round * geometry.height);
+            std::mt19937_64 random{7};
+            std::uniform_real_distribution<double> anywhere{0.2, 0.8};
+            std::ranges::generate(texture, [&] { return anywhere(random); });
+            const auto seenFrom = [&](std::uint64_t at, auto&& columnOf) {
+                std::mt19937_64 noise{2000 + at};
+                std::normal_distribution<double> apart{0.0, 0.05};
+                return frameOf(geometry, at, [&](std::uint32_t x, std::uint32_t y) { return std::clamp(texture[y * round + (columnOf(x, y) + round) % round] + apart(noise), 0.0, 1.0); });
+            };
+            // It goes by two columns a frame, and turns back after 20 frames: scored from 6 frames after.
+            const auto turning = [&](std::uint64_t at) { return seenFrom(at, [&](std::uint32_t x, std::uint32_t) { return x + 2 * (at <= 20 ? at : 40 - at); }); };
+            const double recent = againstPersistence<RecentFilterModel>(turning, 40, 26);
+            const double fitted = againstPersistence(turning, 40, 26);
+            Assertions::require(recent < 0.8 * fitted, "a motion that turned back: {} of the error of persistence, and {} for the filter that forgets nothing", recent, fitted);
+            // The rows of the upper half go one way, those of the lower half the other.
+            const auto shearing = [&](std::uint64_t at) { return seenFrom(at, [&](std::uint32_t x, std::uint32_t y) { return y < geometry.height / 2 ? x + 2 * at : x + round - 2 * at; }); };
+            const double placed = againstPersistence<RecentFilterModel>(shearing, 40, 10);
+            const double everywhere = againstPersistence(shearing, 40, 10);
+            Assertions::require(placed < 0.9 * everywhere, "two ways at once: {} of the error of persistence, and {} for one filter for all the frame", placed, everywhere);
+            // One grey and its noise, always the same: what was learned long ago is worth as much as what was learned now.
+            const auto grey = [&](std::uint64_t at) {
+                std::mt19937_64 noise{1000 + at};
+                std::normal_distribution<double> apart{0.0, 0.02};
+                return frameOf(geometry, at, [&](std::uint32_t, std::uint32_t) { return 0.5 + apart(noise); });
+            };
+            const double forgetful = againstPersistence<RecentFilterModel>(grey, 40, 20);
+            const double patient = againstPersistence(grey, 40, 20);
+            Assertions::require(patient < forgetful && forgetful < 0.6, "what never changes: {} of the error of persistence, and {} for the filter that forgets nothing", forgetful, patient);
+
+            RecentFilterModel model;
+            Assertions::assertEqual("recent filter", model.name());
+            Assertions::require(model.observe(turning(0)).has_value() && model.predict(1).error().code == ErrorCode::NotReady, "one frame");
+            Assertions::require(model.observe(turning(1)).has_value() && std::ranges::equal(model.predict(1)->pixels(), turning(1).pixels()) && model.weights(0).empty(), "nothing is fitted: the last frame");
+            Assertions::assertTrue(model.predict(0).error().code == ErrorCode::InvalidArgument, "a horizon of 0");
+            const auto run = [&] {
+                std::vector<float> given;
+                for (std::uint64_t at = 2; at < 8; ++at) {
+                    Assertions::require(model.observe(turning(at)).has_value(), "a frame");
+                    const auto predicted = model.predict(2);
+                    Assertions::require(predicted.has_value() && std::ranges::all_of(predicted->pixels(), [](float pixel) { return pixel >= 0.0F && pixel <= 1.0F; }), "in range");
+                    given.append_range(predicted->pixels());
+                }
+                return given;
+            };
+            const std::vector<float> first = run();
+            Assertions::assertTrue(!model.observe(frameOf({8, 8}, 9, [](std::uint32_t, std::uint32_t) { return 0.0; })).has_value(), "another geometry is refused");
+            model.reset();
+            Assertions::assertTrue(model.weights(8).empty() && !model.predict(1).has_value(), "nothing is left");
+            Assertions::require(model.observe(turning(0)).has_value() && model.observe(turning(1)).has_value(), "the same frames");
+            Assertions::assertTrue(run() == first, "give the same predictions");
+            // Frames smaller than its places: some have no pixel, and what is predicted is still a frame.
+            RecentFilterModel small;
+            for (std::uint64_t at = 0; at < 5; ++at) {
+                Assertions::require(small.observe(frameOf({2, 1}, at, [&](std::uint32_t x, std::uint32_t) { return 0.1 * static_cast<double>(x + at); })).has_value(), "a small frame");
+            }
+            const auto tiny = small.predict(1);
+            Assertions::require(tiny.has_value() && std::ranges::all_of(tiny->pixels(), [](float pixel) { return pixel >= 0.0F && pixel <= 1.0F; }), "a small frame is predicted");
         })
         .Execute();
 }};

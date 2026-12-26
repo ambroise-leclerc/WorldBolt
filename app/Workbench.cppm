@@ -91,6 +91,8 @@ public:
             model = std::make_unique<LinearExtrapolationModel>();
         } else if (kind == ModelKind::Filter) {
             model = std::make_unique<FittedFilterModel>();
+        } else if (kind == ModelKind::Recent) {
+            model = std::make_unique<RecentFilterModel>();
         } else if (kind == ModelKind::Shift) {
             return fail(ErrorCode::Unsupported, "shifted persistence is not available in the page yet: use the command line");
         } else {

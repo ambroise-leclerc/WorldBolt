@@ -89,7 +89,8 @@
     const modelSelect = element("select", { id: "model" },
         element("option", { value: "persistence", textContent: "Persistence" }),
         element("option", { value: "linear", textContent: "Linear extrapolation" }),
-        element("option", { value: "filter", textContent: "Filter fitted as the stream goes" }));
+        element("option", { value: "filter", textContent: "Filter fitted as the stream goes" }),
+        element("option", { value: "recent", textContent: "Filter fitted on the last frames" }));
     // The learned model is offered only when the workshop was given weights; its label names them.
     if (learnedLabel) modelSelect.append(element("option", { value: "learned", textContent: learnedLabel }));
     modelSelect.value = initialModel;
