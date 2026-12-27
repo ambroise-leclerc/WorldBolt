@@ -259,8 +259,30 @@ a negative figure is nearer than persistence:
 - **With late commands versions 7 and 9 are nearer than persistence on both drifts**, by 16 to 23 %, and by more than ten standard errors: what eight seeds left open on
   the uneven drift is settled.
 - **Out of the plane, on the regular drift, the learned versions are farther than persistence**, by 9 to 18 %, by two and a half standard errors at least. Eight seeds did not tell it.
+  *(corrected on the same day)* On 32 other seeds this did not show again for version 7: see below. Versions 5 and 9 were not judged again.
 - Out of the plane on the uneven drift they are nearer by 6 to 7 %, by two to three standard errors: that is little, with this many comparisons made.
 - Linear extrapolation out of the plane is at 10 to 11 mm on average.
+
+*(added on 2026-12-26)* **Training on a cavity that leaves the plane was tried, and does not make a better guide out of it.** The training of version 7
+(`models/README.md`) was run again with 16 recordings more, in which the cavity leaves the plane of the image: the candidate. A control was trained on as many
+recordings more with the same drifts and seeds, in which it does not. One training each, of 24,000 steps, seed 1. Judged as above, against persistence that looks as
+far, on seeds 401 to 432, which chose nothing:
+
+| Condition | Persistence | Version 7 | Control | Candidate |
+|---|---|---|---|---|
+| Commands 4 frames late, regular drift | 0.298 mm | -0.057 ± 0.003 | -0.063 ± 0.003 | -0.068 ± 0.003 |
+| Commands 4 frames late, uneven drift of 2.5 s | 0.755 mm | -0.141 ± 0.008 | -0.146 ± 0.007 | -0.152 ± 0.007 |
+| 10 mm out of the plane, regular drift | 0.844 mm | +0.020 ± 0.020 | +0.013 ± 0.024 | +0.053 ± 0.023 |
+| 10 mm out of the plane, uneven drift of 2.5 s | 1.191 mm | -0.110 ± 0.031 | -0.105 ± 0.033 | -0.078 ± 0.031 |
+
+- **The candidate is no nearer than the control where it was meant to be**: out of the plane its mean is the farther of the two on both drifts. The two were not
+  compared seed by seed, so that it is worse is not shown either.
+- **Its images are better there all the same**: its mean squared error is 2 to 3 % below that of the control on the two recordings kept apart in which the cavity
+  leaves the plane. As with the trial of roadmap T4, a lower image error did not make a better guide.
+- **No version was made of it.** Its weights are not committed.
+- **Version 7 is not told apart from persistence out of the plane on the regular drift**, on these seeds. The two sets of 32 seeds taken together leave
+  it at +0.048 ± 0.018 mm, and the first of them is the one that raised the question: it is neither shown nor ruled out that it is a little farther.
+- With late commands the gain of version 7 is found again on both drifts, by 19 %.
 
 Two things in it were not expected. Guiding by the predicted frame of the simplest model costs
 little against guiding with no delay: the arm takes about three frames to settle, and that, not
