@@ -26,6 +26,7 @@ struct ArmRead {
     std::string firmware{};
     std::string hardware{};
     std::string module{}; ///< The one it was set to, which may not be the one that is mounted.
+    std::optional<ArmPlace> sensed{}; ///< Where its sensors say it is.
     std::optional<Error> stopped{};
     std::vector<ArmExchange> exchanges{};
 };
@@ -44,11 +45,24 @@ struct ArmRead {
             }
             *into = *said;
         }
+        if (!read.stopped) {
+            // The last: an arm that does not know this question has answered the others.
+            if (const auto said = reader.says(ArmQuestion::Sensors); !said) {
+                read.stopped = said.error();
+            } else if (read.sensed = placeIn(*said); !read.sensed) {
+                read.stopped = Error{ErrorCode::Format, "the arm did not say where its sensors are in a way that is understood"};
+            }
+        }
     } else {
         read.stopped = place.error();
     }
     read.exchanges = reader.exchanges();
     return read;
+}
+
+/// Where the sensors of an arm say it is, beside where it says it is: "X0.00 Y300.00 Z0.00 mm, 0.02 mm from where it says it is".
+[[nodiscard]] std::string sensedInWords(const ArmPlace& sensed, const ArmPlace& place) {
+    return std::format("X{:.2f} Y{:.2f} Z{:.2f} mm, {:.2f} mm from where it says it is", sensed.x, sensed.y, sensed.z, std::hypot(sensed.x - place.x, sensed.y - place.y, sensed.z - place.z));
 }
 
 /// Reads the place asked for: X,Y,Z in millimetres, in the coordinates of the arm. Fails with InvalidArgument.
@@ -99,6 +113,9 @@ struct ArmRead {
         if (!said->empty()) {
             report.text += std::format("{:<12}{}{}\n", what, *said, said == &read.module ? ": what it was set to, and not what is mounted. Look at it" : "");
         }
+    }
+    if (read.sensed) {
+        report.text += std::format("sensors     {}\n", sensedInWords(*read.sensed, *read.place));
     }
     if (read.stopped) {
         report.text += std::format("stopped     {}\n", read.stopped->message);
