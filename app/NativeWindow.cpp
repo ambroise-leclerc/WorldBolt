@@ -131,9 +131,16 @@ std::string folded(std::string text) {
 }
 
 /// A screen of its own is several lines, each starting with what it is: "T", what it says of itself; "S", a step; "C", something to press or
-/// to tick; "W", a caption of its drawing; "R", a row.
+/// to tick; "F", a figure that is read first; "P", how far what goes on is; "W", a caption of its drawing; "R", a row.
 std::string lines(const Bench& bench) {
-    std::string text = std::format("T\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n", plain(bench.title), plain(bench.state), plain(bench.tone), bench.step, plain(bench.told), plain(bench.place), plain(bench.foot), plain(bench.more), plain(bench.drawn));
+    std::string text = std::format("T\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n", folded(bench.title), plain(bench.state), plain(bench.tone), bench.step, plain(bench.told), plain(bench.place), plain(bench.foot), plain(bench.more), plain(bench.drawn),
+                                   folded(bench.each));
+    for (const auto& [name, value] : bench.figures) {
+        text += "F\t" + plain(name) + '\t' + plain(value) + '\t' + plain(bench.unit) + '\n';
+    }
+    if (!bench.way.empty()) {
+        text += std::format("P\t{}\t{}\t{:.3f}\n", plain(bench.way), plain(bench.made), std::clamp(bench.part, 0.0, 1.0));
+    }
     for (const std::string& step : bench.steps) {
         text += "S\t" + plain(step) + '\n';
     }
@@ -717,7 +724,7 @@ int run(const Scene& scene, const Options& options) {
     // mounted, is a sign that it is watched.
     app.cppFunction("window.guarded", [&](App::UI ui, std::string which) -> std::string {
         const auto guarded = scene.guarded(ui.isEmbeddedView() && viewOf(which).empty());
-        return guarded ? std::format("{}\t{}\t{}\t{}\t{}", plain(guarded->id), plain(guarded->label), plain(guarded->words), plain(guarded->unheard), guarded->key ? 1 : 0) : std::string{};
+        return guarded ? std::format("{}\t{}\t{}\t{}\t{}", plain(guarded->id), plain(guarded->label), folded(guarded->words), plain(guarded->unheard), guarded->key ? 1 : 0) : std::string{};
     });
     const auto windowOf = [](const std::string& which) { return viewOf(which).empty() ? std::string{"main"} : viewOf(which); };
     app.cppFunction("window.places", [&](std::string which) -> std::string { return scene.places(windowOf(which)); });

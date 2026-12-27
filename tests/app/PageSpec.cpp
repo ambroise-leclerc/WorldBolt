@@ -180,6 +180,12 @@ const speclab::Register wordsStandOut{"The words of the window stand out from wh
                 holds("the label of a line of a view", muted, ofMore, 4.5);
             }
             holds("what is said of an arm that is armed", text, {"the band above everything", colourOf(values, "--guard")}, 4.5);
+            // The screen of its own.
+            for (const auto& [what, words, on] : {std::tuple{"what to do now", "--text", "--deep"}, {"what is said less loudly", "--muted", "--deep"}, {"a figure", "--text", "--panel"}, {"a step that is done", "--deep", "--done"}, {"the step that is done now", "--deep", "--accent"},
+                                                  {"that it is armed", "--white", "--armed"}, {"a move", "--text", "--press"}, {"a move under the pointer", "--text", "--press-hover"}, {"one that cannot be asked", "--faint", "--still"}, {"what arms it", "--text", "--main"},
+                                                  {"something to tick", "--text", "--still"}, {"something ticked", "--text", "--ticked"}, {"the stop", "--guard", "--white"}, {"the stop under the pointer", "--guard", "--stop-hover"}}) {
+                holds(what, colourOf(values, words), {on, colourOf(values, on)}, 4.5);
+            }
             // Where a device was taken out, the words are on the ground of the scene itself.
             holds("the words of a device that was taken out", text, {"the ground of the scene", ground}, 4.5);
             holds("their other lines", muted, {"the ground of the scene", ground}, 4.5);
@@ -257,11 +263,12 @@ const speclab::Register hidesTheRest{"A screen of its own hides the rest of the 
             const auto first = page.find("await call(\"window.bench\", which)");
             Assertions::assertTrue(first != std::string::npos && first < page.find("await call(\"window.figures\", which)"), "it is asked first: the session is not seen before it");
             Assertions::assertTrue(page.contains(".benched .panel, .benched .caption { ${over ? \"visibility: hidden;\""), "a panel that is not laid out would be kept with no size");
-            Assertions::assertTrue(page.contains(".bench > * { background: rgb(var(--panel));") && page.contains(".bench .does { background: rgb(var(--panel));"), "its grounds are whole");
+            Assertions::assertTrue(page.contains(".bench > * { background: var(--deep);") && page.contains("--deep: #0e1116;") && ShownSession::ground == 0xFF0E1116U && page.contains(".bench .does { background: rgb(var(--panel));"), "its grounds are whole");
             Assertions::assertTrue(page.contains("inset: 0; z-index: 2147483646;") && page.contains(".guard { position: fixed; z-index: 2147483647;"), "the band is above it");
             const auto from = page.find("const showBench = ");
             const std::string shows = page.substr(from, page.find("// ----- Charts", from) - from);
-            Assertions::assertTrue(!shows.contains("replaceWith") && !shows.contains("replaceChildren") && shows.contains("node.disabled = enabled !== \"1\";"), "its controls are changed, not replaced");
+            Assertions::assertTrue(!shows.contains("replaceWith") && !shows.contains("benchMoves.replaceChildren") && !shows.contains("benchChecks.replaceChildren") && shows.contains("node.disabled = enabled !== \"1\";"), "its controls are changed, not replaced");
+            Assertions::assertTrue(shows.contains("benchPart.style.width = `${Number(going[2]) * 100}%`;"), "the bar is as full as the scene says");
             Assertions::assertTrue(page.contains("over ? benchStage : benchWords, benchDoes)") && shows.contains("over ? [] : of(\"W\")") && shows.contains("rows(benchWords, listed);"), "beside the scene, the words of its drawing are listed");
         })
         .Execute();

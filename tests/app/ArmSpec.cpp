@@ -258,7 +258,7 @@ const speclab::Register oneStepAtATime{"The screen of a real arm says what to do
                 app::RealArmShown said3 = arm;
                 said3.armed->declared = {.pen = true, .clear = true, .power = true};
                 const app::ArmBench bench = app::armBench(said3, false, false);
-                Assertions::require(bench.step == 0 && bench.told.contains(said) && offered(bench, "realarm:read") && !offered(bench, "realarm:arm") && !bench.live && bench.state == "NOT ARMED", "'{}' in '{}'", said, bench.told);
+                Assertions::require(bench.step == 0 && bench.told.contains(said) && offered(bench, "realarm:read") && !offered(bench, "realarm:arm") && !bench.live && bench.state == "Not armed", "'{}' in '{}'", said, bench.told);
             }
             app::RealArmShown arm = read(good, {8.28, 300.0, 17.12}, pen);
             app::ArmBench bench = app::armBench(arm, false, false);
@@ -276,11 +276,48 @@ const speclab::Register oneStepAtATime{"The screen of a real arm says what to do
             Assertions::require(bench.live && bench.step == 3 && bench.controls.size() == 6 && std::ranges::all_of(bench.controls, [](const app::ArmBenchControl& control) { return control.enabled && control.id == "realarm:go:" + control.place; }), "armed: its moves, and nothing else");
             const auto up = std::ranges::find(bench.controls, std::string{"up"}, &app::ArmBenchControl::place);
             const auto back = std::ranges::find(bench.controls, std::string{"back"}, &app::ArmBenchControl::place);
-            Assertions::assertTrue(up->label == "Up, 4 mm\nto Z20.96" && back->label == "Towards its base, 4 mm\nto Y295.82", up->label + " / " + back->label);
+            Assertions::assertTrue(up->label == "Up\nto Z20.96" && back->label == "Towards\nto Y295.82" && bench.each == "4 mm\neach" && bench.way.empty(), up->label + " / " + back->label);
             arm.armed->is = app::ArmedIs::Moving;
             arm.armed->toward = ArmPlace{8.28, 299.82, 20.96};
             bench = app::armBench(arm, false, false);
-            Assertions::assertTrue(std::ranges::none_of(bench.controls, &app::ArmBenchControl::enabled) && bench.told.contains("Z20.96, in about 24 s") && bench.told.contains("too slowly to be seen") && bench.told.contains("If it goes elsewhere, moves fast or makes a noise, cut its power"), "one move at a time");
+            Assertions::assertTrue(std::ranges::none_of(bench.controls, &app::ArmBenchControl::enabled) && bench.told.contains("too slow to be seen, about 24 s") && bench.told.contains("If it goes elsewhere, moves fast or makes a noise, cut its power"), "one move at a time");
+            Assertions::assertTrue(bench.way.empty(), "how far it is of a move whose start is not known is not said");
+            arm.armed->from = ArmPlace{8.28, 299.82, 16.96};
+            const auto made = [&](ArmPlace at) {
+                arm.armed->place = at;
+                return app::armBench(arm, false, false);
+            };
+            bench = made({8.28, 299.82, 17.96});
+            Assertions::require(bench.way == "Up" && bench.made == "1.0 mm made, 4.0 asked" && bench.place.contains("up to 2 mm off its target") && std::abs(bench.part - 0.25) < 1e-9 && bench.axes.size() == 3 && bench.axes.back().second == "17.96", "{} {} {}", bench.way, bench.made, bench.part);
+            Assertions::assertTrue(made({12.28, 299.82, 16.96}).part == 0.0 && made({8.28, 299.82, 15.0}).part == 0.0 && made({8.28, 299.82, 25.0}).part == 1.0, "an arm that goes aside or back has made none of its way, and none is made twice");
+            Assertions::assertTrue(made({8.28, 299.80, 20.71}).live && app::armBench(arm, false, false).step == 3 && app::armBench(arm, false, false).state == "Armed, moving", "how full the bar is does not say that a move is over");
+            // Its drawing: where it is and where it is sent, at the scale of the lines.
+            using Shape = compute::VulkanBackend::Shape;
+            arm.armed->place = ArmPlace{8.28, 299.82, 16.96};
+            constexpr app::Area where{0.0F, 0.0F, 820.0F, 480.0F};
+            const auto drawing = app::drawArmBench(where, arm);
+            const auto centres = [&](float radius) {
+                std::vector<std::pair<float, float>> found;
+                for (const Shape& shape : drawing.shapes) {
+                    if (shape.kind == Shape::Kind::Box && shape.radius == radius) {
+                        found.emplace_back(0.5F * (shape.x0 + shape.x1), 0.5F * (shape.y0 + shape.y1));
+                    }
+                }
+                return found;
+            };
+            const auto at = centres(6.0F);
+            const auto sent = centres(11.0F);
+            const float perMillimetre = 0.5F * (820.0F - 96.0F) / 60.0F;
+            Assertions::require(at.size() == 2 && sent.size() == 2, "both are drawn in both views: {} {}", at.size(), sent.size());
+            Assertions::assertTrue(std::abs(sent[0].first - at[0].first) < 0.01F && std::abs(sent[0].second - at[0].second) < 0.01F && std::abs(at[1].second - sent[1].second - 4.0F * perMillimetre) < 0.01F, "a move up is seen from the side only, 4 mm above");
+            const auto says = [](const app::DeviceDrawing& drawn, std::string_view part) { return std::ranges::any_of(drawn.captions, [&](const app::Caption& caption) { return caption.text.contains(part); }); };
+            Assertions::assertTrue(says(drawing, "sent to Z 20.96") && says(drawing, "a sketch, not a measure") && says(drawing, "whose height it does not know"), "where it is sent is said, and what is not a measure");
+            app::RealArmShown away{.port = "p", .last = readAt({8.66, 297.19, -92.87})};
+            const auto far = app::drawArmBench(where, away);
+            Assertions::assertTrue(says(far, "out of the box") && std::ranges::all_of(far.shapes, [&](const Shape& shape) { return std::min(shape.x0, shape.x1) >= 0.0F && std::max(shape.x0, shape.x1) <= where.width && std::min(shape.y0, shape.y1) >= 0.0F && std::max(shape.y0, shape.y1) <= where.height; }), "one that is far out of the box is still drawn, with the box");
+            away.last.reset();
+            Assertions::assertTrue(says(app::drawArmBench(where, away), "Where it is: not read") && says(app::drawArmBench({0.0F, 0.0F, 300.0F, 200.0F}, away), "enlarge the window"), "with no place none is drawn, and too small it says so");
+            Assertions::assertTrue(app::armBench(away, false, false).axes.empty(), "nor is a figure shown");
             arm.armed = app::ArmedShown{.stopped = "it does not answer", .cutPower = true, .runs = 1};
             bench = app::armBench(arm, false, false);
             Assertions::assertTrue(bench.alert && bench.state == "CUT ITS POWER" && bench.told.starts_with("Cut the power") && std::ranges::none_of(bench.controls, &app::ArmBenchControl::enabled), "a stop that is not known leaves nothing to press but the band that says it");

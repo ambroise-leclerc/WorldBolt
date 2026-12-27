@@ -482,7 +482,7 @@ public:
         constexpr std::string_view unheard = "THE PROGRAM NO LONGER ANSWERS THIS PAGE. CUT THE POWER OF THE ARM: whether it was stopped is not known.";
         if (!now.live()) {
             // A warning stays until the person says what they did.
-            return now.cutPower ? std::optional{window::Guarded{.id = "realarm:cut", .label = "I have cut its power", .words = std::format("CUT THE POWER OF THE REAL ARM: that it stopped is not known. {}", now.stopped), .unheard = std::string{unheard}, .key = false}}
+            return now.cutPower ? std::optional{window::Guarded{.id = "realarm:cut", .label = "I have cut its power", .words = std::format("CUT THE POWER OF THE REAL ARM: that it stopped is not known.\nThe reason: {}", now.stopped), .unheard = std::string{unheard}, .key = false}}
                                 : std::nullopt;
         }
         if (watched) {
@@ -493,8 +493,8 @@ public:
             }
         }
         return window::Guarded{.id = "realarm:stop",
-                               .label = "STOP (Esc)",
-                               .words = std::format("THE REAL ARM IS {}. This stop is a convenience: the emergency stop is its power switch.", armedInWords(now.is)),
+                               .label = "Stop (Esc)",
+                               .words = std::format("THE REAL ARM IS {}.\nThe emergency stop is its power switch, not this button.", armedInWords(now.is)),
                                .unheard = std::string{unheard}};
     }
     /// The screen of a real arm that can be moved: nothing of the session is on it.
@@ -505,12 +505,18 @@ public:
         const RealArmShown shown = realArm_->shown();
         const Conducted state = conductor_.state();
         ArmBench now = armBench(shown, state.paused, state.over);
-        window::Bench bench{.title = std::format("Real arm at {}", shown.port),
+        window::Bench bench{.title = std::format("Real arm\n{}", shown.port),
                             .state = std::move(now.state),
                             .tone = now.alert ? "alert" : now.live ? "live" : "quiet",
                             .step = now.step,
                             .told = std::move(now.told),
+                            .figures = std::move(now.axes),
+                            .unit = "mm",
                             .place = std::move(now.place),
+                            .way = std::move(now.way),
+                            .made = std::move(now.made),
+                            .part = now.part,
+                            .each = std::move(now.each),
                             .foot = "Not armed. The emergency stop is the power switch of the arm.",
                             .more = "Everything it said, and what was sent to it",
                             .drawn = "bench"};
@@ -518,7 +524,7 @@ public:
         for (ArmBenchControl& control : now.controls) {
             bench.controls.push_back({.id = std::move(control.id), .place = std::move(control.place), .label = std::move(control.label), .enabled = control.enabled, .check = control.check, .ticked = control.ticked});
         }
-        DeviceDrawing drawn = drawRealArm(drawnIn("bench", {0.0F, 0.0F, 620.0F, 380.0F}), shown);
+        DeviceDrawing drawn = drawArmBench(drawnIn("bench", {0.0F, 0.0F, 820.0F, 480.0F}), shown);
         for (Caption& caption : drawn.captions) {
             bench.captions.push_back(told(std::move(caption)));
         }
@@ -1517,7 +1523,7 @@ private:
                 drawn_["bench"] = {0.0F, 0.0F, where.width, where.height};
             }
             shapes.push_back({.x0 = 0.0F, .y0 = 0.0F, .x1 = static_cast<float>(width), .y1 = static_cast<float>(height), .colour = 0xFF000000U | ShownSession::ground});
-            add(drawRealArm(where, realArm_->shown()).shapes);
+            add(drawArmBench(where, realArm_->shown()).shapes);
             return shapes;
         }
         // The patch that was picked is framed on every image of the view, under what floats.
