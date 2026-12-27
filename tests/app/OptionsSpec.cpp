@@ -325,6 +325,7 @@ const speclab::Register refusals{"A command line that cannot be honoured is refu
                 {"--plan"},
                 {"--weights-info"},
                 {"--read-arm"},
+                {"--read-arm", ""},
                 {"--read-arm", "/dev/ttyACM0", "--view"},
                 {"--read-arm", "/dev/ttyACM0", "--robot"},
                 {"--arm-would-go", "0,300,0", "--frames", "3"},

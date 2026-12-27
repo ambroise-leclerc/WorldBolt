@@ -32,7 +32,9 @@ public:
     explicit SerialArm(std::filesystem::path path) : path_{std::move(path)} {}
     ~SerialArm() override {
         if (file_ >= 0) {
-            ::ioctl(file_, TIOCNXCL);
+            if (alone_) { // another reader may have made it so, which this one was refused for
+                ::ioctl(file_, TIOCNXCL);
+            }
             ::close(file_);
         }
     }
@@ -53,6 +55,7 @@ public:
         if (::ioctl(file_, TIOCEXCL) != 0) {
             return failed("cannot be kept for this program alone");
         }
+        alone_ = true;
         ::cfmakeraw(&settings);
         settings.c_cflag |= CLOCAL | CREAD;
         settings.c_cflag &= ~static_cast<tcflag_t>(CSTOPB | CRTSCTS | HUPCL); // one stop bit, no flow control, and nothing said to the arm when the port is closed
@@ -121,6 +124,8 @@ public:
         }
     }
 
+    [[nodiscard]] bool midLine() const noexcept override { return !pending_.empty(); }
+
 private:
     [[nodiscard]] std::unexpected<Error> failed(std::string_view what) const {
         return fail(ErrorCode::Io, std::format("the port '{}' {}: {}", path_.string(), what, std::strerror(errno)));
@@ -128,6 +133,7 @@ private:
 
     std::filesystem::path path_;
     int file_{-1};
+    bool alone_{false}; ///< This reader made the port exclusive.
     std::string pending_; ///< What came after the last whole line.
 };
 

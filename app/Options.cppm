@@ -485,6 +485,9 @@ template <typename Integer>
         } else if (argument == "--read-arm") {
             const auto text = value();
             if (!text) { return std::unexpected(text.error()); }
+            if (text->empty()) {
+                return fail(ErrorCode::InvalidArgument, "--read-arm needs the serial port of the arm, such as /dev/ttyACM0: none is looked for");
+            }
             options.readArm = *text;
         } else if (argument == "--arm-would-go") {
             const auto text = value();

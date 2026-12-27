@@ -73,7 +73,8 @@ struct ArmReport {
                 stoppedBy(said.error());
                 break;
             }
-            report.text += std::format("{:<12}{}\n", what, said->empty() ? "it says nothing of it" : *said);
+            report.text += std::format("{:<12}{}{}\n", what, said->empty() ? "it says nothing of it" : *said,
+                                       question == ArmQuestion::Module ? ": what it was set to, and not what is mounted. Look at it" : "");
         }
     }
     if (toward && !report.stopped) {
@@ -82,7 +83,8 @@ struct ArmReport {
         report.stopped = moves.stopped;
     }
     for (const ArmExchange& exchange : reader.exchanges()) {
-        report.text += exchange.sent.empty() ? std::format("heard       {} lines before anything was sent\n", exchange.received.size())
+        report.text += exchange.sent.empty() ? std::format("heard       {} lines it was not asked for\n", exchange.received.size())
+            : !exchange.whole                ? std::format("sent        {}, in part or not at all\n", exchange.sent)
                                              : std::format("sent        {}, answered in {:.0f} ms\n", exchange.sent, std::chrono::duration<double, std::milli>(exchange.took).count());
         for (const std::string& line : exchange.received) {
             report.text += std::format("            {}\n", line);

@@ -26,20 +26,20 @@ enum class ArmQuestion : std::uint8_t {
     Position, ///< Where it says it is.
     Firmware, ///< The version of its firmware.
     Hardware, ///< The version of its hardware.
-    Module,   ///< What is mounted at its end.
+    Module,   ///< The module it was set to have at its end, which may not be the one that is there.
 };
 
 /// Every question, in the order they are asked: the first is the one whose answer names the arm.
 inline constexpr std::array armQuestions{ArmQuestion::Position, ArmQuestion::Firmware, ArmQuestion::Hardware, ArmQuestion::Module};
 
-/// The words that are sent. The module is asked with M880 and not with M888, which its maker gives for the same: followed by
-/// a letter, M888 sets what is mounted.
+/// The words that are sent. M888 sets what is mounted when a letter follows it: it is sent as it stands here, with none. Its
+/// maker gives M880 for the same question, which the arm that was read does not know (ADR-025).
 [[nodiscard]] constexpr std::string_view wordsOf(ArmQuestion question) noexcept {
     switch (question) {
     case ArmQuestion::Position: return "M114";
     case ArmQuestion::Firmware: return "M2010";
     case ArmQuestion::Hardware: return "M2011";
-    case ArmQuestion::Module: return "M880";
+    case ArmQuestion::Module: return "M888";
     }
     return "";
 }
@@ -64,6 +64,8 @@ public:
     [[nodiscard]] virtual Result<void> ask(ArmQuestion question) = 0;
     /// The next line the arm sent, without its end, or nothing when none was whole within `patience`.
     [[nodiscard]] virtual Result<std::optional<std::string>> line(std::chrono::milliseconds patience) = 0;
+    /// Whether something came after the last line given: the start of one that is not whole, once `line` gave nothing.
+    [[nodiscard]] virtual bool midLine() const noexcept = 0;
 };
 
 /// Opens the serial port of an arm, at 115200 bauds, for this program alone. Nothing is sent. The port has to be named: none is
@@ -77,6 +79,7 @@ struct ArmExchange {
     std::string sent;
     std::vector<std::string> received;
     std::chrono::steady_clock::duration took{};
+    bool whole{true}; ///< False: the port took a part of it, or nothing, and how much reached the arm is not known.
 };
 
 /// Where the arm says it is, in a line such as "X:0.00 Y:300.00 Z:0.00 E:0.00 Count A:1 B:2 C:3". Nothing when the line does not
@@ -155,6 +158,9 @@ public:
         }
         std::string all;
         for (const std::string& line : *lines) {
+            if (line == "wait") {
+                continue; // what an arm that has nothing to do says now and then
+            }
             all += all.empty() ? line : " / " + line;
         }
         return all;
@@ -175,34 +181,48 @@ private:
         if (!stopped_.empty() || link_ == nullptr) {
             return fail(ErrorCode::Io, std::format("nothing more is sent to the arm, since: {}", stopped_.empty() ? "it has no port" : stopped_));
         }
-        if (exchanges_.empty()) {
-            // What was left in the port, or what an arm says when it starts, is the answer to no question.
-            if (const auto heard = receive("", listening_, false); !heard) {
-                return std::unexpected(heard.error());
-            }
+        // What was left in the port, what an arm says when it starts and what it says unasked between two questions are the answer to none.
+        const bool first = exchanges_.empty();
+        const auto heard = receive("", first ? listening_ : std::chrono::milliseconds{0}, false);
+        if (!heard) {
+            return std::unexpected(heard.error());
+        }
+        if (!first && heard->empty()) {
+            exchanges_.pop_back();
         }
         if (const auto asked = link_->ask(question); !asked) {
+            exchanges_.push_back({.sent = std::string{wordsOf(question)}, .received = {}, .took = {}, .whole = false});
             return stop(asked.error().code, asked.error().message);
         }
         return receive(wordsOf(question), answering_, true);
     }
 
-    /// The lines that come until "ok", which has to come, or until the time is over when nothing was asked.
+    /// The lines that come until "ok", which has to come, or until the time is over when nothing was asked. A line that is not whole
+    /// by then is waited for: its end would be taken for the start of the next answer.
     [[nodiscard]] Result<std::vector<std::string>> receive(std::string_view sent, std::chrono::milliseconds most, bool asked) {
         const auto start = std::chrono::steady_clock::now();
-        exchanges_.push_back({.sent = std::string{sent}, .received = {}, .took = {}});
+        bool finishing = false; // nothing was asked, the time is over, and a line had started
+        exchanges_.push_back({.sent = std::string{sent}, .received = {}, .took = {}, .whole = true});
         while (true) {
             const auto spent = std::chrono::steady_clock::now() - start;
             exchanges_.back().took = spent;
             const auto left = std::max(std::chrono::milliseconds{0}, std::chrono::duration_cast<std::chrono::milliseconds>(most - spent));
-            const auto line = left.count() == 0 && spent > most ? Result<std::optional<std::string>>{std::nullopt} : link_->line(left);
+            const auto line = link_->line(left);
             if (!line) {
                 return stop(line.error().code, line.error().message);
             }
             if (!*line) {
                 exchanges_.back().took = std::chrono::steady_clock::now() - start;
-                if (!asked) {
+                if (!asked && !link_->midLine()) {
                     return exchanges_.back().received;
+                }
+                if (!asked && !finishing) {
+                    finishing = true;
+                    most = std::chrono::ceil<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start) + answering_;
+                    continue;
+                }
+                if (!asked) {
+                    return stop(ErrorCode::Io, "the arm started a line before it was asked anything, and did not end it");
                 }
                 return stop(ErrorCode::Io, std::format("the arm did not end its answer to {} within {} ms", sent, most.count()));
             }
@@ -218,6 +238,9 @@ private:
                 std::vector<std::string> answer = exchanges_.back().received;
                 answer.pop_back();
                 return answer;
+            }
+            if (finishing && !link_->midLine()) {
+                return exchanges_.back().received;
             }
             if (exchanges_.back().received.size() >= mostLines) {
                 return stop(ErrorCode::Format, std::format("the arm sent {} lines and no end{}", mostLines, asked ? std::format(" to its answer to {}", sent) : " before anything was asked"));

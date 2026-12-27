@@ -3,8 +3,8 @@
 //
 // WorldBolt - tests/arm
 // Role: scenarios for worldbolt.arm. No arm is opened: the serial port is a pseudo-terminal whose
-//       other end is an imitated arm, which keeps every byte that reaches it. It answers in the
-//       form the maker's own client expects; what a real one answers is looked at by hand (ADR-025).
+//       other end is an imitated arm, which keeps every byte that reaches it. It answers as the arm
+//       that was read on 2026-12-27 did (ADR-025).
 
 #include <fcntl.h>
 #include <poll.h>
@@ -51,6 +51,8 @@ public:
     [[nodiscard]] const std::string& port() const noexcept { return port_; }
     /// Lets the arm speak first, once the port was opened and set.
     void speak() const { static_cast<void>(::write(file_, first_.data(), first_.size())); }
+    /// Says more, whenever it is.
+    void say(std::string_view more) const { static_cast<void>(::write(file_, more.data(), more.size())); }
     /// Everything that reached it, once nothing more did for a while.
     [[nodiscard]] std::string received() const {
         std::this_thread::sleep_for(50ms);
@@ -95,11 +97,11 @@ private:
     std::jthread thread_;
 };
 
-const ImitatedArm::Answers asTheMakerSays{
-    {"M114", "X:0.00 Y:300.00 Z:-1.50 E:0.00 Count A:1 B:2 C:3\r\nDEXARM Theta A:90.00 B:80.00 C:10.00\r\nok\r\n"},
-    {"M2010", "Firmware V9.9\r\nok\r\n"},
-    {"M2011", "Hardware V8.8\r\nok\r\n"},
-    {"M880", "The current module is PEN\r\nok\r\n"},
+const ImitatedArm::Answers asItAnswered{
+    {"M114", "X:35.09 Y:291.83 Z:-19.24 E:0.00 Count A:3308 B:29560 C:-31342\r\n Count A:3308 B:29560 C:-31342\r\nReal position X:35.09 Y:291.83 Z:-19.24 E:0.00\r\nDEXARM Theta A:6.86  Theta B:61.26  Theta C:-64.95\r\nok\r\n"},
+    {"M2010", "Firmware V2.4.4\r\nok\r\n"},
+    {"M2011", "wait\r\nHardware V3.2\r\nok\r\n"},
+    {"M888", "The current module is LASER\r\nok\r\n"},
 };
 
 [[nodiscard]] ArmReader readerOf(const ImitatedArm& arm, std::chrono::milliseconds patience = 1000ms) {
@@ -112,7 +114,7 @@ const ImitatedArm::Answers asTheMakerSays{
 const speclab::Register everyQuestion{"An arm is asked where it is and what it is, and nothing else reaches it", "arm,integration", [] {
     return speclab::Test("ARM-READ-001")
         .Then("the bytes that reach an arm asked every question are the four questions of the list; what it said before is heard and answers none, and the port is refused to another reader meanwhile", [] {
-            const ImitatedArm arm{asTheMakerSays, "start\r\nX:7.00 Y:7.00 Z:7.00\r\nok\r\n"};
+            const ImitatedArm arm{asItAnswered, "start\r\nX:7.00 Y:7.00 Z:7.00\r\nok\r\n"};
             {
                 ArmReader reader = readerOf(arm);
                 Assertions::assertTrue(arm.received().empty(), "nothing is sent when a port is opened");
@@ -125,27 +127,55 @@ const speclab::Register everyQuestion{"An arm is asked where it is and what it i
 
                 const auto place = reader.place();
                 Assertions::require(place.has_value(), "it says where it is: {}", place ? "" : place.error().message);
-                Assertions::assertTrue(*place == ArmPlace{0.0, 300.0, -1.5}, "as it said, and not what it said before it was asked");
-                Assertions::assertTrue(reader.says(ArmQuestion::Firmware).value_or("") == "Firmware V9.9", "its firmware");
-                Assertions::assertTrue(reader.says(ArmQuestion::Hardware).value_or("") == "Hardware V8.8", "its hardware");
-                Assertions::assertTrue(reader.says(ArmQuestion::Module).value_or("") == "The current module is PEN", "what is mounted");
-                Assertions::assertEqual(std::string{"M114\nM2010\nM2011\nM880\n"}, arm.received());
+                Assertions::assertTrue(*place == ArmPlace{35.09, 291.83, -19.24}, "as it said, and not what it said before it was asked");
+                Assertions::assertTrue(reader.says(ArmQuestion::Firmware).value_or("") == "Firmware V2.4.4", "its firmware");
+                Assertions::assertTrue(reader.says(ArmQuestion::Hardware).value_or("") == "Hardware V3.2", "its hardware");
+                Assertions::assertTrue(reader.says(ArmQuestion::Module).value_or("") == "The current module is LASER", "the module it was set to");
+                Assertions::assertEqual(std::string{"M114\nM2010\nM2011\nM888\n"}, arm.received());
 
                 const auto& kept = reader.exchanges();
                 Assertions::require(kept.size() == 5, "what was heard and four answers are kept, not {}", kept.size());
-                Assertions::assertTrue(kept[0].sent.empty() && kept[0].received.size() == 3 && kept[1].sent == "M114" && kept[1].received.size() == 3, "with what was sent and every line that came");
+                Assertions::assertTrue(kept[0].sent.empty() && kept[0].received.size() == 3 && kept[1].sent == "M114" && kept[1].received.size() == 5, "with what was sent and every line that came");
             }
-            Assertions::assertEqual(std::string{"M114\nM2010\nM2011\nM880\n"}, arm.received()); // nothing when the port is closed
+            Assertions::assertEqual(std::string{"M114\nM2010\nM2011\nM888\n"}, arm.received()); // nothing when the port is closed
             Assertions::assertTrue(openArm(arm.port()).has_value(), "the port is free again");
         })
-        .Then("no question is a command that moves, sets, releases or stops: the list is the four, each a code that only reads by its maker's manual, without a parameter", [] {
+        .Then("a line that was started when the arm is about to be asked is waited for, and is no part of the answer; one that never ends leaves nothing to be sent; and what comes between two questions answers neither", [] {
+            const ImitatedArm slow{asItAnswered, "start\r\nX:7.00 Y:7.00 "};
+            ArmReader reader = readerOf(slow);
+            std::jthread later{[&] {
+                std::this_thread::sleep_for(200ms);
+                slow.say("Z:7.00\r\n");
+            }};
+            const auto place = reader.place();
+            later.join();
+            Assertions::require(place.has_value() && *place == ArmPlace{35.09, 291.83, -19.24}, "where it is, and not what it was saying");
+            slow.say("ok\r\nwait\r\n");
+            std::this_thread::sleep_for(50ms);
+            Assertions::assertTrue(reader.says(ArmQuestion::Firmware).value_or("") == "Firmware V2.4.4", "its firmware, and not the ok that came before");
+            Assertions::assertEqual(std::size_t{4}, reader.exchanges().size());
+
+            const ImitatedArm cut{asItAnswered, "sta"};
+            Assertions::assertTrue(!readerOf(cut, 150ms).place().has_value() && cut.received().empty(), "nothing is sent in the middle of a line");
+        })
+        .Then("a reader that is refused the port leaves it to the one that has it", [] {
+            const ImitatedArm arm{asItAnswered};
+            const ArmReader reader = readerOf(arm);
+            for (int again = 0; again < 3; ++again) {
+                Assertions::assertTrue(!openArm(arm.port()).has_value(), "each time it is asked for");
+            }
+            if (::geteuid() != 0) { // the kernel lets an administrator through
+                Assertions::assertTrue(::open(arm.port().c_str(), O_RDWR | O_NOCTTY | O_NONBLOCK) == -1, "and a program that locks nothing is refused too");
+            }
+        })
+        .Then("no question is a command that moves, sets, releases or stops: the list is the four, each without a parameter", [] {
             std::vector<std::string_view> words;
             for (int value = 0; value < 256; ++value) {
                 if (const auto said = wordsOf(static_cast<ArmQuestion>(value)); !said.empty()) {
                     words.push_back(said);
                 }
             }
-            Assertions::assertTrue(words == std::vector<std::string_view>{"M114", "M2010", "M2011", "M880"}, "whatever value is given for a question");
+            Assertions::assertTrue(words == std::vector<std::string_view>{"M114", "M2010", "M2011", "M888"}, "whatever value is given for a question");
         })
         .Execute();
 }};
@@ -165,8 +195,8 @@ const speclab::Register anAnswerAmiss{"After an answer that is missing or amiss,
             const std::array cases{
                 Case{"another machine that takes G-code", "X:0.00 Y:0.00 Z:0.00 E:0.00 Count X:0 Y:0 Z:0\r\nok\r\n", ErrorCode::Unsupported},
                 Case{"a modem", "ERROR\r\n", ErrorCode::Io},
-                Case{"an error, then a place", "Error:Printer halted. kill() called!\r\n" + asTheMakerSays.at("M114"), ErrorCode::Io},
-                Case{"a fault, then a place", "!! fault\r\n" + asTheMakerSays.at("M114"), ErrorCode::Io},
+                Case{"an error, then a place", "Error:Printer halted. kill() called!\r\n" + asItAnswered.at("M114"), ErrorCode::Io},
+                Case{"a fault, then a place", "!! fault\r\n" + asItAnswered.at("M114"), ErrorCode::Io},
                 Case{"one that does not know it", "echo:Unknown command: \"M114\"\r\nok\r\n", ErrorCode::Unsupported},
                 Case{"no place", "DEXARM Theta A:1 B:2 C:3\r\nX:nan Y:300.00 Z:0.00\r\nX:1.0 Y:2.0\r\nok\r\n", ErrorCode::Format},
                 Case{"no end", "X:0.00 Y:300.00 Z:0.00 E:0.00\r\nDEXARM Theta A:1 B:2 C:3\r\n", ErrorCode::Io},
@@ -186,14 +216,14 @@ const speclab::Register anAnswerAmiss{"After an answer that is missing or amiss,
             }
         })
         .Then("an arm that answers the first question and not the second is not asked the third", [] {
-            const ImitatedArm arm{{{"M114", asTheMakerSays.at("M114")}, {"M2010", "Firm"}}};
+            const ImitatedArm arm{{{"M114", asItAnswered.at("M114")}, {"M2010", "Firm"}}};
             ArmReader reader = readerOf(arm, 150ms);
             Assertions::assertTrue(reader.place().has_value(), "it is the arm");
             Assertions::assertTrue(!reader.says(ArmQuestion::Firmware).has_value() && !reader.says(ArmQuestion::Hardware).has_value() && !reader.place().has_value(), "then it falls silent");
             Assertions::assertEqual(std::string{"M114\nM2010\n"}, arm.received());
         })
         .Then("an error in the answer to a later question ends the reading too, though the answer ends as another; and one said before anything was asked leaves nothing to be sent", [] {
-            const ImitatedArm later{{{"M114", asTheMakerSays.at("M114")}, {"M2010", "Error: command failed\r\nok\r\n"}}};
+            const ImitatedArm later{{{"M114", asItAnswered.at("M114")}, {"M2010", "Error: command failed\r\nok\r\n"}}};
             ArmReader reader = readerOf(later);
             Assertions::assertTrue(reader.place().has_value(), "it is the arm");
             const auto said = reader.says(ArmQuestion::Firmware);
@@ -201,8 +231,20 @@ const speclab::Register anAnswerAmiss{"After an answer that is missing or amiss,
             Assertions::assertTrue(!reader.says(ArmQuestion::Hardware).has_value(), "and nothing more is asked");
             Assertions::assertEqual(std::string{"M114\nM2010\n"}, later.received());
 
-            const ImitatedArm before{asTheMakerSays, "Error:MINTEMP triggered\r\n"};
+            const ImitatedArm before{asItAnswered, "Error:MINTEMP triggered\r\n"};
             Assertions::assertTrue(!readerOf(before).place().has_value() && before.received().empty(), "an arm that starts with an error is asked nothing");
+        })
+        .Then("a question the port did not take whole is kept among what was sent, and said to be so", [] {
+            class Refusing final : public ArmLink {
+            public:
+                [[nodiscard]] Result<void> ask(ArmQuestion) override { return fail(ErrorCode::Io, "a part only"); }
+                [[nodiscard]] Result<std::optional<std::string>> line(std::chrono::milliseconds) override { return std::nullopt; }
+                [[nodiscard]] bool midLine() const noexcept override { return false; }
+            };
+            ArmReader reader{std::make_shared<Refusing>(), 0ms};
+            Assertions::assertTrue(!reader.place().has_value() && !reader.place().has_value(), "the reading ends");
+            const auto& kept = reader.exchanges();
+            Assertions::assertTrue(kept.size() == 2 && kept[1].sent == "M114" && !kept[1].whole, "with what was tried, once");
         })
         .Then("what is no serial port, and what is not there, are refused with the reason", [] {
             const test::TempFile file{"no-port"};

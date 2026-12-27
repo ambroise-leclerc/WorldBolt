@@ -75,7 +75,7 @@
 | Weights tool | `tools/weights/worldbolt_weights.py`, `tools/weights/catalogue.json` | `cli.weights_tool_inspect`, `cli.weights_tool_catalogue`, `cli.weights_tool_decisions`, `cli.weights_tool_refusal`; its searches and downloads by hand |
 | `worldbolt.sinks` | `src/sinks/Sinks.cppm` | `session_spec` |
 | `worldbolt.robot` | `src/robot/Robot.cppm`, `RobotMujoco.cpp` or `RobotAbsent.cpp` | `robot_spec`, `app_spec`, `cli.robot` |
-| `worldbolt.arm` | `src/arm/Arm.cppm`, `ArmLinux.cpp` or `ArmAbsent.cpp` | `arm_spec`, on an imitated arm at the other end of a pseudo-terminal |
+| `worldbolt.arm` | `src/arm/Arm.cppm`, `ArmLinux.cpp` or `ArmAbsent.cpp` | `arm_spec`, on an imitated arm at the other end of a pseudo-terminal; a real one by hand (ADR-025) |
 | `worldbolt.session` | `src/session/Session.cppm` | `session_spec` |
 | `worldbolt.app.options` | `app/Options.cppm` | `app_spec` |
 | `worldbolt.app.engine` | `app/Engine.cppm` | `app_spec`, `cli.learned`, `cli.learned_reference`, `cli.learned_vulkan` |
