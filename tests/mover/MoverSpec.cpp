@@ -7,6 +7,7 @@
 //       the other end of a pseudo-terminal. No scenario shows that a real arm stops.
 
 #include <fcntl.h>
+#include <sys/ioctl.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdlib.h>
@@ -193,6 +194,45 @@ const speclab::Register overWhenSensed{"A move is over when the sensors of the a
             Assertions::require(arrived != bench.said.end(), "it arrived");
             const auto after = std::stoi(arrived->substr(arrived->find("after ") + 6));
             Assertions::assertTrue(after < 1000, "and the time it took to be near is said, which tells the two speeds apart");
+        })
+        .Then("an arm whose sensors were a little off its place when it was armed, as the real one, is judged from there: it goes there and back, is stopped when it goes further aside, and the box holds for its sensors", [] {
+            const Place off{-0.45, 0.40, 0.56}; // what was read on the bench: 0.82 mm
+            const auto settled = [&](Imitated& arm) { arm.push = off; };
+            Bench bench{settled};
+            bench.ask("arm pen");
+            Assertions::require(bench.gate->armed() && bench.last().contains("0.82 mm from the place it plans from"), "it is armed, and that is said: {}", bench.last());
+            for (const std::string_view place : {"go -8.11 315 12.05", "go -8.11 311 12.05", "go -12.11 311 12.05"}) {
+                bench.ask(place);
+                bench.wait(10s);
+                bench.arm->push = {off.x - 0.46, off.y, off.z}; // its sensors turn by one of their steps, further
+                bench.wait(20s);
+                bench.arm->push = off;
+                Assertions::require(!bench.gate->over() && !bench.gate->moving() && std::ranges::any_of(bench.said, [](const std::string& line) { return line.starts_with("arrived"); }), "{}: {}", place, bench.last());
+            }
+            Assertions::assertEqual(std::size_t{3}, bench.arm->moves());
+            bench.ask("go -12.11 315 12.05");
+            bench.wait(5s);
+            bench.arm->push = {off.x - 1.2, off.y, off.z};
+            bench.wait(1s);
+            bench.stopped("aside from its way", "further than 1 mm from there");
+
+            Bench stays{[&](Imitated& arm) { settled(arm); arm.drops = true; }};
+            stays.ask("arm pen");
+            stays.ask("go -8.11 313.5 12.05");
+            Assertions::require(stays.arm->moves() == 1, "it is sent: {}", stays.last());
+            stays.wait(60s);
+            stays.stopped("did not arrive", "off, and it stays");
+
+            Bench nearly{[](Imitated& arm) { arm.push = {0.0, -0.95, 0.0}; arm.drops = true; }};
+            nearly.ask("arm pen");
+            nearly.arm->push = {};
+            nearly.ask("go -8.11 313.03 12.05");
+            Assertions::require(nearly.last().contains("1.07 mm are left to go") && nearly.gate->armed() && nearly.arm->moves() == 0, "a move that an arm that stays could pass for is refused, though 2 mm from both places: {}", nearly.last());
+
+            Bench edge{[&](Imitated& arm) { settled(arm); arm.at = arm.asked = arm.from = {-8.11, 311.01, 26.0}; }};
+            edge.ask("arm pen");
+            edge.ask("go -8.11 311.01 29.8");
+            Assertions::require(edge.last().contains("would end out of the box") && edge.gate->armed() && edge.arm->moves() == 0, "a place in the box where its sensors would not be is refused: {}", edge.last());
         })
         .Then("an arm that says ok and does not move is found out, however short the move", [] {
             for (const std::string_view place : {"go -8.11 313.02 12.05", "go -8.11 316 12.05"}) {
@@ -530,6 +570,18 @@ const speclab::Register throughAPort{"Through a serial port, the program that mo
             Assertions::require(port.has_value(), "the port must open");
             const auto step = Step::between({0.0, 300.0, 10.0}, {0.0, 304.0, 10.0});
             Assertions::require(step.has_value(), "a move");
+            // What is written goes on to the side that reads until that side is full, a little later on a busy machine, and leaves room behind it.
+            // That side is filled first, so that a port found full stays so.
+            constexpr int full = 4000; // of the 4096 bytes it keeps
+            int waiting = 0;
+            for (int i = 0; i < 250; ++i) {
+                Assertions::require((*port)->move(*step).has_value(), "there is room for the first moves");
+            }
+            for (int i = 0; i < 5000 && waiting < full; ++i) {
+                std::this_thread::sleep_for(1ms);
+                Assertions::require(::ioctl(arm, FIONREAD, &waiting) == 0, "what waits to be read is known");
+            }
+            Assertions::require(waiting >= full, "the side that reads is full: {} bytes", waiting);
             std::string why;
             for (int i = 0; i < 100000 && why.empty(); ++i) { // nobody reads: the port fills
                 const auto sent = (*port)->move(*step);
@@ -550,7 +602,8 @@ const speclab::Register throughAPort{"Through a serial port, the program that mo
             // The arm takes nothing for a while longer than the port is waited for: that is said, and in time.
             const auto start = Mover::Clock::now();
             const auto kept = (*port)->stop();
-            Assertions::require(!kept && kept.error().contains("takes nothing more") && Mover::Clock::now() - start < Limits::answer + 200ms, "a stop that could not be sent is said to be so");
+            const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(Mover::Clock::now() - start);
+            Assertions::require(!kept && kept.error().contains("takes nothing more") && Mover::Clock::now() - start < Limits::answer + 200ms, "a stop that could not be sent is said to be so: {} after {} ms, first '{}'", kept ? "SENT" : kept.error(), took.count(), why);
             // It takes what comes again: the stop waits for it.
             {
                 const std::jthread later{[&] {

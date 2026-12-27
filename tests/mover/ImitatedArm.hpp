@@ -19,7 +19,7 @@ struct Imitated {
     Place from{at};
     Mover::Clock::time_point left{};
     double speed{Limits::speed};
-    Place push{};                    ///< Added to where it is: it was pushed, or goes aside.
+    Place push{};                    ///< Added to where it is: it was pushed, goes aside, or moved a little when it was given power.
     std::string firmware{"Firmware V2.4.4"};
     std::string module{"The current module is PEN"};
     std::string name{"DEXARM Theta A:-1.49  Theta B:52.91  Theta C:-54.93"};
@@ -77,7 +77,7 @@ public:
             arm_->tell(arm_->toMove);
         }
         if (!arm_->drops) {
-            arm_->from = arm_->sensed();
+            arm_->from = arm_->made();
             arm_->left = arm_->now;
             arm_->asked = step.to();
         }

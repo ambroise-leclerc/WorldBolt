@@ -61,7 +61,7 @@ since none is known to be held by the arm.
     recover from a stop.
 
 ### Stopping
-13. **The emergency stop is the power switch of the arm, or its plug, within reach of the person.** What the arm does when power is cut is to be seen before the first move, the person holding it or with nothing under it. *(added on 2026-12-27)* The author cut the power, at the place the arm was in, with an inert pen holder: it stayed where it was, and gave less resistance when it was moved by hand. How it holds elsewhere, or with a load, was not looked at.
+13. **The emergency stop is the power switch of the arm, or its plug, within reach of the person.** What the arm does when power is cut is to be seen before the first move, the person holding it or with nothing under it. *(added on 2026-12-27)* The author cut the power, at the place the arm was in, with an inert pen holder: it stayed where it was, and gave less resistance when it was moved by hand. It did so in a second place, some 90 mm higher. How it holds elsewhere, or with a load, was not looked at.
 14. **The stop of the workshop is a convenience and is said to be one.** It is one key and one place in the window, always there while the arm is armed. It sends `M410`, sends nothing after it, and disarms.
 15. **It stops unasked** when any of these happens, and says which:
     - an answer is missing after a time that is stated, is `unknown command`, or cannot be read;
