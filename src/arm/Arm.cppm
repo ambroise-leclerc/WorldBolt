@@ -275,7 +275,7 @@ struct ArmLimits {
     static constexpr ArmPlace origin{.x = 0.0, .y = 300.0, .z = 0.0}; ///< Where the maker says that the arm goes when it is sent to its origin.
     static constexpr double sideMillimetres = 30.0;   ///< From the origin to each side of the box. It does not go under it.
     static constexpr double moveMillimetres = 5.0;    ///< The longest move.
-    static constexpr double feed = 10.0;              ///< The number after F: 10 mm/s at most in one reading of its unit, and slower in the other, mm/min.
+    static constexpr double feed = 10.0;              ///< The number after F, in mm a minute: measured on the arm of the bench (ADR-026), against its manual, which says mm/s.
 
     [[nodiscard]] static constexpr bool holds(const ArmPlace& place) noexcept {
         const auto beside = [](double value, double middle) { return value >= middle - sideMillimetres && value <= middle + sideMillimetres; };

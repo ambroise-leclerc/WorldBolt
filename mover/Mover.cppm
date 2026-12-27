@@ -35,7 +35,7 @@ struct Limits {
     static constexpr double shortest = 2.0;  ///< Of a move: twice `near`, so that an arm that stays where it is never passes for one that arrived.
     static constexpr double near = 1.0;      ///< How far from where it should be the arm may say it is. Its sensors tell about 0.5 mm apart. When it is armed, it is how
                                              ///< far they may be from the place it plans from; after that it is counted from there, that distance taken off.
-    static constexpr double speed = 10.0 / 60.0; ///< In mm/s, what F10 stands for in the source of the firmware. In the manual it is 10 mm/s.
+    static constexpr double speed = 10.0 / 60.0; ///< In mm/s, what F10 stands for: in the source of the firmware, and as measured on the bench (ADR-026). In the manual it is 10 mm/s.
     static constexpr std::chrono::milliseconds silence{1000};  ///< The longest the program that asks may say nothing.
     static constexpr std::chrono::milliseconds answer{500};    ///< The longest for the whole of an answer of the arm.
     static constexpr std::chrono::milliseconds stopped{2000};  ///< The longest for its answer to the stop, which its firmware keeps for about a second (ADR-026).

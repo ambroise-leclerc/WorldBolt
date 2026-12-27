@@ -1,7 +1,7 @@
 # ADR-026: What moves the arm is a program of its own, in a higher safety class, and never sends it to its origin
 
 ## Status
-Accepted (2026-12-27), as it was proposed the same day. It changes points 6, 12 and 17 of ADR-025; the rest of that record holds. Its acceptance is no agreement to move the arm: that is given by the author, beside it. The program is built and was run on imitated arms only; the window does not speak to it yet.
+Accepted (2026-12-27), as it was proposed the same day. It changes points 6, 12 and 17 of ADR-025; the rest of that record holds. Its acceptance is no agreement to move the arm: that is given by the author, beside it. The program is built, and the window arms it. The author armed the real arm and had it make one move of 4 mm, on 2026-12-27; that it stops while it moves has not been tried.
 
 ## Context
 ADR-025 was written from the maker's manual. Two things were left to do before the first moves (P5): to classify again the part that moves something beside a
@@ -45,7 +45,7 @@ The sensors have 4096 steps a turn in the usual variant of that source: 0.09 deg
 5. **The arm starts from where it is.** The person puts it in the box by hand with its power off, then gives power. If it does not say that it is in the box, it is not armed. This replaces going to the origin first (points 12 and 17 of
    ADR-025), after a stop too.
 6. **A move is done when the sensors say so** (`M895`), within a distance and a time that are stated. An `ok` never says it. Any line that is not expected, `beyond limit` first of all, stops everything. *(added on 2026-12-27)* The distance is counted from what the sensors were from the place the arm plans from when it was armed, which is itself held within 1 mm. The box holds for the sensors as they are.
-7. **The unit of `F` is measured before it is believed.** The first moves are sent with `F10`: 5 mm in about 30 s if the source is right, in about half a second if the manual is. No other value is sent until that is written here.
+7. **The unit of `F` is measured before it is believed.** The first moves are sent with `F10`: 5 mm in about 30 s if the source is right, in about half a second if the manual is. No other value is sent until that is written here. *(added on 2026-12-27)* **It was measured: `F10` is 10 mm a minute**, as the source says. No other value is sent for all that: that is another decision.
 8. The other limits of ADR-025 do not change: its box, 5 mm, 10 mm/s, one move at a time, a person beside the arm who arms it for one run.
 
 ## Alternatives Considered
@@ -99,6 +99,21 @@ and on one machine, the window was held still five times during a move: the arm 
 
 **Armed for the first time, on 2026-12-27**, by the author, in the window, some 40 s and with no move asked. The place its sensors give went back and forth by about 0.2 mm, one reading to the next. The author then pressed the stop. `M410` was sent, no answer
 came in the 500 ms it was given, and the window said to cut the power. By the source the answer is kept for about a second, which had been read for the moves and missed for the `ok`. It is now given two seconds, and the window waits four for the
-program to say that it stopped the arm. **That the arm answers a stop has therefore not been seen yet**, and the warning comes up to a second and a half later when it does not.
+program to say that it stopped the arm. The warning comes up to a second and a half later when the arm does not answer.
 
-The third place is well within the box. The author said that the base is fixed and that the instruments at its left were moved away. Still to be done just before the first move: the power cut and given again, and the same reading.
+The third place is well within the box. The author said that the base is fixed and that the instruments at its left were moved away.
+
+**Armed again, then moved, on 2026-12-27**, by the author beside the arm, its power given again before, on the screen of its own:
+
+- *Armed for 10 s with no move asked, then stopped.* The author saw nothing move. `M410` was answered in 1.00 s.
+- *Its first move, 4 mm up.* The arm said Z17.12 and was sent `G1 X8.28 Y299.82 Z20.96 F10`.
+
+| | From the source | Measured by the arm |
+|---|---|---|
+| Time for the 3.84 mm it had to go | 23.0 s at 10 mm a minute, 0.4 s at 10 mm a second | its motors had made every step when it was asked, 23.1 s after the move was sent |
+| Its height, by its sensors | Z17.12 to Z20.96 | Z17.12 to Z20.71 |
+| Where it ended, by its sensors | | 0.25 mm from where it was sent, and still for the 20 s that followed |
+
+It was then stopped, at rest, and answered in 1.00 s. The author heard no noise, and **could not say whether it had moved**: 0.17 mm/s is too slow to be seen. The window now says how long a move takes, and that its place is what shows it.
+
+**What this does not show.** Every figure is of the arm's own sensors: nothing outside the arm measured the move. It is one move, up, in one place. That the arm stops while it moves, which is what the stop is for, was not tried.

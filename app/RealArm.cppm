@@ -138,7 +138,7 @@ private:
         if (armed.live()) {
             rows.emplace_back("Place", armed.place ? std::format("X{:.2f} Y{:.2f} Z{:.2f} mm, as its sensors last said", armed.place->x, armed.place->y, armed.place->z) : std::string{"not said yet"});
             if (armed.toward) {
-                rows.emplace_back("Going to", std::format("X{:.2f} Y{:.2f} Z{:.2f}, sent with F10: about 24 s if F is in mm/min, as the source of its firmware says, and under a second if it is in mm/s, as its manual says", armed.toward->x, armed.toward->y, armed.toward->z));
+                rows.emplace_back("Going to", std::format("X{:.2f} Y{:.2f} Z{:.2f}, sent with F10: 10 mm a minute, as was measured on the bench (ADR-026)", armed.toward->x, armed.toward->y, armed.toward->z));
             }
         }
         if (!armed.last.empty()) {
@@ -266,7 +266,8 @@ struct ArmBench {
         switch (armed.is) {
         case ArmedIs::Arming: bench.told = "It is being armed. The arm must not move: if it does, cut its power."; break;
         case ArmedIs::Moving:
-            bench.told = armed.toward ? std::format("It goes to X{:.2f} Y{:.2f} Z{:.2f}. Look at the arm: if it goes elsewhere, or makes a noise, cut its power.", armed.toward->x, armed.toward->y, armed.toward->z) : "It moves. Look at the arm.";
+            bench.told = armed.toward ? std::format("It goes to X{:.2f} Y{:.2f} Z{:.2f}, in about {:.0f} s: too slowly to be seen, but its place below changes. If it goes elsewhere, moves fast or makes a noise, cut its power.", armed.toward->x, armed.toward->y, armed.toward->z,
+                                                  armWayMillimetres / (ArmLimits::feed / 60.0)) : "It moves. Look at the arm.";
             break;
         case ArmedIs::Stopping: bench.told = "It is being stopped. Wait: this screen will say whether the arm answered."; break;
         default: bench.told = last + "A hand on the power switch, your eyes on the arm: press one move, and wait until it is over.";

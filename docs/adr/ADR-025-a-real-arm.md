@@ -18,7 +18,7 @@ What follows was read in its maker's manual (manual.rotrics.com) and in the make
 | Commands | G-code compatible with Marlin, over a serial link; `ok` after a command, `unknown command` when it is not one |
 | Where it is | `M114` gives the position in mm. That it means something before the arm went to its origin is not said |
 | Origin | `M1112` goes to X0 Y300 Z0, and is to be sent first after power is given. By what path and how fast is not said |
-| Speed | The manual gives `F` in mm/s, 40 by default. The maker's client sends 2000 by default and states no unit |
+| Speed | The manual gives `F` in mm/s, 40 by default; it is in mm a minute on the arm of the bench, as was measured since (ADR-026). The maker's client sends 2000 by default and states no unit |
 | Limits of place, of speed | No figure was found, nor what the arm does when asked to go out of reach |
 | Stopping | `M410` stops the motors at once, and their position is then not to be trusted. `M112` stops it until it is started again |
 | Motors released | `M18` lets the arm be moved by hand. Whether it falls is not said, nor what it does when power is cut |

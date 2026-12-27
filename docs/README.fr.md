@@ -161,7 +161,7 @@ build-gcc/app/worldbolt --view --read-arm /dev/ttyACM0 --arm-would-go 0,310,0
 # CECI PEUT DÉPLACER UN VRAI BRAS. Seulement devant lui, son interrupteur à portée de main : c'est l'arrêt
 # d'urgence. Le programme qui le déplace se compile avec -DWORLDBOLT_ARM_MOVES=ON. La fenêtre
 # s'ouvre sur un écran réservé au bras : lire, vérifier, armer pour une séance, puis un déplacement de 4 mm à
-# la fois. Il n'a déplacé que des bras imités (ADR-025, ADR-026)
+# la fois. Le vrai bras n'a fait qu'un seul de ces déplacements (ADR-025, ADR-026)
 build-gcc/app/worldbolt --view --frames 0 --read-arm /dev/ttyACM0 \
     --arm-program build-gcc/mover/worldbolt-arm --arm-record arm-run.txt
 
