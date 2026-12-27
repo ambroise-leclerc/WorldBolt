@@ -671,6 +671,26 @@ const speclab::Register throughAPort{"Through a serial port, the program that mo
                 std::this_thread::sleep_for(30ms);
                 const std::string received = arm.received();
                 Assertions::require(received.ends_with("M410\n"), "{}: nothing after it", how);
+                if (how != "deaf") { // what was said is the record of the run
+                    std::array<char, 16384> bytes{};
+                    const auto count = ::read(says[0], bytes.data(), bytes.size());
+                    Assertions::require(count > 0, "{}: a record is given", how);
+                    std::string_view record{bytes.data(), static_cast<std::size_t>(count)};
+                    std::string before;
+                    std::string all;
+                    for (std::size_t end = record.find('\n'); end != std::string_view::npos; end = record.find('\n')) {
+                        const std::string_view line = record.substr(0, end);
+                        record.remove_prefix(end + 1);
+                        // Such as 2026-12-27T10:00:00.123Z, whose order is that of its letters.
+                        Assertions::require(line.size() > 25 && line[10] == 'T' && line[19] == '.' && line.substr(23, 2) == "Z ", "{}: '{}' has no time", how, line);
+                        Assertions::require(before <= line.substr(0, 24), "{}: '{}' is before the last", how, line);
+                        before = line.substr(0, 24);
+                        all += std::string{line.substr(25)} + "\n";
+                    }
+                    for (const std::string_view held : {"sending M895\n", "received X:0.00 Y:300.00 Z:10.00\n", "sending G1 X0.00 Y304.00 Z10.00 F10\nreceived ok\n", "\nstopped: "}) {
+                        Assertions::require(all.contains(held), "{}: '{}' is in it: {}", how, held, all);
+                    }
+                }
                 const std::set<std::string_view> known{"M114", "M2010", "M2011", "M888", "M895", "G1 X0.00 Y304.00 Z10.00 F10", "M410", ""};
                 for (const auto line : received | std::views::split('\n')) {
                     Assertions::require(known.contains(std::string_view{line}), "{}: '{}' is not in the list", how, std::string_view{line});

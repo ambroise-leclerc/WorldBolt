@@ -584,7 +584,7 @@ private:
     bool over_{false};
 };
 
-/// Joins a gate to the program that asks, which writes lines to `in` and reads them from `out`, until the gate is over. The end of
+/// Joins a gate to the program that asks, which writes lines to `in` and reads them from `out`, each behind its time, until the gate is over. The end of
 /// `in`, too much at once, an `out` that takes nothing more, and the signals that end a program stop it.
 void serve(std::unique_ptr<Port> port, int in, int out);
 

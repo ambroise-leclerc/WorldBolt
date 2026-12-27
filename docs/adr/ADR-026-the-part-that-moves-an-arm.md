@@ -79,4 +79,4 @@ completed, and each is now seen. **No scenario shows that a real arm stops.** Wh
 - it is armed only for the firmware V2.4.4 and the hardware V3.2, whose source was read, and only for a pen;
 - the program is built with `WORLDBOLT_ARM_MOVES`, off by default. Its code is always built into its scenarios.
 
-Still to be done before the first move: the window that arms it and asks it; then on the bench, by the author, the answer to `M895` beside that of `M114`, with nothing moved.
+Still to be done before the first move: the window that arms it and asks it, and keeps the record of the run (ADR-025, point 20), which the program gives with its times and does not keep; then on the bench, by the author, the answer to `M895` beside that of `M114`, with nothing moved.

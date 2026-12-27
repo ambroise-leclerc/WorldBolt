@@ -225,7 +225,8 @@ void serve(std::unique_ptr<Port> port, int in, int out) {
     };
     Mover mover{std::move(port),
                 [&](const std::string& line) {
-                    const std::string whole = line + "\n";
+                    // With its time: this is what is kept of a run (ADR-025, point 20), by the one that reads it.
+                    const std::string whole = std::format("{:%FT%TZ} {}\n", std::chrono::floor<std::chrono::milliseconds>(std::chrono::system_clock::now()), line);
                     pollfd ready{.fd = out, .events = POLLOUT, .revents = 0};
                     // A pipe that is ready takes a line this short whole; one that is full is not waited for.
                     return ::poll(&ready, 1, 0) == 1 && (ready.revents & POLLOUT) != 0 && ::write(out, whole.data(), whole.size()) == static_cast<ssize_t>(whole.size());
