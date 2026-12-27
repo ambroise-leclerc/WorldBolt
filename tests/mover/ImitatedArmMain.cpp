@@ -18,7 +18,12 @@ public:
     [[nodiscard]] std::expected<void, std::string> ask(worldbolt::mover::Question question) override { return now().ask(question); }
     [[nodiscard]] std::expected<void, std::string> move(const worldbolt::mover::Step& step) override { return now().move(step); }
     [[nodiscard]] std::expected<void, std::string> stop() override { return now().stop(); }
-    [[nodiscard]] std::expected<std::optional<std::string>, std::string> line(std::chrono::milliseconds patience) override { return port_.line(patience); }
+    [[nodiscard]] std::expected<std::optional<std::string>, std::string> line(std::chrono::milliseconds patience) override {
+        if (arm_->says.empty() && arm_->stopping) { // the window sees the time a stop takes to be answered
+            std::this_thread::sleep_for(std::min(patience, arm_->toStop));
+        }
+        return port_.line(patience);
+    }
 
 private:
     worldbolt::test::ImitatedPort& now() {

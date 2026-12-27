@@ -60,6 +60,7 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
 - `--arm-program` and `--arm-record`: a person beside a real arm can arm it in the native window, for one run, ask one move of 4 mm at a time and stop it with Escape or a button that is above everything. A window that hangs stops it, and everything is kept with its time. It met imitated arms only.
 - `--read-arm` and the view of a real arm also give the place its sensors say (`M895`), and how far it is from the place the arm says.
 - `worldbolt-arm` judges a move from how far the sensors of the arm were from the place it plans from when it was armed: on the bench the two were 0.8 mm apart, which left too little of the 1 mm allowed.
+- `worldbolt-arm` gives an arm two seconds to answer a stop, and no longer half of one: its firmware keeps that answer for about a second, so that every stop was said not to be known.
 - A training on recordings in which the cavity leaves the plane of the image, beside a control: tried, no better as a guide there, and no version was made of it (ADR-007).
 - A camera joined to the machine as a source, on Linux: `--source camera --input /dev/video0` (ADR-024). Grey frames of the middle of its images, always the
   newest, with its own numbers and times; no library is added.

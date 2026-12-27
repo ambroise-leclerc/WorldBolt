@@ -23,7 +23,7 @@ gave with each, to the hundredth of a degree.
 | A place out of reach | The move is dropped, a line says `beyond limit`, **and `ok` follows** | `ok` alone proves nothing. A move can also stop on the way |
 | `F` | Millimetres per minute, not per second as in the manual | `F10` is 0.17 mm/s: 5 mm would take 30 s |
 | `G0` and `G1` | `G0` goes straight for the joints, not for the tip; `G1` cuts the line in pieces | Only `G1` keeps the tip on a line |
-| `M410`, the stop | Watched for as bytes arrive, the USB port included, then run again in its turn, which reads the place from the sensors. The motors keep holding | The right stop. For about a second after it moves are dropped |
+| `M410`, the stop | Watched for as bytes arrive, the USB port included, then run again in its turn, which reads the place from the sensors. The motors keep holding | The right stop. For about a second after it moves are dropped, and its `ok` is kept as long |
 | `M112` | Stops everything until it is started again, **and releases the motors** | The arm may fall. Not a better stop |
 | Nothing is heard any more | No time limit was found: what was taken is ended, and the motors hold | One move at a time is the only limit, as ADR-025 supposed |
 
@@ -96,5 +96,9 @@ and on one machine, the window was held still five times during a move: the arm 
 - **The two are not apart by a constant**: at the base, by one step of its sensor in the first two places and by nothing in the third. It is therefore measured at each arming, and no value is written in the program. The source has the arm take its place from its sensors just after it gives power to its motors: they may settle after that. This was read and not shown.
 - With a tolerance of 1 mm counted from the place asked for, one more step of a sensor would have stopped a sound move. It is therefore counted from what was measured at the arming (point 6). The price is an arm that may be 2 mm from where it was sent. A tolerance of 2 mm would
   have been simpler, and would have seen an arm that goes aside later.
+
+**Armed for the first time, on 2026-12-27**, by the author, in the window, some 40 s and with no move asked. The place its sensors give went back and forth by about 0.2 mm, one reading to the next. The author then pressed the stop. `M410` was sent, no answer
+came in the 500 ms it was given, and the window said to cut the power. By the source the answer is kept for about a second, which had been read for the moves and missed for the `ok`. It is now given two seconds, and the window waits four for the
+program to say that it stopped the arm. **That the arm answers a stop has therefore not been seen yet**, and the warning comes up to a second and a half later when it does not.
 
 The third place is well within the box. The author said that the base is fixed and that the instruments at its left were moved away. Still to be done just before the first move: the power cut and given again, and the same reading.

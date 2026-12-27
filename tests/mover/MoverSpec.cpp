@@ -378,6 +378,16 @@ const speclab::Register stopsUnasked{"What moves an arm stops it when it is aske
             deaf.ask("stop");
             deaf.stopped("IS NOT KNOWN, cut the power", "a deaf arm");
         })
+        .Then("the second that the firmware keeps its answer to a stop is waited for, and not much more", [] {
+            for (const auto& [takes, said] : {std::pair{1000ms, "was sent and answered"}, std::pair{1500ms, "was sent and answered"}, std::pair{2500ms, "IS NOT KNOWN, cut the power"}}) {
+                Bench bench{[takes](Imitated& arm) { arm.toStop = takes; }};
+                bench.ask("arm pen");
+                bench.ask("go -8.11 315 12.05");
+                bench.wait(3s);
+                bench.ask("stop");
+                bench.stopped(said, std::format("answered after {}", takes));
+            }
+        })
         .Execute();
 }};
 

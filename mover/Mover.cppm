@@ -38,6 +38,7 @@ struct Limits {
     static constexpr double speed = 10.0 / 60.0; ///< In mm/s, what F10 stands for in the source of the firmware. In the manual it is 10 mm/s.
     static constexpr std::chrono::milliseconds silence{1000};  ///< The longest the program that asks may say nothing.
     static constexpr std::chrono::milliseconds answer{500};    ///< The longest for the whole of an answer of the arm.
+    static constexpr std::chrono::milliseconds stopped{2000};  ///< The longest for its answer to the stop, which its firmware keeps for about a second (ADR-026).
     static constexpr std::chrono::milliseconds watching{200};  ///< Between two looks at an arm that moves.
     static constexpr std::chrono::milliseconds resting{1000};  ///< Between two looks at an arm that does not.
 
@@ -363,7 +364,7 @@ private:
 
     /// Whether the arm answered the stop. When it still owed an answer to the line before, one "ok" may be that one: two have to come.
     [[nodiscard]] bool acknowledged() {
-        const auto until = Clock::now() + Limits::answer;
+        const auto until = Clock::now() + Limits::stopped;
         for (int count = 0; count <= mostLines; ++count) {
             const auto line = lineBefore(until);
             if (!line || !*line) {
