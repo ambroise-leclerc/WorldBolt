@@ -536,6 +536,64 @@ const speclab::Register throughAPort{"Through a serial port, the program that mo
                 }
             }
         })
+        .Then("a line that never ends does not keep the one that writes it alive, however long it goes on", [] {
+            const Terminal arm;
+            std::array<int, 2> asks{};
+            std::array<int, 2> says{};
+            Assertions::require(::pipe2(asks.data(), O_CLOEXEC) == 0 && ::pipe2(says.data(), O_CLOEXEC) == 0, "pipes must open");
+            auto port = openPort(arm.port());
+            Assertions::require(port.has_value(), "the port must open");
+            bool stopped = false;
+            {
+                const std::jthread program{[&] { serve(std::move(*port), asks[0], says[1]); }};
+                static_cast<void>(::write(asks[1], "arm pen\n", 8));
+                {
+                    const std::jthread dribbles{[&](const std::stop_token& stop) {
+                        while (!stop.stop_requested()) {
+                            static_cast<void>(::write(asks[1], "a", 1));
+                            std::this_thread::sleep_for(50ms);
+                        }
+                    }};
+                    stopped = arm.receives("M410\n", 2s);
+                }
+                ::close(asks[1]);
+            }
+            Assertions::assertTrue(stopped, "it stops");
+            for (const int file : {asks[0], says[0], says[1]}) {
+                ::close(file);
+            }
+        })
+        .Then("a move the port took a part of is ended as it was checked, and the stop is behind it: no part of a move is a line", [] {
+            const int arm = ::posix_openpt(O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
+            Assertions::require(arm >= 0 && ::grantpt(arm) == 0 && ::unlockpt(arm) == 0, "a pseudo-terminal must open");
+            auto port = openPort(::ptsname(arm));
+            Assertions::require(port.has_value(), "the port must open");
+            const auto step = Step::between({0.0, 300.0, 10.0}, {0.0, 304.0, 10.0});
+            Assertions::require(step.has_value(), "a move");
+            std::string why;
+            for (int i = 0; i < 100000 && why.empty(); ++i) { // nobody reads: the port fills
+                const auto sent = (*port)->move(*step);
+                why = sent ? "" : sent.error();
+            }
+            Assertions::require(why.contains("took a part"), "the last one is cut, and not: {}", why);
+            std::string received;
+            const auto read = [&] {
+                std::array<char, 4096> bytes{};
+                for (pollfd waited{.fd = arm, .events = POLLIN, .revents = 0}; ::poll(&waited, 1, 50) == 1;) {
+                    const auto count = ::read(arm, bytes.data(), bytes.size());
+                    if (count <= 0) {
+                        break;
+                    }
+                    received.append(bytes.data(), static_cast<std::size_t>(count));
+                }
+            };
+            read();
+            Assertions::assertTrue(!received.ends_with('\n'), "a part of a move is there, and is not ended");
+            Assertions::assertTrue((*port)->stop().has_value(), "the stop is sent");
+            read();
+            Assertions::require(received.ends_with("\n" + step->words() + "\nM410\n"), "the move is whole, then the stop: {}", received.substr(received.size() - 60));
+            ::close(arm);
+        })
         .Then("a stop written right behind a move keeps that move from being sent", [] {
             const Terminal arm;
             std::array<int, 2> asks{};

@@ -169,7 +169,7 @@ public:
     /// The program that asks, as it is now.
     struct Asker {
         std::string amiss;       ///< Why the arm must not be sent anything more, or nothing.
-        Clock::time_point last;  ///< When something last came from it, which is not when it was looked at.
+        Clock::time_point last;  ///< When a line last came from it, which is not when it was looked at.
     };
     /// It is looked at before each line that is sent, the move above all: what happens while the arm answers a question is seen before the next.
     using Look = std::function<Asker()>;

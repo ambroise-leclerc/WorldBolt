@@ -100,8 +100,9 @@ public:
     }
     [[nodiscard]] std::expected<void, std::string> move(const Step& step) override { return write(step.words() + "\n"); }
     [[nodiscard]] std::expected<void, std::string> stop() override {
-        // The firmware looks for the stop at the start of a line only: a line that was cut is ended first.
-        return write(std::format("{}{}\n", cut_ ? "\n" : "", stopWords));
+        // The firmware looks for the stop at the start of a line only, so a line that was cut has to be ended. It is ended as it was meant to be:
+        // a move without its last numbers would be another move, that nothing checked.
+        return write(std::format("{}{}\n", rest_, stopWords));
     }
 
     [[nodiscard]] std::expected<std::optional<std::string>, std::string> line(std::chrono::milliseconds patience) override {
@@ -153,8 +154,8 @@ private:
         if (written < 0) {
             return failed("cannot be written to");
         }
-        cut_ = static_cast<std::size_t>(written) != bytes.size();
-        return cut_ ? std::unexpected(std::format("the port '{}' took a part of a line only", path_.string())) : std::expected<void, std::string>{};
+        rest_ = bytes.substr(static_cast<std::size_t>(written));
+        return rest_.empty() ? std::expected<void, std::string>{} : std::unexpected(std::format("the port '{}' took a part of a line only", path_.string()));
     }
     [[nodiscard]] std::unexpected<std::string> failed(std::string_view what) const {
         return std::unexpected(std::format("the port '{}' {}: {}", path_.string(), what, std::strerror(errno)));
@@ -163,7 +164,7 @@ private:
     std::filesystem::path path_;
     int file_{-1};
     bool alone_{false};
-    bool cut_{false}; ///< The last line was not taken whole.
+    std::string rest_; ///< What the port did not take of the last line, when it took a part of it.
     std::string pending_;
 };
 
@@ -192,14 +193,16 @@ void serve(std::unique_ptr<Port> port, int in, int out) {
 
     std::string pending; // what the program that asks wrote and that was not looked at
     bool gone = false;
-    auto last = Mover::Clock::now(); // when something came from it
+    auto last = Mover::Clock::now(); // when a whole line came from it
     // Takes what is there, without waiting for more than `patience`.
     const auto take = [&](int patience) {
         for (pollfd waited{.fd = in, .events = POLLIN, .revents = 0}; !gone && pending.size() <= longestLine && ::poll(&waited, 1, patience) == 1; patience = 0) {
             std::array<char, 256> bytes{};
             const ssize_t count = ::read(in, bytes.data(), bytes.size());
             gone = count == 0 || (count < 0 && errno != EAGAIN && errno != EINTR);
-            last = count > 0 ? Mover::Clock::now() : last;
+            if (std::ranges::contains(bytes.begin(), bytes.begin() + std::max<ssize_t>(count, 0), '\n')) {
+                last = Mover::Clock::now(); // a line that has no end says nothing
+            }
             pending.append(bytes.data(), static_cast<std::size_t>(std::max<ssize_t>(count, 0)));
         }
     };
