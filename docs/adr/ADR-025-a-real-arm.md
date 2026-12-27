@@ -142,5 +142,5 @@ reading, whose age is said. It was looked at on an imitated arm, then on the rea
 *(added on 2026-12-27)* **The source of the firmware was read**, and says otherwise than the maker's manual on several lines of the table above: the origin, the unit of `F`, what `ok` and `M114` are worth. What was found, and what it changes
 in points 6, 12 and 17, are in [ADR-026](ADR-026-the-part-that-moves-an-arm.md).
 
-No option of the build adds a command that moves: there is none to add. With P5, before the first move: every line of
+No option of the build adds a command that moves to `worldbolt`. The program that has them is that of ADR-026, built only when it is asked for. With P5, before the first move: every line of
 decisions 8 to 10 and 15 has a scenario on the imitated arm, and what is looked at by hand on the bench is written with its day and the version of the firmware.

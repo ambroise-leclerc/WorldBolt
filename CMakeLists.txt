@@ -51,6 +51,7 @@ endif()
 option(WORLDBOLT_BUILD_TESTS "Build the test suites" ${PROJECT_IS_TOP_LEVEL})
 option(WORLDBOLT_BUILD_APP "Build the workshop application" ON)
 option(WORLDBOLT_BUILD_UI "Build the WebFront interface of the workshop application" ON)
+option(WORLDBOLT_ARM_MOVES "Build worldbolt-arm, the program that MOVES a real arm (ADR-025, ADR-026)" OFF)
 option(WORLDBOLT_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" ON)
 
 if(NOT CMAKE_BUILD_TYPE)
@@ -65,6 +66,10 @@ add_subdirectory(src)
 
 if(WORLDBOLT_BUILD_APP)
     add_subdirectory(app)
+endif()
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND (WORLDBOLT_ARM_MOVES OR WORLDBOLT_BUILD_TESTS))
+    add_subdirectory(mover)
 endif()
 
 if(WORLDBOLT_BUILD_TESTS)

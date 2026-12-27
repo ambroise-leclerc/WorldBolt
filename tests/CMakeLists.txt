@@ -59,6 +59,8 @@ worldbolt_add_spec(robot_spec robot/RobotSpec.cpp)
 # The imitated arm is at the other end of a pseudo-terminal, and only the build for Linux opens a port.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     worldbolt_add_spec(arm_spec arm/ArmSpec.cpp)
+    worldbolt_add_spec(mover_spec mover/MoverSpec.cpp)
+    target_link_libraries(mover_spec PRIVATE worldbolt_mover)
 endif()
 
 if(WORLDBOLT_BUILD_APP)

@@ -183,6 +183,7 @@ src/        la bibliothèque : modules C++23 (core, recording, sources, models, 
 app/        l'application : ligne de commande, établi, et la page servie avec WebFront
 models/     les poids des modèles appris, avec leur provenance
 tools/      le script qui a entraîné les trois premiers, et l'outil pour les poids publiés par d'autres
+mover/      worldbolt-arm, qui déplace un bras réel : un programme à part, non compilé par défaut (ADR-026)
 tests/      les spécifications, écrites avec SpecLab ; un test CTest par scénario
 docs/adr/   les décisions d'architecture (ADR)
 docs/bibliography.md   les lectures dont part le projet
