@@ -61,7 +61,7 @@ const speclab::Register theReport{"What an arm said is printed with everything t
             Assertions::assertTrue(!read.text.contains("sent        G"), "no move is among what was sent");
 
             const auto amiss = app::armReport("/dev/imitated", ArmReader{std::make_shared<ListedLink>(std::map<ArmQuestion, std::vector<std::string>>{{ArmQuestion::Position, {"hello", "ok"}}}), std::chrono::milliseconds{0}}, ArmPlace{0.0, 308.0, 0.0});
-            Assertions::assertTrue(amiss.stopped.has_value() && amiss.text.contains("stopped") && amiss.text.contains("hello") && !amiss.text.contains("G1"), "what is not the arm is said to be, with what it answered, and no move is given for it");
+            Assertions::assertTrue(amiss.stopped.has_value() && amiss.text.contains("stopped") && amiss.text.contains("hello") && !read.text.contains("no whole answer") && !amiss.text.contains("G1"), "what is not the arm is said to be, with what it answered, and no move is given for it");
         })
         .Then("a place is three numbers, and anything else is refused", [] {
             Assertions::assertTrue(app::armPlaceNamed("0,310.5,-5").value_or(ArmPlace{}) == ArmPlace{0.0, 310.5, -5.0}, "it is read");
@@ -74,7 +74,7 @@ const speclab::Register theReport{"What an arm said is printed with everything t
 
 /// What an arm said, at a place, with the sentences of its answers.
 app::ArmRead readAt(ArmPlace place) {
-    return {.place = place, .firmware = "V9.9", .hardware = "V8.8", .module = "PEN", .exchanges = {{.sent = "", .received = {"wait"}}, {.sent = "M114", .received = {"X:0", "ok"}}}};
+    return {.place = place, .firmware = "V9.9", .hardware = "V8.8", .module = "PEN", .exchanges = {{.sent = "", .received = {"wait"}}, {.sent = "M114", .received = {"X:0", "ok"}, .answered = true}}};
 }
 
 const speclab::Register theView{"The view of a real arm shows where it says it is, and moves that are not sent, on one scale", "app,unit", [] {
@@ -125,6 +125,12 @@ const speclab::Register theView{"The view of a real arm shows where it says it i
             amiss.stopped = Error{ErrorCode::Io, "the port is gone"};
             const auto stopped = app::drawRealArm(where, {.port = "p", .readings = 1, .last = amiss});
             Assertions::assertTrue(stopped.shapes.size() == 1 && stopped.captions.front().text.contains("was stopped: its lines say why") && stopped.rows[2].second.contains("the port is gone. Nothing more was sent to it") && stopped.rows.back().second == "M114, in part or not at all", "the reason is said and nothing is drawn");
+            // What was sent whole and was not answered to its end is not said to be answered.
+            for (const auto& [lines, part] : {std::pair{std::vector<std::string>{"Error:hot"}, "M2010, no whole answer in 0 ms: Error:hot"}, std::pair{std::vector<std::string>{}, "M2010, no whole answer in 0 ms: nothing came"}}) {
+                app::ArmRead cut{.exchanges = {{.sent = "M2010", .received = lines}}};
+                cut.stopped = Error{ErrorCode::Io, "it stopped"};
+                Assertions::assertEqual(std::string{part}, app::drawRealArm(where, {.port = "p", .readings = 1, .last = cut}).rows.back().second);
+            }
             const auto first = app::drawRealArm(where, {.port = "p", .reading = true});
             Assertions::assertTrue(first.shapes.size() == 1 && first.captions.front().text.contains("it is being asked where it is") && first.rows.size() == 2, "before its first answer, nothing is known");
             const auto small = app::drawRealArm({0.0F, 0.0F, 200.0F, 100.0F}, {.port = "p", .readings = 1, .last = readAt({0.0, 300.0, 0.0})});

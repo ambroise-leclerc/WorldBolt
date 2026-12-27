@@ -81,6 +81,7 @@ struct ArmExchange {
     std::vector<std::string> received;
     std::chrono::steady_clock::duration took{};
     bool whole{true}; ///< False: the port took a part of it, or nothing, and how much reached the arm is not known.
+    bool answered{false}; ///< The arm ended its answer. Otherwise what was received is a part of one, or an error.
 };
 
 /// Where the arm says it is, in a line such as "X:0.00 Y:300.00 Z:0.00 E:0.00 Count A:1 B:2 C:3". Nothing when the line does not
@@ -243,6 +244,7 @@ private:
             if (asked && (**line == "ok" || line->value().starts_with("ok "))) {
                 std::vector<std::string> answer = exchanges_.back().received;
                 answer.pop_back();
+                exchanges_.back().answered = true;
                 return answer;
             }
             if (finishing) {

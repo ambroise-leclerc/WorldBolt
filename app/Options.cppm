@@ -1089,6 +1089,9 @@ template <typename Integer>
     if (options.view && options.armWouldGo && options.readArm.empty()) {
         return fail(ErrorCode::InvalidArgument, "--arm-would-go is only used with --view when --read-arm names the arm it is shown for");
     }
+    if (!options.readArm.empty() && (options.probe || options.graph || !options.encoderInfo.empty() || !options.videoAhead.empty())) {
+        return fail(ErrorCode::InvalidArgument, "--read-arm is not used with --probe, --graph, --encoder-info or --video-ahead: they open no window, and the arm would not be read");
+    }
     if (!options.view && (!options.readArm.empty() || options.armWouldGo) && arguments.size() != (!options.readArm.empty() && options.armWouldGo ? 4U : 2U)) {
         return fail(ErrorCode::InvalidArgument, "--read-arm DEVICE and --arm-would-go X,Y,Z are used alone, together, or with --view: no session reaches a real arm");
     }

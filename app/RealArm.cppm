@@ -146,7 +146,8 @@ private:
             }
         } else {
             rows.emplace_back("Sent", !exchange.whole ? std::format("{}, in part or not at all", exchange.sent)
-                                                      : std::format("{}, answered in {:.0f} ms: {}", exchange.sent, std::chrono::duration<double, std::milli>(exchange.took).count(), lines));
+                                                      : std::format("{}, {} {:.0f} ms: {}", exchange.sent, exchange.answered ? "answered in" : "no whole answer in", std::chrono::duration<double, std::milli>(exchange.took).count(),
+                                                                    lines.empty() ? "nothing came" : lines));
         }
     }
     return rows;

@@ -110,7 +110,7 @@ struct ArmRead {
     for (const ArmExchange& exchange : read.exchanges) {
         report.text += exchange.sent.empty() ? std::format("heard       {} lines it was not asked for\n", exchange.received.size())
             : !exchange.whole                ? std::format("sent        {}, in part or not at all\n", exchange.sent)
-                                             : std::format("sent        {}, answered in {:.0f} ms\n", exchange.sent, std::chrono::duration<double, std::milli>(exchange.took).count());
+                                             : std::format("sent        {}, {} {:.0f} ms\n", exchange.sent, exchange.answered ? "answered in" : "no whole answer in", std::chrono::duration<double, std::milli>(exchange.took).count());
         for (const std::string& line : exchange.received) {
             report.text += std::format("            {}\n", line);
         }
