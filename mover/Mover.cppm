@@ -144,13 +144,31 @@ public:
 /// Whether the motors made every step of what the arm took, in its answer to `Question::Place`: that answer counts the steps twice, those that were
 /// planned, then those that were made. Nothing when it does not hold the two.
 [[nodiscard]] std::optional<bool> stepsMade(const std::vector<std::string>& answer) {
-    std::vector<std::string_view> counts;
+    std::vector<std::array<std::int64_t, 3>> counts;
     for (const std::string_view line : answer) {
-        if (const std::size_t at = line.find("Count A:"); at != std::string_view::npos) {
-            counts.push_back(line.substr(at));
+        const std::size_t start = line.find("Count A:");
+        if (start == std::string_view::npos) {
+            continue;
         }
+        std::string_view rest = line.substr(start);
+        std::array<std::int64_t, 3> steps{};
+        for (const auto& [name, value] : std::views::zip(std::array<std::string_view, 3>{"Count A:", " B:", " C:"}, steps)) {
+            if (!rest.starts_with(name)) {
+                return std::nullopt;
+            }
+            rest.remove_prefix(name.size());
+            const auto [end, wrong] = std::from_chars(rest.data(), rest.data() + rest.size(), value);
+            if (wrong != std::errc{}) {
+                return std::nullopt;
+            }
+            rest.remove_prefix(static_cast<std::size_t>(end - rest.data()));
+        }
+        if (!rest.empty()) {
+            return std::nullopt;
+        }
+        counts.push_back(steps);
     }
-    return counts.size() == 2 && counts[0].contains(" C:") ? std::optional{counts[0] == counts[1]} : std::nullopt;
+    return counts.size() == 2 ? std::optional{counts[0] == counts[1]} : std::nullopt;
 }
 
 /// The gate. It is told lines by the program that asks, and says lines back:
@@ -437,12 +455,12 @@ private:
         if (!quiet()) {
             return;
         }
-        owed_ = true;
         tell("sending " + step->words());
         if (halted()) { // the last thing that is looked at before a move
             return;
         }
         left_ = now_();
+        owed_ = true;
         if (const auto sent = port_->move(*step); !sent) {
             stop(sent.error());
             return;
@@ -480,8 +498,8 @@ private:
         if (!quiet()) {
             return std::nullopt;
         }
-        owed_ = true;
         tell(std::format("sending {}", wordsOf(question)));
+        owed_ = true;
         if (const auto sent = port_->ask(question); !sent) {
             stop(sent.error());
             return std::nullopt;

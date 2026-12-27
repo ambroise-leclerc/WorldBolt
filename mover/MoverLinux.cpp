@@ -102,7 +102,24 @@ public:
     [[nodiscard]] std::expected<void, std::string> stop() override {
         // The firmware looks for the stop at the start of a line only, so a line that was cut has to be ended. It is ended as it was meant to be:
         // a move without its last numbers would be another move, that nothing checked.
-        return write(std::format("{}{}\n", rest_, stopWords));
+        std::string left = std::format("{}{}\n", rest_, stopWords);
+        const auto until = std::chrono::steady_clock::now() + Limits::answer; // a port that is full is waited for
+        while (true) {
+            const ssize_t written = ::write(file_, left.data(), left.size());
+            if (written < 0 && errno != EAGAIN && errno != EINTR) {
+                return failed("cannot be written to");
+            }
+            left.erase(0, static_cast<std::size_t>(std::max<ssize_t>(written, 0)));
+            if (left.empty()) {
+                return {};
+            }
+            const auto time = std::chrono::ceil<std::chrono::milliseconds>(until - std::chrono::steady_clock::now());
+            if (time.count() <= 0) {
+                return std::unexpected(std::format("the port '{}' takes nothing more", path_.string()));
+            }
+            pollfd waited{.fd = file_, .events = POLLOUT, .revents = 0};
+            static_cast<void>(::poll(&waited, 1, static_cast<int>(time.count())));
+        }
     }
 
     [[nodiscard]] std::expected<std::optional<std::string>, std::string> line(std::chrono::milliseconds patience) override {
@@ -227,17 +244,22 @@ void serve(std::unique_ptr<Port> port, int in, int out) {
                     }
                     return {pending.size() > longestLine ? "the program that asks sent too much at once" : "", last};
                 }};
-    while (!mover.over()) {
-        take(pending.contains('\n') ? 0 : 20);
-        if (const std::size_t at = pending.find('\n'); at != std::string::npos) {
-            const std::string line = pending.substr(0, at);
-            // The stop is seen in what is pending: it is left there until it was.
-            if (line != "stop") {
-                pending.erase(0, at + 1);
+    // A failure of this program stops the arm too, as far as it still can. No scenario makes one.
+    try {
+        while (!mover.over()) {
+            take(pending.contains('\n') ? 0 : 20);
+            if (const std::size_t at = pending.find('\n'); at != std::string::npos) {
+                const std::string line = pending.substr(0, at);
+                // The stop is seen in what is pending: it is left there until it was.
+                if (line != "stop") {
+                    pending.erase(0, at + 1);
+                }
+                mover.heard(line);
             }
-            mover.heard(line);
+            mover.tick();
         }
-        mover.tick();
+    } catch (const std::exception& error) {
+        mover.stop(std::format("this program failed: {}", error.what()));
     }
 }
 

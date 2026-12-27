@@ -220,6 +220,14 @@ const speclab::Register limitsHold{"Only a move within the limits can be sent to
             }
             Assertions::assertEqual(std::size_t{0}, bench.arm->moves());
         })
+        .Then("an answer that does not count the steps of the three motors, twice, is no proof that they are still", [] {
+            const auto made = [](std::string_view planned, std::string_view done) { return stepsMade({std::format("X:0.00 Y:300.00 Z:0.00 E:0.00 {}", planned), std::format(" {}", done)}); };
+            Assertions::assertTrue(made("Count A:3308 B:29560 C:-31342", "Count A:3308 B:29560 C:-31342") == true, "as the arm that was read answered");
+            Assertions::assertTrue(made("Count A:3308 B:29560 C:-31342", "Count A:3308 B:29560 C:-31341") == false, "one step is missing");
+            for (const std::string_view amiss : {"Count A: C:", "Count A:1 B:2", "Count A:1 B:2 C:", "Count A:1 B:x C:3", "Count A:1 B:2 C:3 4", "Count", ""}) {
+                Assertions::require(!made(amiss, amiss).has_value(), "'{}', twice, says nothing", amiss);
+            }
+        })
         .Then("the limits hold from where the firmware believes to be, as well as from where the sensors are", [] {
             for (const auto& [push, place] : {std::pair{0.8, "go -8.11 316.5 12.05"}, std::pair{-0.8, "go -8.11 315.5 12.05"}}) {
                 Bench bench{[push](Imitated& arm) { arm.push = {0.0, push, 0.0}; }};
@@ -408,6 +416,7 @@ const speclab::Register stopsUnasked{"What moves an arm stops it when it is aske
                 deaf.deafTo = line;
                 deaf.ask("go -8.11 315 12.05");
                 deaf.stopped("does not listen", line);
+                Assertions::require(deaf.last().ends_with("was sent and answered"), "nothing else was owed: {}", deaf.last());
                 Assertions::assertEqual(std::size_t{0}, deaf.arm->moves());
             }
         })
@@ -587,9 +596,18 @@ const speclab::Register throughAPort{"Through a serial port, the program that mo
                     received.append(bytes.data(), static_cast<std::size_t>(count));
                 }
             };
-            read();
-            Assertions::assertTrue(!received.ends_with('\n'), "a part of a move is there, and is not ended");
-            Assertions::assertTrue((*port)->stop().has_value(), "the stop is sent");
+            // The arm takes nothing for a while longer than the port is waited for: that is said, and in time.
+            const auto start = Mover::Clock::now();
+            const auto kept = (*port)->stop();
+            Assertions::require(!kept && kept.error().contains("takes nothing more") && Mover::Clock::now() - start < Limits::answer + 200ms, "a stop that could not be sent is said to be so");
+            // It takes what comes again: the stop waits for it.
+            {
+                const std::jthread later{[&] {
+                    std::this_thread::sleep_for(150ms);
+                    read();
+                }};
+                Assertions::assertTrue((*port)->stop().has_value(), "the stop is sent once the port takes it");
+            }
             read();
             Assertions::require(received.ends_with("\n" + step->words() + "\nM410\n"), "the move is whole, then the stop: {}", received.substr(received.size() - 60));
             ::close(arm);
