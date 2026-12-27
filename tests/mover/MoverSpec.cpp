@@ -194,6 +194,39 @@ const speclab::Register overWhenSensed{"A move is over when the sensors of the a
             const auto after = std::stoi(arrived->substr(arrived->find("after ") + 6));
             Assertions::assertTrue(after < 1000, "and the time it took to be near is said, which tells the two speeds apart");
         })
+        .Then("an arm whose sensors were a little off its place when it was armed, as the real one, is judged from there: it goes there and back, is stopped when it goes further aside, and the box holds for its sensors", [] {
+            const Place off{-0.45, 0.40, 0.56}; // what was read on the bench: 0.82 mm
+            const auto settled = [&](Imitated& arm) { arm.push = off; };
+            Bench bench{settled};
+            bench.ask("arm pen");
+            Assertions::require(bench.gate->armed() && bench.last().contains("0.82 mm from the place it plans from"), "it is armed, and that is said: {}", bench.last());
+            for (const std::string_view place : {"go -8.11 315 12.05", "go -8.11 311 12.05", "go -12.11 311 12.05"}) {
+                bench.ask(place);
+                bench.wait(10s);
+                bench.arm->push = {off.x - 0.46, off.y, off.z}; // its sensors turn by one of their steps, further
+                bench.wait(20s);
+                bench.arm->push = off;
+                Assertions::require(!bench.gate->over() && !bench.gate->moving() && std::ranges::any_of(bench.said, [](const std::string& line) { return line.starts_with("arrived"); }), "{}: {}", place, bench.last());
+            }
+            Assertions::assertEqual(std::size_t{3}, bench.arm->moves());
+            bench.ask("go -12.11 315 12.05");
+            bench.wait(5s);
+            bench.arm->push = {off.x - 1.2, off.y, off.z};
+            bench.wait(1s);
+            bench.stopped("aside from its way", "further than 1 mm from there");
+
+            Bench stays{[&](Imitated& arm) { settled(arm); arm.drops = true; }};
+            stays.ask("arm pen");
+            stays.ask("go -8.11 313.5 12.05");
+            Assertions::require(stays.arm->moves() == 1, "it is sent: {}", stays.last());
+            stays.wait(60s);
+            stays.stopped("did not arrive", "off, and it stays");
+
+            Bench edge{[&](Imitated& arm) { settled(arm); arm.at = arm.asked = arm.from = {-8.11, 311.01, 26.0}; }};
+            edge.ask("arm pen");
+            edge.ask("go -8.11 311.01 29.8");
+            Assertions::require(edge.last().contains("would end out of the box") && edge.gate->armed() && edge.arm->moves() == 0, "a place in the box where its sensors would not be is refused: {}", edge.last());
+        })
         .Then("an arm that says ok and does not move is found out, however short the move", [] {
             for (const std::string_view place : {"go -8.11 313.02 12.05", "go -8.11 316 12.05"}) {
                 Bench bench{[](Imitated& arm) { arm.drops = true; }};

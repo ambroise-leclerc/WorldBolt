@@ -33,7 +33,8 @@ struct Limits {
     static constexpr double side = 30.0;     ///< From the middle to each side of the box, which does not go under it.
     static constexpr double longest = 5.0;   ///< Of a move.
     static constexpr double shortest = 2.0;  ///< Of a move: twice `near`, so that an arm that stays where it is never passes for one that arrived.
-    static constexpr double near = 1.0;      ///< How far from where it should be the arm may say it is. Its sensors tell about 0.5 mm apart.
+    static constexpr double near = 1.0;      ///< How far from where it should be the arm may say it is. Its sensors tell about 0.5 mm apart. When it is armed, it is how
+                                             ///< far they may be from the place it plans from; after that it is counted from there, that distance taken off.
     static constexpr double speed = 10.0 / 60.0; ///< In mm/s, what F10 stands for in the source of the firmware. In the manual it is 10 mm/s.
     static constexpr std::chrono::milliseconds silence{1000};  ///< The longest the program that asks may say nothing.
     static constexpr std::chrono::milliseconds answer{500};    ///< The longest for the whole of an answer of the arm.
@@ -231,12 +232,12 @@ public:
             }
             return;
         }
-        if (step_->aside(*at) > Limits::near) {
-            stop(std::format("the arm is {:.2f} mm aside from its way", step_->aside(*at)));
+        if (step_->aside(planned(*at)) > Limits::near) {
+            stop(std::format("the arm is {:.2f} mm aside from its way", step_->aside(planned(*at))));
             return;
         }
         const auto since = std::chrono::duration_cast<std::chrono::milliseconds>(now_() - left_);
-        const bool there = apart(*at, step_->to()) <= Limits::near;
+        const bool there = apart(planned(*at), step_->to()) <= Limits::near;
         if (there && !reached_) {
             reached_ = since;
         }
@@ -257,7 +258,7 @@ public:
             step_.reset();
             tell(std::format("arrived X{:.2f} Y{:.2f} Z{:.2f}, near its end after {} ms", at_.x, at_.y, at_.z, reached_->count()));
         } else if (since > step_->takes() * 3 / 2 + std::chrono::seconds{2}) {
-            stop(std::format("the arm did not arrive: it is {:.2f} mm from where it was sent", apart(*at, step_->to())));
+            stop(std::format("the arm did not arrive: it is {:.2f} mm from where it was sent", apart(planned(*at), step_->to())));
         }
     }
 
@@ -285,6 +286,9 @@ public:
 
 private:
     void tell(const std::string& line) { listened_ = say_(line) && listened_; }
+
+    /// A place its sensors give, in the coordinates it plans in. The box is never looked at with it: it holds for the sensors as they are.
+    [[nodiscard]] Place planned(const Place& at) const noexcept { return {.x = at.x - off_.x, .y = at.y - off_.y, .z = at.z - off_.z}; }
 
     /// Whether nothing more may be sent: it stopped, or does now.
     [[nodiscard]] bool halted() {
@@ -409,6 +413,7 @@ private:
         if (!at) {
             return;
         }
+        // It takes its place from its sensors when it is given power, before its motors settle, and keeps it: the two stay a little apart.
         if (!told || apart(*told, *at) > Limits::near) {
             stop("the place the arm gives is not the one of its sensors");
             return;
@@ -418,9 +423,10 @@ private:
             return;
         }
         at_ = *at;
+        off_ = {.x = at->x - told->x, .y = at->y - told->y, .z = at->z - told->z};
         armed_ = true;
         look_ = now_() + Limits::resting;
-        tell(std::format("armed X{:.2f} Y{:.2f} Z{:.2f}", at_.x, at_.y, at_.z));
+        tell(std::format("armed X{:.2f} Y{:.2f} Z{:.2f}, {:.2f} mm from the place it plans from", at_.x, at_.y, at_.z, apart(*told, at_)));
     }
 
     void go(const Place& to) {
@@ -437,12 +443,12 @@ private:
             return;
         }
         // The firmware goes from where it believes to be, which the sensors may not quite agree with: the limits hold from both.
-        const auto planned = answerTo(Question::Place);
-        if (!planned) {
+        const auto said = answerTo(Question::Place);
+        if (!said) {
             return;
         }
-        const auto start = toldIn(*planned);
-        if (const auto made = stepsMade(*planned); !start || !made || !*made || apart(*start, *from) > Limits::near) {
+        const auto start = toldIn(*said);
+        if (const auto made = stepsMade(*said); !start || !made || !*made || apart(*start, planned(*from)) > Limits::near) {
             stop("the arm does not say that it is still, where its sensors are");
             return;
         }
@@ -450,6 +456,10 @@ private:
         const auto seen = Step::between(*from, to);
         if (!step || !seen) {
             tell("refused: " + (step ? seen.error() : step.error()));
+            return;
+        }
+        if (!Limits::holds({.x = step->to().x + off_.x, .y = step->to().y + off_.y, .z = step->to().z + off_.z})) {
+            tell("refused: the arm would end out of the box, by what its sensors are from the place it plans from");
             return;
         }
         if (!quiet()) {
@@ -577,7 +587,8 @@ private:
     Clock::time_point left_;  ///< When the move was sent.
     std::optional<std::chrono::milliseconds> reached_; ///< How long after it the arm was first near its end.
     std::optional<Step> step_; ///< The move that is not over.
-    Place at_;                 ///< Where the arm was last left.
+    Place at_;                 ///< Where the arm was last left, by its sensors.
+    Place off_;                ///< From the place it plans from to that of its sensors, when it was armed. It does not change after that.
     bool armed_{false};
     bool owed_{false};         ///< The arm did not end its answer to the last line it was sent.
     bool listened_{true};      ///< Every line it said was taken.

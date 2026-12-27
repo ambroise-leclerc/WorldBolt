@@ -44,7 +44,7 @@ The sensors have 4096 steps a turn in the usual variant of that source: 0.09 deg
 4. **The list of point 6 of ADR-025 becomes**: the four questions, `M895`, one straight move (`G1` with X, Y, Z and F, all four always there), and `M410`. **The origin leaves the list.** `M400`, `G0`, `M112` and every setting stay out.
 5. **The arm starts from where it is.** The person puts it in the box by hand with its power off, then gives power. If it does not say that it is in the box, it is not armed. This replaces going to the origin first (points 12 and 17 of
    ADR-025), after a stop too.
-6. **A move is done when the sensors say so** (`M895`), within a distance and a time that are stated. An `ok` never says it. Any line that is not expected, `beyond limit` first of all, stops everything.
+6. **A move is done when the sensors say so** (`M895`), within a distance and a time that are stated. An `ok` never says it. Any line that is not expected, `beyond limit` first of all, stops everything. *(added on 2026-12-27)* The distance is counted from what the sensors were from the place the arm plans from when it was armed, which is itself held within 1 mm. The box holds for the sensors as they are.
 7. **The unit of `F` is measured before it is believed.** The first moves are sent with `F10`: 5 mm in about 30 s if the source is right, in about half a second if the manual is. No other value is sent until that is written here.
 8. The other limits of ADR-025 do not change: its box, 5 mm, 10 mm/s, one move at a time, a person beside the arm who arms it for one run.
 
@@ -84,4 +84,16 @@ and on one machine, the window was held still five times during a move: the arm 
 
 ![An imitated arm, armed and moving, in the window: its place, where it is sent, and the band with the stop](../images/real-arm-armed.png)
 
-Still to be done before the first move: on the bench, by the author, the answer to `M895` beside that of `M114`, with nothing moved: `worldbolt --read-arm` asks both and says how far apart they are.
+**On the bench, on 2026-12-27**, the author asked the arm where it is with `worldbolt --read-arm`, in two places where it had been put by hand with its power off. It did not move.
+
+| `M114`, the place it plans from | `M895`, its sensors | Apart |
+|---|---|---|
+| X8.66 Y297.19 Z-92.87 | X8.19 Y296.60 Z-92.57 | 0.81 mm |
+| X8.67 Y297.25 Z-4.98 | X8.22 Y297.65 Z-4.42 | 0.82 mm |
+
+- `M895` answers as its source says. In the first place the tip of the pen was about 2 mm above the sheet: **the lowest place of the box is some 95 mm above the table**, not on it.
+- The two are apart by the same distance, and at the base by one step of its sensor each time. The source has the arm take its place from its sensors just after it gives power to its motors: they may settle after that. This was read and not shown.
+- With a tolerance of 1 mm counted from the place asked for, one more step of a sensor would have stopped a sound move. It is therefore counted from what was measured at the arming (point 6). The price is an arm that may be 2 mm from where it was sent. A tolerance of 2 mm would
+  have been simpler, and would have seen an arm that goes aside later.
+
+Still to be done before the first move: the arm put well within the box by the author, and the same reading there.
