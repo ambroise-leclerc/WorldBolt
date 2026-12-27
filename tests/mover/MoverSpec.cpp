@@ -214,6 +214,14 @@ const speclab::Register limitsHold{"Only a move within the limits can be sent to
             }
             Assertions::assertEqual(std::size_t{0}, bench.arm->moves());
         })
+        .Then("the limits hold from where the firmware believes to be, as well as from where the sensors are", [] {
+            for (const auto& [push, place] : {std::pair{0.8, "go -8.11 316.5 12.05"}, std::pair{-0.8, "go -8.11 315.5 12.05"}}) {
+                Bench bench{[push](Imitated& arm) { arm.push = {0.0, push, 0.0}; }};
+                bench.gate->heard("arm pen");
+                bench.gate->heard(place);
+                Assertions::require(bench.last().contains("longer than 5 mm") && bench.gate->armed() && bench.arm->moves() == 0, "{} mm apart: {}", push, bench.last());
+            }
+        })
         .Execute();
 }};
 
@@ -332,6 +340,13 @@ const speclab::Register stopsUnasked{"What moves an arm stops it when it is aske
             mute.arm->mute = "G1";
             mute.gate->heard("go -8.11 315 12.05");
             mute.stopped("did not end its answer", "no answer to a move");
+            Assertions::require(mute.last().contains("IS NOT KNOWN"), "one ok after it may be that of the move, late: {}", mute.last());
+
+            Bench error{[](Imitated& arm) { arm.toMove = "Error:Printer halted\nok"; }};
+            error.gate->heard("arm pen");
+            error.gate->heard("go -8.11 315 12.05");
+            error.stopped("Printer halted", "an error, then ok");
+            Assertions::require(error.last().ends_with("was sent and answered"), "two are the one owed and that of the stop: {}", error.last());
 
             Bench lost;
             lost.gate->heard("arm pen");
@@ -395,7 +410,7 @@ const speclab::Register stopsUnasked{"What moves an arm stops it when it is aske
             deaf.gate->heard("arm pen");
             deaf.arm->mute = "M410";
             deaf.gate->heard("stop");
-            deaf.stopped("NOT ANSWERED, cut the power", "a deaf arm");
+            deaf.stopped("IS NOT KNOWN, cut the power", "a deaf arm");
         })
         .Execute();
 }};

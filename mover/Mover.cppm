@@ -250,7 +250,7 @@ public:
         if (armed_) {
             const auto sent = port_->stop();
             how = !sent ? std::format("THE STOP COULD NOT BE SENT, cut the power: {}", sent.error())
-                  : acknowledged() ? std::format("{} was sent and answered", stopWords) : std::format("{} WAS SENT AND NOT ANSWERED, cut the power", stopWords);
+                  : acknowledged() ? std::format("{} was sent and answered", stopWords) : std::format("{} WAS SENT, and that it was answered IS NOT KNOWN, cut the power", stopWords);
         }
         armed_ = false;
         step_.reset();
@@ -278,6 +278,16 @@ private:
             stop("the program that asks was silent for too long");
         }
         return over_;
+    }
+
+    /// The first place of an answer to `Question::Place`: the one that was asked for last, from which the firmware plans the next move.
+    [[nodiscard]] static std::optional<Place> toldIn(const std::vector<std::string>& answer) {
+        for (const std::string& line : answer) {
+            if (const auto place = placeIn(line)) {
+                return place;
+            }
+        }
+        return std::nullopt;
     }
 
     /// Whether the motors made every step; it stopped when the arm does not say.
@@ -314,7 +324,7 @@ private:
         return at == last ? std::optional{Place{.x = values[0], .y = values[1], .z = values[2]}} : std::nullopt;
     }
 
-    /// Whether an "ok" came after the stop. The answer to a line sent before it may be the one that is seen.
+    /// Whether the arm answered the stop. When it still owed an answer to the line before, one "ok" may be that one: two have to come.
     [[nodiscard]] bool acknowledged() {
         const auto until = Clock::now() + Limits::answer;
         for (int count = 0; count <= mostLines; ++count) {
@@ -323,7 +333,7 @@ private:
                 return false;
             }
             tell("received " + **line);
-            if (**line == "ok") {
+            if (**line == "ok" && !std::exchange(owed_, false)) {
                 return true;
             }
         }
@@ -359,10 +369,7 @@ private:
             stop("the arm does not say that its motors are still");
             return;
         }
-        std::optional<Place> told;
-        for (const std::string& line : *named) {
-            told = told ? told : placeIn(line);
-        }
+        const auto told = toldIn(*named);
         // What is known of its commands was read in the source of this version, and holds for no other.
         for (const auto& [question, expected] : {std::pair{Question::Firmware, "Firmware V2.4.4"}, std::pair{Question::Hardware, "Hardware V3.2"}, std::pair{Question::Module, "The current module is PEN"}}) {
             const auto said = answerTo(question);
@@ -405,14 +412,26 @@ private:
             stop(std::format("the arm is {:.2f} mm from where it was left", apart(*from, at_)));
             return;
         }
-        const auto step = Step::between(*from, to);
-        if (!step) {
-            tell("refused: " + step.error());
+        // The firmware goes from where it believes to be, which the sensors may not quite agree with: the limits hold from both.
+        const auto planned = answerTo(Question::Place);
+        if (!planned) {
+            return;
+        }
+        const auto start = toldIn(*planned);
+        if (const auto made = stepsMade(*planned); !start || !made || !*made || apart(*start, *from) > Limits::near) {
+            stop("the arm does not say that it is still, where its sensors are");
+            return;
+        }
+        const auto step = Step::between(*start, to);
+        const auto seen = Step::between(*from, to);
+        if (!step || !seen) {
+            tell("refused: " + (step ? seen.error() : step.error()));
             return;
         }
         if (!quiet()) {
             return;
         }
+        owed_ = true;
         tell("sending " + step->words());
         if (halted()) { // the last thing that is looked at before a move
             return;
@@ -455,6 +474,7 @@ private:
         if (!quiet()) {
             return std::nullopt;
         }
+        owed_ = true;
         tell(std::format("sending {}", wordsOf(question)));
         if (const auto sent = port_->ask(question); !sent) {
             stop(sent.error());
@@ -479,6 +499,7 @@ private:
             }
             if (**line != "wait") {
                 tell("received " + **line);
+                owed_ = true; // what else is on its way is not known
                 stop(std::format("the arm says '{}' unasked", **line));
                 return false;
             }
@@ -501,6 +522,7 @@ private:
             const std::string& said = **line;
             tell("received " + said);
             if (said == "ok") {
+                owed_ = false;
                 return lines;
             }
             std::string low = said;
@@ -530,6 +552,7 @@ private:
     std::optional<Step> step_; ///< The move that is not over.
     Place at_;                 ///< Where the arm was last left.
     bool armed_{false};
+    bool owed_{false};         ///< The arm did not end its answer to the last line it was sent.
     bool listened_{true};      ///< Every line it said was taken.
     bool over_{false};
 };
