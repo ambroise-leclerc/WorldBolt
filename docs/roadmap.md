@@ -118,7 +118,7 @@ and the simulated arm keeps saying so afterwards: the two are never drawn or nam
 | **P2. What comes late, what is missed** (done, on one camera: ADR-024) | The age of each image when it reaches the session and when its prediction is ready, and the images that were not taken, measured and shown | The window says how old what it shows is, and the figure is compared with a clock in the image |
 | **P3. A decision on real effectors** (done: ADR-025) | What an arm may be asked and by whom, its limits of place and of speed, how it is stopped and what stops it unasked, its hazards; written before any code that could move it | The record is accepted by the author |
 | **P4. An arm that is read** (done on one arm: read from the command line and in a panel of its own, with the moves it would be given, which are not sent: ADR-025) | The arm is identified and says where it is; the commands it would be given are shown and not sent. What asks nothing of a motor only | Its state is in a panel of its own, and a scenario shows that no command that moves it can leave |
-| **P5. First moves** (begun: the program that would move the arm, and the window that arms it and stops it, are written and met imitated arms only, ADR-026; nothing real moved) | Small, slow, in a box, each asked for by the person who is there; a missing answer or a missing image stops it | Where it says it is agrees with what the camera sees, within a distance that is measured |
+| **P5. First moves** (begun: the program that would move the arm, and the window that arms it and stops it, are written; the real arm made one move of 4 mm up, by its own sensors, ADR-026. Still to be seen: that it stops while it moves, and a measure from outside the arm) | Small, slow, in a box, each asked for by the person who is there; a missing answer or a missing image stops it | Where it says it is agrees with what the camera sees, within a distance that is measured |
 | **P6. A loop that is real** | The camera guides the arm to a printed target that moves, by the frame just acquired, then by a predicted one | How far the target is left from the centre is measured for each guide, on the same moves |
 | **P7. The simulation against the bench** | The same task in both, and the distance between the two; then a training on what the bench recorded | A model trained in simulation is measured on the bench, whatever the result |
 
@@ -188,7 +188,7 @@ What the application draws, the engine must first know and say.
   learn yet, with what would reopen the question (ADR-021).
 - **A way in for published sets** (D1), decided: the workshop fetches nothing, and a set is imported
   from files already fetched, against a manifest (ADR-020).
-- **Real effectors** (P3), decided: a real arm moves only when the person beside it asks, within limits the workshop holds (ADR-025). What would move one is a program apart, not built by default, which met imitated arms only (ADR-026).
+- **Real effectors** (P3), decided: a real arm moves only when the person beside it asks, within limits the workshop holds (ADR-025). What moves one is a program apart, not built by default, which made one move of the real arm (ADR-026).
 - **Other systems.** The application is Linux first. macOS and Windows need their own records
   (ADR-002).
 

@@ -76,13 +76,13 @@
 | `worldbolt.sinks` | `src/sinks/Sinks.cppm` | `session_spec` |
 | `worldbolt.robot` | `src/robot/Robot.cppm`, `RobotMujoco.cpp` or `RobotAbsent.cpp` | `robot_spec`, `app_spec`, `cli.robot` |
 | `worldbolt.arm` | `src/arm/Arm.cppm`, `ArmLinux.cpp` or `ArmAbsent.cpp` | `arm_spec`, on an imitated arm at the other end of a pseudo-terminal; a real one by hand (ADR-025) |
-| `worldbolt.mover`, `worldbolt-arm` | `mover/Mover.cppm`, `mover/MoverLinux.cpp`, `mover/MoverMain.cpp` | `mover_spec`, on imitated arms, one of them at the other end of a pseudo-terminal. No real arm was tried. `MoverMain.cpp` is not built by the continuous integration |
+| `worldbolt.mover`, `worldbolt-arm` | `mover/Mover.cppm`, `mover/MoverLinux.cpp`, `mover/MoverMain.cpp` | `mover_spec`, on imitated arms, one of them at the other end of a pseudo-terminal. The real arm was armed with it and made one move (ADR-026), which no scenario repeats. `MoverMain.cpp` is not built by the continuous integration |
 | `worldbolt.session` | `src/session/Session.cppm` | `session_spec` |
 | `worldbolt.app.options` | `app/Options.cppm` | `app_spec` |
 | `worldbolt.app.engine` | `app/Engine.cppm` | `app_spec`, `cli.learned`, `cli.learned_reference`, `cli.learned_vulkan` |
 | `worldbolt.app.probe` | `app/Probe.cppm` | `app_spec`, `cli.probe`, `cli.probe_read` |
 | `worldbolt.app.arm` | `app/Arm.cppm` | `app_spec` (APP-ARM-001) |
-| `worldbolt.app.armed` | `app/Armed.cppm`, `app/ArmedLinux.cpp` or `ArmedAbsent.cpp` | `app_spec` (APP-ARM-004, APP-ARM-005): on a program that is imitated, then on the real gate with an imitated arm, in a process of its own (`tests/mover/ImitatedArmMain.cpp`). No real arm was tried |
+| `worldbolt.app.armed` | `app/Armed.cppm`, `app/ArmedLinux.cpp` or `ArmedAbsent.cpp` | `app_spec` (APP-ARM-004, APP-ARM-005): on a program that is imitated, then on the real gate with an imitated arm, in a process of its own (`tests/mover/ImitatedArmMain.cpp`). It was used once on the real arm (ADR-026) |
 | `worldbolt.app.realarm` | `app/RealArm.cppm` | `app_spec` (APP-ARM-002, APP-ARM-003, APP-ARM-006, APP-WINDOW-025, APP-WINDOW-026) |
 | `worldbolt.app.workbench` | `app/Workbench.cppm` | `app_spec` |
 | Interface adapter and server | `app/Interface.cpp`, `app/InterfaceServer.cpp`, `app/InterfaceBridge.hpp` | by hand |

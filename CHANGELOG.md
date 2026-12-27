@@ -62,6 +62,7 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
 - `worldbolt-arm` judges a move from how far the sensors of the arm were from the place it plans from when it was armed: on the bench the two were 0.8 mm apart, which left too little of the 1 mm allowed.
 - `worldbolt-arm` gives an arm two seconds to answer a stop, and no longer half of one: its firmware keeps that answer for about a second, so that every stop was said not to be known.
 - With `--arm-program`, the window opens on a screen for the real arm alone, one step at a time: read, check, arm, move. It takes the place of the controls that were among those of the session.
+- The real arm made its first move, 4 mm up, asked by the author beside it: `F10` is 10 mm a minute, as the source of its firmware says and against its manual (ADR-026).
 - A training on recordings in which the cavity leaves the plane of the image, beside a control: tried, no better as a guide there, and no version was made of it (ADR-007).
 - A camera joined to the machine as a source, on Linux: `--source camera --input /dev/video0` (ADR-024). Grey frames of the middle of its images, always the
   newest, with its own numbers and times; no library is added.
