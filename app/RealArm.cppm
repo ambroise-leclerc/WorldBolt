@@ -30,7 +30,7 @@ struct RealArmShown {
     bool reading{false};              ///< It is being asked now: what follows is of the reading before.
     std::uint64_t readings{0};        ///< Those that are over, whether they went to their end or not.
     std::optional<ArmRead> last{};    ///< What the last one that is over gave.
-    double secondsAgo{0.0};           ///< Since it was over.
+    double secondsAgo{0.0};           ///< Since it was asked where it is, or since the reading was over when it did not say.
 };
 
 /// Reads a real arm when it is asked, and keeps what the last reading gave. The one who asks does not wait.
@@ -66,10 +66,10 @@ public:
                 gave.stopped = reader.error();
             }
             const std::lock_guard lock{mutex_};
+            since_ = gave.place ? gave.placeAsked : std::chrono::steady_clock::now();
             shown_.last = std::move(gave);
             ++shown_.readings;
             shown_.reading = false;
-            over_ = std::chrono::steady_clock::now();
         }};
         return true;
     }
@@ -78,7 +78,7 @@ public:
         const std::lock_guard lock{mutex_};
         RealArmShown now = shown_;
         if (now.last) {
-            now.secondsAgo = std::chrono::duration<double>(std::chrono::steady_clock::now() - over_).count();
+            now.secondsAgo = std::chrono::duration<double>(std::chrono::steady_clock::now() - since_).count();
         }
         return now;
     }
@@ -88,7 +88,7 @@ private:
     std::mutex asking_;
     mutable std::mutex mutex_;
     RealArmShown shown_;                          ///< Under the mutex.
-    std::chrono::steady_clock::time_point over_{}; ///< When the last reading was over. Under the mutex.
+    std::chrono::steady_clock::time_point since_{}; ///< What the age of the last reading is counted from. Under the mutex.
     std::jthread thread_;                         ///< Last: it is joined before what it uses goes.
 };
 

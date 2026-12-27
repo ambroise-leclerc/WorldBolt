@@ -133,8 +133,43 @@ const speclab::Register theView{"The view of a real arm shows where it says it i
         .Execute();
 }};
 
+/// An arm that says where it is at once, and takes its time for the rest.
+class SlowLink final : public ArmLink {
+public:
+    static constexpr std::chrono::milliseconds each{100};
+    [[nodiscard]] Result<void> ask(ArmQuestion question) override {
+        if (question != ArmQuestion::Position) {
+            std::this_thread::sleep_for(each);
+        }
+        lines_ = question == ArmQuestion::Position ? std::deque<std::string>{"X:1.00 Y:300.00 Z:0.00 E:0.00", "DEXARM", "ok"} : std::deque<std::string>{"V", "ok"};
+        return {};
+    }
+    [[nodiscard]] Result<std::optional<std::string>> line(std::chrono::milliseconds) override {
+        if (lines_.empty()) {
+            return std::nullopt;
+        }
+        std::string next = lines_.front();
+        lines_.pop_front();
+        return next;
+    }
+    [[nodiscard]] bool midLine() const noexcept override { return false; }
+
+private:
+    std::deque<std::string> lines_;
+};
+
 const speclab::Register oneAtATime{"A real arm is asked once at a time, by whoever does not wait for it", "app,unit", [] {
     return speclab::Test("APP-ARM-003")
+        .Then("the age of a place is counted from when the arm was asked for it, and not from the end of its other answers", [] {
+            app::RealArm arm{"/dev/imitated", std::nullopt, []() -> Result<ArmReader> { return ArmReader{std::make_shared<SlowLink>(), std::chrono::milliseconds{0}}; }};
+            Assertions::require(arm.read(), "it is asked");
+            for (int i = 0; i < 10000 && arm.shown().reading; ++i) {
+                std::this_thread::sleep_for(std::chrono::milliseconds{1});
+            }
+            const auto shown = arm.shown();
+            Assertions::require(shown.last && shown.last->place && !shown.last->stopped, "it answered");
+            Assertions::assertTrue(shown.secondsAgo >= std::chrono::duration<double>(3 * SlowLink::each).count(), "the three answers that follow the place are in its age");
+        })
         .Then("asking again while it is being asked does nothing; what was read stays shown until the next is over; an arm whose port does not open is said not to have", [] {
             std::atomic<int> opened{0};
             std::binary_semaphore go{0};
@@ -168,6 +203,7 @@ const speclab::Register oneAtATime{"A real arm is asked once at a time, by whoev
             Assertions::assertTrue(arm.shown().last && arm.shown().last->place.has_value(), "what it said stays shown meanwhile");
             go.release();
             const auto second = over(2);
+            Assertions::assertTrue(second.secondsAgo < 5.0, "its age is that of its end, since it said no place");
             Assertions::assertTrue(second.last && !second.last->place && second.last->stopped && second.last->stopped->message == "it was unplugged", "and is not kept for a reading that failed");
         })
         .Execute();

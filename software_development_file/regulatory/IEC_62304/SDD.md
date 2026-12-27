@@ -244,7 +244,7 @@ anything else it lets its link go, which closes the port. The port is locked (`f
 no parity, one stop bit; `HUPCL` is cleared, so that closing it says nothing on its control lines. `movesToward` gives `MoveShown`, whose words are
 written for a person: nothing takes them.
 In a window, `RealArm::read` starts a thread that opens the port, asks the four questions and closes it, and refuses while one runs. What it gave replaces the
-reading before when it is over; the window draws a copy. Closing the window waits for a reading that runs, whose waits are bounded.
+reading before when it is over; the window draws a copy, with an age counted from the question that gave the place. Closing the window waits for a reading that runs, whose waits are bounded.
 
 **Ages.** `Source::taken` gives when the last frame was taken, on the steady clock, for a source that does not wait. The session
 reads that clock when the source returns and when the model does, and puts both ages in the step; `LatenessSink` keeps them. `ShownSession` reads it

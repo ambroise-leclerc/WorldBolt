@@ -22,6 +22,7 @@ struct ArmReport {
 /// What one reading of an arm gave: its answers, what stopped it when something did, and everything that was sent and received.
 struct ArmRead {
     std::optional<ArmPlace> place{};
+    std::chrono::steady_clock::time_point placeAsked{}; ///< When it was asked where it is, which is before its other answers. Of no meaning without a place.
     std::string firmware{};
     std::string hardware{};
     std::string module{}; ///< The one it was set to, which may not be the one that is mounted.
@@ -34,6 +35,7 @@ struct ArmRead {
     ArmRead read;
     if (const auto place = reader.place(); place) {
         read.place = *place;
+        read.placeAsked = std::chrono::steady_clock::now() - reader.exchanges().back().took;
         for (const auto& [question, into] : {std::pair{ArmQuestion::Firmware, &read.firmware}, std::pair{ArmQuestion::Hardware, &read.hardware}, std::pair{ArmQuestion::Module, &read.module}}) {
             const auto said = reader.says(question);
             if (!said) {
