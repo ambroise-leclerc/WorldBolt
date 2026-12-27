@@ -292,7 +292,8 @@ const speclab::Register startsItsProgram{"The window starts the program that mov
             const auto since = std::chrono::steady_clock::now();
             Assertions::require(comes([&] { return !window.arm.shown().live(); }), "it stops");
             const auto after = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - since);
-            Assertions::require(after < 1700ms && window.arm.shown().stopped.contains("silent for too long") && !window.arm.shown().cutPower, "after {}: {}", after, window.arm.shown().stopped);
+            constexpr auto answered = 1000ms; // the imitated arm keeps its answer to the stop that long, as the real one: the stop was sent before
+            Assertions::require(after >= answered && after - answered < 1700ms && window.arm.shown().stopped.contains("silent for too long") && !window.arm.shown().cutPower, "after {}: {}", after, window.arm.shown().stopped);
             window.hangs = false;
             window.armed();
             window.hangs = true; // so that an end that asks for no stop is over too, a second later, and is seen here
