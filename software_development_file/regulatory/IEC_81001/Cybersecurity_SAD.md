@@ -30,6 +30,7 @@ interface, opens one network port on the local machine.
 | PNG image, or folder of them, read by a source | in | **Untrusted**, and possibly personal data | Every length and the check of every part verified before the part is used; the size declared compared with what the compressed bytes could stand for before anything is held for it; no text of the file is kept. A folder is listed, not walked into; at most 100,000 files of at most 1 GiB, one held at a time (ADR-023) |
 | Images of a camera | in | The kernel and the camera, a USB device most often; **personal data** possibly | Opened only when named. The size of each image is compared with its buffer and with the format before a pixel is read; an image the driver marks as damaged is not used. The name the camera gives itself is bounded, and shown as it is (ADR-024) |
 | Serial port of a real arm | out, then in | The arm, or whatever is at the port: **untrusted** | Opened only when named, with the user's rights, and refused to who opens it after; a program of another user that had it open before is not seen (H-86). Four questions can be written to it and nothing else (ADR-025). What comes back is bounded, 1,024 bytes a line and 64 lines an answer, waited for a limited time, shown with every byte that is no plain character replaced, and only three numbers of it are interpreted |
+| Input of `worldbolt-arm`, the program that moves an arm | in | Whoever starts it, with the user's rights: **it is not known to be a person** | Not built by default. Four words are understood, and any other stops it; a line is bounded. What is asked is held by the limits. Who asks is not checked (H-91). Its port is opened as the one above, and seven kinds of lines can be written to it |
 | Weights file read by a learned model | in | **Untrusted** | Header bounded; offsets and sizes checked; unknown element types refused; values only ever used as numbers (ADR-013) |
 | Requests of the weights tool to the Hugging Face Hub | out, then in | The Hub, over HTTPS | Made by a tool, never by the executable. No account and nothing about the user is sent; a token is sent only if the user set `HF_TOKEN`, and only to the Hub. What comes back is JSON read by the standard library, and files that are kept only when their digest matches |
 | `.wbrec` file written by a recording | out | - | Written where the user says; replaces an existing file without asking |
@@ -76,7 +77,7 @@ the default branch.
 ## 7. Planned interfaces that will widen this analysis
 
 The compute engine (ADR-006, ADR-012) will open optional vendor runtimes at run time and stream
-large weights. Commands that move a desktop arm are *planned* (ADR-025). None of that exists yet. Each arrives with its row in sections 3 and 4, and none may ask for
+large weights. None of that exists yet. Each arrives with its row in sections 3 and 4, and none may ask for
 elevated privileges.
 
 ## 8. Not done

@@ -127,6 +127,7 @@ flowchart TB
 | `worldbolt.sinks` | `Sink`; recording sink; metrics sink; how old the frames of a source that does not wait are | core, recording |
 | `worldbolt.robot` | The simulated arm that holds the probe, the probe as it holds it, and the guidance by the frames (ADR-007) | core, sources, sources.simulated, models, sinks; MuJoCo, linked |
 | `worldbolt.arm` | A real arm on a bench, read and not moved (ADR-025): the list of what it may be asked, the way to it, which takes a question of that list and no text, the reading that stops for good at an answer amiss, and the moves it would be given, as words. The serial port is behind one function, in a file of its own; a build for another system refuses | core |
+| `worldbolt.mover`, `worldbolt-arm` | What moves a real arm (ADR-026), **in Class B**: the only things that can be sent, the gate that holds the limits, the stop. It is a program of its own, built only with WORLDBOLT_ARM_MOVES, that is told lines on its input and says lines on its output | none: the standard library only |
 | `worldbolt.session` | Runs a source, a model and sinks step by step | core, sources, models, sinks |
 | `worldbolt.app.options` | Command line parsed into a value | core |
 | `worldbolt.app.engine` | Prepares a learned model for the machine: its program, the plan of each backend allowed, a measured step on each when the choice is the workshop's | core, compute, models, models.learned, options |
@@ -281,7 +282,11 @@ library throws on purpose.
 - The layering of the library is a rule (ADR-005) visible in each module's imports. Nothing checks
   it mechanically yet beyond the build: a forbidden import that compiles would go unnoticed.
 
-No segregation is required for risk control at Class A; these are kept because the planned items
+- **What moves a real arm is a separate program** (`mover/`, ADR-026). It imports no module of the library and links none of its dependencies; `worldbolt` links nothing of it. What it is asked comes
+  as text through a pipe and is checked again. This segregation is what keeps the rest in Class A: a fault elsewhere cannot write in its memory, and one that asks for anything gets at most a move within the limits.
+  Its code is also built into the program of its scenarios, `mover_spec`, which opens pseudo-terminals only.
+
+No other segregation is required for risk control at Class A; the others are kept because the planned items
 (an inference engine, a physics engine) will need the same pattern.
 
 ## 4. SOUP (§5.3.3, §5.3.4)

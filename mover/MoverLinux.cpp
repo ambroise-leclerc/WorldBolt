@@ -1,0 +1,231 @@
+// SPDX-License-Identifier: EUPL-1.2
+// Author: Ambroise Leclerc
+//
+// WorldBolt - worldbolt.mover
+// Role: the serial port of an arm that is moved, and the files of the program that asks, on Linux. With
+//       src/arm/ArmLinux.cpp, which only reads, the only file that opens a serial port (ADR-026). It writes the
+//       words of a question, of a checked move, and of the stop.
+
+module;
+
+#include <cerrno>
+#include <csignal>
+#include <cstring>
+#include <fcntl.h>
+#include <poll.h>
+#include <sys/file.h>
+#include <sys/ioctl.h>
+#include <sys/stat.h>
+#include <termios.h>
+#include <unistd.h>
+
+module worldbolt.mover;
+
+import std;
+
+namespace worldbolt::mover {
+
+namespace {
+
+constexpr std::size_t longestLine = 1024;
+constexpr std::size_t mostWaiting = 65536; ///< Read of what is still there once the time is over.
+
+/// Another program that this user is shown to have the device open.
+[[nodiscard]] std::optional<std::string> whoElseHas(dev_t device) {
+    const std::string self = std::to_string(::getpid());
+    std::error_code ignored;
+    for (std::filesystem::directory_iterator program{"/proc", ignored}, none; program != none; program.increment(ignored)) {
+        const std::string number = program->path().filename().string();
+        if (number == self || !std::ranges::all_of(number, [](char c) { return c >= '0' && c <= '9'; })) {
+            continue;
+        }
+        std::error_code unseen;
+        for (std::filesystem::directory_iterator file{program->path() / "fd", unseen}, last; !unseen && file != last; file.increment(unseen)) {
+            struct stat open{};
+            if (::stat(file->path().c_str(), &open) == 0 && S_ISCHR(open.st_mode) && open.st_rdev == device) {
+                return number;
+            }
+        }
+    }
+    return std::nullopt;
+}
+
+class SerialPort final : public Port {
+public:
+    explicit SerialPort(std::filesystem::path path) : path_{std::move(path)} {}
+    ~SerialPort() override {
+        if (file_ >= 0) {
+            if (alone_) {
+                ::ioctl(file_, TIOCNXCL);
+            }
+            ::close(file_);
+        }
+    }
+
+    [[nodiscard]] std::expected<void, std::string> start() {
+        file_ = ::open(path_.c_str(), O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
+        if (file_ < 0) {
+            return failed("cannot be opened");
+        }
+        termios settings{};
+        if (::tcgetattr(file_, &settings) != 0) {
+            return failed("is not a serial port");
+        }
+        if (::flock(file_, LOCK_EX | LOCK_NB) != 0) {
+            return std::unexpected(std::format("the port '{}' is used by another program", path_.string()));
+        }
+        if (::ioctl(file_, TIOCEXCL) != 0) {
+            return failed("cannot be kept for this program alone");
+        }
+        alone_ = true;
+        struct stat port{};
+        if (::fstat(file_, &port) != 0) {
+            return failed("cannot be looked at");
+        }
+        if (const auto other = whoElseHas(port.st_rdev)) {
+            return std::unexpected(std::format("the port '{}' is used by another program, number {}", path_.string(), *other));
+        }
+        ::cfmakeraw(&settings);
+        settings.c_cflag |= CLOCAL | CREAD;
+        settings.c_cflag &= ~static_cast<tcflag_t>(CSTOPB | CRTSCTS | HUPCL);
+        if (::cfsetispeed(&settings, B115200) != 0 || ::cfsetospeed(&settings, B115200) != 0 || ::tcsetattr(file_, TCSANOW, &settings) != 0) {
+            return failed("cannot be set to 115200 bauds");
+        }
+        return {};
+    }
+
+    [[nodiscard]] std::expected<void, std::string> ask(Question question) override {
+        const std::string_view words = wordsOf(question);
+        return words.empty() ? std::unexpected(std::string{"this is not a question for an arm"}) : write(std::format("{}\n", words));
+    }
+    [[nodiscard]] std::expected<void, std::string> move(const Step& step) override { return write(step.words() + "\n"); }
+    [[nodiscard]] std::expected<void, std::string> stop() override {
+        // The firmware looks for the stop at the start of a line only: a line that was cut is ended first.
+        return write(std::format("{}{}\n", cut_ ? "\n" : "", stopWords));
+    }
+
+    [[nodiscard]] std::expected<std::optional<std::string>, std::string> line(std::chrono::milliseconds patience) override {
+        const auto until = std::chrono::steady_clock::now() + patience;
+        std::size_t late = 0;
+        while (true) {
+            if (const std::size_t end = pending_.find('\n'); end != std::string::npos) {
+                std::string whole = pending_.substr(0, end);
+                pending_.erase(0, end + 1);
+                while (!whole.empty() && (whole.back() == '\r' || whole.back() == ' ')) {
+                    whole.pop_back();
+                }
+                if (whole.empty()) {
+                    continue;
+                }
+                std::ranges::replace_if(whole, [](char c) { return c < ' ' || c > '~'; }, '?');
+                return whole;
+            }
+            if (pending_.size() > longestLine) {
+                return std::unexpected(std::format("what is at '{}' sent {} bytes and no end of line", path_.string(), pending_.size()));
+            }
+            const auto left = std::chrono::ceil<std::chrono::milliseconds>(until - std::chrono::steady_clock::now());
+            pollfd waited{.fd = file_, .events = POLLIN, .revents = 0};
+            const int ready = ::poll(&waited, 1, static_cast<int>(std::max<std::int64_t>(0, left.count())));
+            if (ready < 0 && errno != EINTR) {
+                return failed("cannot be waited for");
+            }
+            const bool over = std::chrono::steady_clock::now() >= until;
+            if (ready <= 0 && over) {
+                return std::nullopt;
+            }
+            if (ready > 0) {
+                std::array<char, 256> bytes{};
+                const ssize_t count = ::read(file_, bytes.data(), bytes.size());
+                if (count > 0) {
+                    late += over ? static_cast<std::size_t>(count) : 0;
+                    if (late > mostWaiting) {
+                        return std::unexpected(std::format("what is at '{}' does not stop sending", path_.string()));
+                    }
+                    pending_.append(bytes.data(), static_cast<std::size_t>(count));
+                } else if (count == 0 || (errno != EAGAIN && errno != EINTR)) {
+                    return std::unexpected(std::format("the port '{}' is gone", path_.string()));
+                }
+            }
+        }
+    }
+
+private:
+    [[nodiscard]] std::expected<void, std::string> write(const std::string& bytes) {
+        const ssize_t written = ::write(file_, bytes.data(), bytes.size());
+        if (written < 0) {
+            return failed("cannot be written to");
+        }
+        cut_ = static_cast<std::size_t>(written) != bytes.size();
+        return cut_ ? std::unexpected(std::format("the port '{}' took a part of a line only", path_.string())) : std::expected<void, std::string>{};
+    }
+    [[nodiscard]] std::unexpected<std::string> failed(std::string_view what) const {
+        return std::unexpected(std::format("the port '{}' {}: {}", path_.string(), what, std::strerror(errno)));
+    }
+
+    std::filesystem::path path_;
+    int file_{-1};
+    bool alone_{false};
+    bool cut_{false}; ///< The last line was not taken whole.
+    std::string pending_;
+};
+
+volatile std::sig_atomic_t ended = 0;
+
+} // namespace
+
+std::expected<std::unique_ptr<Port>, std::string> openPort(const std::filesystem::path& path) {
+    auto port = std::make_unique<SerialPort>(path);
+    if (auto started = port->start(); !started) {
+        return std::unexpected(started.error());
+    }
+    return port;
+}
+
+void serve(std::unique_ptr<Port> port, int in, int out) {
+    ended = 0;
+    struct sigaction end{};
+    end.sa_handler = [](int) { ended = 1; };
+    for (const int signal : {SIGINT, SIGTERM, SIGHUP}) {
+        ::sigaction(signal, &end, nullptr);
+    }
+    struct sigaction none{};
+    none.sa_handler = SIG_IGN;
+    ::sigaction(SIGPIPE, &none, nullptr);
+
+    bool listened = true;
+    Mover mover{std::move(port), [&](const std::string& line) {
+        const std::string whole = line + "\n";
+        pollfd ready{.fd = out, .events = POLLOUT, .revents = 0};
+        // A pipe that is ready takes a line this short whole; one that is full is not waited for.
+        listened = listened && ::poll(&ready, 1, 0) == 1 && (ready.revents & POLLOUT) != 0 && ::write(out, whole.data(), whole.size()) == static_cast<ssize_t>(whole.size());
+    }};
+    std::string pending;
+    while (!mover.over()) {
+        if (ended != 0) {
+            mover.stop("the program was told to end");
+        } else if (!listened) {
+            mover.stop("the program that asks does not listen");
+        }
+        pollfd waited{.fd = in, .events = POLLIN, .revents = 0};
+        if (!mover.over() && ::poll(&waited, 1, 20) == 1) {
+            std::array<char, 256> bytes{};
+            const ssize_t count = ::read(in, bytes.data(), bytes.size());
+            if (count == 0 || (count < 0 && errno != EAGAIN && errno != EINTR)) {
+                mover.stop("the program that asks is gone");
+            } else if (count > 0) {
+                pending.append(bytes.data(), static_cast<std::size_t>(count));
+            }
+        }
+        for (std::size_t at = pending.find('\n'); at != std::string::npos && !mover.over(); at = pending.find('\n')) {
+            const std::string line = pending.substr(0, at);
+            pending.erase(0, at + 1);
+            mover.heard(line);
+        }
+        if (pending.size() > longestLine) {
+            mover.stop("the program that asks sent a line without end");
+        }
+        mover.tick();
+    }
+}
+
+} // namespace worldbolt::mover

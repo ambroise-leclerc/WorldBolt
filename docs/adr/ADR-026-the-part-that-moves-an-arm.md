@@ -1,7 +1,7 @@
 # ADR-026: What moves the arm is a program of its own, in a higher safety class, and never sends it to its origin
 
 ## Status
-Accepted (2026-12-27), as it was proposed the same day. It changes points 6, 12 and 17 of ADR-025; the rest of that record holds. Nothing described here is built yet, and its acceptance is no agreement to move the arm: that is given by the author, beside it.
+Accepted (2026-12-27), as it was proposed the same day. It changes points 6, 12 and 17 of ADR-025; the rest of that record holds. Its acceptance is no agreement to move the arm: that is given by the author, beside it. The program is built and was run on imitated arms only; the window does not speak to it yet.
 
 ## Context
 ADR-025 was written from the maker's manual. Two things were left to do before the first moves (P5): to classify again the part that moves something beside a
@@ -70,5 +70,11 @@ The sensors have 4096 steps a turn in the usual variant of that source: 0.09 deg
 - One person is the author, the operator and the reviewer.
 
 ## Verification
-None yet: nothing is built. With the program, before the first move, on an imitated arm that behaves as the table says, each has a scenario: points 3 to 6, and that nothing out of the list can reach the port. An imitated arm that says `ok`
-and does not move has to be found out. Then on the bench, by the author: the answer to `M895` beside that of `M114`, with nothing moved.
+On imitated arms that behave as the table says, one of them at the other end of a pseudo-terminal: the limits and the arming (ARM-MOVE-001), the end of a move, with an arm that says `ok` and does not move
+(ARM-MOVE-002), the stops (ARM-MOVE-003), and the lines that reach a port when the window is gone, silent or deaf (ARM-MOVE-004). Six faults were put in the gate on purpose: two were not seen at first, the scenarios were
+completed, and each is now seen. **No scenario shows that a real arm stops.** What was chosen while it was written:
+- a move is 2 mm at least, twice the 1 mm allowed around its end: a shorter one could not be told from no move;
+- it is armed only for the firmware V2.4.4 and the hardware V3.2, whose source was read, and only for a pen;
+- the program is built with `WORLDBOLT_ARM_MOVES`, off by default. Its code is always built into its scenarios.
+
+Still to be done before the first move: the window that arms it and asks it; then on the bench, by the author, the answer to `M895` beside that of `M114`, with nothing moved.

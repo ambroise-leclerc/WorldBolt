@@ -349,6 +349,7 @@ src/        the library: C++23 modules (core, recording, sources, models, sinks,
 app/        the application: command line, workbench, and the page served with WebFront
 models/     the weights of learned models, with their provenance
 tools/      the script that trained the first three, and the tool for weights published by others
+mover/      worldbolt-arm, which moves a real arm: a program apart, not built by default (ADR-026)
 tests/      the specifications, written with SpecLab; one CTest test per scenario
 docs/adr/   architecture decision records
 docs/bibliography.md   the reading the project starts from
