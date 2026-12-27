@@ -28,7 +28,7 @@ namespace worldbolt::mover {
 namespace {
 
 constexpr std::size_t longestLine = 1024;
-constexpr std::size_t mostWaiting = 65536; ///< Read of what is still there once the time is over.
+constexpr std::chrono::milliseconds emptying{20}; ///< To read what is there already, when no time is given to wait for more.
 
 /// Another program that this user is shown to have the device open.
 [[nodiscard]] std::optional<std::string> whoElseHas(dev_t device) {
@@ -106,7 +106,6 @@ public:
 
     [[nodiscard]] std::expected<std::optional<std::string>, std::string> line(std::chrono::milliseconds patience) override {
         const auto until = std::chrono::steady_clock::now() + patience;
-        std::size_t late = 0;
         while (true) {
             if (const std::size_t end = pending_.find('\n'); end != std::string::npos) {
                 std::string whole = pending_.substr(0, end);
@@ -129,18 +128,17 @@ public:
             if (ready < 0 && errno != EINTR) {
                 return failed("cannot be waited for");
             }
-            const bool over = std::chrono::steady_clock::now() >= until;
-            if (ready <= 0 && over) {
-                return std::nullopt;
+            const auto now = std::chrono::steady_clock::now();
+            if (now >= until && (ready <= 0 || patience.count() > 0)) {
+                return std::nullopt; // the time is over, even if bytes still come
+            }
+            if (now >= until + emptying) {
+                return std::unexpected(std::format("what is at '{}' does not stop sending", path_.string()));
             }
             if (ready > 0) {
                 std::array<char, 256> bytes{};
                 const ssize_t count = ::read(file_, bytes.data(), bytes.size());
                 if (count > 0) {
-                    late += over ? static_cast<std::size_t>(count) : 0;
-                    if (late > mostWaiting) {
-                        return std::unexpected(std::format("what is at '{}' does not stop sending", path_.string()));
-                    }
                     pending_.append(bytes.data(), static_cast<std::size_t>(count));
                 } else if (count == 0 || (errno != EAGAIN && errno != EINTR)) {
                     return std::unexpected(std::format("the port '{}' is gone", path_.string()));
@@ -194,12 +192,14 @@ void serve(std::unique_ptr<Port> port, int in, int out) {
 
     std::string pending; // what the program that asks wrote and that was not looked at
     bool gone = false;
+    auto last = Mover::Clock::now(); // when something came from it
     // Takes what is there, without waiting for more than `patience`.
     const auto take = [&](int patience) {
         for (pollfd waited{.fd = in, .events = POLLIN, .revents = 0}; !gone && pending.size() <= longestLine && ::poll(&waited, 1, patience) == 1; patience = 0) {
             std::array<char, 256> bytes{};
             const ssize_t count = ::read(in, bytes.data(), bytes.size());
             gone = count == 0 || (count < 0 && errno != EAGAIN && errno != EINTR);
+            last = count > 0 ? Mover::Clock::now() : last;
             pending.append(bytes.data(), static_cast<std::size_t>(std::max<ssize_t>(count, 0)));
         }
     };
@@ -210,22 +210,22 @@ void serve(std::unique_ptr<Port> port, int in, int out) {
                     // A pipe that is ready takes a line this short whole; one that is full is not waited for.
                     return ::poll(&ready, 1, 0) == 1 && (ready.revents & POLLOUT) != 0 && ::write(out, whole.data(), whole.size()) == static_cast<ssize_t>(whole.size());
                 },
-                [&]() -> std::string {
+                [&]() -> Mover::Asker {
                     take(0);
                     if (ended != 0) {
-                        return "the program was told to end";
+                        return {"the program was told to end", last};
                     }
                     if (gone) {
-                        return "the program that asks is gone";
+                        return {"the program that asks is gone", last};
                     }
                     // A stop does not wait for the lines that were written before it.
                     if (pending.starts_with("stop\n") || pending.contains("\nstop\n")) {
-                        return "it was asked to";
+                        return {"it was asked to", last};
                     }
-                    return pending.size() > longestLine ? "the program that asks sent too much at once" : "";
+                    return {pending.size() > longestLine ? "the program that asks sent too much at once" : "", last};
                 }};
     while (!mover.over()) {
-        take(20);
+        take(pending.contains('\n') ? 0 : 20);
         if (const std::size_t at = pending.find('\n'); at != std::string::npos) {
             const std::string line = pending.substr(0, at);
             // The stop is seen in what is pending: it is left there until it was.

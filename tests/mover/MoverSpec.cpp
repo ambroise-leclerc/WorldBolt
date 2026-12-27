@@ -119,6 +119,7 @@ struct Bench {
     std::shared_ptr<Imitated> arm = std::make_shared<Imitated>();
     std::vector<std::string> said;
     std::optional<std::string> deafTo; ///< Lines that begin so are not taken: who asks is gone.
+    Mover::Clock::time_point spoke{}; ///< When the program that asks last said something.
     std::string halt; ///< Why nothing more may be sent.
     std::optional<std::pair<std::string, std::function<void()>>> during; ///< What happens when a line that begins so is said.
     std::unique_ptr<Mover> gate;
@@ -127,14 +128,19 @@ struct Bench {
         if (amiss) {
             amiss(*arm);
         }
-        gate = std::make_unique<Mover>(std::make_unique<ImitatedPort>(arm), [this](const std::string& line) { said.push_back(line); if (during && line.starts_with(during->first)) { during->second(); } return !(deafTo && line.starts_with(*deafTo)); }, [this] { return halt; }, [this] { return arm->now; });
+        gate = std::make_unique<Mover>(std::make_unique<ImitatedPort>(arm), [this](const std::string& line) { said.push_back(line); if (during && line.starts_with(during->first)) { during->second(); } return !(deafTo && line.starts_with(*deafTo)); }, [this] { return Mover::Asker{halt, spoke}; }, [this] { return arm->now; });
+    }
+    /// The program that asks says a line.
+    void ask(std::string_view line) {
+        spoke = arm->now;
+        gate->heard(line);
     }
     /// Time goes by, the program that asks being there or not.
     void wait(std::chrono::milliseconds time, bool alive = true) {
         for (auto gone = 0ms; gone < time && !gate->over(); gone += 50ms) {
             arm->now += 50ms;
             if (alive) {
-                gate->heard("alive");
+                ask("alive");
             }
             gate->tick();
         }
@@ -146,7 +152,7 @@ struct Bench {
         Assertions::require(arm->sent.back() == "M410" && std::ranges::count(arm->sent, "M410") == 1, "{}: the stop is the last line, and is sent once", what);
         const auto before = arm->sent.size();
         for (const std::string_view line : {"alive", "arm pen", "go 0 312 12", "stop"}) {
-            gate->heard(line);
+            ask(line);
             gate->tick();
         }
         Assertions::require(arm->sent.size() == before, "{}: nothing is sent after it", what);
@@ -180,9 +186,9 @@ const speclab::Register limitsHold{"Only a move within the limits can be sent to
         })
         .Then("an arm is armed when it is the one expected, of the version whose source was read, set to a pen, in the box, and where its sensors say; it was only asked questions", [] {
             Bench bench;
-            bench.gate->heard("go -8.11 315 12.05");
+            bench.ask("go -8.11 315 12.05");
             Assertions::assertTrue(bench.last().starts_with("refused: the arm is not armed") && bench.arm->sent.empty(), "before that no move is taken, and nothing is sent");
-            bench.gate->heard("arm pen");
+            bench.ask("arm pen");
             Assertions::require(bench.gate->armed(), "it is armed: {}", bench.last());
             Assertions::assertTrue(bench.arm->sent == std::vector<std::string>{"M114", "M2010", "M2011", "M888", "M895"}, "after five questions");
         })
@@ -200,16 +206,16 @@ const speclab::Register limitsHold{"Only a move within the limits can be sent to
             }};
             for (const auto& [what, make] : amiss) {
                 Bench bench{make};
-                bench.gate->heard("arm pen");
+                bench.ask("arm pen");
                 Assertions::require(bench.gate->over() && !bench.gate->armed() && bench.last().contains("no stop was sent"), "{}: {}", what, bench.last());
                 Assertions::require(std::ranges::all_of(bench.arm->sent, [](const std::string& line) { return line != "M410" && !line.starts_with("G"); }), "{}: it was only asked", what);
             }
         })
         .Then("a place out of the limits is refused, nothing is sent for it, and the arm stays armed", [] {
             Bench bench;
-            bench.gate->heard("arm pen");
+            bench.ask("arm pen");
             for (const std::string_view place : {"go -8.11 317 12.05", "go -8.11 311.5 12.05", "go 0 300 -1", "go 0 1000 12"}) {
-                bench.gate->heard(place);
+                bench.ask(place);
                 Assertions::require(bench.last().starts_with("refused: ") && bench.gate->armed(), "{}: {}", place, bench.last());
             }
             Assertions::assertEqual(std::size_t{0}, bench.arm->moves());
@@ -217,8 +223,8 @@ const speclab::Register limitsHold{"Only a move within the limits can be sent to
         .Then("the limits hold from where the firmware believes to be, as well as from where the sensors are", [] {
             for (const auto& [push, place] : {std::pair{0.8, "go -8.11 316.5 12.05"}, std::pair{-0.8, "go -8.11 315.5 12.05"}}) {
                 Bench bench{[push](Imitated& arm) { arm.push = {0.0, push, 0.0}; }};
-                bench.gate->heard("arm pen");
-                bench.gate->heard(place);
+                bench.ask("arm pen");
+                bench.ask(place);
                 Assertions::require(bench.last().contains("longer than 5 mm") && bench.gate->armed() && bench.arm->moves() == 0, "{} mm apart: {}", push, bench.last());
             }
         })
@@ -229,38 +235,38 @@ const speclab::Register overWhenSensed{"A move is over when the sensors of the a
     return speclab::Test("ARM-MOVE-002")
         .Then("the next move is refused until the arm is near its end and had the time the slowest speed needs; then it is taken", [] {
             Bench bench;
-            bench.gate->heard("arm pen");
-            bench.gate->heard("go -8.11 315 12.05");
+            bench.ask("arm pen");
+            bench.ask("go -8.11 315 12.05");
             Assertions::require(bench.gate->moving() && bench.arm->moves() == 1, "it goes: {}", bench.last());
             bench.wait(20s);
-            bench.gate->heard("go -8.11 318 12.05");
+            bench.ask("go -8.11 318 12.05");
             Assertions::assertTrue(bench.last() == "refused: the last move is not over" && bench.arm->moves() == 1, "none waits behind another");
             bench.wait(5s);
             Assertions::require(!bench.gate->moving() && !bench.gate->over(), "it arrived: {}", bench.last());
-            bench.gate->heard("go -8.11 318 12.05");
+            bench.ask("go -8.11 318 12.05");
             Assertions::assertEqual(std::size_t{2}, bench.arm->moves());
         })
         .Then("an arm slower than the slowest speed is near its end before its motors made every step: the move is not over until they did, and one that never does is stopped", [] {
             Bench slow{[](Imitated& arm) { arm.speed = Limits::speed * 0.8; }};
-            slow.gate->heard("arm pen");
-            slow.gate->heard("go -8.11 315 12.05");
+            slow.ask("arm pen");
+            slow.ask("go -8.11 315 12.05");
             slow.wait(27s);
             Assertions::assertTrue(apart(slow.arm->sensed(), {-8.11, 315.0, 12.05}) < Limits::near && slow.gate->moving(), "near, had its time, and still moving");
-            slow.gate->heard("go -8.11 318 12.05");
+            slow.ask("go -8.11 318 12.05");
             Assertions::assertEqual(std::size_t{1}, slow.arm->moves());
             slow.wait(5s);
             Assertions::require(!slow.gate->moving() && !slow.gate->over(), "then it is over: {}", slow.last());
 
             Bench never{[](Imitated& arm) { arm.speed = Limits::speed * 0.55; }};
-            never.gate->heard("arm pen");
-            never.gate->heard("go -8.11 315 12.05");
+            never.ask("arm pen");
+            never.ask("go -8.11 315 12.05");
             never.wait(60s);
             never.stopped("did not end its move in time", "too slow");
         })
         .Then("an arm that goes sixty times as fast, as its manual says, is found near its end at once, and its next move still waits", [] {
             Bench bench{[](Imitated& arm) { arm.speed = 10.0; }};
-            bench.gate->heard("arm pen");
-            bench.gate->heard("go -8.11 315 12.05");
+            bench.ask("arm pen");
+            bench.ask("go -8.11 315 12.05");
             bench.wait(10s);
             Assertions::assertTrue(bench.gate->moving(), "it is not taken for over");
             bench.wait(20s);
@@ -272,33 +278,33 @@ const speclab::Register overWhenSensed{"A move is over when the sensors of the a
         .Then("an arm that says ok and does not move is found out, however short the move", [] {
             for (const std::string_view place : {"go -8.11 313.02 12.05", "go -8.11 316 12.05"}) {
                 Bench bench{[](Imitated& arm) { arm.drops = true; }};
-                bench.gate->heard("arm pen");
-                bench.gate->heard(place);
+                bench.ask("arm pen");
+                bench.ask(place);
                 bench.wait(60s);
                 bench.stopped("did not arrive", place);
             }
         })
         .Then("one that drops a move out of its reach is stopped, though ok follows; so is one that goes aside, or is pushed at rest", [] {
             Bench reach{[](Imitated& arm) { arm.toMove = "XY beyond limit.....\nok"; arm.drops = true; }};
-            reach.gate->heard("arm pen");
-            reach.gate->heard("go -8.11 315 12.05");
+            reach.ask("arm pen");
+            reach.ask("go -8.11 315 12.05");
             reach.stopped("beyond limit", "out of reach");
 
             Bench odd{[](Imitated& arm) { arm.toMove = "echo:busy: processing\nok"; }};
-            odd.gate->heard("arm pen");
-            odd.gate->heard("go -8.11 315 12.05");
+            odd.ask("arm pen");
+            odd.ask("go -8.11 315 12.05");
             odd.stopped("'echo:busy: processing' to a move", "anything but ok");
 
             Bench aside;
-            aside.gate->heard("arm pen");
-            aside.gate->heard("go -8.11 315 12.05");
+            aside.ask("arm pen");
+            aside.ask("go -8.11 315 12.05");
             aside.wait(5s);
             aside.arm->push = {1.5, 0.0, 0.0};
             aside.wait(1s);
             aside.stopped("aside from its way", "aside");
 
             Bench pushed;
-            pushed.gate->heard("arm pen");
+            pushed.ask("arm pen");
             pushed.arm->push = {0.0, 0.0, 1.5};
             pushed.wait(2s);
             pushed.stopped("from where it was left", "pushed");
@@ -312,52 +318,52 @@ const speclab::Register stopsUnasked{"What moves an arm stops it when it is aske
             for (const auto& [line, why] : std::initializer_list<std::pair<std::string_view, std::string_view>>{
                      {"stop", "asked to"}, {"G1 X0 Y300 Z0", "not understood"}, {"go 0 300", "not understood"}, {"go 0 300 nan", "not understood"}, {"go 0 300 5 F900", "not understood"}, {"", "not understood"}, {"arm pen", "twice"}}) {
                 Bench bench;
-                bench.gate->heard("arm pen");
-                bench.gate->heard("go -8.11 315 12.05");
+                bench.ask("arm pen");
+                bench.ask("go -8.11 315 12.05");
                 bench.wait(1s);
-                bench.gate->heard(line);
+                bench.ask(line);
                 bench.stopped(why, line);
                 Assertions::require(bench.last().ends_with("M410 was sent and answered"), "and says so: {}", bench.last());
             }
             Bench silent;
-            silent.gate->heard("arm pen");
-            silent.gate->heard("go -8.11 315 12.05");
+            silent.ask("arm pen");
+            silent.ask("go -8.11 315 12.05");
             silent.wait(1s, false);
             Assertions::assertTrue(!silent.gate->over(), "a second is not too long");
             silent.wait(50ms, false);
             silent.stopped("silent for too long", "silence");
 
             Bench late;
-            late.gate->heard("arm pen");
+            late.ask("arm pen");
             late.arm->now += 3s;
-            late.gate->heard("go -8.11 315 12.05");
+            late.ask("go -8.11 315 12.05");
             late.stopped("silent for too long", "a move asked before a silence, and read after it");
             Assertions::assertEqual(std::size_t{0}, late.arm->moves());
         })
         .Then("so it does when an answer is missing, or when the arm says something unasked", [] {
             Bench mute;
-            mute.gate->heard("arm pen");
+            mute.ask("arm pen");
             mute.arm->mute = "G1";
-            mute.gate->heard("go -8.11 315 12.05");
+            mute.ask("go -8.11 315 12.05");
             mute.stopped("did not end its answer", "no answer to a move");
             Assertions::require(mute.last().contains("IS NOT KNOWN"), "one ok after it may be that of the move, late: {}", mute.last());
 
             Bench error{[](Imitated& arm) { arm.toMove = "Error:Printer halted\nok"; }};
-            error.gate->heard("arm pen");
-            error.gate->heard("go -8.11 315 12.05");
+            error.ask("arm pen");
+            error.ask("go -8.11 315 12.05");
             error.stopped("Printer halted", "an error, then ok");
             Assertions::require(error.last().ends_with("was sent and answered"), "two are the one owed and that of the stop: {}", error.last());
 
             Bench lost;
-            lost.gate->heard("arm pen");
-            lost.gate->heard("go -8.11 315 12.05");
+            lost.ask("arm pen");
+            lost.ask("go -8.11 315 12.05");
             lost.arm->mute = "M895";
             lost.wait(1s);
             lost.stopped("did not end its answer", "no answer while it moves");
 
             Bench talks;
-            talks.gate->heard("arm pen");
-            talks.gate->heard("go -8.11 315 12.05");
+            talks.ask("arm pen");
+            talks.ask("go -8.11 315 12.05");
             talks.arm->tell("wait\nError:Position Sensor");
             talks.wait(1s);
             talks.stopped("unasked", "an error");
@@ -365,7 +371,7 @@ const speclab::Register stopsUnasked{"What moves an arm stops it when it is aske
         .Then("what goes amiss while the arm says where it is, just before a move, or a silence that gets too long then, is seen before the move is sent", [] {
             for (const bool silent : {false, true}) {
                 Bench bench;
-                bench.gate->heard("arm pen");
+                bench.ask("arm pen");
                 bench.during.emplace("sending M895", [&bench, silent] {
                     if (silent) {
                         bench.arm->now += 1100ms;
@@ -373,7 +379,7 @@ const speclab::Register stopsUnasked{"What moves an arm stops it when it is aske
                         bench.halt = "the program was told to end";
                     }
                 });
-                bench.gate->heard("go -8.11 315 12.05");
+                bench.ask("go -8.11 315 12.05");
                 bench.stopped(silent ? "silent for too long" : "told to end", "between the question and the move");
                 Assertions::assertEqual(std::size_t{0}, bench.arm->moves());
             }
@@ -381,10 +387,10 @@ const speclab::Register stopsUnasked{"What moves an arm stops it when it is aske
         .Then("an arm whose sensors say that it is out of the box, by however little, is stopped, at rest and on its way", [] {
             for (const bool moves : {false, true}) {
                 Bench bench{[](Imitated& arm) { arm.at = arm.asked = arm.from = {0.0, 300.0, 0.0}; }};
-                bench.gate->heard("arm pen");
+                bench.ask("arm pen");
                 Assertions::require(bench.gate->armed(), "it is armed at the edge: {}", bench.last());
                 if (moves) {
-                    bench.gate->heard("go 0 304 0");
+                    bench.ask("go 0 304 0");
                     Assertions::require(bench.gate->moving(), "and goes along it");
                 }
                 bench.arm->push = {0.0, 0.0, -0.5};
@@ -398,18 +404,18 @@ const speclab::Register stopsUnasked{"What moves an arm stops it when it is aske
                 if (line == "armed") {
                     deaf.deafTo = line;
                 }
-                deaf.gate->heard("arm pen");
+                deaf.ask("arm pen");
                 deaf.deafTo = line;
-                deaf.gate->heard("go -8.11 315 12.05");
+                deaf.ask("go -8.11 315 12.05");
                 deaf.stopped("does not listen", line);
                 Assertions::assertEqual(std::size_t{0}, deaf.arm->moves());
             }
         })
         .Then("a stop the arm does not answer is said to be so, with what is left to do", [] {
             Bench deaf;
-            deaf.gate->heard("arm pen");
+            deaf.ask("arm pen");
             deaf.arm->mute = "M410";
-            deaf.gate->heard("stop");
+            deaf.ask("stop");
             deaf.stopped("IS NOT KNOWN, cut the power", "a deaf arm");
         })
         .Execute();
@@ -438,8 +444,9 @@ public:
         const std::lock_guard lock{mutex_};
         return received_;
     }
-    [[nodiscard]] bool receives(std::string_view what) const {
-        for (const auto end = Mover::Clock::now() + 10s; Mover::Clock::now() < end; std::this_thread::sleep_for(5ms)) {
+    void say(std::string_view more) const { static_cast<void>(::write(file_, more.data(), more.size())); }
+    [[nodiscard]] bool receives(std::string_view what, std::chrono::seconds within = 10s) const {
+        for (const auto end = Mover::Clock::now() + within; Mover::Clock::now() < end; std::this_thread::sleep_for(5ms)) {
             if (received().contains(what)) {
                 return true;
             }
@@ -484,6 +491,51 @@ private:
 
 const speclab::Register throughAPort{"Through a serial port, the program that moves an arm stops it when it is told to end, or the one that asks is gone, silent or deaf", "mover,integration", [] {
     return speclab::Test("ARM-MOVE-004")
+        .Then("lines written at once do not make the one that wrote them live longer: the arm is stopped a second after they came", [] {
+            const Terminal arm;
+            std::array<int, 2> asks{};
+            std::array<int, 2> says{};
+            Assertions::require(::pipe2(asks.data(), O_CLOEXEC) == 0 && ::pipe2(says.data(), O_CLOEXEC) == 0, "pipes must open");
+            auto port = openPort(arm.port());
+            Assertions::require(port.has_value(), "the port must open");
+            {
+                std::jthread program{[&] { serve(std::move(*port), asks[0], says[1]); }};
+                std::string lines = "arm pen\n";
+                for (int i = 0; i < 160; ++i) {
+                    lines += "alive\n";
+                }
+                const auto start = Mover::Clock::now();
+                static_cast<void>(::write(asks[1], lines.data(), lines.size()));
+                const bool stopped = arm.receives("M410\n", 3s);
+                const auto after = Mover::Clock::now() - start;
+                ::close(std::exchange(asks[1], -1)); // it ends whatever is found
+                Assertions::require(stopped, "it stops");
+                Assertions::require(after > 900ms && after < 1800ms, "after {}", std::chrono::duration_cast<std::chrono::milliseconds>(after));
+            }
+            for (const int file : {asks[0], says[0], says[1]}) {
+                ::close(file);
+            }
+        })
+        .Then("an arm that never stops sending does not keep who listens to it beyond the time given", [] {
+            {
+                const std::string flood(1024, '\n'); // more than is read at once: the port is never found empty
+                const Terminal arm;
+                auto port = openPort(arm.port());
+                Assertions::require(port.has_value(), "the port must open");
+                const std::jthread sends{[&](const std::stop_token& stop) {
+                    while (!stop.stop_requested()) {
+                        arm.say(flood);
+                    }
+                }};
+                std::this_thread::sleep_for(20ms);
+                for (const auto patience : {0ms, 100ms}) {
+                    const auto start = Mover::Clock::now();
+                    const auto line = (*port)->line(patience);
+                    Assertions::assertTrue(!line || !*line, "no line came");
+                    Assertions::require(Mover::Clock::now() - start < patience + 200ms, "{} was given", patience);
+                }
+            }
+        })
         .Then("a stop written right behind a move keeps that move from being sent", [] {
             const Terminal arm;
             std::array<int, 2> asks{};

@@ -116,7 +116,7 @@ public:
     [[nodiscard]] virtual std::expected<void, std::string> ask(Question question) = 0;
     [[nodiscard]] virtual std::expected<void, std::string> move(const Step& step) = 0;
     [[nodiscard]] virtual std::expected<void, std::string> stop() = 0;
-    /// The next line of the arm that is not empty, or nothing when none was whole in that time.
+    /// The next line of the arm that is not empty, or nothing when none was whole in that time, whatever else comes.
     [[nodiscard]] virtual std::expected<std::optional<std::string>, std::string> line(std::chrono::milliseconds patience) = 0;
 };
 
@@ -166,12 +166,16 @@ public:
     using Clock = std::chrono::steady_clock;
     using Say = std::function<bool(const std::string&)>; ///< False when the line was not taken: nobody listens, and the arm is stopped.
 
-    /// Why the arm must not be sent anything more, or nothing. It is asked before each line that is sent, the move above all: what
-    /// happens while the arm answers a question is seen before the next.
-    using Amiss = std::function<std::string()>;
+    /// The program that asks, as it is now.
+    struct Asker {
+        std::string amiss;       ///< Why the arm must not be sent anything more, or nothing.
+        Clock::time_point last;  ///< When something last came from it, which is not when it was looked at.
+    };
+    /// It is looked at before each line that is sent, the move above all: what happens while the arm answers a question is seen before the next.
+    using Look = std::function<Asker()>;
 
-    Mover(std::unique_ptr<Port> port, Say say, Amiss amiss = [] { return std::string{}; }, std::function<Clock::time_point()> now = [] { return Clock::now(); })
-        : port_{std::move(port)}, say_{std::move(say)}, amiss_{std::move(amiss)}, now_{std::move(now)}, heard_{now_()} {}
+    Mover(std::unique_ptr<Port> port, Say say, Look asker, std::function<Clock::time_point()> now = [] { return Clock::now(); })
+        : port_{std::move(port)}, say_{std::move(say)}, asker_{std::move(asker)}, now_{std::move(now)}, last_{now_()} {}
 
     /// A line of the program that asks.
     void heard(std::string_view line) {
@@ -179,7 +183,6 @@ public:
         if (halted()) {
             return;
         }
-        heard_ = now_();
         if (line == "alive") {
             return;
         }
@@ -272,9 +275,15 @@ private:
         }
         if (!listened_) {
             stop("the program that asks does not listen");
-        } else if (const std::string why = amiss_(); !why.empty()) {
-            stop(why);
-        } else if (now_() - heard_ > Limits::silence) {
+            return true;
+        }
+        const Asker asker = asker_();
+        // A silence that ended meanwhile was one all the same.
+        const bool silent = asker.last - last_ > Limits::silence || now_() - std::max(last_, asker.last) > Limits::silence;
+        last_ = std::max(last_, asker.last);
+        if (!asker.amiss.empty()) {
+            stop(asker.amiss);
+        } else if (silent) {
             stop("the program that asks was silent for too long");
         }
         return over_;
@@ -324,11 +333,17 @@ private:
         return at == last ? std::optional{Place{.x = values[0], .y = values[1], .z = values[2]}} : std::nullopt;
     }
 
+    /// The next line of the arm, or nothing once the time is over, whatever still comes.
+    [[nodiscard]] std::expected<std::optional<std::string>, std::string> lineBefore(Clock::time_point until) {
+        const auto left = std::chrono::ceil<std::chrono::milliseconds>(until - Clock::now());
+        return left.count() <= 0 ? std::expected<std::optional<std::string>, std::string>{std::nullopt} : port_->line(left);
+    }
+
     /// Whether the arm answered the stop. When it still owed an answer to the line before, one "ok" may be that one: two have to come.
     [[nodiscard]] bool acknowledged() {
         const auto until = Clock::now() + Limits::answer;
         for (int count = 0; count <= mostLines; ++count) {
-            const auto line = port_->line(std::max(std::chrono::ceil<std::chrono::milliseconds>(until - Clock::now()), std::chrono::milliseconds{0}));
+            const auto line = lineBefore(until);
             if (!line || !*line) {
                 return false;
             }
@@ -345,17 +360,8 @@ private:
             stop("it was asked to arm twice");
             return;
         }
-        // What an arm says when it is given power answers nothing.
-        for (int lines = 0;; ++lines) {
-            const auto early = port_->line(std::chrono::milliseconds{0});
-            if (!early || lines > mostLines) {
-                stop(early ? "the arm does not stop talking" : early.error());
-                return;
-            }
-            if (!*early) {
-                break;
-            }
-            tell("received " + **early);
+        if (!quiet(true)) { // what an arm says when it is given power answers nothing
+            return;
         }
         const auto named = answerTo(Question::Place);
         if (!named) {
@@ -483,12 +489,13 @@ private:
         return answer(wordsOf(question));
     }
 
-    /// Nothing but "wait" may have come since the last answer.
-    [[nodiscard]] bool quiet() {
+    /// Nothing but "wait" may have come since the last answer, unless nothing was asked yet.
+    [[nodiscard]] bool quiet(bool first = false) {
         if (halted()) {
             return false;
         }
-        for (int lines = 0; lines <= mostLines; ++lines) {
+        const auto until = Clock::now() + emptying;
+        for (int lines = 0; lines <= mostLines && Clock::now() < until; ++lines) {
             const auto line = port_->line(std::chrono::milliseconds{0});
             if (!line) {
                 stop(line.error());
@@ -497,8 +504,10 @@ private:
             if (!*line) {
                 return true;
             }
-            if (**line != "wait") {
+            if (first || **line != "wait") {
                 tell("received " + **line);
+            }
+            if (!first && **line != "wait") {
                 owed_ = true; // what else is on its way is not known
                 stop(std::format("the arm says '{}' unasked", **line));
                 return false;
@@ -513,8 +522,7 @@ private:
         std::vector<std::string> lines;
         const auto until = Clock::now() + Limits::answer; // of the port, which waits by itself
         for (int count = 0; count <= mostLines; ++count) {
-            const auto left = std::chrono::ceil<std::chrono::milliseconds>(until - Clock::now());
-            const auto line = port_->line(std::max(left, std::chrono::milliseconds{0}));
+            const auto line = lineBefore(until);
             if (!line || !*line) {
                 stop(line ? std::format("the arm did not end its answer to {} within {} ms", words, Limits::answer.count()) : line.error());
                 return std::nullopt;
@@ -540,12 +548,13 @@ private:
     }
 
     static constexpr int mostLines = 64;
+    static constexpr std::chrono::milliseconds emptying{100}; ///< The longest to take what an arm said unasked.
 
     std::unique_ptr<Port> port_;
     Say say_;
-    Amiss amiss_;
+    Look asker_;
     std::function<Clock::time_point()> now_;
-    Clock::time_point heard_; ///< When the program that asks last said something.
+    Clock::time_point last_;  ///< When something last came from the program that asks.
     Clock::time_point look_;  ///< When to look at the arm next.
     Clock::time_point left_;  ///< When the move was sent.
     std::optional<std::chrono::milliseconds> reached_; ///< How long after it the arm was first near its end.
