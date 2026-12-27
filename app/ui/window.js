@@ -136,6 +136,37 @@
         .more { background: rgba(var(--panel), var(--veil-more)); border-top: 1px solid var(--line); max-height: 45%; overflow-y: auto; flex: none; }
         .more > summary { padding: 4px 12px; color: var(--muted); cursor: pointer; }
         .more .rows { grid-template-columns: 1fr; }
+        /* A screen of its own: nothing else of the window is seen or pressed while it is there, and its grounds let nothing through.
+           Its foot is as high as the band of what is guarded, which comes over it: nothing moves when it does. */
+        .benched .panel, .benched .caption { ${over ? "visibility: hidden;" : "display: none;"} }
+        .bench { display: flex; flex-direction: column; font-size: 16px; user-select: none; -webkit-user-select: none; ${over ? "position: fixed; inset: 0; z-index: 2147483646;" : "min-height: 100%;"} }
+        .bench[hidden] { display: none; }
+        .bench > * { background: rgb(var(--panel)); flex: none; padding: 8px 20px; }
+        .bench > header { display: flex; align-items: center; gap: 16px; }
+        .bench h1 { margin: 0; font-size: 20px; flex: 1; }
+        .bench .state { font-size: 18px; font-weight: 700; padding: 4px 16px; border: 1px solid var(--line); border-radius: 6px; }
+        .bench.live .state, .bench.alert .state { background: rgb(var(--guard)); color: var(--text); }
+        .bench ol { display: flex; gap: 8px; margin: 0; list-style: none; }
+        .bench li { flex: 1; padding: 6px 12px; border-bottom: 3px solid var(--line); color: var(--muted); }
+        .bench li.now { border-color: var(--accent); color: var(--text); font-weight: 700; }
+        .bench .told { font-size: 18px; min-height: 68px; margin: 0; }
+        .bench > .work { background: none; padding: 0; flex: 1; min-height: 0; display: flex; ${over ? "" : "flex-direction: column;"} }
+        .bench .stage > div { font-size: 13px; }
+        .bench .work > .rows { background: rgb(var(--panel)); padding: 8px 20px; font-size: 13px; flex: none; }
+        .bench .does { background: rgb(var(--panel)); ${over ? "width: 560px;" : ""} padding: 8px 20px; display: flex; flex-direction: column; gap: 10px; overflow-y: auto; }
+        .bench .does > .where { font-size: 18px; font-weight: 600; min-height: 27px; font-variant-numeric: tabular-nums; }
+        .bench .does button { font-size: 16px; min-height: 52px; white-space: pre-line; }
+        .bench .does button.main { font-size: 18px; font-weight: 700; min-height: 76px; }
+        .bench .does button.main:not(:disabled) { border: 2px solid var(--accent); }
+        .bench .does label { display: flex; align-items: center; gap: 14px; min-height: 48px; padding: 4px 12px; border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
+        .bench .does input { width: 26px; height: 26px; flex: none; }
+        /* The moves are where they go on the drawing beside them: from above on the left, up and down apart on the right. */
+        .bench .moves { display: grid; gap: 10px; grid-template-columns: 1fr 1fr 24px 0.8fr; grid-template-areas: "away away . up" "minus plus . up" "minus plus . down" "back back . down"; }
+        .bench .moves:empty { display: none; }
+        .bench .more > .rows { padding: 8px 0; font-size: 13px; }
+        .bench > .more { max-height: 30%; padding: 4px 20px; }
+        .bench > footer { display: flex; align-items: center; min-height: 68px; font-weight: 600; border-top: 1px solid var(--line); }
+        .unanswered .bench .does { visibility: hidden; }
     ` }));
 
     // ----- Panels. Each has a name, under which its place is kept.
@@ -308,6 +339,24 @@
     // A view is opened by unfolding its panel. Beside the scene a panel cannot be over it: the scene then draws the view
     // where it chooses, and the words are listed.
     const floating = new Map();
+    const writeWords = (stage, words) => {
+        while (stage.children.length > words.length) stage.lastChild.remove();
+        words.forEach(([said, x, y, width, height, place], index) => {
+            const label = stage.children[index] ?? stage.appendChild(element("div"));
+            label.textContent = said.split("\u001f").join("\n");
+            const [left, top, wide, high] = [x, y, width, height].map(Number);
+            label.className = place === "1" ? "inside" : place === "2" ? "middle" : place === "3" ? "told" : "foot";
+            if (place === "2") {
+                Object.assign(label.style, { left: `${(left + wide / 2) * 100}%`, top: `${(top + high / 2) * 100}%`, bottom: "", width: "",
+                                             maxWidth: `${Math.max(wide, 0.2) * 100}%` });
+            } else if (place === "1" || place === "3") {
+                Object.assign(label.style, { left: `${left * 100}%`, top: `${top * 100}%`, bottom: "", width: `${wide * 100}%`, maxWidth: "",
+                                             maxHeight: place === "3" ? `${high * 100}%` : "" });
+            } else {
+                Object.assign(label.style, { left: `${left * 100}%`, top: "", bottom: `${(1 - top - high) * 100}%`, width: `${wide * 100}%`, maxWidth: "" });
+            }
+        });
+    };
     const showInsets = (text) => {
         const given = fields(text);
         for (const [, id, title, small, , width, height] of given.filter(([kind]) => kind === "I")) {
@@ -360,22 +409,7 @@
         });
         for (const [id, view] of floating) {
             const words = given.filter(([kind, of]) => kind === "C" && of === id);
-            while (view.stage.children.length > words.length) view.stage.lastChild.remove();
-            words.forEach(([, , said, x, y, width, height, place], index) => {
-                const label = view.stage.children[index] ?? view.stage.appendChild(element("div"));
-                label.textContent = said.split("\u001f").join("\n");
-                const [left, top, wide, high] = [x, y, width, height].map(Number);
-                label.className = place === "1" ? "inside" : place === "2" ? "middle" : place === "3" ? "told" : "foot";
-                if (place === "2") {
-                    Object.assign(label.style, { left: `${(left + wide / 2) * 100}%`, top: `${(top + high / 2) * 100}%`, bottom: "", width: "",
-                                                 maxWidth: `${Math.max(wide, 0.2) * 100}%` });
-                } else if (place === "1" || place === "3") {
-                    Object.assign(label.style, { left: `${left * 100}%`, top: `${top * 100}%`, bottom: "", width: `${wide * 100}%`, maxWidth: "",
-                                                 maxHeight: place === "3" ? `${high * 100}%` : "" });
-                } else {
-                    Object.assign(label.style, { left: `${left * 100}%`, top: "", bottom: `${(1 - top - high) * 100}%`, width: `${wide * 100}%`, maxWidth: "" });
-                }
-            });
+            writeWords(view.stage, words.map(([, , ...caption]) => caption));
             // The rows say more than the picture; beside the scene, the words of the picture are listed with them.
             const said = over ? [] : words.map(([, , text]) => { const [first, ...rest] = text.split("\u001f"); return [first, rest.join("; ")]; });
             rows(view.listed, [...said, ...given.filter(([kind, of]) => kind === "R" && of === id).map(([, , label, value, from, id]) => [label, value, , from, id])]);
@@ -400,10 +434,12 @@
         try {
             const [done, why] = await call("window.act", id, value);
             said.textContent = done ? "" : why;
+            benchSaid.textContent = said.textContent;
         } catch (error) {
             // It is not sent again: whether the program did it before the link was lost is not known here.
             said.textContent = error?.code === "webfront.disconnected" ? `${linkLost} Whether this was done is not known: look, then ask again.`
                                                                      : String((error && error.message) || error);
+            benchSaid.textContent = said.textContent;
         }
         if (said.textContent !== "") controlsShown = []; // refused: the controls are written again, with the answers in force
         // At once, and not at the next half second: what a control changed, the number of a frame under an image that
@@ -435,6 +471,109 @@
             controls.replaceChildren(...given.map(made));
         }
         controlsShown = given;
+    };
+
+    // ----- A screen of its own, which the scene asks for: where one is, what to do now, what can be done, and a drawing the scene makes
+    // under its stage. The page writes what it is given, and changes a control in place: none is replaced under the pointer.
+    const benchTitle = element("h1");
+    const benchState = element("span", { className: "state" });
+    const benchStatus = element("div", { className: "status" });
+    const benchLimits = element("div", { className: "status", hidden: true });
+    const benchSteps = element("ol");
+    const benchTold = element("p", { className: "told", role: "status" });
+    const benchStage = element("div", { className: "stage" });
+    const benchWhere = element("div", { className: "where" });
+    const benchChecks = element("div");
+    const benchMoves = element("div", { className: "moves" });
+    const benchDoes = element("div", { className: "does" }, benchWhere, benchChecks, benchMoves);
+    const benchSaid = element("div", { className: "said" });
+    benchDoes.append(benchSaid);
+    const benchMore = element("summary");
+    const benchRows = element("dl", { className: "rows" });
+    const benchWords = element("dl", { className: "rows" });
+    const benchLeave = element("div");
+    const benchFoot = element("span", { style: "flex: 1" });
+    const bench = element("section", { className: "bench", hidden: true },
+        element("header", {}, benchTitle, benchState, benchLeave), benchStatus, benchLimits, benchSteps, benchTold,
+        element("div", { className: "work" }, over ? benchStage : benchWords, benchDoes),
+        element("details", { className: "more" }, benchMore, benchRows), element("footer", {}, benchFoot));
+    Object.assign(benchChecks.style, { display: "flex", flexDirection: "column", gap: "10px" });
+    document.body.append(bench);
+    const write = (node, text) => { if (node.textContent !== text) node.textContent = text; };
+    const benchControls = new Map();
+    let benchDrawn = "";
+    let benchToldAt = "";
+    const tellBench = () => {
+        if (benchDrawn === "") return;
+        const open = !bench.hidden;
+        const box = benchStage.getBoundingClientRect();
+        const at = open && over ? [box.left / innerWidth, box.top / innerHeight, box.width / innerWidth, box.height / innerHeight] : [0, 0, 0, 0];
+        const now = JSON.stringify([open, ...at]);
+        if (now === benchToldAt) return;
+        benchToldAt = now;
+        call("window.placeInset", benchDrawn, open, ...at).catch(() => { benchToldAt = ""; });
+    };
+    new ResizeObserver(tellBench).observe(benchStage);
+    addEventListener("resize", tellBench);
+    const showBench = (text) => {
+        const given = fields(text);
+        bench.hidden = given.length === 0;
+        document.documentElement.classList.toggle("benched", !bench.hidden);
+        if (bench.hidden) { tellBench(); return; }
+        const of = (kind) => given.filter(([is]) => is === kind).map(([, ...rest]) => rest);
+        const [[title, state, tone, step, told, where, foot, more, drawn]] = of("T");
+        bench.classList.toggle("live", tone === "live");
+        bench.classList.toggle("alert", tone === "alert");
+        [[benchTitle, title], [benchState, state], [benchTold, told], [benchWhere, where], [benchFoot, foot], [benchMore, more]].forEach(([node, words]) => write(node, words));
+        benchDrawn = drawn;
+        const steps = of("S");
+        while (benchSteps.children.length < steps.length) benchSteps.append(element("li"));
+        steps.forEach(([words], index) => {
+            write(benchSteps.children[index], `${index + 1}. ${words}`);
+            benchSteps.children[index].className = index === Number(step) ? "now" : "";
+        });
+        const controls = of("C");
+        for (const [id, node] of benchControls) {
+            if (!controls.some(([is]) => is === id)) { node.remove(); benchControls.delete(id); }
+        }
+        for (const [id, place, label, enabled, check, ticked] of controls) {
+            let node = benchControls.get(id);
+            if (!node) {
+                if (check === "1") {
+                    const box = element("input", { type: "checkbox" });
+                    box.addEventListener("change", () => act(id, box.checked ? "yes" : ""));
+                    node = element("label", {}, box, element("span"));
+                } else {
+                    node = element("button", { type: "button" });
+                    node.addEventListener("click", () => act(id, ""));
+                }
+                benchControls.set(id, node);
+            }
+            const holder = place === "leave" ? benchLeave : place === "main" || place === "again" || place === "check" ? benchChecks : benchMoves;
+            if (node.parentElement !== holder) holder.append(node);
+            node.style.gridArea = holder === benchMoves ? place : "";
+            const words = label.split("\u001f").join("\n");
+            if (check === "1") {
+                write(node.lastChild, words);
+                node.firstChild.checked = ticked === "1";
+                node.firstChild.disabled = enabled !== "1";
+            } else {
+                write(node, words);
+                node.classList.toggle("main", place === "main");
+                node.disabled = enabled !== "1";
+            }
+        }
+        // In the order they were given, when one took the place of another.
+        for (const holder of [benchChecks, benchMoves]) {
+            const wanted = controls.map(([id]) => benchControls.get(id)).filter((node) => node.parentElement === holder);
+            if (wanted.some((node, index) => holder.children[index] !== node)) holder.append(...wanted);
+        }
+        if (over) writeWords(benchStage, of("W"));
+        // Beside the scene the words of the drawing cannot be on it: they are listed, in sight, before what is folded.
+        const listed = over ? [] : of("W").map(([words]) => { const [first, ...rest] = words.split("\u001f"); return [first, rest.join("; ")]; });
+        rows(benchWords, listed);
+        rows(benchRows, of("R").map(([label, value, from, id]) => [label, value, , from, id]));
+        tellBench();
     };
 
     // ----- Charts: the points are between 0 and 1 already; the page joins them across the width.
@@ -538,12 +677,18 @@
         if (now) clearTimeout(again);
         const mine = ++asked;
         try {
+            const alone = await call("window.bench", which); // first: a window that opens on it does not show the rest before
+            if (mine !== asked) return;
+            showBench(alone);
             const [origin, figures, captions, controlLines, chartLines, insetLines, facts, terms] = await call("window.figures", which);
             if (mine !== asked) return; // the later reading shows its own answer, and asks again
             const statement = `Research workshop, not a medical device. Data: ${origin}.`;
             if (status.textContent !== statement) status.textContent = statement;
             if (limits.textContent !== terms) limits.textContent = terms;
             limits.hidden = terms === "";
+            write(benchStatus, statement);
+            write(benchLimits, terms);
+            benchLimits.hidden = terms === "";
             keepStatements(session);
             rows(fixed, fields(facts));
             const given = fields(figures);
@@ -562,6 +707,7 @@
             // Nor does what was said of the images stay: they go on without it.
             rows(changing, [["State", webFront.connection === "connected" ? "the program no longer answers" : linkLost]]);
             caption("");
+            write(benchTold, webFront.connection === "connected" ? "The program no longer answers." : linkLost);
             document.documentElement.classList.add("unanswered");
             clearTimeout(again);
             again = setTimeout(read, 1000);

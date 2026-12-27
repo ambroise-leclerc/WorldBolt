@@ -248,4 +248,23 @@ const speclab::Register watchesAnArmedArm{"The page of the window says that it i
         .Execute();
 }};
 
+const speclab::Register hidesTheRest{"A screen of its own hides the rest of the window, and is shown first", "app,unit", [] {
+    return speclab::Test("APP-PAGE-004")
+        .Then("the page asks for that screen before the session, hides the panels where they are, so that their places are kept, lays grounds that let nothing through and stays under the band of what is guarded; a control changes in place, never under the pointer", [] {
+            std::ifstream in{std::filesystem::path{WORLDBOLT_APP_DIR} / "ui" / "window.js"};
+            Assertions::require(in.good(), "the page of the window must be read");
+            const std::string page{std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
+            const auto first = page.find("await call(\"window.bench\", which)");
+            Assertions::assertTrue(first != std::string::npos && first < page.find("await call(\"window.figures\", which)"), "it is asked first: the session is not seen before it");
+            Assertions::assertTrue(page.contains(".benched .panel, .benched .caption { ${over ? \"visibility: hidden;\""), "a panel that is not laid out would be kept with no size");
+            Assertions::assertTrue(page.contains(".bench > * { background: rgb(var(--panel));") && page.contains(".bench .does { background: rgb(var(--panel));"), "its grounds are whole");
+            Assertions::assertTrue(page.contains("inset: 0; z-index: 2147483646;") && page.contains(".guard { position: fixed; z-index: 2147483647;"), "the band is above it");
+            const auto from = page.find("const showBench = ");
+            const std::string shows = page.substr(from, page.find("// ----- Charts", from) - from);
+            Assertions::assertTrue(!shows.contains("replaceWith") && !shows.contains("replaceChildren") && shows.contains("node.disabled = enabled !== \"1\";"), "its controls are changed, not replaced");
+            Assertions::assertTrue(page.contains("over ? benchStage : benchWords, benchDoes)") && shows.contains("over ? [] : of(\"W\")") && shows.contains("rows(benchWords, listed);"), "beside the scene, the words of its drawing are listed");
+        })
+        .Execute();
+}};
+
 } // namespace

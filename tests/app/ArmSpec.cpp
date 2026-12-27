@@ -228,4 +228,64 @@ const speclab::Register oneAtATime{"A real arm is asked once at a time, by whoev
         .Execute();
 }};
 
+const speclab::Register oneStepAtATime{"The screen of a real arm says what to do now, one step at a time, and why it is not armed", "app,unit", [] {
+    return speclab::Test("APP-ARM-006")
+        .Then("a reading that would not let it be armed keeps it at its first step, with what to do; a good one asks what the person sees, then offers to arm; armed, only moves are offered, each under the end it leads to; nothing is offered while it moves", [] {
+            const auto read = [](ArmPlace place, ArmPlace sensed, std::string module) {
+                app::RealArmShown shown{.port = "/dev/imitated", .readings = 1, .last = app::ArmRead{}, .armed = app::ArmedShown{}};
+                shown.last->place = place;
+                shown.last->sensed = sensed;
+                shown.last->module = std::move(module);
+                return shown;
+            };
+            const auto offered = [](const app::ArmBench& bench, std::string_view id) {
+                const auto found = std::ranges::find(bench.controls, id, &app::ArmBenchControl::id);
+                return found != bench.controls.end() && found->enabled;
+            };
+            const ArmPlace good{8.28, 299.82, 16.96};
+            const std::string pen = "The current module is PEN";
+            struct Amiss {
+                app::RealArmShown arm;
+                std::string_view said;
+            };
+            app::RealArmShown failed = read(good, good, pen);
+            failed.last->stopped = Error{ErrorCode::Io, "the port is gone"};
+            app::RealArmShown never = read(good, good, pen);
+            never.last.reset();
+            for (const auto& [arm, said] : {Amiss{never, "Read where the arm is"}, Amiss{failed, "the port is gone"}, Amiss{read({8.67, 297.25, -4.98}, {8.22, 297.65, -4.42}, pen), "out of the box"},
+                                            Amiss{read({8.0, 300.0, 0.2}, {8.0, 300.0, -0.2}, pen), "out of the box"}, Amiss{read(good, {8.28, 301.02, 16.96}, pen), "1.20 mm from where it says"},
+                                            Amiss{read(good, good, "The current module is LASER"), "another module"}}) {
+                app::RealArmShown said3 = arm;
+                said3.armed->declared = {.pen = true, .clear = true, .power = true};
+                const app::ArmBench bench = app::armBench(said3, false, false);
+                Assertions::require(bench.step == 0 && bench.told.contains(said) && offered(bench, "realarm:read") && !offered(bench, "realarm:arm") && !bench.live && bench.state == "NOT ARMED", "'{}' in '{}'", said, bench.told);
+            }
+            app::RealArmShown arm = read(good, {8.28, 300.0, 17.12}, pen);
+            app::ArmBench bench = app::armBench(arm, false, false);
+            Assertions::require(bench.step == 1 && !offered(bench, "realarm:arm") && std::ranges::count_if(bench.controls, &app::ArmBenchControl::check) == 3, "three things are ticked first");
+            arm.armed->declared = {.pen = true, .clear = true, .power = true};
+            Assertions::require(app::armBench(arm, false, false).step == 2 && offered(app::armBench(arm, false, false), "realarm:arm"), "then it is offered to arm it");
+            Assertions::assertTrue(!offered(app::armBench(arm, true, false), "realarm:arm") && app::armBench(arm, false, true).told.contains("--frames 0"), "not while the session is paused or over");
+            arm.reading = true;
+            Assertions::assertTrue(!offered(app::armBench(arm, false, false), "realarm:read"), "nor is it read twice at once");
+            arm.reading = false;
+
+            arm.armed->is = app::ArmedIs::Armed;
+            arm.armed->place = good;
+            bench = app::armBench(arm, false, false);
+            Assertions::require(bench.live && bench.step == 3 && bench.controls.size() == 6 && std::ranges::all_of(bench.controls, [](const app::ArmBenchControl& control) { return control.enabled && control.id == "realarm:go:" + control.place; }), "armed: its moves, and nothing else");
+            const auto up = std::ranges::find(bench.controls, std::string{"up"}, &app::ArmBenchControl::place);
+            const auto back = std::ranges::find(bench.controls, std::string{"back"}, &app::ArmBenchControl::place);
+            Assertions::assertTrue(up->label == "Up, 4 mm\nto Z20.96" && back->label == "Towards its base, 4 mm\nto Y295.82", up->label + " / " + back->label);
+            arm.armed->is = app::ArmedIs::Moving;
+            arm.armed->toward = ArmPlace{8.28, 299.82, 20.96};
+            bench = app::armBench(arm, false, false);
+            Assertions::assertTrue(std::ranges::none_of(bench.controls, &app::ArmBenchControl::enabled) && bench.told.contains("Z20.96") && bench.told.contains("cut its power"), "one move at a time");
+            arm.armed = app::ArmedShown{.stopped = "it does not answer", .cutPower = true, .runs = 1};
+            bench = app::armBench(arm, false, false);
+            Assertions::assertTrue(bench.alert && bench.state == "CUT ITS POWER" && bench.told.starts_with("Cut the power") && std::ranges::none_of(bench.controls, &app::ArmBenchControl::enabled), "a stop that is not known leaves nothing to press but the band that says it");
+        })
+        .Execute();
+}};
+
 } // namespace

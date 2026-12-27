@@ -209,6 +209,122 @@ private:
     return rows;
 }
 
+/// What can be pressed or ticked on the screen of a real arm, and where it is on it.
+struct ArmBenchControl {
+    std::string id;
+    std::string place; ///< "main", "check", "again", "leave", or the name of a move: up, down, away, back, plus, minus.
+    std::string label; ///< Its second line, after a line feed, says more.
+    bool enabled{false};
+    bool check{false}; ///< It is ticked, and not pressed.
+    bool ticked{false};
+};
+
+/// The screen from which a real arm is armed and moved: one step at a time, and what to do now.
+struct ArmBench {
+    static constexpr std::array<std::string_view, 4> steps{"Read", "Check", "Arm", "Move"};
+    std::size_t step{0};
+    std::string state; ///< "NOT ARMED"
+    bool live{false};  ///< It is armed, or being stopped.
+    bool alert{false}; ///< Its power has to be cut.
+    std::string told;  ///< What to do now, or what goes on.
+    std::string place; ///< Where the arm is, and since when that is known.
+    std::vector<ArmBenchControl> controls;
+};
+
+/// Why what was read of an arm does not let it be armed, and what to do; nothing when it does. The program that moves it looks at all of it
+/// again, and at more, when it is armed (ADR-026, point 5): this only says it before.
+[[nodiscard]] std::optional<std::string> readingAmiss(const ArmRead& read) {
+    constexpr double near = 1.0; // as the program that moves it has it
+    if (read.stopped || !read.place || !read.sensed) {
+        return std::format("The reading was stopped: {}. Look at its power and at its cable, wait a few seconds, and read it again.", read.stopped ? read.stopped->message : "the arm did not say where it is");
+    }
+    if (!ArmLimits::holds(*read.sensed) || !ArmLimits::holds(*read.place)) {
+        return std::format("The arm is out of the box of its first moves: X{:.0f} to X{:.0f}, Y{:.0f} to Y{:.0f}, Z{:.0f} to Z{:.0f}. Cut its power, put it by hand well within the box, give it its power again, wait a few seconds, and read it.", ArmLimits::origin.x - ArmLimits::sideMillimetres,
+                           ArmLimits::origin.x + ArmLimits::sideMillimetres, ArmLimits::origin.y - ArmLimits::sideMillimetres, ArmLimits::origin.y + ArmLimits::sideMillimetres, ArmLimits::origin.z, ArmLimits::origin.z + ArmLimits::sideMillimetres);
+    }
+    if (const double apart = std::hypot(read.sensed->x - read.place->x, read.sensed->y - read.place->y, read.sensed->z - read.place->z); apart > near) {
+        return std::format("Its sensors are {:.2f} mm from where it says it is, and {:.0f} mm is the most. Cut its power, give it again, wait a few seconds, and read it.", apart, near);
+    }
+    if (!read.module.contains("PEN")) {
+        return std::format("It is set to another module than a pen: \"{}\". It is not armed so.", read.module);
+    }
+    return std::nullopt;
+}
+
+/// The screen of an arm that a program can move. `paused` and `over` are those of the session, without which it is not armed.
+[[nodiscard]] ArmBench armBench(const RealArmShown& arm, bool paused, bool over) {
+    ArmBench bench;
+    const ArmedShown armed = arm.armed.value_or(ArmedShown{});
+    const auto at = [](const ArmPlace& place) { return std::format("X {:.2f}   Y {:.2f}   Z {:.2f} mm", place.x, place.y, place.z); };
+    bench.live = armed.live();
+    bench.alert = !bench.live && armed.cutPower;
+    bench.state = bench.alert ? "CUT ITS POWER" : bench.live ? armedInWords(armed.is) : "NOT ARMED";
+    if (bench.live) {
+        bench.step = armed.is == ArmedIs::Arming ? 2 : 3;
+        bench.place = armed.place ? at(*armed.place) : "";
+        const std::string last = armed.last.empty() ? "" : std::format("Last move: {}. ", armed.last);
+        switch (armed.is) {
+        case ArmedIs::Arming: bench.told = "It is being armed. The arm must not move: if it does, cut its power."; break;
+        case ArmedIs::Moving:
+            bench.told = armed.toward ? std::format("It goes to X{:.2f} Y{:.2f} Z{:.2f}. Look at the arm: if it goes elsewhere, or makes a noise, cut its power.", armed.toward->x, armed.toward->y, armed.toward->z) : "It moves. Look at the arm.";
+            break;
+        case ArmedIs::Stopping: bench.told = "It is being stopped. Wait: this screen will say whether the arm answered."; break;
+        default: bench.told = last + "A hand on the power switch, your eyes on the arm: press one move, and wait until it is over.";
+        }
+        if (armed.place) {
+            struct Named {
+                std::string_view id;
+                std::string_view label;
+                char axis;
+            };
+            constexpr std::array<Named, 6> names{{{"up", "Up", 'Z'}, {"down", "Down", 'Z'}, {"away", "Away from its base", 'Y'}, {"back", "Towards its base", 'Y'}, {"plus", "To +X", 'X'}, {"minus", "To -X", 'X'}}};
+            for (const ArmWay& way : waysFrom(armed.toward.value_or(*armed.place))) {
+                const Named& named = *std::ranges::find(names, way.id, &Named::id);
+                const double end = named.axis == 'X' ? way.to.x : named.axis == 'Y' ? way.to.y : way.to.z;
+                bench.controls.push_back({.id = std::format("realarm:go:{}", way.id), .place = std::string{way.id}, .label = std::format("{}, {:.0f} mm\nto {}{:.2f}", named.label, armWayMillimetres, named.axis, end),
+                                          .enabled = armed.is == ArmedIs::Armed && !armed.fresh && way.offered});
+            }
+        }
+        return bench;
+    }
+    const std::string before = armed.runs == 0 ? "" : std::format("The last run is over: {}. ", armed.stopped);
+    if (arm.last && arm.last->place) {
+        bench.place = std::format("{}, {}", at(arm.last->sensed.value_or(*arm.last->place)), agoInWords(arm.secondsAgo));
+    }
+    const std::optional<std::string> amiss = arm.last ? readingAmiss(*arm.last) : std::nullopt;
+    if (bench.alert) {
+        bench.told = "Cut the power of the arm, then press the button below.";
+    } else if (arm.reading) {
+        bench.told = "It is being asked where it is. Nothing moves.";
+    } else if (!arm.last) {
+        bench.told = before + "Read where the arm is: this moves nothing.";
+    } else if (amiss) {
+        bench.told = *amiss;
+    } else if (paused || over) {
+        bench.step = 1;
+        bench.told = over ? "The session is over, and an arm is armed only while one runs: open the window again with --frames 0." : "The session is paused, and an arm is armed only while it runs: show the session, and let it run.";
+    } else if (!armed.declared.whole()) {
+        bench.step = 1;
+        bench.told = before + "Look at the arm, then tick what you see. Nothing is armed before.";
+    } else {
+        bench.step = 2;
+        bench.told = "Put a hand on the power switch. Arming moves nothing: if the arm moves, cut its power.";
+    }
+    if (bench.step == 0) {
+        bench.controls.push_back({.id = "realarm:read", .place = "main", .label = arm.reading ? "The arm is being read" : "Read where the arm is\nnothing moves", .enabled = !arm.reading && !bench.alert});
+    } else {
+        // Said by the person each time: nothing of it is kept from one run to the next.
+        const bool runs = !paused && !over;
+        bench.controls.push_back({.id = "realarm:pen", .place = "check", .label = "On the arm, I see a pen or an empty holder", .enabled = runs, .check = true, .ticked = armed.declared.pen});
+        bench.controls.push_back({.id = "realarm:clear", .place = "check", .label = "Nobody and nothing is within its reach", .enabled = runs, .check = true, .ticked = armed.declared.clear});
+        bench.controls.push_back({.id = "realarm:power", .place = "check", .label = "I am beside it, and can reach its power switch", .enabled = runs, .check = true, .ticked = armed.declared.power});
+        bench.controls.push_back({.id = "realarm:arm", .place = "main", .label = "ARM THE REAL ARM\nit does not move yet", .enabled = bench.step == 2});
+        bench.controls.push_back({.id = "realarm:read", .place = "again", .label = "Read it again", .enabled = true});
+    }
+    bench.controls.push_back({.id = "realarm:session", .place = "leave", .label = "Show the session", .enabled = !bench.alert});
+    return bench;
+}
+
 /// The view of a real arm: on the left from above, what is in front of its base towards the top; on
 /// the right from the side. Its base is out of both, or the box would be too small to be read. The box of its first moves is drawn in both, on one
 /// scale, with where it says it is, in white, and the moves that would lead to a place, in hollow

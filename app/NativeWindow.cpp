@@ -124,6 +124,32 @@ std::string lines(const std::vector<Inset>& insets) {
     return text;
 }
 
+/// A text whose lines stay apart on one line, as those of a caption do.
+std::string folded(std::string text) {
+    std::ranges::replace(text, '\n', '\x1f');
+    return plain(std::move(text));
+}
+
+/// A screen of its own is several lines, each starting with what it is: "T", what it says of itself; "S", a step; "C", something to press or
+/// to tick; "W", a caption of its drawing; "R", a row.
+std::string lines(const Bench& bench) {
+    std::string text = std::format("T\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n", plain(bench.title), plain(bench.state), plain(bench.tone), bench.step, plain(bench.told), plain(bench.place), plain(bench.foot), plain(bench.more), plain(bench.drawn));
+    for (const std::string& step : bench.steps) {
+        text += "S\t" + plain(step) + '\n';
+    }
+    for (const BenchControl& control : bench.controls) {
+        text += std::format("C\t{}\t{}\t{}\t{}\t{}\t{}\n", plain(control.id), plain(control.place), folded(control.label), control.enabled ? 1 : 0, control.check ? 1 : 0, control.ticked ? 1 : 0);
+    }
+    std::istringstream captions{lines(bench.captions)};
+    for (std::string caption; std::getline(captions, caption);) {
+        text += "W\t" + caption + '\n';
+    }
+    for (const Row& row : bench.rows) {
+        text += "R\t" + plain(row.label) + '\t' + plain(row.value) + '\t' + plain(row.from) + '\t' + plain(row.id.empty() ? row.label : row.id) + '\n';
+    }
+    return text;
+}
+
 std::string lines(const std::vector<Control>& controls) {
     const auto word = [](std::string text) {
         text = plain(std::move(text));
@@ -656,6 +682,11 @@ int run(const Scene& scene, const Options& options) {
         return {scene.origin(), lines(rows), width != 0 && height != 0 ? lines(scene.captions(view, width, height)) : std::string{},
                 source ? std::string{} : lines(scene.controls()), source ? std::string{} : lines(scene.charts()),
                 source ? std::string{} : lines(scene.insets()), factsOf(view), plain(scene.terms())};
+    });
+    // The screen that takes the first window whole, or nothing.
+    app.cppFunction("window.bench", [&](std::string which) -> std::string {
+        const auto bench = viewOf(which).empty() ? scene.bench() : std::nullopt;
+        return bench ? lines(*bench) : std::string{};
     });
     // Where the panel of a view that floats is: the scene draws the view there.
     app.cppFunction("window.placeInset", [&](App::UI ui, std::string id, bool open, double x, double y, double width, double height) -> bool {
