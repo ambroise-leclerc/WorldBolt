@@ -248,6 +248,17 @@ const speclab::Register anAnswerAmiss{"After an answer that is missing or amiss,
             Assertions::assertTrue(!reader.says(ArmQuestion::Firmware).has_value() && !reader.says(ArmQuestion::Hardware).has_value() && !reader.place().has_value(), "then it falls silent");
             Assertions::assertEqual(std::string{"M114\nM2010\n"}, arm.received());
         })
+        .Then("an answer that ends and holds nothing, or only that the arm waits, is a missing one: the next question is not sent", [] {
+            for (const std::string_view nothing : {"ok\r\n", "wait\r\nok\r\n"}) {
+                const ImitatedArm arm{{{"M114", asItAnswered.at("M114")}, {"M2010", std::string{nothing}}, {"M2011", asItAnswered.at("M2011")}}};
+                ArmReader reader = readerOf(arm);
+                Assertions::assertTrue(reader.place().has_value(), "it is the arm");
+                const auto said = reader.says(ArmQuestion::Firmware);
+                Assertions::require(!said.has_value() && said.error().code == ErrorCode::Format, "no answer is not one");
+                Assertions::assertTrue(!reader.says(ArmQuestion::Hardware).has_value(), "and the reading ended");
+                Assertions::assertEqual(std::string{"M114\nM2010\n"}, arm.received());
+            }
+        })
         .Then("an error in the answer to a later question ends the reading too, though the answer ends as another; and one said before anything was asked leaves nothing to be sent", [] {
             const ImitatedArm later{{{"M114", asItAnswered.at("M114")}, {"M2010", "Error: command failed\r\nok\r\n"}}};
             ArmReader reader = readerOf(later);

@@ -46,11 +46,11 @@ const speclab::Register theReport{"What an arm said is printed with everything t
         .Then("the text says that the arm is real and not moved, gives each answer and each line, and marks each move of the dry run as not sent", [] {
             const std::map<ArmQuestion, std::vector<std::string>> answers{{ArmQuestion::Position, {"X:0.00 Y:300.00 Z:0.00 E:0.00", "DEXARM Theta A:1 B:2 C:3", "ok"}},
                                                                          {ArmQuestion::Firmware, {"V9.9", "ok"}},
-                                                                         {ArmQuestion::Hardware, {"ok"}},
+                                                                         {ArmQuestion::Hardware, {"V8.8", "ok"}},
                                                                          {ArmQuestion::Module, {"PEN", "ok"}}};
             const auto read = app::armReport("/dev/imitated", ArmReader{std::make_shared<ListedLink>(answers), std::chrono::milliseconds{0}}, ArmPlace{0.0, 308.0, 0.0});
             Assertions::require(!read.stopped, "nothing stops it: {}", read.stopped ? read.stopped->message : "");
-            for (const std::string_view said : {"/dev/imitated, a real one, read and not moved", "X0.00 Y300.00 Z0.00 mm, as it says", "firmware    V9.9", "hardware    it says nothing of it", "module      PEN: what it was set to, and not what is mounted. Look at it", "sent        M114",
+            for (const std::string_view said : {"/dev/imitated, a real one, read and not moved", "X0.00 Y300.00 Z0.00 mm, as it says", "firmware    V9.9", "hardware    V8.8", "module      PEN: what it was set to, and not what is mounted. Look at it", "sent        M114",
                                                 "DEXARM Theta A:1 B:2 C:3", "nothing below is sent", "not sent    G1 X0.00 Y304.00 Z0.00 F10\n", "not sent    G1 X0.00 Y308.00 Z0.00 F10\n"}) {
                 Assertions::require(read.text.contains(said), "'{}' is said in:\n{}", said, read.text);
             }

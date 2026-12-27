@@ -163,6 +163,9 @@ public:
             }
             all += all.empty() ? line : " / " + line;
         }
+        if (all.empty()) {
+            return stop(ErrorCode::Format, std::format("the arm ended its answer to {} and gave none", wordsOf(question)));
+        }
         return all;
     }
 

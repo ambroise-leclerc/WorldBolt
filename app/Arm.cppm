@@ -73,7 +73,7 @@ struct ArmReport {
                 stoppedBy(said.error());
                 break;
             }
-            report.text += std::format("{:<12}{}{}\n", what, said->empty() ? "it says nothing of it" : *said,
+            report.text += std::format("{:<12}{}{}\n", what, *said,
                                        question == ArmQuestion::Module ? ": what it was set to, and not what is mounted. Look at it" : "");
         }
     }
