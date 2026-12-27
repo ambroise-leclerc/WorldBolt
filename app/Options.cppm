@@ -120,6 +120,8 @@ struct Options {
     std::filesystem::path probeRead; ///< With the probe: a file whose storage is read directly.
     bool graph{false}; ///< Print the graph of the session, then stop: no frame is run.
     std::filesystem::path readArm;           ///< The serial port of a real arm to read, then stop; with --view, to show beside the session. It is never moved (ADR-025).
+    std::filesystem::path armProgram;        ///< The program that moves that arm (worldbolt-arm), which the window may start when a person arms it. Empty: it cannot be armed.
+    std::filesystem::path armRecord;         ///< The file everything said to and by that program is added to.
     std::optional<std::string> armWouldGo{}; ///< Print the moves that would lead the arm there, which are not sent, then stop; with --view, show them.
     std::filesystem::path weightsInfo; ///< Print what this weights file holds, then stop.
     /// Score the video model of this weights file on clips of the source, in its latent space, then stop.
@@ -341,6 +343,12 @@ constexpr std::string_view usage =
     "                              the same: whether opening its port starts it again is not known.\n"
     "                              Used alone, or with --view: the window then has a view of it beside the\n"
     "                              session, which reads it once, and again when it is asked\n"
+    "  --arm-program FILE          the program that MOVES that arm, worldbolt-arm, which is not built by\n"
+    "                              default. With it, a person beside the arm can arm it in the window, for\n"
+    "                              one run, and ask for one move of 4 mm at a time. Its power switch is\n"
+    "                              the emergency stop. Used with --view, --read-arm and --arm-record\n"
+    "  --arm-record FILE           where everything that is asked, sent and received is added, with its\n"
+    "                              time: nothing is armed without it\n"
     "  --arm-would-go X,Y,Z        print the moves that would lead the arm there, in millimetres, from\n"
     "                              where it says it is with --read-arm, from its origin without. None is\n"
     "                              sent\n"
@@ -491,6 +499,13 @@ template <typename Integer>
                 return fail(ErrorCode::InvalidArgument, "--read-arm needs the serial port of the arm, such as /dev/ttyACM0: none is looked for");
             }
             options.readArm = *text;
+        } else if (argument == "--arm-program" || argument == "--arm-record") {
+            const auto text = value();
+            if (!text) { return std::unexpected(text.error()); }
+            if (text->empty()) {
+                return fail(ErrorCode::InvalidArgument, std::format("{} needs a file", argument));
+            }
+            (argument == "--arm-program" ? options.armProgram : options.armRecord) = *text;
         } else if (argument == "--arm-would-go") {
             const auto text = value();
             if (!text) { return std::unexpected(text.error()); }
@@ -1088,6 +1103,9 @@ template <typename Integer>
     }
     if (options.view && options.armWouldGo && options.readArm.empty()) {
         return fail(ErrorCode::InvalidArgument, "--arm-would-go is only used with --view when --read-arm names the arm it is shown for");
+    }
+    if (options.armProgram.empty() != options.armRecord.empty() || (!options.armProgram.empty() && (!options.view || options.readArm.empty()))) {
+        return fail(ErrorCode::InvalidArgument, "--arm-program and --arm-record are used together, with --view and --read-arm: a real arm is armed by a person, in the window, and what was done is kept");
     }
     if (!options.readArm.empty() && (options.probe || options.graph || !options.encoderInfo.empty() || !options.videoAhead.empty())) {
         return fail(ErrorCode::InvalidArgument, "--read-arm is not used with --probe, --graph, --encoder-info or --video-ahead: they open no window, and the arm would not be read");

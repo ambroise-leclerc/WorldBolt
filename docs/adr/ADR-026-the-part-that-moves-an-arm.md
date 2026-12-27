@@ -79,4 +79,9 @@ completed, and each is now seen. **No scenario shows that a real arm stops.** Wh
 - it is armed only for the firmware V2.4.4 and the hardware V3.2, whose source was read, and only for a pen;
 - the program is built with `WORLDBOLT_ARM_MOVES`, off by default. Its code is always built into its scenarios.
 
-Still to be done before the first move: the window that arms it and asks it, and keeps the record of the run (ADR-025, point 20), which the program gives with its times and does not keep; then on the bench, by the author, the answer to `M895` beside that of `M114`, with nothing moved.
+The window arms it, asks it one move of 4 mm at a time, and keeps the record of the run (ADR-025, point 20), in `worldbolt.app.armed`. It passes on that it is alive only when its page asks and its loop turns. On 2026-12-27, on an imitated arm
+and on one machine, the window was held still five times during a move: the arm was stopped 0.79 to 0.98 s later, for a limit of 1 s after the last word.
+
+![An imitated arm, armed and moving, in the window: its place, where it is sent, and the band with the stop](../images/real-arm-armed.png)
+
+Still to be done before the first move: on the bench, by the author, the answer to `M895` beside that of `M114`, with nothing moved.

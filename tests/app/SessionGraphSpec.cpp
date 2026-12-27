@@ -26,6 +26,7 @@ import worldbolt.app.shown;
 import worldbolt.app.devices;
 import worldbolt.arm;
 import worldbolt.app.arm;
+import worldbolt.app.armed;
 import worldbolt.app.realarm;
 import worldbolt.app.latentview;
 import worldbolt.app.videoview;

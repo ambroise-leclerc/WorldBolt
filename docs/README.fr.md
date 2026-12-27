@@ -158,6 +158,13 @@ build-gcc/app/worldbolt --read-arm /dev/ttyACM0 --arm-would-go 0,310,0
 # Le même à côté d'une session, dans la fenêtre : une vue à lui, relue quand vous le demandez (ADR-025)
 build-gcc/app/worldbolt --view --read-arm /dev/ttyACM0 --arm-would-go 0,310,0
 
+# CECI PEUT DÉPLACER UN VRAI BRAS. Seulement devant lui, son interrupteur à portée de main : c'est l'arrêt
+# d'urgence. Le programme qui le déplace se compile avec -DWORLDBOLT_ARM_MOVES=ON ; vous l'armez dans la
+# fenêtre, pour une séance, et demandez un déplacement de 4 mm à la fois. Il n'a rencontré que des bras
+# imités (ADR-025, ADR-026)
+build-gcc/app/worldbolt --view --frames 0 --read-arm /dev/ttyACM0 \
+    --arm-program build-gcc/mover/worldbolt-arm --arm-record arm-run.txt
+
 # La page, dans votre navigateur (Entrée dans le terminal pour arrêter) ; avec des poids, elle
 # propose aussi le prédicteur appris
 build-gcc/app/worldbolt --ui --weights models/patch-predictor-v1.safetensors

@@ -8,8 +8,9 @@
 //       view shows where it says it is, seen from above and from the side, the box its first moves
 //       will have to stay in, and the moves that would lead to a place, which are not sent.
 //
-// Nothing here moves an arm: what reaches it is what `ArmReader` asks. The view is never that of
-// the simulated arm (`worldbolt.app.devices`), and says at its head that this one is real.
+// Nothing here moves an arm: what reaches it is what `ArmReader` asks. When a program that moves it was named, the
+// view also shows what that program says of it (`worldbolt.app.armed`), and it is not read while that program has its port.
+// The view is never that of the simulated arm (`worldbolt.app.devices`), and says at its head that this one is real.
 
 export module worldbolt.app.realarm;
 
@@ -18,6 +19,7 @@ import worldbolt.core;
 import worldbolt.arm;
 import worldbolt.compute.vulkan.backend;
 import worldbolt.app.arm;
+import worldbolt.app.armed;
 import worldbolt.app.shown;
 import worldbolt.app.devices;
 
@@ -31,6 +33,9 @@ struct RealArmShown {
     std::uint64_t readings{0};        ///< Those that are over, whether they went to their end or not.
     std::optional<ArmRead> last{};    ///< What the last one that is over gave.
     double secondsAgo{0.0};           ///< Since it was asked where it is, or since the reading was over when it did not say.
+    std::optional<ArmedShown> armed{}; ///< What the program that moves it says, when one was named.
+
+    [[nodiscard]] bool live() const noexcept { return armed && armed->live(); }
 };
 
 /// Reads a real arm when it is asked, and keeps what the last reading gave. The one who asks does not wait.
@@ -39,7 +44,8 @@ public:
     /// Opens the way to the arm for one reading, which closes it.
     using Opens = std::function<Result<ArmReader>()>;
 
-    RealArm(std::string port, std::optional<ArmPlace> toward, Opens opens) : opens_{std::move(opens)} {
+    /// `armed` is what moves it, or nothing: it then cannot be armed.
+    RealArm(std::string port, std::optional<ArmPlace> toward, Opens opens, ArmedArm* armed = nullptr) : opens_{std::move(opens)}, armed_{armed} {
         shown_.port = std::move(port);
         shown_.toward = toward;
     }
@@ -48,9 +54,31 @@ public:
     /// A reading that runs ends first: each of its waits is bounded.
     ~RealArm() = default;
 
-    /// Starts a reading. False when one runs: the arm is not asked twice at once.
+    [[nodiscard]] ArmedArm* moves() const noexcept { return armed_; }
+
+    /// Arms it, by the program that moves it. Not while it is read: its port is for one alone.
+    [[nodiscard]] Result<void> arm() {
+        const std::lock_guard asking{asking_};
+        if (armed_ == nullptr) {
+            return fail(ErrorCode::InvalidArgument, "no program that moves the arm was named: it cannot be armed");
+        }
+        if (shown().reading) {
+            return fail(ErrorCode::InvalidArgument, "the real arm is being read: it is armed after that");
+        }
+        auto armed = armed_->arm();
+        if (armed) {
+            const std::lock_guard lock{mutex_};
+            shown_.last.reset(); // where it was before it was armed says nothing of where it is after
+        }
+        return armed;
+    }
+
+    /// Starts a reading. False when one runs, or when it is armed: the arm is not asked twice at once.
     bool read() {
         const std::lock_guard asking{asking_};
+        if (armed_ != nullptr && armed_->shown().live()) {
+            return false;
+        }
         {
             const std::lock_guard lock{mutex_};
             if (shown_.reading) {
@@ -77,6 +105,9 @@ public:
     [[nodiscard]] RealArmShown shown() const {
         const std::lock_guard lock{mutex_};
         RealArmShown now = shown_;
+        if (armed_ != nullptr) {
+            now.armed = armed_->shown();
+        }
         if (now.last) {
             now.secondsAgo = std::chrono::duration<double>(std::chrono::steady_clock::now() - since_).count();
         }
@@ -85,6 +116,7 @@ public:
 
 private:
     Opens opens_;
+    ArmedArm* armed_;
     std::mutex asking_;
     mutable std::mutex mutex_;
     RealArmShown shown_;                          ///< Under the mutex.
@@ -98,9 +130,30 @@ private:
 /// The lines of a real arm: what it said, when, and everything that was sent to it.
 [[nodiscard]] std::vector<std::pair<std::string, std::string>> realArmRows(const RealArmShown& arm) {
     std::vector<std::pair<std::string, std::string>> rows;
-    rows.emplace_back("Arm", std::format("at {}: a real one. It is read and not moved, and it is not armed: this program has no command that moves it", arm.port));
+    if (!arm.armed) {
+        rows.emplace_back("Arm", std::format("at {}: a real one. It is read and not moved, and it is not armed: this program has no command that moves it", arm.port));
+    } else {
+        const ArmedShown& armed = *arm.armed;
+        rows.emplace_back("Arm", std::format("at {}: a real one, {}. What moves it is another program, which holds the limits; this one asks it", arm.port, armedInWords(armed.is)));
+        if (armed.live()) {
+            rows.emplace_back("Place", armed.place ? std::format("X{:.2f} Y{:.2f} Z{:.2f} mm, as its sensors last said", armed.place->x, armed.place->y, armed.place->z) : std::string{"not said yet"});
+            if (armed.toward) {
+                rows.emplace_back("Going to", std::format("X{:.2f} Y{:.2f} Z{:.2f}, sent with F10: about 24 s if F is in mm/min, as the source of its firmware says, and under a second if it is in mm/s, as its manual says", armed.toward->x, armed.toward->y, armed.toward->z));
+            }
+        }
+        if (!armed.last.empty()) {
+            rows.emplace_back("Last move", armed.last);
+        }
+        if (!armed.live() && armed.runs != 0) {
+            rows.emplace_back("Stopped", armed.stopped + (armed.cutPower ? ". CUT ITS POWER: that it stopped is not known" : ""));
+        }
+        rows.emplace_back("Kept in", armed.record + ": everything that is sent, received, refused or asked, with its time");
+        if (armed.live()) {
+            return rows; // what a reading gave before is of no use while it moves
+        }
+    }
     if (!arm.last) {
-        rows.emplace_back("Read", arm.reading ? "it is being asked, for the first time" : "not yet");
+        rows.emplace_back("Read", arm.reading ? "it is being asked" : arm.armed && arm.armed->runs != 0 ? "not since it was armed: where it is now is not known" : "not yet");
         return rows;
     }
     const ArmRead& read = *arm.last;
@@ -179,10 +232,12 @@ private:
         words("a real arm, read and not moved\nthis view is too small to draw it: enlarge it", where.x + 8.0F, where.y + 8.0F, where.x + where.width - 8.0F, where.y + where.height - 8.0F);
         return drawing;
     }
-    const std::optional<ArmPlace> place = arm.last ? arm.last->place : std::nullopt;
+    const bool live = arm.live();
+    const std::optional<ArmPlace> place = live ? arm.armed->place : arm.last ? arm.last->place : std::nullopt;
     const bool stopped = arm.last && arm.last->stopped;
-    words(std::format("a real arm at {}: read, not moved, not armed\n{}", arm.port,
-                      !arm.last     ? std::string{arm.reading ? "it is being asked where it is" : "not read yet"}
+    words(live ? std::format("a real arm at {}: {}\n{}", arm.port, armedInWords(arm.armed->is), arm.armed->toward ? "where its sensors say it is, and where it is sent" : "where its sensors say it is")
+               : std::format("a real arm at {}: read, {}not armed\n{}", arm.port, arm.armed ? "" : "not moved, ",
+                      !arm.last     ? arm.reading ? std::string{"it is being asked where it is"} : arm.armed && arm.armed->runs != 0 ? "it was stopped: " + arm.armed->stopped : std::string{"not read yet"}
                       : arm.reading ? std::format("read {}; it is being asked again", agoInWords(arm.secondsAgo))
                       : stopped     ? std::format("the reading of {} was stopped: its lines say why", agoInWords(arm.secondsAgo))
                                     : std::format("where it said it was, {}", agoInWords(arm.secondsAgo))),
@@ -191,7 +246,11 @@ private:
         return drawing;
     }
     std::vector<ArmPlace> path;
-    if (arm.toward && !stopped) {
+    if (live) {
+        if (arm.armed->toward) {
+            path.push_back(*arm.armed->toward);
+        }
+    } else if (arm.toward && !stopped) {
         if (const auto moves = movesToward(*place, *arm.toward); moves) {
             for (const MoveShown& move : *moves) {
                 path.push_back(move.to);
@@ -238,7 +297,7 @@ private:
     dot(beside(place->y, place->z), 5.0F, 0.0F, DeviceColours::tip);
     words("from above: its base is further down", where.x + pad, bottom + 2.0F, split - 4.0F, bottom + 20.0F);
     words("from the side: its base is further left", split + 4.0F, bottom + 2.0F, where.x + where.width - pad, bottom + 20.0F);
-    words(std::format("white: the place, {}{}", ArmLimits::holds(*place) ? "in the box of its first moves" : "out of the box of its first moves", path.empty() ? "" : "; hollow amber: moves that are not sent"), where.x + pad, bottom + 20.0F,
+    words(std::format("white: the place, {}{}", ArmLimits::holds(*place) ? "in the box of its first moves" : "out of the box of its first moves", path.empty() ? "" : live ? "; hollow amber: where it is sent" : "; hollow amber: moves that are not sent"), where.x + pad, bottom + 20.0F,
           where.x + where.width - pad, where.y + where.height - 4.0F);
     return drawing;
 }

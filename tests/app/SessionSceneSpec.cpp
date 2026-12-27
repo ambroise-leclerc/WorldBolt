@@ -28,6 +28,7 @@ import worldbolt.app.shown;
 import worldbolt.app.devices;
 import worldbolt.arm;
 import worldbolt.app.arm;
+import worldbolt.app.armed;
 import worldbolt.app.realarm;
 import worldbolt.app.latentview;
 import worldbolt.app.videoview;
@@ -946,6 +947,140 @@ const speclab::Register besideARealArm{"The scene shows a real arm beside a sess
             Assertions::assertTrue((*own)[at] > 240 && (*own)[at + 1] > 240 && (*own)[at + 2] > 240, "white, where it says it is");
             scene.closed("realarm");
             Assertions::assertTrue(scene.detached().empty() && *asked == 8, "closing its window brings it back, and asks it nothing");
+        })
+        .Execute();
+}};
+
+/// Arms at once, and takes what it is told.
+class ImitatedProgram final : public ArmProgram {
+public:
+    struct Heard {
+        std::mutex mutex;
+        std::vector<std::string> lines;
+        std::deque<std::string> says;
+        std::atomic<bool> ends{false}; ///< Without a word.
+        [[nodiscard]] std::ptrdiff_t count(std::string_view line) {
+            const std::lock_guard lock{mutex};
+            return std::ranges::count(lines, line);
+        }
+    };
+    explicit ImitatedProgram(std::shared_ptr<Heard> heard) : heard_{std::move(heard)} {}
+    [[nodiscard]] bool tell(std::string_view line) override {
+        const std::lock_guard lock{heard_->mutex};
+        heard_->lines.emplace_back(line);
+        const std::string when = "2026-12-27T10:00:00.123Z ";
+        if (line == "arm pen") {
+            heard_->says.insert(heard_->says.end(), {when + "sending M895", when + "received X:0.00 Y:300.00 Z:10.00", when + "armed X0.00 Y300.00 Z10.00"});
+        } else if (line == "stop") {
+            heard_->says.push_back(when + "stopped: it was asked to; M410 was sent and answered");
+            ended_ = true;
+        }
+        return true;
+    }
+    void leave() override { ended_ = true; }
+    [[nodiscard]] Said said(std::chrono::milliseconds) override {
+        {
+            const std::lock_guard lock{heard_->mutex};
+            if (!heard_->says.empty()) {
+                Said next{.line = heard_->says.front()};
+                heard_->says.pop_front();
+                return next;
+            }
+            if (ended_ || heard_->ends) { // once all it said was taken
+                return {.ended = true};
+            }
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds{1});
+        return {};
+    }
+
+private:
+    std::shared_ptr<Heard> heard_;
+    std::atomic<bool> ended_{false};
+};
+
+const speclab::Register armsARealArm{"In the scene a real arm is armed by a person alone, watched while it is, and stopped before anything else", "app,integration", [] {
+    return speclab::Test("APP-WINDOW-026")
+        .Then("it is armed once three things were said, offers one move at a time and nothing else of the session meanwhile, is said in every window with its stop, and stops when it is asked or when the session is paused", [] {
+            Options options;
+            options.source = SourceKind::Simulated;
+            options.geometry = {64, 64};
+            options.frames = 0;
+            const auto conductor = conducting(options);
+            if (!conductor) {
+                return;
+            }
+            Places places{{}};
+            const TempFile record{"arm-run"};
+            const auto heard = std::make_shared<ImitatedProgram::Heard>();
+            ArmedArm armed{record.path(), [heard]() -> Result<std::unique_ptr<ArmProgram>> { return std::make_unique<ImitatedProgram>(heard); }};
+            const auto asked = std::make_shared<std::atomic<int>>(0);
+            const auto opens = [asked]() -> Result<ArmReader> { return ArmReader{std::make_shared<ImitatedLink>(asked), std::chrono::milliseconds{0}}; };
+            {
+                RealArm only{"/dev/imitated", std::nullopt, opens};
+                const SessionScene scene{*conductor, places, nullptr, false, nullptr, {}, nullptr, 0, &only};
+                scene.placeInset("realarm", true, 0.4, 0.4, 0.6, 0.6);
+                Assertions::assertTrue(!described(scene, "realarm:arm") && !scene.act("realarm:arm", "").has_value() && !scene.act("realarm:go:up", "").has_value() && !scene.guarded(true), "without a program that moves it, it cannot be armed");
+            }
+            RealArm arm{"/dev/imitated", std::nullopt, opens, &armed};
+            const SessionScene scene{*conductor, places, nullptr, false, nullptr, {}, nullptr, 0, &arm};
+            const auto waits = [](const auto& until) {
+                for (int i = 0; i < 5000 && !until(); ++i) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds{1});
+                }
+                return until();
+            };
+            Assertions::assertTrue(!described(scene, "realarm:arm") && !scene.act("realarm:pen", "yes").has_value() && !scene.act("realarm:arm", "").has_value(), "nor while its view is closed");
+            scene.placeInset("realarm", true, 0.4, 0.4, 0.6, 0.6);
+            Assertions::require(waits([&] { return !arm.shown().reading; }), "it is read");
+            const auto arms = [&] {
+                for (const std::string id : {"realarm:pen", "realarm:clear", "realarm:power"}) {
+                    Assertions::require(controlOf(scene, id).value.empty() && !controlOf(scene, "realarm:arm").enabled && !scene.act("realarm:arm", "").has_value(), "before {} is said, it is not armed", id);
+                    Assertions::require(controlOf(scene, "realarm:arm").label.contains("say the three things first"), "and why is said");
+                    Assertions::require(scene.act(id, "yes").has_value(), "{} is said", id);
+                }
+                Assertions::require(controlOf(scene, "realarm:arm").enabled && scene.act("realarm:arm", "").has_value() && waits([&] { return armed.shown().is == ArmedIs::Armed; }), "then it is armed");
+                Assertions::require(std::ranges::none_of(scene.controls(), &window::Control::enabled) && waits([&] { return !armed.shown().fresh; }), "and offers no move at once, where a pointer may press twice");
+            };
+            arms();
+            const auto readings = asked->load();
+            const auto controls = scene.controls();
+            Assertions::assertTrue(controls.size() == 6 && std::ranges::all_of(controls, [](const window::Control& control) { return control.id.starts_with("realarm:go:") && control.choices.empty(); }), "only its moves are offered, as buttons: an open list would take the key that stops it");
+            Assertions::assertTrue(!scene.act("run", "").has_value() && !scene.act("realarm:read", "").has_value() && !scene.act("takeout:realarm", "").has_value() && *asked == readings && !conductor->state().paused, "nothing else is done meanwhile, and it is not read");
+            const auto guarded = scene.guarded(false);
+            Assertions::require(guarded && guarded->id == "realarm:stop" && guarded->words.contains("ARMED") && guarded->words.contains("power switch") && guarded->unheard.contains("CUT THE POWER"), "every window says it, with its stop");
+            Assertions::assertTrue(heard->count("alive") == 0, "a window that only shows it is no sign that it is watched");
+            scene.turned();
+            Assertions::assertTrue(scene.guarded(true).has_value() && heard->count("alive") == 1, "the first window is");
+            const auto view = [&] {
+                const auto insets = scene.insets();
+                return *std::ranges::find(insets, std::string{"realarm"}, &window::Inset::id);
+            };
+            Assertions::assertTrue(view().note == "real: ARMED, still" && scene.drawToHost("", 1100, 800).has_value() && view().captions.front().text.contains("ARMED") && !view().captions.front().text.contains("not armed"), "its view says that it is armed");
+            Assertions::require(controlOf(scene, "realarm:go:up").label.contains("Z14.00") && scene.act("realarm:go:up", "").has_value() && heard->count("go 0.00 300.00 14.00") == 1, "a move is asked where its button says");
+            Assertions::assertTrue(!scene.act("realarm:go:up", "").has_value() && std::ranges::none_of(scene.controls(), &window::Control::enabled) && view().note == "real: ARMED, MOVING", "and no other until it is over");
+            scene.placeInset("realarm", false, 0.0, 0.0, 0.0, 0.0);
+            Assertions::require(scene.act("realarm:stop", "").has_value() && waits([&] { return !armed.shown().live(); }) && heard->count("stop") == 1, "it is stopped, its view folded or not");
+            Assertions::assertTrue(!scene.guarded(true) && described(scene, "run"), "the session is offered again");
+            scene.placeInset("realarm", true, 0.4, 0.4, 0.6, 0.6);
+            Assertions::assertTrue(std::ranges::any_of(view().rows, [](const window::Row& row) { return row.label == "Read" && row.value.contains("not since it was armed"); }), "where it was before it was armed is no longer shown");
+
+            arms();
+            conductor->pause(true);
+            static_cast<void>(scene.guarded(true));
+            Assertions::require(waits([&] { return !armed.shown().live(); }) && heard->count("stop") == 2, "a session that is paused stops it");
+            for (const std::string id : {"realarm:pen", "realarm:clear", "realarm:power"}) {
+                Assertions::require(scene.act(id, "yes").has_value(), "{} is said", id);
+            }
+            Assertions::assertTrue(!controlOf(scene, "realarm:arm").enabled && controlOf(scene, "realarm:arm").label.contains("paused") && !scene.act("realarm:arm", "").has_value(), "and it is not armed while it is paused");
+
+            conductor->pause(false);
+            Assertions::require(scene.act("realarm:arm", "").has_value() && waits([&] { return armed.shown().is == ArmedIs::Armed; }), "it runs again, and the arm is armed");
+            heard->ends = true;
+            Assertions::require(waits([&] { return !armed.shown().live(); }), "its program ends without a word");
+            const auto warned = scene.guarded(false);
+            Assertions::require(warned && warned->id == "realarm:cut" && !warned->key && warned->words.contains("CUT THE POWER") && controlOf(scene, "realarm:arm").label.contains("cut its power first"), "every window says to cut its power, and no key takes that away");
+            Assertions::assertTrue(scene.act("realarm:cut", "").has_value() && !scene.guarded(false), "until the person says that they did");
         })
         .Execute();
 }};
