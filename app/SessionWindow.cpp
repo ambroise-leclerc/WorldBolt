@@ -21,6 +21,9 @@ import worldbolt.app.engine;
 import worldbolt.app.compared;
 import worldbolt.app.shown;
 import worldbolt.app.devices;
+import worldbolt.arm;
+import worldbolt.app.arm;
+import worldbolt.app.realarm;
 import worldbolt.app.latentview;
 import worldbolt.app.videoview;
 import worldbolt.app.modelview;
@@ -55,6 +58,26 @@ int runWindow(const Options& options) {
             return 1;
         }
         run = std::move(*read);
+    }
+    // A real arm beside the session (ADR-025). What cannot be read of its place asked for is said at once. The scene reads it when its view opens: a window that does not open leaves it alone.
+    std::optional<RealArm> realArm;
+    if (!options.readArm.empty()) {
+        std::optional<ArmPlace> toward;
+        if (options.armWouldGo) {
+            const auto place = armPlaceNamed(*options.armWouldGo);
+            if (!place) {
+                std::println(std::cerr, "worldbolt: {}: {}", toString(place.error().code), place.error().message);
+                return 1;
+            }
+            toward = *place;
+        }
+        realArm.emplace(options.readArm.string(), toward, [port = options.readArm]() -> Result<ArmReader> {
+            auto link = openArm(port);
+            if (!link) {
+                return std::unexpected(link.error());
+            }
+            return ArmReader{std::move(*link)};
+        });
     }
     // The engine always tells what it does here: the window shows it.
     auto made = Conductor::create(options, std::make_shared<EventStream>());
@@ -116,9 +139,13 @@ int runWindow(const Options& options) {
                      options.trainOutput.string());
     }
     SessionScene scene{conductor, places, machine ? &*machine : nullptr, options.detachSource, training ? &*training : nullptr, options.saveExperiment,
-                       run ? &*run : nullptr, static_cast<std::size_t>(options.eventsStep.value_or(1) - 1)};
+                       run ? &*run : nullptr, static_cast<std::size_t>(options.eventsStep.value_or(1) - 1), realArm ? &*realArm : nullptr};
     if (run) {
         std::println("run         {} whole steps read from {}, shown beside the session", run->steps.size(), run->file.string());
+    }
+
+    if (realArm) {
+        std::println("real arm    {}: read once when its view opens, then when the window is asked. It is not moved: this program has no command that moves it", options.readArm.string());
     }
 
     const StreamDescription stream = conductor.with().stream;

@@ -26,6 +26,9 @@ import worldbolt.app.engine;
 import worldbolt.app.compared;
 import worldbolt.app.shown;
 import worldbolt.app.devices;
+import worldbolt.arm;
+import worldbolt.app.arm;
+import worldbolt.app.realarm;
 import worldbolt.app.latentview;
 import worldbolt.app.videoview;
 import worldbolt.app.modelview;
@@ -851,6 +854,98 @@ const speclab::Register hasItsArm{"The scene of a session with the simulated arm
             const auto arm = scene.figures("arm");
             Assertions::assertTrue(!arm.empty() && std::ranges::all_of(arm, [](const window::Row& row) { return !row.from.empty(); }),
                                    "the lines of the window of the arm say where they come from");
+        })
+        .Execute();
+}};
+
+/// Answers as an arm at its origin does, and keeps what it was asked.
+class ImitatedLink final : public ArmLink {
+public:
+    explicit ImitatedLink(std::shared_ptr<std::atomic<int>> asked) : asked_{std::move(asked)} {}
+    [[nodiscard]] Result<void> ask(ArmQuestion question) override {
+        ++*asked_;
+        lines_ = question == ArmQuestion::Position ? std::deque<std::string>{"X:0.00 Y:300.00 Z:0.00 E:0.00", "DEXARM", "ok"} : std::deque<std::string>{std::string{wordsOf(question)} + " answered", "ok"};
+        return {};
+    }
+    [[nodiscard]] Result<std::optional<std::string>> line(std::chrono::milliseconds) override {
+        if (lines_.empty()) {
+            return std::nullopt;
+        }
+        std::string next = lines_.front();
+        lines_.pop_front();
+        return next;
+    }
+    [[nodiscard]] bool midLine() const noexcept override { return false; }
+
+private:
+    std::shared_ptr<std::atomic<int>> asked_;
+    std::deque<std::string> lines_;
+};
+
+const speclab::Register besideARealArm{"The scene shows a real arm beside a session, apart from a simulated one, and reads it when it is asked", "app,integration", [] {
+    return speclab::Test("APP-WINDOW-025")
+        .Then("without one there is no such view; with one its view is asked to be open, says that it is real and not moved, is read again by its control only, can be taken out, and the session measures the same", [] {
+            Options options;
+            options.source = SourceKind::Simulated;
+            options.geometry = {64, 64};
+            options.frames = 0;
+            const auto plain = conducting(options);
+            if (!plain) {
+                return;
+            }
+            Places places{{}};
+            {
+                const SessionScene scene{*plain, places, nullptr, false};
+                Assertions::assertTrue(!described(scene, "takeout:realarm") && !described(scene, "realarm:read") && !std::ranges::contains(insetIds(scene), std::string{"realarm"}) && !scene.act("realarm:read", "").has_value() && !scene.act("takeout:realarm", "").has_value(),
+                                       "a session without one has nothing of it");
+            }
+            const auto conductor = conducting(options);
+            Assertions::require(conductor != nullptr, "a second session is made as the first was");
+            const auto asked = std::make_shared<std::atomic<int>>(0);
+            RealArm arm{"/dev/imitated", ArmPlace{0.0, 304.0, 0.0}, [asked]() -> Result<ArmReader> { return ArmReader{std::make_shared<ImitatedLink>(asked), std::chrono::milliseconds{0}}; }};
+            const SessionScene scene{*conductor, places, nullptr, false, nullptr, {}, nullptr, 0, &arm};
+            const auto view = [&] {
+                const auto insets = scene.insets();
+                const auto found = std::ranges::find(insets, std::string{"realarm"}, &window::Inset::id);
+                Assertions::require(found != insets.end(), "the real arm is a view");
+                return *found;
+            };
+            const auto readings = [&](std::uint64_t count) {
+                for (int i = 0; i < 5000 && (arm.shown().reading || arm.shown().readings < count); ++i) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds{1});
+                }
+                return arm.shown().readings;
+            };
+            Assertions::assertTrue(view().title == "Real arm" && view().note == "real: read, not moved, not armed" && view().asked && view().captions.empty(), "it is named apart from the simulated one, and its view is asked to open");
+            Assertions::assertTrue(!described(scene, "realarm:read") && *asked == 0, "until its view is open, it is asked nothing");
+            scene.placeInset("realarm", false, 0.0, 0.0, 0.0, 0.0);
+            Assertions::assertTrue(*asked == 0 && !arm.shown().reading, "nor when it is said to be folded");
+            scene.placeInset("realarm", true, 0.4, 0.4, 0.6, 0.6);
+            Assertions::require(readings(1) == 1 && *asked == 4 && controlOf(scene, "realarm:read").label == "Read the real arm again", "its view, once open, reads it");
+            scene.placeInset("realarm", true, 0.3, 0.4, 0.6, 0.6);
+            Assertions::assertTrue(readings(1) == 1 && *asked == 4, "once: moving it asks nothing");
+            Assertions::require(scene.act("realarm:read", "").has_value() && readings(2) == 2 && *asked == 8, "its control reads it again");
+            beats(*conductor, 6);
+            beats(*plain, 6);
+            const auto pixels = scene.drawToHost("", 1100, 800);
+            Assertions::require(pixels.has_value(), "the scene is drawn with it");
+            const auto says = [](const std::vector<window::Row>& rows, std::string_view label, std::string_view part) { return std::ranges::any_of(rows, [&](const window::Row& row) { return row.label == label && row.value.contains(part); }); };
+            Assertions::assertTrue(says(view().rows, "Arm", "a real one") && says(view().rows, "Place", "X0.00 Y300.00 Z0.00") && says(view().rows, "Not sent", "G1 X0.00 Y304.00") && view().captions.front().text.contains("not moved, not armed"), "it says where it is, and what is not sent");
+            Assertions::assertTrue(*asked == 8 && arm.shown().readings == 2, "neither the session nor a drawing asks it anything");
+            Assertions::assertTrue(conductor->state().statistics.meanSquaredError == plain->state().statistics.meanSquaredError && conductor->state().steps == 6, "the session measures what it does without it");
+
+            Assertions::require(scene.act("takeout:realarm", "").has_value() && scene.detached().size() == 1 && scene.detached()[0].view == "realarm" && scene.detached()[0].title == "WorldBolt - the real arm, taken out" && scene.detached()[0].heading.contains("not moved"), "it can be taken out");
+            Assertions::assertTrue(view().captions.front().text.contains("the session does not reach it"), "and no link of the session goes to it");
+            // The place, in white, is drawn on the card in its own window: the middle of the box, from above.
+            const auto own = scene.drawToHost("realarm", 640, 400);
+            Assertions::require(own.has_value() && !scene.captions("realarm", 640, 400).empty() && says(scene.figures("realarm"), "Module", "what it was set to") && says(scene.facts("realarm"), "Real arm", "/dev/imitated"), "its window shows it");
+            const DeviceDrawing drawn = drawRealArm({0.0F, 0.0F, 640.0F, 400.0F}, arm.shown());
+            const auto tip = std::ranges::find(drawn.shapes, DeviceColours::tip, &VulkanBackend::Shape::colour);
+            Assertions::require(tip != drawn.shapes.end(), "the place is drawn");
+            const auto at = 4 * (static_cast<std::size_t>(0.5F * (tip->y0 + tip->y1)) * 640 + static_cast<std::size_t>(0.5F * (tip->x0 + tip->x1)));
+            Assertions::assertTrue((*own)[at] > 240 && (*own)[at + 1] > 240 && (*own)[at + 2] > 240, "white, where it says it is");
+            scene.closed("realarm");
+            Assertions::assertTrue(scene.detached().empty() && *asked == 8, "closing its window brings it back, and asks it nothing");
         })
         .Execute();
 }};

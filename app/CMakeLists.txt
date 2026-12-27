@@ -21,6 +21,7 @@ target_sources(worldbolt_app_support
             Run.cppm
             Shown.cppm
             Devices.cppm
+            RealArm.cppm
             LatentView.cppm
             ModelView.cppm
             Conductor.cppm

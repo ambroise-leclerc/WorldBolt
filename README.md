@@ -305,6 +305,9 @@ build-gcc/app/worldbolt --source camera --input /dev/video0 --view
 # elsewhere, which are not sent. Nothing here can move it; be beside it all the same (ADR-025)
 build-gcc/app/worldbolt --read-arm /dev/ttyACM0 --arm-would-go 0,310,0
 
+# The same beside a session, in the window: a view of its own, read again when you ask (ADR-025)
+build-gcc/app/worldbolt --view --read-arm /dev/ttyACM0 --arm-would-go 0,310,0
+
 # The page, in your browser (press Enter in the terminal to stop); with weights, it offers the
 # learned predictor too
 build-gcc/app/worldbolt --ui --weights models/patch-predictor-v1.safetensors

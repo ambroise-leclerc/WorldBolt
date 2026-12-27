@@ -140,7 +140,7 @@ const speclab::Register everyQuestion{"An arm is asked where it is and what it i
 
                 const auto& kept = reader.exchanges();
                 Assertions::require(kept.size() == 5, "what was heard and four answers are kept, not {}", kept.size());
-                Assertions::assertTrue(kept[0].sent.empty() && kept[0].received.size() == 3 && kept[1].sent == "M114" && kept[1].received.size() == 5, "with what was sent and every line that came");
+                Assertions::assertTrue(kept[0].sent.empty() && kept[0].received.size() == 3 && kept[1].sent == "M114" && kept[1].received.size() == 5 && kept[1].answered, "with what was sent and every line that came");
             }
             Assertions::assertEqual(std::string{"M114\nM2010\nM2011\nM888\n"}, arm.received()); // nothing when the port is closed
             Assertions::assertTrue(openArm(arm.port()).has_value(), "the port is free again");
@@ -294,7 +294,7 @@ const speclab::Register anAnswerAmiss{"After an answer that is missing or amiss,
             ArmReader reader{std::make_shared<Refusing>(), 0ms};
             Assertions::assertTrue(!reader.place().has_value() && !reader.place().has_value(), "the reading ends");
             const auto& kept = reader.exchanges();
-            Assertions::assertTrue(kept.size() == 2 && kept[1].sent == "M114" && !kept[1].whole, "with what was tried, once");
+            Assertions::assertTrue(kept.size() == 2 && kept[1].sent == "M114" && !kept[1].whole && !kept[1].answered, "with what was tried, once");
         })
         .Then("what is no serial port, and what is not there, are refused with the reason", [] {
             const test::TempFile file{"no-port"};

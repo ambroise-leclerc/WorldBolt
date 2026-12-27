@@ -119,8 +119,8 @@ struct Options {
     bool underLoad{false}; ///< With the probe, or for the view of the machine: each link between memories is measured again while the other logical processors compute.
     std::filesystem::path probeRead; ///< With the probe: a file whose storage is read directly.
     bool graph{false}; ///< Print the graph of the session, then stop: no frame is run.
-    std::filesystem::path readArm;           ///< The serial port of a real arm to read, then stop. It is never moved (ADR-025).
-    std::optional<std::string> armWouldGo{}; ///< Print the moves that would lead the arm there, which are not sent, then stop.
+    std::filesystem::path readArm;           ///< The serial port of a real arm to read, then stop; with --view, to show beside the session. It is never moved (ADR-025).
+    std::optional<std::string> armWouldGo{}; ///< Print the moves that would lead the arm there, which are not sent, then stop; with --view, show them.
     std::filesystem::path weightsInfo; ///< Print what this weights file holds, then stop.
     /// Score the video model of this weights file on clips of the source, in its latent space, then stop.
     std::filesystem::path videoAhead;
@@ -338,7 +338,9 @@ constexpr std::string_view usage =
     "  --read-arm DEVICE           ask a real arm at a serial port, such as /dev/ttyACM0, where it is and\n"
     "                              what it is, and print everything that was sent and received. It is not\n"
     "                              moved: this program holds no command that moves it. Be beside it all\n"
-    "                              the same: whether opening its port starts it again is not known\n"
+    "                              the same: whether opening its port starts it again is not known.\n"
+    "                              Used alone, or with --view: the window then has a view of it beside the\n"
+    "                              session, which reads it once, and again when it is asked\n"
     "  --arm-would-go X,Y,Z        print the moves that would lead the arm there, in millimetres, from\n"
     "                              where it says it is with --read-arm, from its origin without. None is\n"
     "                              sent\n"
@@ -1084,8 +1086,14 @@ template <typename Integer>
     if (options.adapter && !computesOnACard(options.backend) && !(options.bricks && std::ranges::any_of(*options.bricks, computesOnACard))) {
         return fail(ErrorCode::InvalidArgument, "--adapter is only used with --backend vulkan or vulkan-half, or with one of them in --bricks");
     }
-    if ((!options.readArm.empty() || options.armWouldGo) && arguments.size() != (!options.readArm.empty() && options.armWouldGo ? 4U : 2U)) {
-        return fail(ErrorCode::InvalidArgument, "--read-arm DEVICE and --arm-would-go X,Y,Z are used alone, or together: no session reaches a real arm");
+    if (options.view && options.armWouldGo && options.readArm.empty()) {
+        return fail(ErrorCode::InvalidArgument, "--arm-would-go is only used with --view when --read-arm names the arm it is shown for");
+    }
+    if (!options.readArm.empty() && (options.probe || options.graph || !options.encoderInfo.empty() || !options.videoAhead.empty())) {
+        return fail(ErrorCode::InvalidArgument, "--read-arm is not used with --probe, --graph, --encoder-info or --video-ahead: they open no window, and the arm would not be read");
+    }
+    if (!options.view && (!options.readArm.empty() || options.armWouldGo) && arguments.size() != (!options.readArm.empty() && options.armWouldGo ? 4U : 2U)) {
+        return fail(ErrorCode::InvalidArgument, "--read-arm DEVICE and --arm-would-go X,Y,Z are used alone, together, or with --view: no session reaches a real arm");
     }
     if (!options.weightsInfo.empty() && arguments.size() != 2) {
         return fail(ErrorCode::InvalidArgument, "--weights-info FILE is used alone");

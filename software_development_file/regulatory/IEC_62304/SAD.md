@@ -17,6 +17,7 @@ flowchart TB
         conductor["worldbolt.app.conductor"]
         places["worldbolt.app.places"]
         devices["worldbolt.app.devices"]
+        realarm["worldbolt.app.realarm"]
         machineview["worldbolt.app.machineview"]
         sessionscene["SessionScene.hpp"]
         sessionwindow["SessionWindow.cpp"]
@@ -43,6 +44,9 @@ flowchart TB
     end
     probe["worldbolt.app.probe"]
     main --> probe
+    sessionscene --> realarm
+    realarm --> arm
+    realarm --> devices
     probe --> compute
     learned --> models
     learned --> filter
@@ -127,7 +131,7 @@ flowchart TB
 | `worldbolt.app.options` | Command line parsed into a value | core |
 | `worldbolt.app.engine` | Prepares a learned model for the machine: its program, the plan of each backend allowed, a measured step on each when the choice is the workshop's | core, compute, models, models.learned, options |
 | `worldbolt.app.probe` | The text of `worldbolt --probe` | core, compute |
-| `worldbolt.app.arm` | The text of `worldbolt --read-arm` and `--arm-would-go` | core, arm |
+| `worldbolt.app.arm` | What one reading of a real arm gave, and the text of `worldbolt --read-arm` and `--arm-would-go` | core, arm |
 | `worldbolt.app.workbench` | A session driven step by step, each step as 8-bit images | library, options |
 | `Interface.cpp` | Adapts a workbench to the interface boundary | workbench, `InterfaceBridge.hpp` |
 | `InterfaceServer.cpp` | Serves the page and its three functions | WebFront, `InterfaceBridge.hpp` |
@@ -137,6 +141,7 @@ flowchart TB
 | `worldbolt.app.conductor` | Conducts a session a window shows: its beats, its pause, its single steps, its restarts with the same model or another, the recordings asked from the window; keeps what is shown and the errors of the last steps | run, shown, engine |
 | `worldbolt.app.places` | Where the panels of a window were left, kept in a file of the user's configuration | core |
 | `worldbolt.app.devices` | The devices of an experiment as a window shows them: the view of the simulated arm, that of the recorder of a session, and what stands in the first window for a device that was taken out into a window of its own | core, robot, compute, shown |
+| `worldbolt.app.realarm` | A real arm in the window: its readings, on a thread of their own, and its view. It is no part of the session, which does not know it | core, arm, compute, app.arm, shown, devices |
 | `worldbolt.app.experiment` | An experiment as data: what defines a session as options of the command line, its file, the digests of what it reads and what it measured; a session run again from it | core, sinks, compute (sha256, splitplan), options |
 | `worldbolt.app.videoahead` | Scores a video model in its latent space on clips of a source, beside predictors that learn nothing | core, sources, terms, models.video, compute, options, engine, encoder |
 | `worldbolt.app.videophase` | Asks the tokens of a video model for the phase of the simulated cavity, by a straight line, beside the pixels they are made from | core, sources, sources.simulated, terms, models.video, compute, options, engine, encoder, latents, videoahead |

@@ -8,7 +8,11 @@ import std;
 import speclab;
 import worldbolt.core;
 import worldbolt.arm;
+import worldbolt.compute.vulkan.backend;
 import worldbolt.app.arm;
+import worldbolt.app.shown;
+import worldbolt.app.devices;
+import worldbolt.app.realarm;
 
 namespace {
 
@@ -57,13 +61,156 @@ const speclab::Register theReport{"What an arm said is printed with everything t
             Assertions::assertTrue(!read.text.contains("sent        G"), "no move is among what was sent");
 
             const auto amiss = app::armReport("/dev/imitated", ArmReader{std::make_shared<ListedLink>(std::map<ArmQuestion, std::vector<std::string>>{{ArmQuestion::Position, {"hello", "ok"}}}), std::chrono::milliseconds{0}}, ArmPlace{0.0, 308.0, 0.0});
-            Assertions::assertTrue(amiss.stopped.has_value() && amiss.text.contains("stopped") && amiss.text.contains("hello") && !amiss.text.contains("G1"), "what is not the arm is said to be, with what it answered, and no move is given for it");
+            Assertions::assertTrue(amiss.stopped.has_value() && amiss.text.contains("stopped") && amiss.text.contains("hello") && !read.text.contains("no whole answer") && !amiss.text.contains("G1"), "what is not the arm is said to be, with what it answered, and no move is given for it");
         })
         .Then("a place is three numbers, and anything else is refused", [] {
             Assertions::assertTrue(app::armPlaceNamed("0,310.5,-5").value_or(ArmPlace{}) == ArmPlace{0.0, 310.5, -5.0}, "it is read");
             for (const std::string_view wrong : {"", "0", "0,1", "0,1,", "0,1,2,3", "0,1,2 ", "a,1,2", "0,,2", "nan,1,2", "inf,1,2"}) {
                 Assertions::require(!app::armPlaceNamed(wrong).has_value(), "'{}' is not a place", wrong);
             }
+        })
+        .Execute();
+}};
+
+/// What an arm said, at a place, with the sentences of its answers.
+app::ArmRead readAt(ArmPlace place) {
+    return {.place = place, .firmware = "V9.9", .hardware = "V8.8", .module = "PEN", .exchanges = {{.sent = "", .received = {"wait"}}, {.sent = "M114", .received = {"X:0", "ok"}, .answered = true}}};
+}
+
+const speclab::Register theView{"The view of a real arm shows where it says it is, and moves that are not sent, on one scale", "app,unit", [] {
+    return speclab::Test("APP-ARM-002")
+        .Then("the place is drawn from above and from the side where its millimetres put it against the box; the moves are hollow and said not to be sent; the lines hold everything that was sent and received", [] {
+            const app::Area where{10.0F, 20.0F, 620.0F, 380.0F};
+            const app::RealArmShown arm{.port = "/dev/imitated", .toward = ArmPlace{0.0, 308.0, 0.0}, .readings = 1, .last = readAt({0.0, 300.0, 0.0}), .secondsAgo = 3.4};
+            const app::DeviceDrawing drawn = app::drawRealArm(where, arm);
+            std::vector<compute::VulkanBackend::Shape> tips;
+            std::vector<compute::VulkanBackend::Shape> hollow;
+            std::vector<compute::VulkanBackend::Shape> boxes;
+            for (const auto& shape : drawn.shapes) {
+                Assertions::require(std::min(shape.x0, shape.x1) >= where.x && std::max(shape.x0, shape.x1) <= where.x + where.width && std::min(shape.y0, shape.y1) >= where.y && std::max(shape.y0, shape.y1) <= where.y + where.height, "nothing leaves the view");
+                if (shape.colour == app::DeviceColours::tip) {
+                    tips.push_back(shape);
+                } else if (shape.colour == app::DeviceColours::commanded) {
+                    hollow.push_back(shape);
+                } else if (shape.colour == app::DeviceColours::line) {
+                    boxes.push_back(shape);
+                }
+            }
+            Assertions::require(tips.size() == 2 && boxes.size() == 2 && hollow.size() == 4, "a place and a box in each view, and two moves in each");
+            Assertions::assertTrue(std::ranges::all_of(hollow, [](const auto& shape) { return shape.outline > 0.0F; }), "a move that is not sent is hollow");
+            // From above, the place is the middle of a box of 60 mm; the last move is 8 mm in front of it, on the same scale.
+            const auto middleX = [](const auto& shape) { return 0.5F * (shape.x0 + shape.x1); };
+            const auto middleY = [](const auto& shape) { return 0.5F * (shape.y0 + shape.y1); };
+            const float millimetre = (boxes[0].x1 - boxes[0].x0) / 60.0F;
+            Assertions::assertTrue(std::abs(middleX(tips[0]) - middleX(boxes[0])) < 0.01F && std::abs(middleY(tips[0]) - middleY(boxes[0])) < 0.01F, "it is in the middle of the box from above");
+            Assertions::assertTrue(std::abs(middleY(tips[1]) - boxes[1].y1) < 0.01F && std::abs(middleX(tips[1]) - middleX(boxes[1])) < 0.01F && std::abs((boxes[1].x1 - boxes[1].x0) - 60.0F * millimetre) < 0.01F, "and at the foot of it from the side, on the same scale");
+            Assertions::assertTrue(std::abs((middleY(tips[0]) - middleY(hollow[2])) - 8.0F * millimetre) < 0.01F, "the last move is 8 mm in front");
+            const auto says = [](const app::DeviceDrawing& drawing, std::string_view label, std::string_view part) {
+                return std::ranges::any_of(drawing.rows, [&](const auto& line) { return line.first == label && line.second.contains(part); });
+            };
+            const auto told = [](const app::DeviceDrawing& drawing, std::string_view part) { return std::ranges::any_of(drawing.captions, [&](const app::Caption& caption) { return caption.text.contains(part); }); };
+            Assertions::assertTrue(told(drawn, "a real arm at /dev/imitated: read, not moved, not armed") && told(drawn, "where it said it was, 3 s ago") && told(drawn, "moves that are not sent"), "its words say what it is, when it was read, and what is not sent");
+            Assertions::assertTrue(says(drawn, "Arm", "a real one. It is read and not moved") && says(drawn, "Module", "PEN: what it was set to, and not what is mounted") && says(drawn, "Dry run", "2 moves, none of which is sent") && says(drawn, "Not sent", "G1 X0.00 Y308.00") &&
+                                       says(drawn, "Heard", "wait") && says(drawn, "Sent", "M114, answered in 0 ms: X:0 / ok") && says(drawn, "Box", "in the box") && !says(drawn, "Sent", "G"),
+                                   "and its lines everything that was sent, and nothing else");
+
+            // Wherever it says it is, it stays in the view: that of the arm that was read is under the box.
+            const app::DeviceDrawing out = app::drawRealArm(where, {.port = "p", .toward = ArmPlace{0.0, 308.0, 0.0}, .readings = 1, .last = readAt({35.09, 291.83, -19.24})});
+            Assertions::assertTrue(std::ranges::all_of(out.shapes, [&](const auto& shape) { return std::min(shape.x0, shape.x1) >= where.x && std::max(shape.y0, shape.y1) <= where.y + where.height; }), "it is drawn");
+            Assertions::assertTrue(told(out, "out of the box") && says(out, "Dry run", "refused") && !says(out, "Not sent", "G1") && std::ranges::none_of(out.shapes, [](const auto& shape) { return shape.colour == app::DeviceColours::commanded; }), "it is said to be out of the box, and no move is shown");
+        })
+        .Then("a reading that was stopped, or that is not over, draws no place it does not have, and says so", [] {
+            const app::Area where{0.0F, 0.0F, 620.0F, 380.0F};
+            app::ArmRead amiss{.exchanges = {{.sent = "M114", .received = {"hello"}, .whole = false}}};
+            amiss.stopped = Error{ErrorCode::Io, "the port is gone"};
+            const auto stopped = app::drawRealArm(where, {.port = "p", .readings = 1, .last = amiss});
+            Assertions::assertTrue(stopped.shapes.size() == 1 && stopped.captions.front().text.contains("was stopped: its lines say why") && stopped.rows[2].second.contains("the port is gone. Nothing more was sent to it") && stopped.rows.back().second == "M114, in part or not at all", "the reason is said and nothing is drawn");
+            // What was sent whole and was not answered to its end is not said to be answered.
+            for (const auto& [lines, part] : {std::pair{std::vector<std::string>{"Error:hot"}, "M2010, no whole answer in 0 ms: Error:hot"}, std::pair{std::vector<std::string>{}, "M2010, no whole answer in 0 ms: nothing came"}}) {
+                app::ArmRead cut{.exchanges = {{.sent = "M2010", .received = lines}}};
+                cut.stopped = Error{ErrorCode::Io, "it stopped"};
+                Assertions::assertEqual(std::string{part}, app::drawRealArm(where, {.port = "p", .readings = 1, .last = cut}).rows.back().second);
+            }
+            const auto first = app::drawRealArm(where, {.port = "p", .reading = true});
+            Assertions::assertTrue(first.shapes.size() == 1 && first.captions.front().text.contains("it is being asked where it is") && first.rows.size() == 2, "before its first answer, nothing is known");
+            const auto small = app::drawRealArm({0.0F, 0.0F, 200.0F, 100.0F}, {.port = "p", .readings = 1, .last = readAt({0.0, 300.0, 0.0})});
+            Assertions::assertTrue(small.shapes.size() == 1 && small.captions.front().text.contains("a real arm, read and not moved") && small.captions.front().text.contains("enlarge it"), "too small, it says so, and what it is");
+        })
+        .Execute();
+}};
+
+/// An arm that says where it is at once, and takes its time for the rest.
+class SlowLink final : public ArmLink {
+public:
+    static constexpr std::chrono::milliseconds each{100};
+    [[nodiscard]] Result<void> ask(ArmQuestion question) override {
+        if (question != ArmQuestion::Position) {
+            std::this_thread::sleep_for(each);
+        }
+        lines_ = question == ArmQuestion::Position ? std::deque<std::string>{"X:1.00 Y:300.00 Z:0.00 E:0.00", "DEXARM", "ok"} : std::deque<std::string>{"V", "ok"};
+        return {};
+    }
+    [[nodiscard]] Result<std::optional<std::string>> line(std::chrono::milliseconds) override {
+        if (lines_.empty()) {
+            return std::nullopt;
+        }
+        std::string next = lines_.front();
+        lines_.pop_front();
+        return next;
+    }
+    [[nodiscard]] bool midLine() const noexcept override { return false; }
+
+private:
+    std::deque<std::string> lines_;
+};
+
+const speclab::Register oneAtATime{"A real arm is asked once at a time, by whoever does not wait for it", "app,unit", [] {
+    return speclab::Test("APP-ARM-003")
+        .Then("the age of a place is counted from when the arm was asked for it, and not from the end of its other answers", [] {
+            app::RealArm arm{"/dev/imitated", std::nullopt, []() -> Result<ArmReader> { return ArmReader{std::make_shared<SlowLink>(), std::chrono::milliseconds{0}}; }};
+            Assertions::require(arm.read(), "it is asked");
+            for (int i = 0; i < 10000 && arm.shown().reading; ++i) {
+                std::this_thread::sleep_for(std::chrono::milliseconds{1});
+            }
+            const auto shown = arm.shown();
+            Assertions::require(shown.last && shown.last->place && !shown.last->stopped, "it answered");
+            Assertions::assertTrue(shown.secondsAgo >= std::chrono::duration<double>(3 * SlowLink::each).count(), "the three answers that follow the place are in its age");
+        })
+        .Then("asking again while it is being asked does nothing; what was read stays shown until the next is over; an arm whose port does not open is said not to have", [] {
+            std::atomic<int> opened{0};
+            std::binary_semaphore go{0};
+            app::RealArm arm{"/dev/imitated", std::nullopt, [&]() -> Result<ArmReader> {
+                                 go.acquire();
+                                 if (++opened == 2) {
+                                     return fail(ErrorCode::Io, "it was unplugged");
+                                 }
+                                 return ArmReader{std::make_shared<ListedLink>(std::map<ArmQuestion, std::vector<std::string>>{{ArmQuestion::Position, {"X:1.00 Y:300.00 Z:0.00 E:0.00", "DEXARM", "ok"}},
+                                                                                                                              {ArmQuestion::Firmware, {"V9.9", "ok"}},
+                                                                                                                              {ArmQuestion::Hardware, {"V8.8", "ok"}},
+                                                                                                                              {ArmQuestion::Module, {"PEN", "ok"}}}),
+                                                  std::chrono::milliseconds{0}};
+                             }};
+            const auto over = [&](std::uint64_t readings) {
+                for (const auto end = std::chrono::steady_clock::now() + std::chrono::seconds{10}; std::chrono::steady_clock::now() < end;) {
+                    if (const auto shown = arm.shown(); !shown.reading && shown.readings == readings) {
+                        return shown;
+                    }
+                    std::this_thread::sleep_for(std::chrono::milliseconds{1});
+                }
+                Assertions::require(false, "a reading ends");
+                return arm.shown();
+            };
+            Assertions::assertTrue(!arm.shown().reading && !arm.shown().last, "nothing is asked before it is asked for");
+            Assertions::require(arm.read() && !arm.read() && arm.shown().reading, "it is asked once");
+            go.release();
+            const auto first = over(1);
+            Assertions::assertTrue(first.last && first.last->place == ArmPlace{1.0, 300.0, 0.0} && first.last->module == "PEN" && !first.last->stopped && opened == 1, "what it said is kept");
+            Assertions::require(arm.read(), "and it is asked again");
+            Assertions::assertTrue(arm.shown().last && arm.shown().last->place.has_value(), "what it said stays shown meanwhile");
+            go.release();
+            const auto second = over(2);
+            Assertions::assertTrue(second.secondsAgo < 5.0, "its age is that of its end, since it said no place");
+            Assertions::assertTrue(second.last && !second.last->place && second.last->stopped && second.last->stopped->message == "it was unplugged", "and is not kept for a reading that failed");
         })
         .Execute();
 }};
