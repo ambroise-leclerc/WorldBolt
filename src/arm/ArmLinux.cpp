@@ -27,6 +27,8 @@ namespace worldbolt {
 namespace {
 
 constexpr std::size_t longestLine = 1024;
+/// What is read of what is still there once the time is over. More is a device that does not stop.
+constexpr std::size_t mostWaiting = 65536;
 
 /// Another program that has the device open, as the system tells this user: its number, or nothing. The programs of another user
 /// are not shown to this one, and are not found.
@@ -114,7 +116,7 @@ public:
 
     [[nodiscard]] Result<std::optional<std::string>> line(std::chrono::milliseconds patience) override {
         const auto until = std::chrono::steady_clock::now() + patience;
-        bool looked = false; // what is there already is read, even with no patience
+        std::size_t late = 0; // read once the time was over
         while (true) {
             if (const std::size_t end = pending_.find('\n'); end != std::string::npos) {
                 std::string whole = pending_.substr(0, end);
@@ -132,20 +134,24 @@ public:
             if (pending_.size() > longestLine) {
                 return fail(ErrorCode::Format, std::format("what is at '{}' sent {} bytes and no end of line", path_.string(), pending_.size()));
             }
-            if (looked && std::chrono::steady_clock::now() >= until) {
-                return std::nullopt; // whatever goes on coming, such as lines that hold nothing
-            }
-            looked = true;
             const auto left = std::chrono::ceil<std::chrono::milliseconds>(until - std::chrono::steady_clock::now());
             pollfd waited{.fd = file_, .events = POLLIN, .revents = 0};
             const int ready = ::poll(&waited, 1, static_cast<int>(std::max<std::int64_t>(0, left.count())));
             if (ready < 0 && errno != EINTR) {
                 return failed("cannot be waited for");
             }
+            const bool over = std::chrono::steady_clock::now() >= until;
+            if (ready == 0 && over) {
+                return std::nullopt; // and nothing is left in the port
+            }
             if (ready > 0) {
                 std::array<char, 256> bytes{};
                 const ssize_t count = ::read(file_, bytes.data(), bytes.size());
                 if (count > 0) {
+                    late += over ? static_cast<std::size_t>(count) : 0;
+                    if (late > mostWaiting) {
+                        return fail(ErrorCode::Format, std::format("what is at '{}' does not stop sending", path_.string()));
+                    }
                     pending_.append(bytes.data(), static_cast<std::size_t>(count));
                     continue;
                 }

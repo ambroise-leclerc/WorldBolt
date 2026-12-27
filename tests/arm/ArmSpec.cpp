@@ -159,6 +159,14 @@ const speclab::Register everyQuestion{"An arm is asked where it is and what it i
             std::this_thread::sleep_for(50ms);
             Assertions::assertTrue(reader.says(ArmQuestion::Firmware).value_or("") == "Firmware V2.4.4", "its firmware, and not the ok that came before");
             Assertions::assertEqual(std::size_t{4}, reader.exchanges().size());
+            // More than is read of the port at once, the first of it lines that hold nothing.
+            std::string blank;
+            for (int i = 0; i < 400; ++i) {
+                blank += "\r\n";
+            }
+            slow.say(blank + "ok\r\n");
+            std::this_thread::sleep_for(50ms);
+            Assertions::assertTrue(reader.says(ArmQuestion::Hardware).value_or("") == "Hardware V3.2", "nor one behind many lines that hold nothing");
 
             const ImitatedArm cut{asItAnswered, "sta"};
             Assertions::assertTrue(!readerOf(cut, 150ms).place().has_value() && cut.received().empty(), "nothing is sent in the middle of a line");
