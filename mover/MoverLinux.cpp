@@ -210,15 +210,26 @@ void serve(std::unique_ptr<Port> port, int in, int out) {
 
     std::string pending; // what the program that asks wrote and that was not looked at
     bool gone = false;
-    auto last = Mover::Clock::now(); // when a whole line came from it
+    // When a line came is not known, only that none was there at the last look: it is given the time of that look, the earliest it can
+    // have come, so that a wait for the arm never makes the program that asks look alive for longer than it was.
+    auto empty = Mover::Clock::now();
+    auto last = empty;
     // Takes what is there, without waiting for more than `patience`.
     const auto take = [&](int patience) {
-        for (pollfd waited{.fd = in, .events = POLLIN, .revents = 0}; !gone && pending.size() <= longestLine && ::poll(&waited, 1, patience) == 1; patience = 0) {
+        while (!gone && pending.size() <= longestLine) {
+            pollfd waited{.fd = in, .events = POLLIN, .revents = 0};
+            const int ready = ::poll(&waited, 1, std::exchange(patience, 0));
+            if (ready == 0) {
+                empty = Mover::Clock::now();
+            }
+            if (ready != 1) {
+                return;
+            }
             std::array<char, 256> bytes{};
             const ssize_t count = ::read(in, bytes.data(), bytes.size());
             gone = count == 0 || (count < 0 && errno != EAGAIN && errno != EINTR);
             if (std::ranges::contains(bytes.begin(), bytes.begin() + std::max<ssize_t>(count, 0), '\n')) {
-                last = Mover::Clock::now(); // a line that has no end says nothing
+                last = empty; // a line that has no end says nothing
             }
             pending.append(bytes.data(), static_cast<std::size_t>(std::max<ssize_t>(count, 0)));
         }

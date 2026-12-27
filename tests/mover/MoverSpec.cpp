@@ -545,6 +545,46 @@ const speclab::Register throughAPort{"Through a serial port, the program that mo
                 }
             }
         })
+        .Then("a sign of life that comes while the arm is slow to answer counts from when it came at the latest, and not from when it was read", [] {
+            /// Answers as it should, half a second late the first time its sensors are asked.
+            class Slow final : public Port {
+            public:
+                Slow(std::shared_ptr<Imitated> arm, std::function<void()> stopped) : port_{std::move(arm)}, stopped_{std::move(stopped)} {}
+                [[nodiscard]] std::expected<void, std::string> ask(Question question) override {
+                    if (question == Question::Sensors && std::exchange(first_, false)) {
+                        std::this_thread::sleep_for(450ms);
+                    }
+                    return port_.ask(question);
+                }
+                [[nodiscard]] std::expected<void, std::string> move(const Step& step) override { return port_.move(step); }
+                [[nodiscard]] std::expected<void, std::string> stop() override {
+                    stopped_();
+                    return port_.stop();
+                }
+                [[nodiscard]] std::expected<std::optional<std::string>, std::string> line(std::chrono::milliseconds patience) override { return port_.line(patience); }
+
+            private:
+                ImitatedPort port_;
+                std::function<void()> stopped_;
+                bool first_{true};
+            };
+            std::array<int, 2> asks{};
+            std::array<int, 2> says{};
+            Assertions::require(::pipe2(asks.data(), O_CLOEXEC) == 0 && ::pipe2(says.data(), O_CLOEXEC) == 0, "pipes must open");
+            Mover::Clock::time_point stopped{};
+            const auto start = Mover::Clock::now();
+            {
+                const std::jthread program{[&] { serve(std::make_unique<Slow>(std::make_shared<Imitated>(), [&] { stopped = Mover::Clock::now(); }), asks[0], says[1]); }};
+                static_cast<void>(::write(asks[1], "arm pen\n", 8));
+                std::this_thread::sleep_for(100ms);
+                static_cast<void>(::write(asks[1], "alive\n", 6));
+            }
+            const auto after = std::chrono::duration_cast<std::chrono::milliseconds>(stopped - start);
+            Assertions::require(after > 900ms && after < 1300ms, "it stops a second after the last sign, at 100 ms, and not after {}", after);
+            for (const int file : {asks[0], asks[1], says[0], says[1]}) {
+                ::close(file);
+            }
+        })
         .Then("a line that never ends does not keep the one that writes it alive, however long it goes on", [] {
             const Terminal arm;
             std::array<int, 2> asks{};
