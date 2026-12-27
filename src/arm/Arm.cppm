@@ -107,6 +107,12 @@ struct ArmExchange {
     return ArmPlace{.x = *x, .y = *y, .z = *z};
 }
 
+/// Whether a line is one in which firmware of that kind says that something is wrong: "Error:..." or "!!", whatever comes after it, an "ok" included.
+[[nodiscard]] bool saysAnError(std::string_view line) {
+    static constexpr std::string_view error = "error";
+    return line.starts_with("!!") || (line.size() >= error.size() && std::ranges::equal(line.substr(0, error.size()), error, {}, [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; }));
+}
+
 /// Asks an arm the questions of the list, one at a time. The first is where it is: its answer names the arm, and no other question
 /// is sent before one did. After an answer that is missing, refused or not understood, nothing more is ever sent.
 class ArmReader {
@@ -204,6 +210,9 @@ private:
             exchanges_.back().took = std::chrono::steady_clock::now() - start;
             if (asked && line->value().contains("nknown command")) {
                 return stop(ErrorCode::Unsupported, std::format("the arm does not know {}", sent));
+            }
+            if (saysAnError(**line)) {
+                return stop(ErrorCode::Io, std::format("the arm says an error{}: {}", asked ? std::format(" when it is asked {}", sent) : " before anything was asked", **line));
             }
             if (asked && (**line == "ok" || line->value().starts_with("ok "))) {
                 std::vector<std::string> answer = exchanges_.back().received;

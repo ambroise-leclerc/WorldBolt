@@ -165,6 +165,8 @@ const speclab::Register anAnswerAmiss{"After an answer that is missing or amiss,
             const std::array cases{
                 Case{"another machine that takes G-code", "X:0.00 Y:0.00 Z:0.00 E:0.00 Count X:0 Y:0 Z:0\r\nok\r\n", ErrorCode::Unsupported},
                 Case{"a modem", "ERROR\r\n", ErrorCode::Io},
+                Case{"an error, then a place", "Error:Printer halted. kill() called!\r\n" + asTheMakerSays.at("M114"), ErrorCode::Io},
+                Case{"a fault, then a place", "!! fault\r\n" + asTheMakerSays.at("M114"), ErrorCode::Io},
                 Case{"one that does not know it", "echo:Unknown command: \"M114\"\r\nok\r\n", ErrorCode::Unsupported},
                 Case{"no place", "DEXARM Theta A:1 B:2 C:3\r\nX:nan Y:300.00 Z:0.00\r\nX:1.0 Y:2.0\r\nok\r\n", ErrorCode::Format},
                 Case{"no end", "X:0.00 Y:300.00 Z:0.00 E:0.00\r\nDEXARM Theta A:1 B:2 C:3\r\n", ErrorCode::Io},
@@ -189,6 +191,18 @@ const speclab::Register anAnswerAmiss{"After an answer that is missing or amiss,
             Assertions::assertTrue(reader.place().has_value(), "it is the arm");
             Assertions::assertTrue(!reader.says(ArmQuestion::Firmware).has_value() && !reader.says(ArmQuestion::Hardware).has_value() && !reader.place().has_value(), "then it falls silent");
             Assertions::assertEqual(std::string{"M114\nM2010\n"}, arm.received());
+        })
+        .Then("an error in the answer to a later question ends the reading too, though the answer ends as another; and one said before anything was asked leaves nothing to be sent", [] {
+            const ImitatedArm later{{{"M114", asTheMakerSays.at("M114")}, {"M2010", "Error: command failed\r\nok\r\n"}}};
+            ArmReader reader = readerOf(later);
+            Assertions::assertTrue(reader.place().has_value(), "it is the arm");
+            const auto said = reader.says(ArmQuestion::Firmware);
+            Assertions::require(!said.has_value() && said.error().message.contains("command failed"), "the error is given as one");
+            Assertions::assertTrue(!reader.says(ArmQuestion::Hardware).has_value(), "and nothing more is asked");
+            Assertions::assertEqual(std::string{"M114\nM2010\n"}, later.received());
+
+            const ImitatedArm before{asTheMakerSays, "Error:MINTEMP triggered\r\n"};
+            Assertions::assertTrue(!readerOf(before).place().has_value() && before.received().empty(), "an arm that starts with an error is asked nothing");
         })
         .Then("what is no serial port, and what is not there, are refused with the reason", [] {
             const test::TempFile file{"no-port"};
