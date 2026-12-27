@@ -28,6 +28,8 @@ struct Imitated {
     std::string mute;                ///< The words it does not answer.
     std::vector<std::string> sent;   ///< Every line that reached it.
     std::deque<std::string> says;
+    std::chrono::milliseconds toStop{1000}; ///< How long it takes to answer the stop, as the source of its firmware has it.
+    bool stopping{false};                   ///< It has the stop, and did not answer it yet.
 
     /// Where its motors are.
     [[nodiscard]] Place made() const {
@@ -85,12 +87,15 @@ public:
     }
     [[nodiscard]] std::expected<void, std::string> stop() override {
         arm_->sent.emplace_back(stopWords);
-        if (arm_->mute != stopWords) {
-            arm_->tell("ok");
-        }
+        arm_->stopping = arm_->mute != stopWords;
         return {};
     }
-    [[nodiscard]] std::expected<std::optional<std::string>, std::string> line(std::chrono::milliseconds) override {
+    [[nodiscard]] std::expected<std::optional<std::string>, std::string> line(std::chrono::milliseconds patience) override {
+        if (arm_->says.empty() && arm_->stopping && patience >= arm_->toStop) {
+            arm_->now += arm_->toStop;
+            arm_->stopping = false;
+            arm_->tell("ok");
+        }
         if (arm_->says.empty()) {
             return std::nullopt;
         }

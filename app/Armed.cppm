@@ -103,8 +103,9 @@ public:
     static constexpr std::chrono::milliseconds turning{500};
     /// How long after it is armed no move is taken: its buttons come where others were, under a pointer that may press twice.
     static constexpr std::chrono::milliseconds settling{1000};
-    /// How long the program may take to say that it stopped, and may say nothing at all: it looks at an armed arm every second.
-    static constexpr std::chrono::milliseconds stopping{3000};
+    /// How long the program may take to say that it stopped, and may say nothing at all: it looks at an armed arm every second,
+    /// may wait half a second for its port to take the stop, and two for the arm to answer it.
+    static constexpr std::chrono::milliseconds stopping{4000};
 
     /// `record` is the file everything is kept in: it is added to, and nothing is armed without it.
     ArmedArm(std::filesystem::path record, Starts starts) : record_{std::move(record)}, starts_{std::move(starts)} { shown_.record = record_.string(); }
