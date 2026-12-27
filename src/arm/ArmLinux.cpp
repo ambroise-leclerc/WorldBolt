@@ -13,6 +13,7 @@ module;
 #include <poll.h>
 #include <sys/file.h>
 #include <sys/ioctl.h>
+#include <sys/stat.h>
 #include <termios.h>
 #include <unistd.h>
 
@@ -26,6 +27,27 @@ namespace worldbolt {
 namespace {
 
 constexpr std::size_t longestLine = 1024;
+
+/// Another program that has the device open, as the system tells this user: its number, or nothing. The programs of another user
+/// are not shown to this one, and are not found.
+[[nodiscard]] std::optional<std::string> whoElseHas(dev_t device) {
+    const std::string self = std::to_string(::getpid());
+    std::error_code ignored;
+    for (std::filesystem::directory_iterator program{"/proc", ignored}, none; program != none; program.increment(ignored)) {
+        const std::string number = program->path().filename().string();
+        if (number == self || !std::ranges::all_of(number, [](char c) { return c >= '0' && c <= '9'; })) {
+            continue;
+        }
+        std::error_code unseen;
+        for (std::filesystem::directory_iterator file{program->path() / "fd", unseen}, last; !unseen && file != last; file.increment(unseen)) {
+            struct stat open{};
+            if (::stat(file->path().c_str(), &open) == 0 && S_ISCHR(open.st_mode) && open.st_rdev == device) {
+                return number;
+            }
+        }
+    }
+    return std::nullopt;
+}
 
 class SerialArm final : public ArmLink {
 public:
@@ -56,6 +78,14 @@ public:
             return failed("cannot be kept for this program alone");
         }
         alone_ = true;
+        // Nobody can open it any more; who had it open before still has it.
+        struct stat port{};
+        if (::fstat(file_, &port) != 0) {
+            return failed("cannot be looked at");
+        }
+        if (const auto other = whoElseHas(port.st_rdev)) {
+            return fail(ErrorCode::Io, std::format("the port '{}' is used by another program, number {}", path_.string(), *other));
+        }
         ::cfmakeraw(&settings);
         settings.c_cflag |= CLOCAL | CREAD;
         settings.c_cflag &= ~static_cast<tcflag_t>(CSTOPB | CRTSCTS | HUPCL); // one stop bit, no flow control, and nothing said to the arm when the port is closed
@@ -84,6 +114,7 @@ public:
 
     [[nodiscard]] Result<std::optional<std::string>> line(std::chrono::milliseconds patience) override {
         const auto until = std::chrono::steady_clock::now() + patience;
+        bool looked = false; // what is there already is read, even with no patience
         while (true) {
             if (const std::size_t end = pending_.find('\n'); end != std::string::npos) {
                 std::string whole = pending_.substr(0, end);
@@ -101,6 +132,10 @@ public:
             if (pending_.size() > longestLine) {
                 return fail(ErrorCode::Format, std::format("what is at '{}' sent {} bytes and no end of line", path_.string(), pending_.size()));
             }
+            if (looked && std::chrono::steady_clock::now() >= until) {
+                return std::nullopt; // whatever goes on coming, such as lines that hold nothing
+            }
+            looked = true;
             const auto left = std::chrono::ceil<std::chrono::milliseconds>(until - std::chrono::steady_clock::now());
             pollfd waited{.fd = file_, .events = POLLIN, .revents = 0};
             const int ready = ::poll(&waited, 1, static_cast<int>(std::max<std::int64_t>(0, left.count())));
@@ -117,9 +152,6 @@ public:
                 if (count == 0 || (errno != EAGAIN && errno != EINTR)) {
                     return fail(ErrorCode::Io, std::format("the port '{}' is gone", path_.string()));
                 }
-            }
-            if (std::chrono::steady_clock::now() >= until) {
-                return std::nullopt;
             }
         }
     }

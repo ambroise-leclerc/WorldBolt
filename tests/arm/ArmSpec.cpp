@@ -8,6 +8,7 @@
 
 #include <fcntl.h>
 #include <poll.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
 
@@ -36,6 +37,10 @@ public:
         // Held open once, so that the end the arm reads is not hung up before the reader comes.
         held_ = ::open(port_.c_str(), O_RDWR | O_NOCTTY);
         Assertions::require(held_ >= 0, "and its other end");
+        // No program a scenario starts has them, and an arm that nobody listens to does not wait.
+        static_cast<void>(::fcntl(held_, F_SETFD, FD_CLOEXEC));
+        static_cast<void>(::fcntl(file_, F_SETFD, FD_CLOEXEC));
+        static_cast<void>(::fcntl(file_, F_SETFL, O_RDWR | O_NONBLOCK));
         first_ = first;
         thread_ = std::jthread{[this](const std::stop_token& stop) { run(stop); }};
     }
@@ -168,6 +173,18 @@ const speclab::Register everyQuestion{"An arm is asked where it is and what it i
                 Assertions::assertTrue(::open(arm.port().c_str(), O_RDWR | O_NOCTTY | O_NONBLOCK) == -1, "and a program that locks nothing is refused too");
             }
         })
+        .Then("a port that another program had open already is refused, and nothing is sent to it", [] {
+            const ImitatedArm arm{asItAnswered};
+            std::FILE* const other = ::popen(std::format("exec 3<>{}; echo open; exec sleep 2", arm.port()).c_str(), "re");
+            Assertions::require(other != nullptr, "another program must start");
+            std::array<char, 16> said{};
+            Assertions::require(std::fgets(said.data(), said.size(), other) != nullptr, "and open the port");
+            const auto refused = openArm(arm.port());
+            Assertions::require(!refused.has_value() && refused.error().code == ErrorCode::Io && refused.error().message.contains("another program, number"), "it is said to be used, and by which: {}", refused ? "" : refused.error().message);
+            Assertions::assertTrue(arm.received().empty(), "nothing reached the arm");
+            static_cast<void>(::pclose(other));
+            Assertions::assertTrue(openArm(arm.port()).has_value(), "and it is free once that program ended");
+        })
         .Then("no question is a command that moves, sets, releases or stops: the list is the four, each without a parameter", [] {
             std::vector<std::string_view> words;
             for (int value = 0; value < 256; ++value) {
@@ -233,6 +250,19 @@ const speclab::Register anAnswerAmiss{"After an answer that is missing or amiss,
 
             const ImitatedArm before{asItAnswered, "Error:MINTEMP triggered\r\n"};
             Assertions::assertTrue(!readerOf(before).place().has_value() && before.received().empty(), "an arm that starts with an error is asked nothing");
+        })
+        .Then("lines that hold nothing and never stop do not make the reading last", [] {
+            const ImitatedArm arm{{{"M114", ""}}};
+            ArmReader reader = readerOf(arm, 150ms);
+            std::jthread flood{[&](const std::stop_token& stop) {
+                for (const auto end = std::chrono::steady_clock::now() + 10s; !stop.stop_requested() && std::chrono::steady_clock::now() < end;) {
+                    arm.say("\r\n\r\n\r\n\r\n");
+                    std::this_thread::yield();
+                }
+            }};
+            const auto start = std::chrono::steady_clock::now();
+            Assertions::assertTrue(!reader.place().has_value(), "no answer came");
+            Assertions::assertTrue(std::chrono::steady_clock::now() - start < 5s, "and it is said while they still come");
         })
         .Then("a question the port did not take whole is kept among what was sent, and said to be so", [] {
             class Refusing final : public ArmLink {
