@@ -141,6 +141,18 @@ public:
     return x && y && z ? std::optional{Place{.x = *x, .y = *y, .z = *z}} : std::nullopt;
 }
 
+/// Whether the motors made every step of what the arm took, in its answer to `Question::Place`: that answer counts the steps twice, those that were
+/// planned, then those that were made. Nothing when it does not hold the two.
+[[nodiscard]] std::optional<bool> stepsMade(const std::vector<std::string>& answer) {
+    std::vector<std::string_view> counts;
+    for (const std::string_view line : answer) {
+        if (const std::size_t at = line.find("Count A:"); at != std::string_view::npos) {
+            counts.push_back(line.substr(at));
+        }
+    }
+    return counts.size() == 2 && counts[0].contains(" C:") ? std::optional{counts[0] == counts[1]} : std::nullopt;
+}
+
 /// The gate. It is told lines by the program that asks, and says lines back:
 ///
 ///     arm pen       arms, once in its life, when the arm says it is set to a pen and is in the box
@@ -152,7 +164,7 @@ public:
 class Mover {
 public:
     using Clock = std::chrono::steady_clock;
-    using Say = std::function<void(const std::string&)>;
+    using Say = std::function<bool(const std::string&)>; ///< False when the line was not taken: nobody listens, and the arm is stopped.
 
     Mover(std::unique_ptr<Port> port, Say say, std::function<Clock::time_point()> now = [] { return Clock::now(); })
         : port_{std::move(port)}, say_{std::move(say)}, now_{std::move(now)}, heard_{now_()} {}
@@ -160,6 +172,9 @@ public:
     /// A line of the program that asks.
     void heard(std::string_view line) {
         if (over_) {
+            return;
+        }
+        if (deaf()) {
             return;
         }
         // What it said before it fell silent for too long is not acted on.
@@ -184,6 +199,9 @@ public:
 
     /// Looks at the arm when it is time to, and at the silence of the program that asks. To be called often.
     void tick() {
+        if (deaf()) {
+            return;
+        }
         if (!over_ && now_() - heard_ > Limits::silence) {
             stop("the program that asks was silent for too long");
         }
@@ -212,9 +230,20 @@ public:
         }
         // The next move is only taken once this one is over even if the arm is as slow as its source says: none waits behind it.
         if (there && since >= step_->takes()) {
+            // Near its end and late is not over: the motors have made every step.
+            const auto made = still();
+            if (!made) {
+                return;
+            }
+            if (!*made) {
+                if (since > step_->takes() * 3 / 2 + std::chrono::seconds{2}) {
+                    stop("the arm did not end its move in time");
+                }
+                return;
+            }
             at_ = *at;
             step_.reset();
-            say_(std::format("arrived X{:.2f} Y{:.2f} Z{:.2f}, near its end after {} ms", at_.x, at_.y, at_.z, reached_->count()));
+            tell(std::format("arrived X{:.2f} Y{:.2f} Z{:.2f}, near its end after {} ms", at_.x, at_.y, at_.z, reached_->count()));
         } else if (since > step_->takes() * 3 / 2 + std::chrono::seconds{2}) {
             stop(std::format("the arm did not arrive: it is {:.2f} mm from where it was sent", apart(*at, step_->to())));
         }
@@ -235,7 +264,7 @@ public:
         armed_ = false;
         step_.reset();
         port_.reset(); // before anything is said: nothing waits for who listens
-        say_(std::format("stopped: {}; {}", why, how));
+        tell(std::format("stopped: {}; {}", why, how));
     }
 
     [[nodiscard]] bool over() const noexcept { return over_; }
@@ -243,6 +272,29 @@ public:
     [[nodiscard]] bool moving() const noexcept { return step_.has_value(); }
 
 private:
+    void tell(const std::string& line) { listened_ = say_(line) && listened_; }
+
+    /// Nobody listens to what it says any more: it stopped.
+    [[nodiscard]] bool deaf() {
+        if (!listened_) {
+            stop("the program that asks does not listen");
+        }
+        return over_;
+    }
+
+    /// Whether the motors made every step; it stopped when the arm does not say.
+    [[nodiscard]] std::optional<bool> still() {
+        const auto said = answerTo(Question::Place);
+        if (!said) {
+            return std::nullopt;
+        }
+        const auto made = stepsMade(*said);
+        if (!made) {
+            stop("the arm does not say which steps its motors made");
+        }
+        return made;
+    }
+
     [[nodiscard]] static std::optional<Place> placeAsked(std::string_view line) {
         if (!line.starts_with("go ")) {
             return std::nullopt;
@@ -272,7 +324,7 @@ private:
             if (!line || !*line) {
                 return false;
             }
-            say_("received " + **line);
+            tell("received " + **line);
             if (**line == "ok") {
                 return true;
             }
@@ -295,7 +347,7 @@ private:
             if (!*early) {
                 break;
             }
-            say_("received " + **early);
+            tell("received " + **early);
         }
         const auto named = answerTo(Question::Place);
         if (!named) {
@@ -303,6 +355,10 @@ private:
         }
         if (!std::ranges::any_of(*named, [](const std::string& line) { return line.contains("DEXARM"); })) {
             stop("what answers does not say that it is the arm expected");
+            return;
+        }
+        if (const auto made = stepsMade(*named); !made || !*made) {
+            stop("the arm does not say that its motors are still");
             return;
         }
         std::optional<Place> told;
@@ -335,12 +391,12 @@ private:
         at_ = *at;
         armed_ = true;
         look_ = now_() + Limits::resting;
-        say_(std::format("armed X{:.2f} Y{:.2f} Z{:.2f}", at_.x, at_.y, at_.z));
+        tell(std::format("armed X{:.2f} Y{:.2f} Z{:.2f}", at_.x, at_.y, at_.z));
     }
 
     void go(const Place& to) {
         if (!armed_ || step_) {
-            say_(step_ ? "refused: the last move is not over" : "refused: the arm is not armed");
+            tell(step_ ? "refused: the last move is not over" : "refused: the arm is not armed");
             return;
         }
         const auto from = sensed(); // where it is now, not where it was
@@ -353,13 +409,16 @@ private:
         }
         const auto step = Step::between(*from, to);
         if (!step) {
-            say_("refused: " + step.error());
+            tell("refused: " + step.error());
             return;
         }
         if (!quiet()) {
             return;
         }
-        say_("sent " + step->words());
+        tell("sending " + step->words());
+        if (deaf()) { // the last thing that is looked at before a move
+            return;
+        }
         left_ = now_();
         if (const auto sent = port_->move(*step); !sent) {
             stop(sent.error());
@@ -395,7 +454,7 @@ private:
         if (!quiet()) {
             return std::nullopt;
         }
-        say_(std::format("sent {}", wordsOf(question)));
+        tell(std::format("sending {}", wordsOf(question)));
         if (const auto sent = port_->ask(question); !sent) {
             stop(sent.error());
             return std::nullopt;
@@ -405,6 +464,9 @@ private:
 
     /// Nothing but "wait" may have come since the last answer.
     [[nodiscard]] bool quiet() {
+        if (deaf()) {
+            return false;
+        }
         for (int lines = 0; lines <= mostLines; ++lines) {
             const auto line = port_->line(std::chrono::milliseconds{0});
             if (!line) {
@@ -415,7 +477,7 @@ private:
                 return true;
             }
             if (**line != "wait") {
-                say_("received " + **line);
+                tell("received " + **line);
                 stop(std::format("the arm says '{}' unasked", **line));
                 return false;
             }
@@ -436,7 +498,7 @@ private:
                 return std::nullopt;
             }
             const std::string& said = **line;
-            say_("received " + said);
+            tell("received " + said);
             if (said == "ok") {
                 return lines;
             }
@@ -466,6 +528,7 @@ private:
     std::optional<Step> step_; ///< The move that is not over.
     Place at_;                 ///< Where the arm was last left.
     bool armed_{false};
+    bool listened_{true};      ///< Every line it said was taken.
     bool over_{false};
 };
 

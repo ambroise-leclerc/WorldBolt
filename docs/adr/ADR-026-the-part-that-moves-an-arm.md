@@ -74,6 +74,7 @@ On imitated arms that behave as the table says, one of them at the other end of 
 (ARM-MOVE-002), the stops (ARM-MOVE-003), and the lines that reach a port when the window is gone, silent or deaf (ARM-MOVE-004). Six faults were put in the gate on purpose: two were not seen at first, the scenarios were
 completed, and each is now seen. **No scenario shows that a real arm stops.** What was chosen while it was written:
 - a move is 2 mm at least, twice the 1 mm allowed around its end: a shorter one could not be told from no move;
+- a move is over when the arm is near its end **and** its motors made every step: `M114` counts the steps planned, then the steps made. Near its end and late, an arm may still move, which a review found;
 - it is armed only for the firmware V2.4.4 and the hardware V3.2, whose source was read, and only for a pen;
 - the program is built with `WORLDBOLT_ARM_MOVES`, off by default. Its code is always built into its scenarios.
 

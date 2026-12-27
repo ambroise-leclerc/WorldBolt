@@ -192,19 +192,16 @@ void serve(std::unique_ptr<Port> port, int in, int out) {
     none.sa_handler = SIG_IGN;
     ::sigaction(SIGPIPE, &none, nullptr);
 
-    bool listened = true;
     Mover mover{std::move(port), [&](const std::string& line) {
         const std::string whole = line + "\n";
         pollfd ready{.fd = out, .events = POLLOUT, .revents = 0};
         // A pipe that is ready takes a line this short whole; one that is full is not waited for.
-        listened = listened && ::poll(&ready, 1, 0) == 1 && (ready.revents & POLLOUT) != 0 && ::write(out, whole.data(), whole.size()) == static_cast<ssize_t>(whole.size());
+        return ::poll(&ready, 1, 0) == 1 && (ready.revents & POLLOUT) != 0 && ::write(out, whole.data(), whole.size()) == static_cast<ssize_t>(whole.size());
     }};
     std::string pending;
     while (!mover.over()) {
         if (ended != 0) {
             mover.stop("the program was told to end");
-        } else if (!listened) {
-            mover.stop("the program that asks does not listen");
         }
         pollfd waited{.fd = in, .events = POLLIN, .revents = 0};
         if (!mover.over() && ::poll(&waited, 1, 20) == 1) {

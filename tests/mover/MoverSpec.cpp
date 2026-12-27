@@ -40,10 +40,18 @@ struct Imitated {
     std::vector<std::string> sent;   ///< Every line that reached it.
     std::deque<std::string> says;
 
-    [[nodiscard]] Place sensed() const {
+    /// Where its motors are.
+    [[nodiscard]] Place made() const {
         const double far = apart(from, asked);
         const double part = far == 0.0 ? 1.0 : std::min(1.0, std::chrono::duration<double>(now - left).count() * speed / far);
-        return {std::lerp(from.x, asked.x, part) + push.x, std::lerp(from.y, asked.y, part) + push.y, std::lerp(from.z, asked.z, part) + push.z};
+        return {std::lerp(from.x, asked.x, part), std::lerp(from.y, asked.y, part), std::lerp(from.z, asked.z, part)};
+    }
+    [[nodiscard]] Place sensed() const {
+        const Place motors = made();
+        return {motors.x + push.x, motors.y + push.y, motors.z + push.z};
+    }
+    [[nodiscard]] static std::string steps(const Place& place) {
+        return std::format("Count A:{} B:{} C:{}", std::lround(place.x * 100.0), std::lround(place.y * 100.0), std::lround(place.z * 100.0));
     }
     void tell(std::string_view lines) {
         for (const auto line : lines | std::views::split('\n')) {
@@ -66,7 +74,7 @@ public:
         }
         const Place at = arm_->sensed();
         switch (question) {
-        case Question::Place: arm_->tell(std::format("X:{0:.2f} Y:{1:.2f} Z:{2:.2f} E:0.00 Count A:1 B:2 C:3\nReal position X:{0:.2f} Y:{1:.2f} Z:{2:.2f} E:0.00\n{3}\nok", arm_->asked.x, arm_->asked.y, arm_->asked.z, arm_->name)); break;
+        case Question::Place: arm_->tell(std::format("X:{0:.2f} Y:{1:.2f} Z:{2:.2f} E:0.00 {4}\n {5}\nReal position X:{0:.2f} Y:{1:.2f} Z:{2:.2f} E:0.00\n{3}\nok", arm_->asked.x, arm_->asked.y, arm_->asked.z, arm_->name, arm_->steps(arm_->asked), arm_->steps(arm_->made()))); break;
         case Question::Firmware: arm_->tell(arm_->firmware + "\nok"); break;
         case Question::Hardware: arm_->tell("wait\nHardware V3.2\nok"); break;
         case Question::Module: arm_->tell(arm_->module + "\nok"); break;
@@ -110,13 +118,14 @@ private:
 struct Bench {
     std::shared_ptr<Imitated> arm = std::make_shared<Imitated>();
     std::vector<std::string> said;
+    std::optional<std::string> deafTo; ///< Lines that begin so are not taken: who asks is gone.
     std::unique_ptr<Mover> gate;
 
     explicit Bench(const std::function<void(Imitated&)>& amiss = {}) {
         if (amiss) {
             amiss(*arm);
         }
-        gate = std::make_unique<Mover>(std::make_unique<ImitatedPort>(arm), [this](const std::string& line) { said.push_back(line); }, [this] { return arm->now; });
+        gate = std::make_unique<Mover>(std::make_unique<ImitatedPort>(arm), [this](const std::string& line) { said.push_back(line); return !(deafTo && line.starts_with(*deafTo)); }, [this] { return arm->now; });
     }
     /// Time goes by, the program that asks being there or not.
     void wait(std::chrono::milliseconds time, bool alive = true) {
@@ -221,6 +230,23 @@ const speclab::Register overWhenSensed{"A move is over when the sensors of the a
             bench.gate->heard("go -8.11 318 12.05");
             Assertions::assertEqual(std::size_t{2}, bench.arm->moves());
         })
+        .Then("an arm slower than the slowest speed is near its end before its motors made every step: the move is not over until they did, and one that never does is stopped", [] {
+            Bench slow{[](Imitated& arm) { arm.speed = Limits::speed * 0.8; }};
+            slow.gate->heard("arm pen");
+            slow.gate->heard("go -8.11 315 12.05");
+            slow.wait(27s);
+            Assertions::assertTrue(apart(slow.arm->sensed(), {-8.11, 315.0, 12.05}) < Limits::near && slow.gate->moving(), "near, had its time, and still moving");
+            slow.gate->heard("go -8.11 318 12.05");
+            Assertions::assertEqual(std::size_t{1}, slow.arm->moves());
+            slow.wait(5s);
+            Assertions::require(!slow.gate->moving() && !slow.gate->over(), "then it is over: {}", slow.last());
+
+            Bench never{[](Imitated& arm) { arm.speed = Limits::speed * 0.55; }};
+            never.gate->heard("arm pen");
+            never.gate->heard("go -8.11 315 12.05");
+            never.wait(60s);
+            never.stopped("did not end its move in time", "too slow");
+        })
         .Then("an arm that goes sixty times as fast, as its manual says, is found near its end at once, and its next move still waits", [] {
             Bench bench{[](Imitated& arm) { arm.speed = 10.0; }};
             bench.gate->heard("arm pen");
@@ -319,6 +345,19 @@ const speclab::Register stopsUnasked{"What moves an arm stops it when it is aske
             talks.wait(1s);
             talks.stopped("unasked", "an error");
         })
+        .Then("once a line it says is not taken, no move is sent, be it already asked; an arm that was armed is stopped", [] {
+            for (const std::string_view line : {"sending G1", "sending M895", "armed"}) {
+                Bench deaf;
+                if (line == "armed") {
+                    deaf.deafTo = line;
+                }
+                deaf.gate->heard("arm pen");
+                deaf.deafTo = line;
+                deaf.gate->heard("go -8.11 315 12.05");
+                deaf.stopped("does not listen", line);
+                Assertions::assertEqual(std::size_t{0}, deaf.arm->moves());
+            }
+        })
         .Then("a stop the arm does not answer is said to be so, with what is left to do", [] {
             Bench deaf;
             deaf.gate->heard("arm pen");
@@ -364,7 +403,7 @@ public:
 private:
     void run(const std::stop_token& stop) {
         const std::map<std::string, std::string, std::less<>> answers{
-            {"M114", "X:0.00 Y:300.00 Z:10.00 E:0.00\r\nDEXARM Theta A:0\r\nok\r\n"}, {"M2010", "Firmware V2.4.4\r\nok\r\n"}, {"M2011", "Hardware V3.2\r\nok\r\n"},
+            {"M114", "X:0.00 Y:300.00 Z:10.00 E:0.00 Count A:1 B:2 C:-3\r\n Count A:1 B:2 C:-3\r\nDEXARM Theta A:0\r\nok\r\n"}, {"M2010", "Firmware V2.4.4\r\nok\r\n"}, {"M2011", "Hardware V3.2\r\nok\r\n"},
             {"M888", "The current module is PEN\r\nok\r\n"}, {"M895", "X:0.00 Y:300.00 Z:10.00\r\n\r\nok\r\n"}};
         std::string line;
         while (!stop.stop_requested()) {
