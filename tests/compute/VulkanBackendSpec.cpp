@@ -1118,6 +1118,8 @@ const speclab::Register aBatchThatWasNotDone{"A batch the driver says is done an
             for (const VulkanBackend::Pace pace : {VulkanBackend::Pace::Whole, VulkanBackend::Pace::Yielding}) {
                 for (const auto& adapter : everyAdapter(ElementType::Float32, pace)) {
                     const VulkanBackend& vulkan = *adapter;
+                    vulkan.forgetNextBatch();
+                    requireError(vulkan.fetch(placed(vulkan, patternedTensor({6, 6}, 100))), ErrorCode::Io, "to fetch from the first batch of all, dropped");
                     const Tensor before = placed(vulkan, patternedTensor({6, 6}, 101));
                     const std::vector<float> expected = fetched(vulkan, vulkan.add(before, before));
 

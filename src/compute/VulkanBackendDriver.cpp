@@ -39,7 +39,7 @@ namespace {
     X(CreateCommandPool) X(DestroyCommandPool) X(AllocateCommandBuffers) X(BeginCommandBuffer) X(EndCommandBuffer)     \
     X(CreateFence) X(DestroyFence) X(ResetFences) X(WaitForFences) X(QueueSubmit)                                      \
     X(CreateBuffer) X(DestroyBuffer) X(GetBufferMemoryRequirements) X(AllocateMemory) X(FreeMemory)                    \
-    X(BindBufferMemory) X(MapMemory) X(InvalidateMappedMemoryRanges)                                                   \
+    X(BindBufferMemory) X(MapMemory) X(InvalidateMappedMemoryRanges) X(FlushMappedMemoryRanges)                                                   \
     X(CreateShaderModule) X(DestroyShaderModule) X(CreateDescriptorSetLayout) X(DestroyDescriptorSetLayout)            \
     X(CreatePipelineLayout) X(DestroyPipelineLayout) X(CreateComputePipelines) X(DestroyPipeline)                      \
     X(CreateDescriptorPool) X(DestroyDescriptorPool) X(ResetDescriptorPool) X(AllocateDescriptorSets)                  \
@@ -669,6 +669,17 @@ Result<void> VulkanBackend::Device::prepareProof() {
     proofSeen = buffer.mapped;
     proofCoherent = buffer.coherent;
     buffer.reserved = 0;
+    // What memory holds when it is taken is not known, and could be the number of the first batch: no batch has the number 0.
+    std::memset(buffer.mapped, 0, sizeof(std::uint32_t));
+    if (!proofCoherent) {
+        VkMappedMemoryRange range{};
+        range.sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE;
+        range.memory = proofBacking;
+        range.size = VK_WHOLE_SIZE;
+        if (api.FlushMappedMemoryRanges(device, 1, &range) != VK_SUCCESS) {
+            return fail(ErrorCode::Io, "the adapter refused the memory in which a batch says that it is done");
+        }
+    }
     return {};
 }
 
@@ -698,7 +709,8 @@ Result<void> VulkanBackend::Device::handOver() {
         markEnd(false); // it goes on in the next batch
     }
     separate();
-    api.CmdFillBuffer(commands, proof, 0, sizeof(std::uint32_t), ++batchNumber);
+    batchNumber = batchNumber == std::numeric_limits<std::uint32_t>::max() ? 1 : batchNumber + 1;
+    api.CmdFillBuffer(commands, proof, 0, sizeof(std::uint32_t), batchNumber);
     VkMemoryBarrier toTheHost{};
     toTheHost.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
     toTheHost.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
