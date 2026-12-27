@@ -52,10 +52,11 @@ const speclab::Register theReport{"What an arm said is printed with everything t
             const std::map<ArmQuestion, std::vector<std::string>> answers{{ArmQuestion::Position, {"X:0.00 Y:300.00 Z:0.00 E:0.00", "DEXARM Theta A:1 B:2 C:3", "ok"}},
                                                                          {ArmQuestion::Firmware, {"V9.9", "ok"}},
                                                                          {ArmQuestion::Hardware, {"V8.8", "ok"}},
-                                                                         {ArmQuestion::Module, {"PEN", "ok"}}};
+                                                                         {ArmQuestion::Module, {"PEN", "ok"}},
+                                                                         {ArmQuestion::Sensors, {"X:0.03 Y:300.04 Z:0.00", "ok"}}};
             const auto read = app::armReport("/dev/imitated", ArmReader{std::make_shared<ListedLink>(answers), std::chrono::milliseconds{0}}, ArmPlace{0.0, 308.0, 0.0});
             Assertions::require(!read.stopped, "nothing stops it: {}", read.stopped ? read.stopped->message : "");
-            for (const std::string_view said : {"/dev/imitated, a real one, read and not moved", "X0.00 Y300.00 Z0.00 mm, as it says", "firmware    V9.9", "hardware    V8.8", "module      PEN: what it was set to, and not what is mounted. Look at it", "sent        M114",
+            for (const std::string_view said : {"/dev/imitated, a real one, read and not moved", "X0.00 Y300.00 Z0.00 mm, as it says", "firmware    V9.9", "hardware    V8.8", "module      PEN: what it was set to, and not what is mounted. Look at it", "sent        M114", "sensors     X0.03 Y300.04 Z0.00 mm, 0.05 mm from where it says it is", "sent        M895",
                                                 "DEXARM Theta A:1 B:2 C:3", "nothing below is sent", "not sent    G1 X0.00 Y304.00 Z0.00 F10\n", "not sent    G1 X0.00 Y308.00 Z0.00 F10\n"}) {
                 Assertions::require(read.text.contains(said), "'{}' is said in:\n{}", said, read.text);
             }
@@ -63,6 +64,16 @@ const speclab::Register theReport{"What an arm said is printed with everything t
 
             const auto amiss = app::armReport("/dev/imitated", ArmReader{std::make_shared<ListedLink>(std::map<ArmQuestion, std::vector<std::string>>{{ArmQuestion::Position, {"hello", "ok"}}}), std::chrono::milliseconds{0}}, ArmPlace{0.0, 308.0, 0.0});
             Assertions::assertTrue(amiss.stopped.has_value() && amiss.text.contains("stopped") && amiss.text.contains("hello") && !read.text.contains("no whole answer") && !amiss.text.contains("G1"), "what is not the arm is said to be, with what it answered, and no move is given for it");
+        })
+        .Then("an arm that does not know where its sensors are, or says it otherwise, has answered the rest, and no move is shown for it", [] {
+            for (const std::string_view said : {"echo:Unknown command: \"M895\"", "here"}) {
+                const auto read = app::armReport("/dev/imitated", ArmReader{std::make_shared<ListedLink>(std::map<ArmQuestion, std::vector<std::string>>{{ArmQuestion::Position, {"X:0.00 Y:300.00 Z:0.00 E:0.00", "DEXARM", "ok"}},
+                                                                                                                                                     {ArmQuestion::Firmware, {"V9.9", "ok"}},
+                                                                                                                                                     {ArmQuestion::Hardware, {"V8.8", "ok"}},
+                                                                                                                                                     {ArmQuestion::Module, {"PEN", "ok"}},
+                                                                                                                                                     {ArmQuestion::Sensors, {std::string{said}, "ok"}}}), std::chrono::milliseconds{0}}, ArmPlace{0.0, 308.0, 0.0});
+                Assertions::require(read.stopped && read.text.contains("module      PEN") && read.text.contains(said) && !read.text.contains("sensors     ") && !read.text.contains("G1"), "'{}' in:\n{}", said, read.text);
+            }
         })
         .Then("a place is three numbers, and anything else is refused", [] {
             Assertions::assertTrue(app::armPlaceNamed("0,310.5,-5").value_or(ArmPlace{}) == ArmPlace{0.0, 310.5, -5.0}, "it is read");
@@ -148,7 +159,7 @@ public:
         if (question != ArmQuestion::Position) {
             std::this_thread::sleep_for(each);
         }
-        lines_ = question == ArmQuestion::Position ? std::deque<std::string>{"X:1.00 Y:300.00 Z:0.00 E:0.00", "DEXARM", "ok"} : std::deque<std::string>{"V", "ok"};
+        lines_ = question == ArmQuestion::Position ? std::deque<std::string>{"X:1.00 Y:300.00 Z:0.00 E:0.00", "DEXARM", "ok"} : question == ArmQuestion::Sensors ? std::deque<std::string>{"X:1.00 Y:300.00 Z:0.00", "ok"} : std::deque<std::string>{"V", "ok"};
         return {};
     }
     [[nodiscard]] Result<std::optional<std::string>> line(std::chrono::milliseconds) override {
@@ -175,7 +186,7 @@ const speclab::Register oneAtATime{"A real arm is asked once at a time, by whoev
             }
             const auto shown = arm.shown();
             Assertions::require(shown.last && shown.last->place && !shown.last->stopped, "it answered");
-            Assertions::assertTrue(shown.secondsAgo >= std::chrono::duration<double>(3 * SlowLink::each).count(), "the three answers that follow the place are in its age");
+            Assertions::assertTrue(shown.secondsAgo >= std::chrono::duration<double>(4 * SlowLink::each).count(), "the four answers that follow the place are in its age");
         })
         .Then("asking again while it is being asked does nothing; what was read stays shown until the next is over; an arm whose port does not open is said not to have", [] {
             std::atomic<int> opened{0};
@@ -188,7 +199,8 @@ const speclab::Register oneAtATime{"A real arm is asked once at a time, by whoev
                                  return ArmReader{std::make_shared<ListedLink>(std::map<ArmQuestion, std::vector<std::string>>{{ArmQuestion::Position, {"X:1.00 Y:300.00 Z:0.00 E:0.00", "DEXARM", "ok"}},
                                                                                                                               {ArmQuestion::Firmware, {"V9.9", "ok"}},
                                                                                                                               {ArmQuestion::Hardware, {"V8.8", "ok"}},
-                                                                                                                              {ArmQuestion::Module, {"PEN", "ok"}}}),
+                                                                                                                              {ArmQuestion::Module, {"PEN", "ok"}},
+                                                                                                                              {ArmQuestion::Sensors, {"X:1.00 Y:300.00 Z:0.00", "ok"}}}),
                                                   std::chrono::milliseconds{0}};
                              }};
             const auto over = [&](std::uint64_t readings) {

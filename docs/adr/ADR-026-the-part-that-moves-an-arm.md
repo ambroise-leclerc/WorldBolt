@@ -84,4 +84,4 @@ and on one machine, the window was held still five times during a move: the arm 
 
 ![An imitated arm, armed and moving, in the window: its place, where it is sent, and the band with the stop](../images/real-arm-armed.png)
 
-Still to be done before the first move: on the bench, by the author, the answer to `M895` beside that of `M114`, with nothing moved.
+Still to be done before the first move: on the bench, by the author, the answer to `M895` beside that of `M114`, with nothing moved: `worldbolt --read-arm` asks both and says how far apart they are.

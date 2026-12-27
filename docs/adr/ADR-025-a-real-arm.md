@@ -61,7 +61,7 @@ since none is known to be held by the arm.
     recover from a stop.
 
 ### Stopping
-13. **The emergency stop is the power switch of the arm, or its plug, within reach of the person.** What the arm does when power is cut is to be seen before the first move, the person holding it or with nothing under it.
+13. **The emergency stop is the power switch of the arm, or its plug, within reach of the person.** What the arm does when power is cut is to be seen before the first move, the person holding it or with nothing under it. *(added on 2026-12-27)* The author cut the power, at the place the arm was in, with an inert pen holder: it stayed where it was, and gave less resistance when it was moved by hand. How it holds elsewhere, or with a load, was not looked at.
 14. **The stop of the workshop is a convenience and is said to be one.** It is one key and one place in the window, always there while the arm is armed. It sends `M410`, sends nothing after it, and disarms.
 15. **It stops unasked** when any of these happens, and says which:
     - an answer is missing after a time that is stated, is `unknown command`, or cannot be read;
@@ -121,7 +121,7 @@ To be entered in the risk management file with the code (P4 for those that readi
 - One person is at once the author, the operator and the reviewer of these limits.
 
 ## Verification
-*(added on 2026-12-27)* `arm_spec`, on an arm imitated at the other end of a pseudo-terminal: the bytes that reach it are the four questions of the reading list (ARM-READ-001), and nothing after an answer amiss
+*(added on 2026-12-27)* `arm_spec`, on an arm imitated at the other end of a pseudo-terminal: the bytes that reach it are the questions of the reading list (ARM-READ-001), four then and five since `M895` (ADR-026), and nothing after an answer amiss
 (ARM-STOP-001). The first question is where the arm is (`M114`), because the only name the maker's client is known to look for is in its answer; the module is asked with `M888`, without a letter after it, since one would set it.
 
 *(added on 2026-12-27)* **One arm was read**, by `--read-arm`, three times, on the bench, the author beside it. It is a DexArm: firmware V2.4.4, hardware V3.2, position X35.09 Y291.83 Z-19.24 the first two times, which is out of the box of point 8, as it may be

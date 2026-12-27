@@ -164,6 +164,9 @@ private:
     if (read.place) {
         rows.emplace_back("Place", std::format("X{:.2f} Y{:.2f} Z{:.2f} mm, as it says: it may not know before it went to its origin", read.place->x, read.place->y, read.place->z));
     }
+    if (read.sensed) {
+        rows.emplace_back("Sensors", sensedInWords(*read.sensed, *read.place));
+    }
     if (!read.firmware.empty()) {
         rows.emplace_back("Firmware", read.firmware);
     }

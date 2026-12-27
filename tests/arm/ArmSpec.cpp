@@ -107,6 +107,7 @@ const ImitatedArm::Answers asItAnswered{
     {"M2010", "Firmware V2.4.4\r\nok\r\n"},
     {"M2011", "wait\r\nHardware V3.2\r\nok\r\n"},
     {"M888", "The current module is LASER\r\nok\r\n"},
+    {"M895", "X:35.11 Y:291.80 Z:-19.20\r\nok\r\n"}, // as the source of its firmware writes it: this one was not read
 };
 
 [[nodiscard]] ArmReader readerOf(const ImitatedArm& arm, std::chrono::milliseconds patience = 1000ms) {
@@ -118,7 +119,7 @@ const ImitatedArm::Answers asItAnswered{
 
 const speclab::Register everyQuestion{"An arm is asked where it is and what it is, and nothing else reaches it", "arm,integration", [] {
     return speclab::Test("ARM-READ-001")
-        .Then("the bytes that reach an arm asked every question are the four questions of the list; what it said before is heard and answers none, and the port is refused to another reader meanwhile", [] {
+        .Then("the bytes that reach an arm asked every question are the five questions of the list; what it said before is heard and answers none, and the port is refused to another reader meanwhile", [] {
             const ImitatedArm arm{asItAnswered, "start\r\nX:7.00 Y:7.00 Z:7.00\r\nok\r\n"};
             {
                 ArmReader reader = readerOf(arm);
@@ -136,13 +137,14 @@ const speclab::Register everyQuestion{"An arm is asked where it is and what it i
                 Assertions::assertTrue(reader.says(ArmQuestion::Firmware).value_or("") == "Firmware V2.4.4", "its firmware");
                 Assertions::assertTrue(reader.says(ArmQuestion::Hardware).value_or("") == "Hardware V3.2", "its hardware");
                 Assertions::assertTrue(reader.says(ArmQuestion::Module).value_or("") == "The current module is LASER", "the module it was set to");
-                Assertions::assertEqual(std::string{"M114\nM2010\nM2011\nM888\n"}, arm.received());
+                Assertions::assertTrue(placeIn(reader.says(ArmQuestion::Sensors).value_or("")) == ArmPlace{35.11, 291.80, -19.20}, "where its sensors say it is");
+                Assertions::assertEqual(std::string{"M114\nM2010\nM2011\nM888\nM895\n"}, arm.received());
 
                 const auto& kept = reader.exchanges();
-                Assertions::require(kept.size() == 5, "what was heard and four answers are kept, not {}", kept.size());
+                Assertions::require(kept.size() == 6, "what was heard and five answers are kept, not {}", kept.size());
                 Assertions::assertTrue(kept[0].sent.empty() && kept[0].received.size() == 3 && kept[1].sent == "M114" && kept[1].received.size() == 5 && kept[1].answered, "with what was sent and every line that came");
             }
-            Assertions::assertEqual(std::string{"M114\nM2010\nM2011\nM888\n"}, arm.received()); // nothing when the port is closed
+            Assertions::assertEqual(std::string{"M114\nM2010\nM2011\nM888\nM895\n"}, arm.received()); // nothing when the port is closed
             Assertions::assertTrue(openArm(arm.port()).has_value(), "the port is free again");
         })
         .Then("a line that was started when the arm is about to be asked is waited for, and is no part of the answer; one that never ends leaves nothing to be sent; and what comes between two questions answers neither", [] {
@@ -194,14 +196,14 @@ const speclab::Register everyQuestion{"An arm is asked where it is and what it i
             static_cast<void>(::pclose(other));
             Assertions::assertTrue(openArm(arm.port()).has_value(), "and it is free once that program ended");
         })
-        .Then("no question is a command that moves, sets, releases or stops: the list is the four, each without a parameter", [] {
+        .Then("no question is a command that moves, sets, releases or stops: the list is the five, each without a parameter", [] {
             std::vector<std::string_view> words;
             for (int value = 0; value < 256; ++value) {
                 if (const auto said = wordsOf(static_cast<ArmQuestion>(value)); !said.empty()) {
                     words.push_back(said);
                 }
             }
-            Assertions::assertTrue(words == std::vector<std::string_view>{"M114", "M2010", "M2011", "M888"}, "whatever value is given for a question");
+            Assertions::assertTrue(words == std::vector<std::string_view>{"M114", "M2010", "M2011", "M888", "M895"}, "whatever value is given for a question");
         })
         .Execute();
 }};

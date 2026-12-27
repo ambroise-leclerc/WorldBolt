@@ -865,7 +865,7 @@ public:
     explicit ImitatedLink(std::shared_ptr<std::atomic<int>> asked) : asked_{std::move(asked)} {}
     [[nodiscard]] Result<void> ask(ArmQuestion question) override {
         ++*asked_;
-        lines_ = question == ArmQuestion::Position ? std::deque<std::string>{"X:0.00 Y:300.00 Z:0.00 E:0.00", "DEXARM", "ok"} : std::deque<std::string>{std::string{wordsOf(question)} + " answered", "ok"};
+        lines_ = question == ArmQuestion::Position ? std::deque<std::string>{"X:0.00 Y:300.00 Z:0.00 E:0.00", "DEXARM", "ok"} : question == ArmQuestion::Sensors ? std::deque<std::string>{"X:0.00 Y:300.00 Z:0.00", "ok"} : std::deque<std::string>{std::string{wordsOf(question)} + " answered", "ok"};
         return {};
     }
     [[nodiscard]] Result<std::optional<std::string>> line(std::chrono::milliseconds) override {
@@ -922,17 +922,17 @@ const speclab::Register besideARealArm{"The scene shows a real arm beside a sess
             scene.placeInset("realarm", false, 0.0, 0.0, 0.0, 0.0);
             Assertions::assertTrue(*asked == 0 && !arm.shown().reading, "nor when it is said to be folded");
             scene.placeInset("realarm", true, 0.4, 0.4, 0.6, 0.6);
-            Assertions::require(readings(1) == 1 && *asked == 4 && controlOf(scene, "realarm:read").label == "Read the real arm again", "its view, once open, reads it");
+            Assertions::require(readings(1) == 1 && *asked == 5 && controlOf(scene, "realarm:read").label == "Read the real arm again", "its view, once open, reads it");
             scene.placeInset("realarm", true, 0.3, 0.4, 0.6, 0.6);
-            Assertions::assertTrue(readings(1) == 1 && *asked == 4, "once: moving it asks nothing");
-            Assertions::require(scene.act("realarm:read", "").has_value() && readings(2) == 2 && *asked == 8, "its control reads it again");
+            Assertions::assertTrue(readings(1) == 1 && *asked == 5, "once: moving it asks nothing");
+            Assertions::require(scene.act("realarm:read", "").has_value() && readings(2) == 2 && *asked == 10, "its control reads it again");
             beats(*conductor, 6);
             beats(*plain, 6);
             const auto pixels = scene.drawToHost("", 1100, 800);
             Assertions::require(pixels.has_value(), "the scene is drawn with it");
             const auto says = [](const std::vector<window::Row>& rows, std::string_view label, std::string_view part) { return std::ranges::any_of(rows, [&](const window::Row& row) { return row.label == label && row.value.contains(part); }); };
             Assertions::assertTrue(says(view().rows, "Arm", "a real one") && says(view().rows, "Place", "X0.00 Y300.00 Z0.00") && says(view().rows, "Not sent", "G1 X0.00 Y304.00") && view().captions.front().text.contains("not moved, not armed"), "it says where it is, and what is not sent");
-            Assertions::assertTrue(*asked == 8 && arm.shown().readings == 2, "neither the session nor a drawing asks it anything");
+            Assertions::assertTrue(*asked == 10 && arm.shown().readings == 2, "neither the session nor a drawing asks it anything");
             Assertions::assertTrue(conductor->state().statistics.meanSquaredError == plain->state().statistics.meanSquaredError && conductor->state().steps == 6, "the session measures what it does without it");
 
             Assertions::require(scene.act("takeout:realarm", "").has_value() && scene.detached().size() == 1 && scene.detached()[0].view == "realarm" && scene.detached()[0].title == "WorldBolt - the real arm, taken out" && scene.detached()[0].heading.contains("not moved"), "it can be taken out");
@@ -946,7 +946,7 @@ const speclab::Register besideARealArm{"The scene shows a real arm beside a sess
             const auto at = 4 * (static_cast<std::size_t>(0.5F * (tip->y0 + tip->y1)) * 640 + static_cast<std::size_t>(0.5F * (tip->x0 + tip->x1)));
             Assertions::assertTrue((*own)[at] > 240 && (*own)[at + 1] > 240 && (*own)[at + 2] > 240, "white, where it says it is");
             scene.closed("realarm");
-            Assertions::assertTrue(scene.detached().empty() && *asked == 8, "closing its window brings it back, and asks it nothing");
+            Assertions::assertTrue(scene.detached().empty() && *asked == 10, "closing its window brings it back, and asks it nothing");
         })
         .Execute();
 }};

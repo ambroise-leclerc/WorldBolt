@@ -27,10 +27,11 @@ enum class ArmQuestion : std::uint8_t {
     Firmware, ///< The version of its firmware.
     Hardware, ///< The version of its hardware.
     Module,   ///< The module it was set to have at its end, which may not be the one that is there.
+    Sensors,  ///< Where the sensors of its joints say it is. `Position` repeats, at rest, the place that was asked for.
 };
 
 /// Every question, in the order they are asked: the first is the one whose answer names the arm.
-inline constexpr std::array armQuestions{ArmQuestion::Position, ArmQuestion::Firmware, ArmQuestion::Hardware, ArmQuestion::Module};
+inline constexpr std::array armQuestions{ArmQuestion::Position, ArmQuestion::Firmware, ArmQuestion::Hardware, ArmQuestion::Module, ArmQuestion::Sensors};
 
 /// The words that are sent. M888 sets what is mounted when a letter follows it: it is sent as it stands here, with none. Its
 /// maker gives M880 for the same question, which the arm that was read does not know (ADR-025).
@@ -40,6 +41,7 @@ inline constexpr std::array armQuestions{ArmQuestion::Position, ArmQuestion::Fir
     case ArmQuestion::Firmware: return "M2010";
     case ArmQuestion::Hardware: return "M2011";
     case ArmQuestion::Module: return "M888";
+    case ArmQuestion::Sensors: return "M895"; // by the source of its firmware, it reads and sets nothing (ADR-026)
     }
     return "";
 }
