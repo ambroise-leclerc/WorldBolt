@@ -62,7 +62,12 @@ buffers was old.
   something by what will be there, a prediction has to look further than that.
 
 ### Risks
-- *(added on 2026-12-26)* These ages start at the time the driver gives. What the camera takes before it is not known, until a clock is looked at in the image.
+- *(added on 2026-12-27)* **The time the driver gives is that of the end of what the image holds, within 10 ms, on this camera.** It was compared with a clock in the image: a window on a screen
+  that the camera sees turned white and black 46 times each, at irregular times, each turn dated by the desktop on the same clock as the images, by when it was presented. The white is
+  in no image whose time is less than 2.1 ms after the turn, and in every one from 9.4 ms on. The black starts to show from 35 to 37 ms after it: until then an image still holds light of
+  before. So the ages of the workshop are short by 2 to 10 ms for the newest light in an image, and by some 35 ms for the oldest. The delay of the screen is in these figures and was not told
+  apart from that of the camera. One run of 50 s, in the light of that day, which the exposure depends on; another camera, or another light, has to be looked at again.
+- **The images of that comparison were not read by the workshop**, but by `ffmpeg`, which gives the times of the same driver.
 - Greys are taken as going from 0 to 255. A camera whose blacks are at 16 gives frames a little pale.
 - A camera whose driver gives no uncompressed image is refused.
 
