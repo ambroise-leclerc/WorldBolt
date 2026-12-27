@@ -55,6 +55,7 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   given, which are not sent. It is read again only when a control is pressed.
 - Setting the module of the DexArm that was read (`M888 P0`, sent by hand, by no program of the workshop) moved it against its own stop: a command that sets something is taken for one that moves (ADR-025).
 - ADR-025: a real arm moves only when the person beside it asks, within limits the workshop holds. The workshop has no command that moves one.
+- ADR-026: what moves the arm will be a program of its own, in Class B, that never sends it to its origin. It is not built. It rests on the source of the firmware, which the maker publishes and which says otherwise than its manual on several points.
 - A training on recordings in which the cavity leaves the plane of the image, beside a control: tried, no better as a guide there, and no version was made of it (ADR-007).
 - A camera joined to the machine as a source, on Linux: `--source camera --input /dev/video0` (ADR-024). Grey frames of the middle of its images, always the
   newest, with its own numbers and times; no library is added.
