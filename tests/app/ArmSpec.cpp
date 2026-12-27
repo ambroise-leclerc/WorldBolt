@@ -280,7 +280,7 @@ const speclab::Register oneStepAtATime{"The screen of a real arm says what to do
             arm.armed->is = app::ArmedIs::Moving;
             arm.armed->toward = ArmPlace{8.28, 299.82, 20.96};
             bench = app::armBench(arm, false, false);
-            Assertions::assertTrue(std::ranges::none_of(bench.controls, &app::ArmBenchControl::enabled) && bench.told.contains("Z20.96, in about 24 s") && bench.told.contains("too slowly to be seen") && bench.told.contains("cut its power"), "one move at a time");
+            Assertions::assertTrue(std::ranges::none_of(bench.controls, &app::ArmBenchControl::enabled) && bench.told.contains("Z20.96, in about 24 s") && bench.told.contains("too slowly to be seen") && bench.told.contains("If it goes elsewhere, moves fast or makes a noise, cut its power"), "one move at a time");
             arm.armed = app::ArmedShown{.stopped = "it does not answer", .cutPower = true, .runs = 1};
             bench = app::armBench(arm, false, false);
             Assertions::assertTrue(bench.alert && bench.state == "CUT ITS POWER" && bench.told.starts_with("Cut the power") && std::ranges::none_of(bench.controls, &app::ArmBenchControl::enabled), "a stop that is not known leaves nothing to press but the band that says it");

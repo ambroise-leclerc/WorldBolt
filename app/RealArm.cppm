@@ -266,7 +266,7 @@ struct ArmBench {
         switch (armed.is) {
         case ArmedIs::Arming: bench.told = "It is being armed. The arm must not move: if it does, cut its power."; break;
         case ArmedIs::Moving:
-            bench.told = armed.toward ? std::format("It goes to X{:.2f} Y{:.2f} Z{:.2f}, in about {:.0f} s: too slowly to be seen, but its place below changes. If you see it move fast, or hear it force, cut its power.", armed.toward->x, armed.toward->y, armed.toward->z,
+            bench.told = armed.toward ? std::format("It goes to X{:.2f} Y{:.2f} Z{:.2f}, in about {:.0f} s: too slowly to be seen, but its place below changes. If it goes elsewhere, moves fast or makes a noise, cut its power.", armed.toward->x, armed.toward->y, armed.toward->z,
                                                   armWayMillimetres / (ArmLimits::feed / 60.0)) : "It moves. Look at the arm.";
             break;
         case ArmedIs::Stopping: bench.told = "It is being stopped. Wait: this screen will say whether the arm answered."; break;
