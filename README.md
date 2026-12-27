@@ -301,6 +301,10 @@ build-gcc/app/worldbolt --source png --input frames/ --modality ultrasound --fra
 # establish. Nothing is kept without --record. The panel says how old its images are (ADR-024)
 build-gcc/app/worldbolt --source camera --input /dev/video0 --view
 
+# A real desktop arm at a serial port: where it says it is, and the moves it would be given to go
+# elsewhere, which are not sent. Nothing here can move it; be beside it all the same (ADR-025)
+build-gcc/app/worldbolt --read-arm /dev/ttyACM0 --arm-would-go 0,310,0
+
 # The page, in your browser (press Enter in the terminal to stop); with weights, it offers the
 # learned predictor too
 build-gcc/app/worldbolt --ui --weights models/patch-predictor-v1.safetensors

@@ -73,6 +73,9 @@ since none is known to be held by the arm.
 17. **After a stop nothing starts again by itself.** Where the arm says it is may be wrong after `M410`: it is armed again only by the person, who looked at it, and it goes to the origin before anything else.
 18. **A real arm never goes on without seeing.** `--go-on-unseen` (ADR-007) is refused with it.
 
+*(added on 2026-12-27)* **The moves the arm would be given are shown in every build, as words for a person**, within points 8 to 10. They are no part of the list of point 6: the way to the arm takes a question
+of the list and no text, so that nothing can take them there.
+
 ### What is said
 19. **A real arm is never drawn or named as the simulated one.** Its panel says that it is real and whether it is armed, and what is only shown and not sent is said to be so.
 20. **Everything that is sent and received is kept for the run**, with its time: what was refused and why, and what stopped it.
@@ -117,5 +120,7 @@ To be entered in the risk management file with the code (P4 for those that readi
 - One person is at once the author, the operator and the reviewer of these limits.
 
 ## Verification
-Nothing yet. With P4, on an arm that is imitated: no byte outside of the reading list leaves, whatever is asked; and a build that was not configured for it holds no command that moves. With P5, before the first move: every line of
+*(added on 2026-12-27)* `arm_spec`, on an arm imitated at the other end of a pseudo-terminal: the bytes that reach it are the four questions of the reading list (ARM-READ-001), and nothing after an answer amiss
+(ARM-STOP-001). The first question is where the arm is (`M114`), because the only name the maker's client is known to look for is in its answer; the module is asked with `M880`, since `M888`, given for the same, sets it when it is followed by a letter.
+**No real arm was read yet**: the form of the imitated answers is that the maker's client expects. No option of the build adds a command that moves: there is none to add. With P5, before the first move: every line of
 decisions 8 to 10 and 15 has a scenario on the imitated arm, and what is looked at by hand on the bench is written with its day and the version of the firmware.

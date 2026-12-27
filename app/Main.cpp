@@ -19,6 +19,8 @@ import worldbolt.app.options;
 import worldbolt.app.engine;
 import worldbolt.app.run;
 import worldbolt.app.probe;
+import worldbolt.app.arm;
+import worldbolt.arm;
 import worldbolt.app.experiment;
 import worldbolt.app.encoder;
 import worldbolt.app.videoahead;
@@ -42,6 +44,30 @@ using namespace worldbolt;
 int report(const Error& error) {
     std::println(std::cerr, "worldbolt: {}: {}", toString(error.code), error.message);
     return 1;
+}
+
+/// Reads a real arm, or says the moves it would be given. Nothing here moves one (ADR-025).
+int runArm(const app::Options& options) {
+    std::optional<ArmPlace> toward;
+    if (options.armWouldGo) {
+        const auto place = app::armPlaceNamed(*options.armWouldGo);
+        if (!place) {
+            return report(place.error());
+        }
+        toward = *place;
+    }
+    app::ArmReport said;
+    if (options.readArm.empty()) {
+        said = app::movesReport(ArmLimits::origin, "its origin", *toward);
+    } else {
+        auto link = openArm(options.readArm);
+        if (!link) {
+            return report(link.error());
+        }
+        said = app::armReport(options.readArm.string(), ArmReader{std::move(*link)}, toward);
+    }
+    std::print("{}", said.text);
+    return said.stopped ? report(*said.stopped) : 0;
 }
 
 int runHeadless(const app::Options& options, const app::Experiment* experiment) {
@@ -111,6 +137,9 @@ int main(int argc, char** argv) {
     if (options->help) {
         std::print("{}", worldbolt::app::usage);
         return 0;
+    }
+    if (!options->readArm.empty() || options->armWouldGo) {
+        return runArm(*options);
     }
     if (!options->weightsInfo.empty()) {
         const auto report = worldbolt::app::weightsReport(options->weightsInfo);

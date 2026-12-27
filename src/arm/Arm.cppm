@@ -1,0 +1,268 @@
+// SPDX-License-Identifier: EUPL-1.2
+// Author: Ambroise Leclerc
+//
+// WorldBolt - worldbolt.arm
+// Role: a real arm on a bench, that is read and not moved (ADR-025, roadmap P4). What can be sent to
+//       it is a list of questions, and nothing here takes a text to send.
+//
+//         ArmQuestion   what the arm may be asked: the whole list
+//         ArmLink       the way to an arm; `openArm` gives the one through a serial port
+//         ArmReader     asks, one question at a time, and stops for good at the first answer amiss
+//         movesToward   the moves the arm would be given, as words to be shown
+//
+//       The serial port is in ArmLinux.cpp, the only file that opens one, and in ArmAbsent.cpp
+//       for a system the workshop has no way to reach an arm on.
+
+export module worldbolt.arm;
+
+import std;
+import worldbolt.core;
+
+export namespace worldbolt {
+
+/// What an arm may be asked. This is the first part of the list of ADR-025, point 6, and there is no
+/// second one here: a command that moves, sets or releases something is not in the program.
+enum class ArmQuestion : std::uint8_t {
+    Position, ///< Where it says it is.
+    Firmware, ///< The version of its firmware.
+    Hardware, ///< The version of its hardware.
+    Module,   ///< What is mounted at its end.
+};
+
+/// Every question, in the order they are asked: the first is the one whose answer names the arm.
+inline constexpr std::array armQuestions{ArmQuestion::Position, ArmQuestion::Firmware, ArmQuestion::Hardware, ArmQuestion::Module};
+
+/// The words that are sent. The module is asked with M880 and not with M888, which its maker gives for the same: followed by
+/// a letter, M888 sets what is mounted.
+[[nodiscard]] constexpr std::string_view wordsOf(ArmQuestion question) noexcept {
+    switch (question) {
+    case ArmQuestion::Position: return "M114";
+    case ArmQuestion::Firmware: return "M2010";
+    case ArmQuestion::Hardware: return "M2011";
+    case ArmQuestion::Module: return "M880";
+    }
+    return "";
+}
+
+/// A place in the coordinates of the arm, in millimetres.
+struct ArmPlace {
+    double x{0.0};
+    double y{0.0};
+    double z{0.0};
+    bool operator==(const ArmPlace&) const = default;
+};
+
+/// The way to an arm. It takes a question and not a text: there is no way through it for anything else.
+class ArmLink {
+public:
+    ArmLink() = default;
+    ArmLink(const ArmLink&) = delete;
+    ArmLink& operator=(const ArmLink&) = delete;
+    virtual ~ArmLink() = default;
+
+    /// Sends the words of a question.
+    [[nodiscard]] virtual Result<void> ask(ArmQuestion question) = 0;
+    /// The next line the arm sent, without its end, or nothing when none was whole within `patience`.
+    [[nodiscard]] virtual Result<std::optional<std::string>> line(std::chrono::milliseconds patience) = 0;
+};
+
+/// Opens the serial port of an arm, at 115200 bauds, for this program alone. Nothing is sent. The port has to be named: none is
+/// looked for. Opening one can start some devices again: whether it does this arm is not known.
+/// Fails with Io when it cannot be opened or is used by another program, and with Unsupported when it is no serial port, or on a
+/// system the workshop cannot reach one on.
+[[nodiscard]] Result<std::shared_ptr<ArmLink>> openArm(const std::filesystem::path& port);
+
+/// Something that was sent, or nothing when the arm spoke unasked, and what was received after it.
+struct ArmExchange {
+    std::string sent;
+    std::vector<std::string> received;
+    std::chrono::steady_clock::duration took{};
+};
+
+/// Where the arm says it is, in a line such as "X:0.00 Y:300.00 Z:0.00 E:0.00 Count A:1 B:2 C:3". Nothing when the line does not
+/// give the three, each a finite number.
+[[nodiscard]] std::optional<ArmPlace> placeIn(std::string_view line) {
+    const auto after = [line](std::string_view name) -> std::optional<double> {
+        const std::size_t at = line.find(name);
+        if (at == std::string_view::npos || (at != 0 && line[at - 1] != ' ')) {
+            return std::nullopt;
+        }
+        std::size_t start = at + name.size();
+        while (start < line.size() && line[start] == ' ') {
+            ++start;
+        }
+        double value = 0.0;
+        const auto [end, wrong] = std::from_chars(line.data() + start, line.data() + line.size(), value);
+        if (wrong != std::errc{} || !std::isfinite(value) || (end != line.data() + line.size() && *end != ' ')) {
+            return std::nullopt;
+        }
+        return value;
+    };
+    const auto x = after("X:");
+    const auto y = after("Y:");
+    const auto z = after("Z:");
+    if (!x || !y || !z) {
+        return std::nullopt;
+    }
+    return ArmPlace{.x = *x, .y = *y, .z = *z};
+}
+
+/// Asks an arm the questions of the list, one at a time. The first is where it is: its answer names the arm, and no other question
+/// is sent before one did. After an answer that is missing, refused or not understood, nothing more is ever sent.
+class ArmReader {
+public:
+    static constexpr std::chrono::milliseconds listened{1000};  ///< To what it says when its port is opened, before anything is sent.
+    static constexpr std::chrono::milliseconds patience{2000};  ///< For the whole of an answer.
+    static constexpr std::size_t mostLines = 64;                ///< Of one answer.
+    static constexpr std::string_view itsName = "DEXARM";       ///< What its answer to the first question holds.
+
+    /// `listening` and `answering` are given by scenarios, which do not wait.
+    explicit ArmReader(std::shared_ptr<ArmLink> link, std::chrono::milliseconds listening = listened, std::chrono::milliseconds answering = patience)
+        : link_{std::move(link)}, listening_{listening}, answering_{answering} {}
+
+    /// Where the arm says it is.
+    [[nodiscard]] Result<ArmPlace> place() {
+        const auto lines = answerTo(ArmQuestion::Position);
+        if (!lines) {
+            return std::unexpected(lines.error());
+        }
+        if (!std::ranges::any_of(*lines, [](const std::string& line) { return line.contains(itsName); })) {
+            return stop(ErrorCode::Unsupported, "what answers does not say that it is the arm expected: nothing more is sent to it");
+        }
+        for (const std::string& line : *lines) {
+            if (const auto place = placeIn(line)) {
+                known_ = true;
+                return *place;
+            }
+        }
+        return stop(ErrorCode::Format, "the arm did not say where it is in a way that is understood: nothing more is sent to it");
+    }
+
+    /// What the arm says of itself, as it says it.
+    [[nodiscard]] Result<std::string> says(ArmQuestion question) {
+        if (!known_) {
+            return fail(ErrorCode::NotReady, "the arm is asked where it is before anything else: its answer says that it is the arm expected");
+        }
+        const auto lines = answerTo(question);
+        if (!lines) {
+            return std::unexpected(lines.error());
+        }
+        std::string all;
+        for (const std::string& line : *lines) {
+            all += all.empty() ? line : " / " + line;
+        }
+        return all;
+    }
+
+    /// Everything that was sent and received, in its order.
+    [[nodiscard]] const std::vector<ArmExchange>& exchanges() const noexcept { return exchanges_; }
+
+private:
+    [[nodiscard]] std::unexpected<Error> stop(ErrorCode code, std::string why) {
+        stopped_ = why;
+        known_ = false;
+        link_.reset(); // the port is closed
+        return fail(code, std::move(why));
+    }
+
+    [[nodiscard]] Result<std::vector<std::string>> answerTo(ArmQuestion question) {
+        if (!stopped_.empty() || link_ == nullptr) {
+            return fail(ErrorCode::Io, std::format("nothing more is sent to the arm, since: {}", stopped_.empty() ? "it has no port" : stopped_));
+        }
+        if (exchanges_.empty()) {
+            // What was left in the port, or what an arm says when it starts, is the answer to no question.
+            if (const auto heard = receive("", listening_, false); !heard) {
+                return std::unexpected(heard.error());
+            }
+        }
+        if (const auto asked = link_->ask(question); !asked) {
+            return stop(asked.error().code, asked.error().message);
+        }
+        return receive(wordsOf(question), answering_, true);
+    }
+
+    /// The lines that come until "ok", which has to come, or until the time is over when nothing was asked.
+    [[nodiscard]] Result<std::vector<std::string>> receive(std::string_view sent, std::chrono::milliseconds most, bool asked) {
+        const auto start = std::chrono::steady_clock::now();
+        exchanges_.push_back({.sent = std::string{sent}, .received = {}, .took = {}});
+        while (true) {
+            const auto spent = std::chrono::steady_clock::now() - start;
+            exchanges_.back().took = spent;
+            const auto left = std::max(std::chrono::milliseconds{0}, std::chrono::duration_cast<std::chrono::milliseconds>(most - spent));
+            const auto line = left.count() == 0 && spent > most ? Result<std::optional<std::string>>{std::nullopt} : link_->line(left);
+            if (!line) {
+                return stop(line.error().code, line.error().message);
+            }
+            if (!*line) {
+                exchanges_.back().took = std::chrono::steady_clock::now() - start;
+                if (!asked) {
+                    return exchanges_.back().received;
+                }
+                return stop(ErrorCode::Io, std::format("the arm did not end its answer to {} within {} ms", sent, most.count()));
+            }
+            exchanges_.back().received.push_back(**line);
+            exchanges_.back().took = std::chrono::steady_clock::now() - start;
+            if (asked && line->value().contains("nknown command")) {
+                return stop(ErrorCode::Unsupported, std::format("the arm does not know {}", sent));
+            }
+            if (asked && (**line == "ok" || line->value().starts_with("ok "))) {
+                std::vector<std::string> answer = exchanges_.back().received;
+                answer.pop_back();
+                return answer;
+            }
+            if (exchanges_.back().received.size() >= mostLines) {
+                return stop(ErrorCode::Format, std::format("the arm sent {} lines and no end{}", mostLines, asked ? std::format(" to its answer to {}", sent) : " before anything was asked"));
+            }
+        }
+    }
+
+    std::shared_ptr<ArmLink> link_;
+    std::chrono::milliseconds listening_;
+    std::chrono::milliseconds answering_;
+    std::vector<ArmExchange> exchanges_;
+    std::string stopped_; ///< Why nothing more is sent. Empty: it may be.
+    bool known_{false};   ///< It answered as the arm expected.
+};
+
+/// The limits of the first moves (ADR-025, points 8 to 10): choices of prudence, not measures.
+struct ArmLimits {
+    static constexpr ArmPlace origin{.x = 0.0, .y = 300.0, .z = 0.0}; ///< Where the maker says that the arm goes when it is sent to its origin.
+    static constexpr double sideMillimetres = 30.0;   ///< From the origin to each side of the box. It does not go under it.
+    static constexpr double moveMillimetres = 5.0;    ///< The longest move.
+    static constexpr double feed = 10.0;              ///< The number after F: 10 mm/s at most in one reading of its unit, and slower in the other, mm/min.
+
+    [[nodiscard]] static constexpr bool holds(const ArmPlace& place) noexcept {
+        const auto beside = [](double value, double middle) { return value >= middle - sideMillimetres && value <= middle + sideMillimetres; };
+        return beside(place.x, origin.x) && beside(place.y, origin.y) && place.z >= origin.z && place.z <= origin.z + sideMillimetres;
+    }
+};
+
+/// A move the arm would be given: its words, to be shown. Nothing takes them to an arm: `ArmLink` is asked questions of the list.
+struct MoveShown {
+    std::string words;
+    ArmPlace to;
+};
+
+/// The moves from a place to another, straight, each within the limits. Fails with InvalidArgument, and gives none, when either place
+/// is out of the box: a move is refused and not cut short.
+[[nodiscard]] Result<std::vector<MoveShown>> movesToward(const ArmPlace& from, const ArmPlace& to) {
+    for (const auto& [place, what] : {std::pair{from, "the arm is"}, std::pair{to, "the place asked for is"}}) {
+        if (!ArmLimits::holds(place)) { // nor does it hold what is not a number
+            return fail(ErrorCode::InvalidArgument,
+                        std::format("{} at X{:.2f} Y{:.2f} Z{:.2f}, out of the box: {:.0f} mm to each side of X{:.0f} Y{:.0f}, and from Z{:.0f} to Z{:.0f}", what, place.x, place.y, place.z,
+                                    ArmLimits::sideMillimetres, ArmLimits::origin.x, ArmLimits::origin.y, ArmLimits::origin.z, ArmLimits::origin.z + ArmLimits::sideMillimetres));
+        }
+    }
+    const double far = std::hypot(to.x - from.x, to.y - from.y, to.z - from.z);
+    // The words hold hundredths: a length just at the limit is cut once more, so that no move is longer than it once rounded.
+    const auto pieces = static_cast<int>(std::ceil(far / (ArmLimits::moveMillimetres - 0.02)));
+    std::vector<MoveShown> moves;
+    for (int piece = 1; piece <= pieces; ++piece) {
+        const double part = static_cast<double>(piece) / pieces;
+        const ArmPlace at{.x = std::lerp(from.x, to.x, part), .y = std::lerp(from.y, to.y, part), .z = std::lerp(from.z, to.z, part)};
+        moves.push_back({.words = std::format("G1 X{:.2f} Y{:.2f} Z{:.2f} F{:.0f}", at.x, at.y, at.z, ArmLimits::feed), .to = at});
+    }
+    return moves;
+}
+
+} // namespace worldbolt
