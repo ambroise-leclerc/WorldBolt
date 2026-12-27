@@ -53,6 +53,7 @@ target_sources(worldbolt
             training/Training.cppm
             sinks/Sinks.cppm
             robot/Robot.cppm
+            arm/Arm.cppm
             session/Session.cppm)
 
 target_compile_features(worldbolt PUBLIC cxx_std_23)
@@ -64,6 +65,14 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_sources(worldbolt PRIVATE sources/CameraLinux.cpp)
 else()
     target_sources(worldbolt PRIVATE sources/CameraAbsent.cpp)
+endif()
+
+# A real arm is read through a serial port, with no library (ADR-025). What is built here can ask it
+# questions and holds no command that moves it.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_sources(worldbolt PRIVATE arm/ArmLinux.cpp)
+else()
+    target_sources(worldbolt PRIVATE arm/ArmAbsent.cpp)
 endif()
 
 # Vulkan (ADR-006, ADR-012): only its headers are needed to build, and the loader is opened at run

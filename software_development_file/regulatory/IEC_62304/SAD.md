@@ -26,6 +26,7 @@ flowchart TB
     subgraph lib ["Library (src/)"]
         session["worldbolt.session"]
         robot["worldbolt.robot"]
+        arm["worldbolt.arm"]
         sinks["worldbolt.sinks"]
         models["worldbolt.models"]
         sources["worldbolt.sources"]
@@ -62,6 +63,8 @@ flowchart TB
     iface -- "InterfaceBridge.hpp (standard types)" --> server
     workbench --> session
     main --> robot
+    arm --> core
+    main --> arm
     robot --> sinks
     robot --> models
     robot --> sources
@@ -119,10 +122,12 @@ flowchart TB
 | `tools/weights/worldbolt_weights.py`, `tools/weights/catalogue.json` | A tool, outside the executable: finds, fetches and inspects weights published by others, with the catalogue of where the weights of the bibliography's models are (ADR-013) | Python's standard library; the Hugging Face Hub over HTTPS |
 | `worldbolt.sinks` | `Sink`; recording sink; metrics sink; how old the frames of a source that does not wait are | core, recording |
 | `worldbolt.robot` | The simulated arm that holds the probe, the probe as it holds it, and the guidance by the frames (ADR-007) | core, sources, sources.simulated, models, sinks; MuJoCo, linked |
+| `worldbolt.arm` | A real arm on a bench, read and not moved (ADR-025): the list of what it may be asked, the way to it, which takes a question of that list and no text, the reading that stops for good at an answer amiss, and the moves it would be given, as words. The serial port is behind one function, in a file of its own; a build for another system refuses | core |
 | `worldbolt.session` | Runs a source, a model and sinks step by step | core, sources, models, sinks |
 | `worldbolt.app.options` | Command line parsed into a value | core |
 | `worldbolt.app.engine` | Prepares a learned model for the machine: its program, the plan of each backend allowed, a measured step on each when the choice is the workshop's | core, compute, models, models.learned, options |
 | `worldbolt.app.probe` | The text of `worldbolt --probe` | core, compute |
+| `worldbolt.app.arm` | The text of `worldbolt --read-arm` and `--arm-would-go` | core, arm |
 | `worldbolt.app.workbench` | A session driven step by step, each step as 8-bit images | library, options |
 | `Interface.cpp` | Adapts a workbench to the interface boundary | workbench, `InterfaceBridge.hpp` |
 | `InterfaceServer.cpp` | Serves the page and its three functions | WebFront, `InterfaceBridge.hpp` |

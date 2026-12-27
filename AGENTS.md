@@ -105,6 +105,9 @@ Warnings are errors.
   a factor of 1.85 once. Its data is `Simulated`, never `Synthetic` and never `Real`.
 - **Only `src/sources/CameraLinux.cpp` includes the video interface of the kernel.** A camera is opened only when its device is
   named, and no image of one is committed or put in a document ([ADR-024](docs/adr/ADR-024-a-camera-as-a-source.md)).
+- **Only `src/arm/ArmLinux.cpp` opens a serial port**, and what it writes is a question of the list of `src/arm/Arm.cppm`: never add a way to
+  pass text to an arm, nor a command that moves, sets or releases something, outside of what
+  [ADR-025](docs/adr/ADR-025-a-real-arm.md) decides. A scenario never opens a real port; an assistant never moves an arm.
 - **Only `src/robot/RobotMujoco.cpp` includes MuJoCo.** The arm is simulated: never describe a
   result of it as evidence about a real robot or a patient, and keep "nothing real is moved" in
   what a run prints ([ADR-007](docs/adr/ADR-007-robotic-simulation-output.md)).

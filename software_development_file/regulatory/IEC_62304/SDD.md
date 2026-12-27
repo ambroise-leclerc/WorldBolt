@@ -75,10 +75,12 @@
 | Weights tool | `tools/weights/worldbolt_weights.py`, `tools/weights/catalogue.json` | `cli.weights_tool_inspect`, `cli.weights_tool_catalogue`, `cli.weights_tool_decisions`, `cli.weights_tool_refusal`; its searches and downloads by hand |
 | `worldbolt.sinks` | `src/sinks/Sinks.cppm` | `session_spec` |
 | `worldbolt.robot` | `src/robot/Robot.cppm`, `RobotMujoco.cpp` or `RobotAbsent.cpp` | `robot_spec`, `app_spec`, `cli.robot` |
+| `worldbolt.arm` | `src/arm/Arm.cppm`, `ArmLinux.cpp` or `ArmAbsent.cpp` | `arm_spec`, on an imitated arm at the other end of a pseudo-terminal; a real one by hand (ADR-025) |
 | `worldbolt.session` | `src/session/Session.cppm` | `session_spec` |
 | `worldbolt.app.options` | `app/Options.cppm` | `app_spec` |
 | `worldbolt.app.engine` | `app/Engine.cppm` | `app_spec`, `cli.learned`, `cli.learned_reference`, `cli.learned_vulkan` |
 | `worldbolt.app.probe` | `app/Probe.cppm` | `app_spec`, `cli.probe`, `cli.probe_read` |
+| `worldbolt.app.arm` | `app/Arm.cppm` | `app_spec` |
 | `worldbolt.app.workbench` | `app/Workbench.cppm` | `app_spec` |
 | Interface adapter and server | `app/Interface.cpp`, `app/InterfaceServer.cpp`, `app/InterfaceBridge.hpp` | by hand |
 | Page | `app/ui/workshop.js` | by hand |
@@ -234,6 +236,12 @@ Measured on the development machine, 240 frames at 128 x 128, drift of 4 mm in 4
 **Session.** `Session` holds non-owning pointers to its source, model and sinks, which must
 outlive it. `step` returns `false` at the end of the stream after finishing the sinks; an error of
 the source other than `EndOfStream` is returned as it is and leaves the session unfinished.
+
+**A real arm.** `ArmLink::ask` takes an `ArmQuestion` and `SerialArm` writes `wordsOf` it and a line feed: no function of the program takes a
+text to an arm. `ArmReader` listens for a second when the port was opened, asks, and gathers lines until `ok`, within two seconds and 64 lines; at
+anything else it lets its link go, which closes the port. The port is locked (`flock`) and made exclusive (`TIOCEXCL`), 115200 bauds, eight bits,
+no parity, one stop bit; `HUPCL` is cleared, so that closing it says nothing on its control lines. `movesToward` gives `MoveShown`, whose words are
+written for a person: nothing takes them.
 
 **Ages.** `Source::taken` gives when the last frame was taken, on the steady clock, for a source that does not wait. The session
 reads that clock when the source returns and when the model does, and puts both ages in the step; `LatenessSink` keeps them. `ShownSession` reads it

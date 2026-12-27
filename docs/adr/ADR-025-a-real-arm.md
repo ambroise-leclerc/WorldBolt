@@ -49,7 +49,7 @@ since none is known to be held by the arm.
 5. **One file talks to the arm, and it knows a list of commands.** What is not in the list cannot be sent: there is no way to pass text through.
 6. **The list has two parts, and the first is all there is until P5.** Reading: the version of the firmware and of the hardware, the position, the module that is mounted. Moving: going to the origin, a
    straight move, and stopping. A build has the second part only when it was configured for it, which is off by default.
-7. **Never in either part**: releasing the motors, writing or resetting settings, changing the calibration, restarting into the loader, and any command of a laser, a heater, a pump or a conveyor. If the module that is mounted is a laser or a heater, or is not known, the arm is not armed.
+7. **Never in either part**: releasing the motors, writing or resetting settings, changing the calibration, restarting into the loader, and any command of a laser, a heater, a pump or a conveyor. If the module that is mounted is a laser or a heater, or is not known, the arm is not armed. *(added on 2026-12-27)* The arm only says which module it was set to: the person looks at what is mounted, says it, and the arm is armed only if both agree.
 
 ### Limits
 8. **Of place**: a box in the coordinates of the arm, set by the person at the bench, no larger at first than 30 mm to each side of the origin, and never under it. A move is refused, not cut short, when its end is out of the box.
@@ -73,6 +73,9 @@ since none is known to be held by the arm.
 17. **After a stop nothing starts again by itself.** Where the arm says it is may be wrong after `M410`: it is armed again only by the person, who looked at it, and it goes to the origin before anything else.
 18. **A real arm never goes on without seeing.** `--go-on-unseen` (ADR-007) is refused with it.
 
+*(added on 2026-12-27)* **The moves the arm would be given are shown in every build, as words for a person**, within points 8 to 10. They are no part of the list of point 6: the way to the arm takes a question
+of the list and no text, so that nothing can take them there.
+
 ### What is said
 19. **A real arm is never drawn or named as the simulated one.** Its panel says that it is real and whether it is armed, and what is only shown and not sent is said to be so.
 20. **Everything that is sent and received is kept for the run**, with its time: what was refused and why, and what stopped it.
@@ -88,7 +91,7 @@ To be entered in the risk management file with the code (P4 for those that readi
 | The arm goes where it was not sent | Its position is wrong: before the origin, after a stop, after it was pushed | Origin first; the position is read after each move; the camera is compared with it (P5) | A position that is wrong and agrees with itself |
 | The arm falls on something | Power cut, or motors released | Motors are never released by the workshop; what power does is looked at first | Not known until it is seen |
 | A stop is trusted that does not stop | `M410` is late, is not read, or the port is lost | The switch is the emergency stop, and the window says so | A person who reaches for the key first |
-| A laser or a heater is turned on | A module is mounted | No such command is in the list; not armed with such a module | A module that turns on by itself |
+| A laser or a heater is turned on | A module is mounted, and the arm says another | No such command is in the list; not armed with such a module, nor when the person and the arm do not say the same | A module that turns on by itself; a person who does not look |
 | Another device is commanded | The port is of a general kind | The device is named; its answers are compared with those of the arm expected before anything else; otherwise it is closed | What a stranger does with the question that is asked to know it |
 | The arm moves with no one there | A script, a scenario, a file, a program that drives the workshop | Decisions 2, 3 and 6 | Someone who arms it and leaves |
 | Another program sends to the port at the same time | A serial port is not reserved by itself | It is asked for alone, and refused if it cannot be | A program that ignores this, or has more rights |
@@ -117,5 +120,17 @@ To be entered in the risk management file with the code (P4 for those that readi
 - One person is at once the author, the operator and the reviewer of these limits.
 
 ## Verification
-Nothing yet. With P4, on an arm that is imitated: no byte outside of the reading list leaves, whatever is asked; and a build that was not configured for it holds no command that moves. With P5, before the first move: every line of
+*(added on 2026-12-27)* `arm_spec`, on an arm imitated at the other end of a pseudo-terminal: the bytes that reach it are the four questions of the reading list (ARM-READ-001), and nothing after an answer amiss
+(ARM-STOP-001). The first question is where the arm is (`M114`), because the only name the maker's client is known to look for is in its answer; the module is asked with `M888`, without a letter after it, since one would set it.
+
+*(added on 2026-12-27)* **One arm was read**, by `--read-arm`, twice, on the bench, the author beside it. It is a DexArm: firmware V2.4.4, hardware V3.2, position X35.09 Y291.83 Z-19.24, which is out of the box of point 8, as it may be
+before it went to its origin. Each answer came within about a millisecond. What this says of the table above:
+- its answers have the form the maker's client expects, and `wait` comes unasked when it has nothing to do;
+- opening its port did not start it again: nothing was said of a start, and the machine did not see it leave;
+- `M880`, which the manual gives to ask what is mounted, is an unknown command to it. The first reading stopped there; the second asked `M888`;
+- **what it says is mounted is what it was set to, and not what is there**: it said `The current module is LASER`, with a pen holder on it. So its answer cannot show that no laser is mounted, nor that one is. By point 7
+  this arm is not armed as it is set. The workshop does not set it, by the same point: that is done with the maker's own means, and read again;
+- on images taken before and after each reading, the arm is at the same place, to what a camera shows.
+
+No option of the build adds a command that moves: there is none to add. With P5, before the first move: every line of
 decisions 8 to 10 and 15 has a scenario on the imitated arm, and what is looked at by hand on the bench is written with its day and the version of the firmware.

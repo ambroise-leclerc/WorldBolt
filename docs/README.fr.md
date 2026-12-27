@@ -151,6 +151,10 @@ build-gcc/app/worldbolt --source png --input images/ --modality ultrasound --fra
 # dit l'âge de ses images (ADR-024)
 build-gcc/app/worldbolt --source camera --input /dev/video0 --view
 
+# Un vrai bras de bureau sur un port série : où il dit être, et les déplacements qui le mèneraient
+# ailleurs, qui ne sont pas envoyés. Rien ici ne peut le bouger ; soyez tout de même devant (ADR-025)
+build-gcc/app/worldbolt --read-arm /dev/ttyACM0 --arm-would-go 0,310,0
+
 # La page, dans votre navigateur (Entrée dans le terminal pour arrêter) ; avec des poids, elle
 # propose aussi le prédicteur appris
 build-gcc/app/worldbolt --ui --weights models/patch-predictor-v1.safetensors
