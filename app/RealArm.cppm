@@ -102,8 +102,12 @@ private:
     /// `run` is the one after which the arm is looked at, or nothing when a person asks.
     bool read(std::optional<ArmedShown> run) {
         const std::lock_guard asking{asking_};
-        if (armed_ != nullptr && armed_->shown().live()) {
-            return false;
+        if (armed_ != nullptr) {
+            const ArmedShown now = armed_->shown();
+            // Two pages may have found the same run due: it is looked at again here, where one asks at a time.
+            if (now.live() || (run && (now.runs != run->runs || !due(now)))) {
+                return false;
+            }
         }
         {
             const std::lock_guard lock{mutex_};

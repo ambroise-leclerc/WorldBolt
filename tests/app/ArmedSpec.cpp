@@ -297,7 +297,7 @@ const speclab::Register lookedAtAfterAStop{"An arm that was stopped is asked whe
                      }, &bench.arm, wait};
 
         void stopped(std::string_view said = "stopped: it was asked to; M410 was sent and answered") {
-            bench.armed();
+            bench.armed(false);
             real.lookAfterStop();
             Assertions::require(standing.opened == 0, "an arm that is armed is not asked by another");
             bench.arm.stop("a test");
@@ -357,6 +357,28 @@ const speclab::Register lookedAtAfterAStop{"An arm that was stopped is asked whe
             cut.bench.arm.powerCut();
             cut.real.lookAfterStop();
             Assertions::assertTrue(cut.standing.opened == 0 && !cut.real.shown().looksIn && !cut.real.shown().reading, "neither before nor after its power is cut");
+        })
+        .Then("pages that ask at the same time have it asked once", [] {
+            std::array<Looked, 20> arms;
+            for (Looked& arm : arms) {
+                arm.stopped();
+            }
+            std::this_thread::sleep_for(wait);
+            for (Looked& arm : arms) {
+                std::barrier together{8};
+                {
+                    std::vector<std::jthread> pages;
+                    for (int page = 0; page < 8; ++page) {
+                        pages.emplace_back([&] {
+                            together.arrive_and_wait();
+                            for (int again = 0; again < 200; ++again) {
+                                arm.real.lookAfterStop();
+                            }
+                        });
+                    }
+                }
+                Assertions::require(arm.looks() && arm.standing.opened == 1, "it was asked {} times", arm.standing.opened.load());
+            }
         })
         .Then("a reading that a person asks meanwhile does not take its place", [] {
             Looked arm;
