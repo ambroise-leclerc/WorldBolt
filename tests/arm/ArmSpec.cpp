@@ -150,7 +150,8 @@ const speclab::Register everyQuestion{"An arm is asked where it is and what it i
             ArmReader reader = readerOf(slow);
             std::jthread later{[&] {
                 std::this_thread::sleep_for(200ms);
-                slow.say("Z:7.00\r\n");
+                // Its end fills what is read of the port at once, and an ok is behind it.
+                slow.say("Z:7.00" + std::string(248, '.') + "\r\nok\r\n");
             }};
             const auto place = reader.place();
             later.join();

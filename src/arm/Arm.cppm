@@ -201,6 +201,8 @@ private:
     /// by then is waited for: its end would be taken for the start of the next answer.
     [[nodiscard]] Result<std::vector<std::string>> receive(std::string_view sent, std::chrono::milliseconds most, bool asked) {
         const auto start = std::chrono::steady_clock::now();
+        const auto sinceStart = [start] { return std::chrono::ceil<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start); };
+        const auto longest = most + 2 * answering_; // for what was not asked for
         bool finishing = false; // nothing was asked, the time is over, and a line had started
         exchanges_.push_back({.sent = std::string{sent}, .received = {}, .took = {}, .whole = true});
         while (true) {
@@ -214,15 +216,15 @@ private:
             if (!*line) {
                 exchanges_.back().took = std::chrono::steady_clock::now() - start;
                 if (!asked && !link_->midLine()) {
-                    return exchanges_.back().received;
+                    return exchanges_.back().received; // the port is empty, and no line is started: the only way to a question
                 }
-                if (!asked && !finishing) {
-                    finishing = true;
-                    most = std::chrono::ceil<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start) + answering_;
-                    continue;
+                if (!asked && finishing) {
+                    return stop(ErrorCode::Io, "the arm started a line before it was asked anything, and did not end it");
                 }
                 if (!asked) {
-                    return stop(ErrorCode::Io, "the arm started a line before it was asked anything, and did not end it");
+                    finishing = true;
+                    most = sinceStart() + answering_;
+                    continue;
                 }
                 return stop(ErrorCode::Io, std::format("the arm did not end its answer to {} within {} ms", sent, most.count()));
             }
@@ -239,8 +241,12 @@ private:
                 answer.pop_back();
                 return answer;
             }
-            if (finishing && !link_->midLine()) {
-                return exchanges_.back().received;
+            if (finishing) {
+                finishing = false; // it ended: what came behind it is read too, without waiting for more
+                most = sinceStart();
+            }
+            if (!asked && sinceStart() > longest) {
+                return stop(ErrorCode::Format, "the arm does not stop talking: it was asked nothing");
             }
             if (exchanges_.back().received.size() >= mostLines) {
                 return stop(ErrorCode::Format, std::format("the arm sent {} lines and no end{}", mostLines, asked ? std::format(" to its answer to {}", sent) : " before anything was asked"));
