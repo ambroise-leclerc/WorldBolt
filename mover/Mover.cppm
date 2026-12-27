@@ -458,6 +458,11 @@ private:
             tell("refused: " + (step ? seen.error() : step.error()));
             return;
         }
+        // It will be judged by this place: were it already near the end, an arm that stays would pass for one that arrived.
+        if (const double left = apart(planned(*from), step->to()); left < Limits::shortest) {
+            tell(std::format("refused: {:.2f} mm are left to go by the sensors, less than {:.0f} mm: whether the move was made could not be told", left, Limits::shortest));
+            return;
+        }
         if (!Limits::holds({.x = step->to().x + off_.x, .y = step->to().y + off_.y, .z = step->to().z + off_.z})) {
             tell("refused: the arm would end out of the box, by what its sensors are from the place it plans from");
             return;

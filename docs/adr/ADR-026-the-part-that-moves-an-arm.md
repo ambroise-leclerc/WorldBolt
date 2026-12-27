@@ -84,16 +84,17 @@ and on one machine, the window was held still five times during a move: the arm 
 
 ![An imitated arm, armed and moving, in the window: its place, where it is sent, and the band with the stop](../images/real-arm-armed.png)
 
-**On the bench, on 2026-12-27**, the author asked the arm where it is with `worldbolt --read-arm`, in two places where it had been put by hand with its power off. It did not move.
+**On the bench, on 2026-12-27**, the author asked the arm where it is with `worldbolt --read-arm`, in three places where it had been put by hand with its power off. It was seen not to move in the first; nothing was noted of the two others.
 
 | `M114`, the place it plans from | `M895`, its sensors | Apart |
 |---|---|---|
 | X8.66 Y297.19 Z-92.87 | X8.19 Y296.60 Z-92.57 | 0.81 mm |
 | X8.67 Y297.25 Z-4.98 | X8.22 Y297.65 Z-4.42 | 0.82 mm |
+| X8.27 Y299.46 Z16.93 | X8.29 Y299.99 Z17.12 | 0.56 mm |
 
 - `M895` answers as its source says. In the first place the tip of the pen was about 2 mm above the sheet: **the lowest place of the box is some 95 mm above the table**, not on it.
-- The two are apart by the same distance, and at the base by one step of its sensor each time. The source has the arm take its place from its sensors just after it gives power to its motors: they may settle after that. This was read and not shown.
+- **The two are not apart by a constant**: at the base, by one step of its sensor in the first two places and by nothing in the third. It is therefore measured at each arming, and no value is written in the program. The source has the arm take its place from its sensors just after it gives power to its motors: they may settle after that. This was read and not shown.
 - With a tolerance of 1 mm counted from the place asked for, one more step of a sensor would have stopped a sound move. It is therefore counted from what was measured at the arming (point 6). The price is an arm that may be 2 mm from where it was sent. A tolerance of 2 mm would
   have been simpler, and would have seen an arm that goes aside later.
 
-Still to be done before the first move: the arm put well within the box by the author, and the same reading there.
+The third place is well within the box. The author said that the base is fixed and that the instruments at its left were moved away. Still to be done just before the first move: the power cut and given again, and the same reading.

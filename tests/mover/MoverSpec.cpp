@@ -7,6 +7,7 @@
 //       the other end of a pseudo-terminal. No scenario shows that a real arm stops.
 
 #include <fcntl.h>
+#include <sys/ioctl.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdlib.h>
@@ -221,6 +222,12 @@ const speclab::Register overWhenSensed{"A move is over when the sensors of the a
             Assertions::require(stays.arm->moves() == 1, "it is sent: {}", stays.last());
             stays.wait(60s);
             stays.stopped("did not arrive", "off, and it stays");
+
+            Bench nearly{[](Imitated& arm) { arm.push = {0.0, -0.95, 0.0}; arm.drops = true; }};
+            nearly.ask("arm pen");
+            nearly.arm->push = {};
+            nearly.ask("go -8.11 313.03 12.05");
+            Assertions::require(nearly.last().contains("1.07 mm are left to go") && nearly.gate->armed() && nearly.arm->moves() == 0, "a move that an arm that stays could pass for is refused, though 2 mm from both places: {}", nearly.last());
 
             Bench edge{[&](Imitated& arm) { settled(arm); arm.at = arm.asked = arm.from = {-8.11, 311.01, 26.0}; }};
             edge.ask("arm pen");
@@ -563,6 +570,18 @@ const speclab::Register throughAPort{"Through a serial port, the program that mo
             Assertions::require(port.has_value(), "the port must open");
             const auto step = Step::between({0.0, 300.0, 10.0}, {0.0, 304.0, 10.0});
             Assertions::require(step.has_value(), "a move");
+            // What is written goes on to the side that reads until that side is full, a little later on a busy machine, and leaves room behind it.
+            // That side is filled first, so that a port found full stays so.
+            constexpr int full = 4000; // of the 4096 bytes it keeps
+            int waiting = 0;
+            for (int i = 0; i < 250; ++i) {
+                Assertions::require((*port)->move(*step).has_value(), "there is room for the first moves");
+            }
+            for (int i = 0; i < 5000 && waiting < full; ++i) {
+                std::this_thread::sleep_for(1ms);
+                Assertions::require(::ioctl(arm, FIONREAD, &waiting) == 0, "what waits to be read is known");
+            }
+            Assertions::require(waiting >= full, "the side that reads is full: {} bytes", waiting);
             std::string why;
             for (int i = 0; i < 100000 && why.empty(); ++i) { // nobody reads: the port fills
                 const auto sent = (*port)->move(*step);
@@ -583,7 +602,8 @@ const speclab::Register throughAPort{"Through a serial port, the program that mo
             // The arm takes nothing for a while longer than the port is waited for: that is said, and in time.
             const auto start = Mover::Clock::now();
             const auto kept = (*port)->stop();
-            Assertions::require(!kept && kept.error().contains("takes nothing more") && Mover::Clock::now() - start < Limits::answer + 200ms, "a stop that could not be sent is said to be so");
+            const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(Mover::Clock::now() - start);
+            Assertions::require(!kept && kept.error().contains("takes nothing more") && Mover::Clock::now() - start < Limits::answer + 200ms, "a stop that could not be sent is said to be so: {} after {} ms, first '{}'", kept ? "SENT" : kept.error(), took.count(), why);
             // It takes what comes again: the stop waits for it.
             {
                 const std::jthread later{[&] {
