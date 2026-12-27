@@ -114,6 +114,6 @@ The third place is well within the box. The author said that the base is fixed a
 | Its height, by its sensors | Z17.12 to Z20.96 | Z17.12 to Z20.71 |
 | Where it ended, by its sensors | | 0.25 mm from where it was sent, and still for the 20 s that followed |
 
-It was then stopped, at rest, and answered in 1.00 s. The author heard no noise, and **could not say whether it had moved**: 0.17 mm/s is too slow to be seen. The window now says how long a move takes, that its place is what shows it, and how much of the way was made, by the sensors.
+It was then stopped, at rest, and answered in 1.00 s. The author heard no noise, and **could not say whether it had moved**: 0.17 mm/s is too slow to be seen. The window now says how long a move takes, that its place is what shows it, and what the sensors say was made of the 4 mm that were asked. The two are not of one measure: the first move filled 0.94 of the bar.
 
 **What this does not show.** Every figure is of the arm's own sensors: nothing outside the arm measured the move. It is one move, up, in one place. That the arm stops while it moves, which is what the stop is for, was not tried.

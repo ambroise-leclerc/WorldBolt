@@ -230,8 +230,8 @@ struct ArmBench {
     std::vector<std::pair<std::string, std::string>> axes; ///< Where the arm is, by its sensors, in millimetres.
     std::string place; ///< Since when that is known, and how far its sensors are from what it says.
     std::string way;   ///< "Up, 4 mm", while it moves.
-    std::string made;  ///< "1.4 of 3.8 mm"
-    double part{0.0};  ///< Of the way, by its sensors: from 0 to 1.
+    std::string made;  ///< "1.4 mm made, 4.0 asked": the first by its sensors.
+    double part{0.0};  ///< The first over the second, from 0 to 1.
     std::string each;  ///< The length of each move that is offered.
     std::vector<ArmBenchControl> controls;
 };
@@ -274,7 +274,7 @@ struct ArmBench {
         bench.step = armed.is == ArmedIs::Arming ? 2 : 3;
         if (armed.place) {
             shows(*armed.place);
-            bench.place = armed.is == ArmedIs::Moving ? "By its sensors, as it moves." : "By its sensors.";
+            bench.place = armed.is == ArmedIs::Moving ? "By its sensors. It may end up to 2 mm from there." : "By its sensors.";
         }
         const double seconds = armWayMillimetres / (ArmLimits::feed / 60.0);
         const std::string last = armed.last.empty() ? "" : std::format("Last move: {}. ", armed.last);
@@ -301,12 +301,14 @@ struct ArmBench {
             }
             bench.each = std::format("{:.0f} mm\neach", armWayMillimetres);
             if (armed.toward && armed.from) {
-                // What was made of the way, along it: an arm that goes aside, or back, has made none of it by that.
+                // What its sensors say it made, along the way that was asked: an arm that goes aside, or back, has made none of it by that. The two are
+                // not of one measure: what it is sent to is of the place it plans from, and its sensors are up to 1 mm from that one, with 1 mm more at its end (ADR-026). A move
+                // that is over may therefore have filled less than the bar, or have filled it before: that it is over is said by its program.
                 const ArmPlace way{armed.toward->x - armed.from->x, armed.toward->y - armed.from->y, armed.toward->z - armed.from->z};
                 const double length = std::hypot(way.x, way.y, way.z);
                 const double along = length > 0.0 ? ((armed.place->x - armed.from->x) * way.x + (armed.place->y - armed.from->y) * way.y + (armed.place->z - armed.from->z) * way.z) / length : 0.0;
                 bench.part = length > 0.0 ? std::clamp(along / length, 0.0, 1.0) : 0.0;
-                bench.made = std::format("{:.1f} of {:.1f} mm", std::max(along, 0.0), length);
+                bench.made = std::format("{:.1f} mm made, {:.1f} asked", std::max(along, 0.0), length);
                 const bool vertical = std::abs(way.z) > std::max(std::abs(way.x), std::abs(way.y));
                 const bool ahead = std::abs(way.y) > std::abs(way.x);
                 bench.way = vertical ? (way.z > 0.0 ? "Up" : "Down") : ahead ? (way.y > 0.0 ? "Away from its base" : "Towards its base") : (way.x > 0.0 ? "To +X" : "To -X");
