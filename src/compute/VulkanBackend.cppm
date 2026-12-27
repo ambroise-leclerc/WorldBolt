@@ -233,6 +233,10 @@ public:
     /// Whether it computes in short parts, and leaves the adapter to others between them.
     [[nodiscard]] bool yields() const noexcept;
 
+    /// For scenarios, which cannot reset a card: the next batch is handed over empty, so that its driver says it is done and
+    /// nothing of it was. Everything asked in it must then be refused, there and wherever it is used.
+    void forgetNextBatch() const;
+
     ~VulkanBackend() override;
 
     [[nodiscard]] std::string_view name() const noexcept override { return "Vulkan"; }

@@ -44,6 +44,8 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   fitted on the same images does better than it, and the document says so.
 - `worldbolt-train --judge` compares each guide that looks further with persistence that looks as far, seed by seed. On 32 seeds, versions 7 and 9 are nearer than
   persistence with late commands, by 16 to 23 %. Out of the plane on a regular drift they were farther, which 32 other seeds did not show again for version 7; version 9 was not judged again (ADR-007).
+- A batch of commands that the driver of a card says is done and that the card did not do to its end is an error, and nothing of it is used (hazard H-84). Until now its values, which
+  were never computed, were taken for a result.
 - How old the images of a camera are, when they reach the session, when their prediction is ready and when they are given to the window, and how many were missed: in the summary
   of a run and in the window (ADR-024). Compared with a clock in the image, on one camera:
   they are short by 2 to 10 ms for the newest light an image holds, and by some 35 ms for the oldest.

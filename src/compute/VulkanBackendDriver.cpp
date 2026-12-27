@@ -44,7 +44,7 @@ namespace {
     X(CreatePipelineLayout) X(DestroyPipelineLayout) X(CreateComputePipelines) X(DestroyPipeline)                      \
     X(CreateDescriptorPool) X(DestroyDescriptorPool) X(ResetDescriptorPool) X(AllocateDescriptorSets)                  \
     X(UpdateDescriptorSets)                                                                                            \
-    X(CmdCopyBuffer) X(CmdBindPipeline) X(CmdBindDescriptorSets) X(CmdPushConstants) X(CmdDispatch)                    \
+    X(CmdCopyBuffer) X(CmdFillBuffer) X(CmdBindPipeline) X(CmdBindDescriptorSets) X(CmdPushConstants) X(CmdDispatch)                    \
     X(CmdPipelineBarrier) X(CmdDispatchBase)                                                                                              \
     X(CreateQueryPool) X(DestroyQueryPool) X(CmdResetQueryPool) X(CmdWriteTimestamp) X(GetQueryPoolResults)            \
     X(CreateImage) X(DestroyImage) X(GetImageMemoryRequirements) X(BindImageMemory) X(CmdCopyBufferToImage)            \
@@ -295,6 +295,10 @@ public:
         if (api.DestroyFence != nullptr) {
             api.DestroyFence(device, fence, nullptr);
         }
+        if (proof != VK_NULL_HANDLE) {
+            api.DestroyBuffer(device, proof, nullptr);
+            api.FreeMemory(device, proofBacking, nullptr); // unmaps
+        }
         if (api.DestroyCommandPool != nullptr) {
             api.DestroyCommandPool(device, pool, nullptr);
         }
@@ -310,6 +314,8 @@ public:
     [[nodiscard]] Result<std::uint64_t> bytesOf(std::span<const std::size_t> shape, ElementType kept) const;
     [[nodiscard]] Result<void> begin();
     [[nodiscard]] Result<void> handOver();
+    [[nodiscard]] Result<void> prepareProof();
+    [[nodiscard]] bool proven() const;
     /// Some of the groups of a kernel: the first of them, and how many.
     struct Part {
         std::uint32_t x{0};
@@ -439,6 +445,14 @@ public:
     std::optional<std::uint32_t> partAside; ///< The one that is open again once a drawing is done.
     double tookBefore{0.0};             ///< Nanoseconds of the pieces, in the batches before, of the part this batch starts in.
     std::vector<std::shared_ptr<const HeldElements>> inBatch; ///< The buffers the batch refers to, kept until it is done.
+    std::vector<std::shared_ptr<bool>> writtenInBatch;        ///< `Buffer::undone` of those it writes.
+    // What tells a batch that was done from one the driver only says was done: the last thing a batch does is to write its number here.
+    VkBuffer proof{VK_NULL_HANDLE};
+    VkDeviceMemory proofBacking{VK_NULL_HANDLE};
+    const void* proofSeen{nullptr}; ///< Where the processor reads it.
+    bool proofCoherent{true};
+    std::uint32_t batchNumber{0};
+    bool forgetNext{false}; ///< `forgetNextBatch` was asked.
     Activity activity;
 };
 
@@ -470,6 +484,8 @@ public:
     bool coherent{true}; ///< False: what the adapter wrote must be asked for before it is read.
     std::uint64_t reserved{0};  ///< What the driver took for it, once it was published as taken.
     std::uint32_t inDomain{0};  ///< The memory domain it was taken in.
+    /// True: a batch that writes it was not done, and what it holds is nothing. Under the mutex of the adapter.
+    std::shared_ptr<bool> undone = std::make_shared<bool>(false);
 };
 
 } // namespace
@@ -542,7 +558,11 @@ Result<std::shared_ptr<const Buffer>> VulkanBackend::Device::own(const Tensor& t
     if (tensor.elementType() != kept) {
         return fail(ErrorCode::InvalidArgument, std::format("{} does not hold {} elements", what, toString(kept)));
     }
-    return std::static_pointer_cast<const Buffer>(held);
+    auto buffer = std::static_pointer_cast<const Buffer>(held);
+    if (*buffer->undone) {
+        return fail(ErrorCode::Io, std::format("{} was never computed: the adapter did not do the batch of commands it was in", what));
+    }
+    return buffer;
 }
 
 /// The bytes of a tensor of this shape whose elements are `kept`, when one buffer of the adapter can hold it.
@@ -636,8 +656,39 @@ void VulkanBackend::Device::sayParts(bool done) {
     pieces.clear();
 }
 
+/// The few bytes in which every batch writes its number last. Taken once, before anything is published.
+Result<void> VulkanBackend::Device::prepareProof() {
+    auto taken = allocate(sizeof(std::uint32_t), Memory::Readback);
+    if (!taken) {
+        return std::unexpected(taken.error());
+    }
+    // Kept by the adapter itself: a buffer keeps its adapter open, and would never let this one close.
+    Buffer& buffer = **taken;
+    proof = std::exchange(buffer.buffer, VK_NULL_HANDLE);
+    proofBacking = std::exchange(buffer.backing, VK_NULL_HANDLE);
+    proofSeen = buffer.mapped;
+    proofCoherent = buffer.coherent;
+    buffer.reserved = 0;
+    return {};
+}
+
+/// Whether the adapter wrote the number of the last batch.
+bool VulkanBackend::Device::proven() const {
+    if (!proofCoherent) {
+        VkMappedMemoryRange range{};
+        range.sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE;
+        range.memory = proofBacking;
+        range.size = VK_WHOLE_SIZE;
+        if (api.InvalidateMappedMemoryRanges(device, 1, &range) != VK_SUCCESS) {
+            return false;
+        }
+    }
+    return *static_cast<const volatile std::uint32_t*>(proofSeen) == batchNumber;
+}
+
 /// Hands the batch to the adapter and waits until it is done. The buffers it referred to are
-/// released whatever happens.
+/// released whatever happens. A driver that resets a card can say that a batch is done which it
+/// dropped: a batch is done when its last command, which writes its number, was.
 Result<void> VulkanBackend::Device::handOver() {
     if (!recording) {
         return {};
@@ -646,18 +697,26 @@ Result<void> VulkanBackend::Device::handOver() {
     if (openPart) {
         markEnd(false); // it goes on in the next batch
     }
+    separate();
+    api.CmdFillBuffer(commands, proof, 0, sizeof(std::uint32_t), ++batchNumber);
+    VkMemoryBarrier toTheHost{};
+    toTheHost.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+    toTheHost.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    toTheHost.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+    api.CmdPipelineBarrier(commands, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &toTheHost, 0, nullptr, 0, nullptr);
     const auto handedAt = std::chrono::steady_clock::now();
     VkSubmitInfo submission{};
     submission.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-    submission.commandBufferCount = 1;
+    submission.commandBufferCount = std::exchange(forgetNext, false) ? 0 : 1;
     submission.pCommandBuffers = &commands;
     const bool submitted = api.EndCommandBuffer(commands) == VK_SUCCESS && api.ResetFences(device, 1, &fence) == VK_SUCCESS &&
                            api.QueueSubmit(queue, 1, &submission, fence) == VK_SUCCESS;
     submittedAt = std::chrono::steady_clock::now();
-    const bool done = submitted && api.WaitForFences(device, 1, &fence, VK_TRUE, patience) == VK_SUCCESS;
-    if (!done) {
+    const bool saidDone = submitted && api.WaitForFences(device, 1, &fence, VK_TRUE, patience) == VK_SUCCESS;
+    if (!saidDone) {
         api.DeviceWaitIdle(device); // nothing of the batch may still run when its buffers go
     }
+    const bool done = saidDone && proven();
     doneAt = std::chrono::steady_clock::now();
     const auto waited = doneAt - handedAt;
     api.ResetDescriptorPool(device, descriptors, 0);
@@ -669,9 +728,16 @@ Result<void> VulkanBackend::Device::handOver() {
     workInBatch = 0;
     stagedBytes = 0;
     inBatch.clear();
+    for (const std::shared_ptr<bool>& undone : writtenInBatch) {
+        *undone = *undone || !done;
+    }
+    writtenInBatch.clear();
     ++activity.submissions;
-    if (!done) {
+    if (!saidDone) {
         return fail(ErrorCode::Io, "the adapter did not complete a batch of commands");
+    }
+    if (!done) {
+        return fail(ErrorCode::Io, "the driver said that a batch of commands was done, and the adapter did not do it to its end: it may have been reset");
     }
     return {};
 }
@@ -777,6 +843,7 @@ Result<void> VulkanBackend::Device::record(Kernel kernel, std::initializer_list<
         api.CmdDispatch(commands, part.across, part.down, 1);
     }
     separate();
+    writtenInBatch.push_back((*(bound.end() - 1))->undone);
     ++kernelsRecorded;
     ++activity.dispatches;
     // What draws is told apart from what computes: a card that only shows a session computes nothing of it.
@@ -1063,6 +1130,9 @@ Result<std::shared_ptr<const VulkanBackend>> VulkanBackend::create(std::size_t a
             return fail(ErrorCode::Unsupported, std::format("the driver of {} could not build a kernel", d->description));
         }
     }
+    if (auto ready = d->prepareProof(); !ready) {
+        return std::unexpected(ready.error());
+    }
     std::shared_ptr<const VulkanBackend> backend{new VulkanBackend{d}};
     if (events) {
         // From here on: nothing was taken or moved while the adapter was being opened.
@@ -1082,6 +1152,11 @@ Result<std::shared_ptr<const VulkanBackend>> VulkanBackend::create(std::size_t a
 VulkanBackend::VulkanBackend(std::shared_ptr<Device> device) : device_{std::move(device)} {}
 
 bool VulkanBackend::yields() const noexcept { return device_->yields; }
+
+void VulkanBackend::forgetNextBatch() const {
+    const std::lock_guard lock{device_->mutex};
+    device_->forgetNext = true;
+}
 
 VulkanBackend::~VulkanBackend() {
     // A batch that was never fetched refers to buffers that keep the adapter open: it is settled
@@ -1178,6 +1253,7 @@ Result<Tensor> VulkanBackend::place(Tensor tensor) const {
     const VkBufferCopy region{.srcOffset = 0, .dstOffset = 0, .size = *bytes};
     d.api.CmdCopyBuffer(d.commands, (*staging)->buffer, (*target)->buffer, 1, &region);
     d.separate();
+    d.writtenInBatch.push_back((*target)->undone);
     d.inBatch.push_back(*staging);
     d.inBatch.push_back(*target);
     d.stagedBytes += *bytes;

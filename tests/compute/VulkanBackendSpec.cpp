@@ -1112,4 +1112,37 @@ const speclab::Register yieldsTheCard{"A Vulkan backend that yields its card com
         .Execute();
 }};
 
+const speclab::Register aBatchThatWasNotDone{"A batch the driver says is done and that was not is an error, and nothing of it is used", "compute,integration", [] {
+    return speclab::Test("CMP-VKB-012")
+        .Then("on every adapter, whole and in parts, what was asked in a batch that was dropped is refused when it is fetched, used by another operation or drawn; what was there before is still good, and the same asked again gives the same bits as before", [] {
+            for (const VulkanBackend::Pace pace : {VulkanBackend::Pace::Whole, VulkanBackend::Pace::Yielding}) {
+                for (const auto& adapter : everyAdapter(ElementType::Float32, pace)) {
+                    const VulkanBackend& vulkan = *adapter;
+                    const Tensor before = placed(vulkan, patternedTensor({6, 6}, 101));
+                    const std::vector<float> expected = fetched(vulkan, vulkan.add(before, before));
+
+                    const Tensor neverPlaced = placed(vulkan, patternedTensor({6, 6}, 102));
+                    const auto neverComputed = vulkan.add(before, neverPlaced);
+                    Assertions::require(neverComputed.has_value(), "an operation is only recorded: nothing is known of it yet");
+                    vulkan.forgetNextBatch();
+                    const auto lost = vulkan.fetch(*neverComputed);
+                    requireError(lost, ErrorCode::Io, "to fetch from a batch that was dropped");
+                    Assertions::require(lost.error().message.contains("reset"), "the reason is said: {}", lost.error().message);
+
+                    requireError(vulkan.fetch(*neverComputed), ErrorCode::Io, "to fetch it again, in a batch that is done");
+                    requireError(vulkan.gelu(*neverComputed), ErrorCode::Io, "to compute from it");
+                    requireError(vulkan.add(before, neverPlaced), ErrorCode::Io, "to compute from what was to be placed");
+                    Assertions::assertTrue(!vulkan.drawToHost(*neverComputed, 12, 12).has_value(), "to draw it");
+
+                    Assertions::assertTrue(fetched(vulkan, vulkan.add(before, before)) == expected, "what was computed on before still gives the same");
+
+                    vulkan.forgetNextBatch();
+                    Assertions::assertTrue(!vulkan.drawToHost(before, 12, 12).has_value(), "a drawing that was dropped is not given");
+                    Assertions::assertTrue(vulkan.drawToHost(before, 12, 12).has_value(), "and the next one is");
+                }
+            }
+        })
+        .Execute();
+}};
+
 } // namespace
