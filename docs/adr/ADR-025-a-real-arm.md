@@ -77,7 +77,7 @@ since none is known to be held by the arm.
 of the list and no text, so that nothing can take them there.
 
 ### What is said
-19. **A real arm is never drawn or named as the simulated one.** Its panel says that it is real and whether it is armed, and what is only shown and not sent is said to be so.
+19. **A real arm is never drawn or named as the simulated one.** Its panel says that it is real and whether it is armed, and what is only shown and not sent is said to be so. *(added on 2026-12-27)* It is armed and moved from a screen that shows nothing else. The author found the first interface, whose controls were among those of the session, too confused to move an arm with.
 20. **Everything that is sent and received is kept for the run**, with its time: what was refused and why, and what stopped it.
 
 ## Hazards

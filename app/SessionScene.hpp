@@ -48,9 +48,10 @@ public:
     SessionScene(Conductor& conductor, Places& places, const MachineView* machine, bool sourceOut, TrainingWatch* training = nullptr,
                  std::filesystem::path saveTo = {}, const RunRead* run = nullptr, std::size_t runStep = 0, RealArm* realArm = nullptr)
         : conductor_{conductor}, places_{places}, machine_{machine}, training_{training}, saveTo_{std::move(saveTo)}, run_{run}, runStep_{runStep}, realArm_{realArm} {
-        if (realArm_ != nullptr) {
+        if (realArm_ != nullptr && realArm_->moves() == nullptr) {
             asked_.insert("realarm"); // it was named on the command line: its view opens with the window
         }
+        bench_ = realArm_ != nullptr && realArm_->moves() != nullptr; // one that can be moved has the window for itself
         if (run_ != nullptr) {
             asked_.insert("events"); // it was asked for when the window was: its view opens with it
         }
@@ -172,6 +173,9 @@ public:
                 }
             }
             return result;
+        }
+        if (view.empty() && onBench()) {
+            return result; // its words are on its stage
         }
         const bool sourceOut = view.empty() && isTakenOut("source");
         const std::optional<Handed> oldest = oldestOut(view);
@@ -445,7 +449,7 @@ public:
     }
 
     void placeInset(const std::string& id, bool open, double x, double y, double width, double height) const override {
-        if (id == "machine" || id == "arm" || id == "latents" || id == "video" || id == "training" || id == "model" || id == "path" || id == "experiment" || id == "graph" || id == "recorder" || id == "events" || id == "links" || (id == "realarm" && realArm_ != nullptr)) {
+        if (id == "machine" || id == "arm" || id == "latents" || id == "video" || id == "training" || id == "model" || id == "path" || id == "experiment" || id == "graph" || id == "recorder" || id == "events" || id == "links" || ((id == "realarm" || id == "bench") && realArm_ != nullptr)) {
             const std::lock_guard lock{mutex_};
             if (open) {
                 asked_.erase(id); // it is open: the page did what was asked, or the user did
@@ -463,7 +467,7 @@ public:
                              .width = static_cast<float>(width),
                              .height = static_cast<float>(height)};
         }
-        if (id == "realarm" && open && realArm_ != nullptr && !realArmOpened_.exchange(true)) {
+        if ((id == "realarm" || id == "bench") && open && realArm_ != nullptr && !realArmOpened_.exchange(true)) {
             realArm_->read(); // its view opens for the first time: a person is there to see it, and nothing was sent to it before
         }
     }
@@ -493,6 +497,36 @@ public:
                                .words = std::format("THE REAL ARM IS {}. This stop is a convenience: the emergency stop is its power switch.", armedInWords(now.is)),
                                .unheard = std::string{unheard}};
     }
+    /// The screen of a real arm that can be moved: nothing of the session is on it.
+    [[nodiscard]] std::optional<window::Bench> bench() const override {
+        if (!onBench()) {
+            return std::nullopt;
+        }
+        const RealArmShown shown = realArm_->shown();
+        const Conducted state = conductor_.state();
+        ArmBench now = armBench(shown, state.paused, state.over);
+        window::Bench bench{.title = std::format("Real arm at {}", shown.port),
+                            .state = std::move(now.state),
+                            .tone = now.alert ? "alert" : now.live ? "live" : "quiet",
+                            .step = now.step,
+                            .told = std::move(now.told),
+                            .place = std::move(now.place),
+                            .foot = "Not armed. The emergency stop is the power switch of the arm.",
+                            .more = "Everything it said, and what was sent to it",
+                            .drawn = "bench"};
+        bench.steps.assign(ArmBench::steps.begin(), ArmBench::steps.end());
+        for (ArmBenchControl& control : now.controls) {
+            bench.controls.push_back({.id = std::move(control.id), .place = std::move(control.place), .label = std::move(control.label), .enabled = control.enabled, .check = control.check, .ticked = control.ticked});
+        }
+        DeviceDrawing drawn = drawRealArm(drawnIn("bench", {0.0F, 0.0F, 620.0F, 380.0F}), shown);
+        for (Caption& caption : drawn.captions) {
+            bench.captions.push_back(told(std::move(caption)));
+        }
+        for (auto& [label, value] : drawn.rows) {
+            bench.rows.push_back({std::move(label), std::move(value), true});
+        }
+        return bench;
+    }
     void turned() const override {
         if (realArm_ != nullptr && realArm_->moves() != nullptr) {
             realArm_->moves()->turned();
@@ -500,8 +534,8 @@ public:
     }
 
     [[nodiscard]] std::vector<window::Control> controls() const override {
-        if (realArm_ != nullptr && realArm_->shown().live()) {
-            return controlsOfTheArmed(*realArm_->shown().armed); // nothing else is done meanwhile
+        if (onBench()) {
+            return {}; // the screen of the arm has its own, and nothing of the session is done from it
         }
         const Conducted state = conductor_.state();
         std::vector<window::Control> result{
@@ -541,22 +575,9 @@ public:
             result.push_back({.id = "takeout:realarm", .label = isTakenOut("realarm") ? "Bring the real arm back" : "Take the real arm out"});
             if (floatingAt("realarm").open || isTakenOut("realarm")) {
                 result.push_back({.id = "realarm:read", .label = reading ? "The real arm is being read" : "Read the real arm again", .enabled = !reading});
-                if (const auto armed = realArm_->shown().armed; armed) {
-                    // Said by the person each time: nothing of it is kept from one run to the next.
-                    const auto said = [&](std::string id, std::string label, std::string yes, bool is) {
-                        result.push_back({.id = std::move(id), .label = std::move(label), .choices = {{.value = "", .label = "not said"}, {.value = "yes", .label = std::move(yes)}}, .value = is ? "yes" : ""});
-                    };
-                    said("realarm:pen", "On the arm", "I see a pen or an empty holder", armed->declared.pen);
-                    said("realarm:clear", "Around it", "nobody and nothing within its reach", armed->declared.clear);
-                    said("realarm:power", "Its power switch", "I am beside it and can reach it", armed->declared.power);
-                    result.push_back({.id = "realarm:arm", .label = std::format("ARM THE REAL ARM{}", state.over             ? " (not while the session is over)"
-                                                                                                      : state.paused         ? " (not while the session is paused)"
-                                                                                                      : reading              ? " (not while it is read)"
-                                                                                                      : armed->cutPower      ? " (cut its power first)"
-                                                                                                      : !armed->declared.whole() ? " (say the three things first)"
-                                                                                                                             : ""),
-                                      .enabled = armed->declared.whole() && !armed->cutPower && !reading && !state.paused && !state.over});
-                }
+            }
+            if (realArm_->moves() != nullptr) {
+                result.push_back({.id = "realarm:bench", .label = "Show the screen of the real arm"});
             }
         }
         if (conductor_.hasVideo() && floatingAt("video").open) {
@@ -723,7 +744,7 @@ public:
             }
             return {};
         }
-        if (id == "realarm:read" && realArm_ != nullptr && (floatingAt("realarm").open || isTakenOut("realarm"))) {
+        if (id == "realarm:read" && realArm_ != nullptr && (onBench() || floatingAt("realarm").open || isTakenOut("realarm"))) {
             return realArm_->read() ? std::expected<void, std::string>{} : std::unexpected("the real arm is being read or is armed: it is not asked twice at once");
         }
         if (id == "record" && conductor_.canRecord()) {
@@ -984,6 +1005,9 @@ public:
     /// on an image the patch under it; pressed again on the patch picked it lets it go. Only a
     /// learned model has patches to pick, and only while its latents are followed.
     void point(const window::View& view, double x, double y) const override {
+        if (view.empty() && onBench()) {
+            return; // the session is not under it
+        }
         if (!view.empty() && view != "source") {
             return;
         }
@@ -1172,15 +1196,10 @@ private:
 
     /// What stands for the real arm in its panel. No link of the session goes to it.
     [[nodiscard]] static std::string noteOf(const RealArmShown& arm) { return !arm.armed ? std::string{"real: read, not moved, not armed"} : std::format("real: {}", armedInWords(arm.armed->is)); }
-    /// What can be asked of an arm that is armed: one move at a time, each with the place it ends at.
-    [[nodiscard]] static std::vector<window::Control> controlsOfTheArmed(const ArmedShown& armed) {
-        std::vector<window::Control> result;
-        if (armed.place) {
-            for (const ArmWay& way : waysFrom(armed.toward.value_or(*armed.place))) {
-                result.push_back({.id = std::format("realarm:go:{}", way.id), .label = std::format("Real arm {}: X{:.2f} Y{:.2f} Z{:.2f}", way.words, way.to.x, way.to.y, way.to.z), .enabled = armed.is == ArmedIs::Armed && !armed.fresh && way.offered});
-            }
-        }
-        return result;
+    /// Whether the first window is the screen of the real arm.
+    [[nodiscard]] bool onBench() const {
+        const std::lock_guard lock{mutex_};
+        return bench_;
     }
     [[nodiscard]] Result<void> actOnTheReal(const std::string& id, const std::string& value) const {
         ArmedArm* const armed = realArm_ != nullptr ? realArm_->moves() : nullptr;
@@ -1195,8 +1214,17 @@ private:
             armed->powerCut();
             return {};
         }
-        if (!floatingAt("realarm").open && !isTakenOut("realarm")) {
-            return fail(ErrorCode::InvalidArgument, "the view of the real arm is closed: it is opened first");
+        if (id == "realarm:bench" || id == "realarm:session") {
+            const ArmedShown now = armed->shown();
+            if (id == "realarm:session" && (now.live() || now.cutPower)) {
+                return fail(ErrorCode::InvalidArgument, now.live() ? "the real arm is armed: it is stopped first" : "that the arm stopped is not known: its power is cut first");
+            }
+            const std::lock_guard lock{mutex_};
+            bench_ = id == "realarm:bench";
+            return {};
+        }
+        if (!onBench()) {
+            return fail(ErrorCode::InvalidArgument, "a real arm is armed and moved from its own screen: it is shown first");
         }
         if (id == "realarm:pen" || id == "realarm:clear" || id == "realarm:power") {
             ArmDeclared declared = armed->shown().declared;
@@ -1206,6 +1234,12 @@ private:
         if (id == "realarm:arm") {
             if (const Conducted state = conductor_.state(); state.over || state.paused) {
                 return fail(ErrorCode::InvalidArgument, "the arm is armed only while the session runs");
+            }
+            if (const RealArmShown shown = realArm_->shown(); !shown.live() && !shown.reading) {
+                // Each run starts from a reading that lets it.
+                if (const auto amiss = shown.last ? readingAmiss(*shown.last) : std::optional<std::string>{"it was not read since it was last armed, or never: it is read first"}; amiss) {
+                    return fail(ErrorCode::InvalidArgument, *amiss);
+                }
             }
             return realArm_->arm();
         }
@@ -1470,6 +1504,18 @@ private:
             const std::lock_guard lock{mutex_};
             sceneDrawn_[view] = whole(width, height);
         }
+        if (view.empty() && onBench()) {
+            // The images of the session are covered whole.
+            const Floating floating = floatingAt("bench");
+            const Area where = floating.width > 0.0F ? floatingPlace(floating, whole(width, height), static_cast<float>(width), static_cast<float>(height)) : whole(width, height);
+            {
+                const std::lock_guard lock{mutex_};
+                drawn_["bench"] = {0.0F, 0.0F, where.width, where.height};
+            }
+            shapes.push_back({.x0 = 0.0F, .y0 = 0.0F, .x1 = static_cast<float>(width), .y1 = static_cast<float>(height), .colour = 0xFF000000U | ShownSession::ground});
+            add(drawRealArm(where, realArm_->shown()).shapes);
+            return shapes;
+        }
         // The patch that was picked is framed on every image of the view, under what floats.
         if (view.empty() || view == "source") {
             if (const auto latents = state.hasLatents ? conductor_.latents() : std::nullopt; latents && latents->picked && latents->across > 0 && latents->patch > 0) {
@@ -1710,6 +1756,7 @@ private:
     mutable std::string candidateInSession_;           ///< The step of the candidate whose weights are the learned model of the session. Under the mutex.
     mutable std::map<std::string, Area> drawn_;        ///< The size other views that float were last drawn at. Under the mutex.
     mutable std::map<std::string, Area> sceneDrawn_;   ///< The size the scene of each view was last drawn at. Under the mutex.
+    mutable bool bench_{false};                        ///< The first window is the screen of the real arm, and not the session. Under the mutex.
     mutable std::set<std::string> takenOut_;           ///< The devices that are in windows of their own. Under the mutex.
     mutable std::optional<std::uint64_t> room_;        ///< What the storage of the recording last said is left. Under the mutex.
     mutable std::optional<std::chrono::steady_clock::time_point> roomAsked_; ///< When it was last asked. Under the mutex.

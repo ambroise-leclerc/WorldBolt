@@ -141,6 +141,34 @@ struct Inset {
     std::vector<Row> rows{}; ///< What says more than the picture, folded under it.
 };
 
+/// Something that is pressed or ticked on a screen of its own, and where: the page has one place for each word of `place`.
+struct BenchControl {
+    std::string id;
+    std::string place;
+    std::string label; ///< Its second line, after a line feed, says more.
+    bool enabled{false};
+    bool check{false}; ///< Ticked, and not pressed: `Scene::act` is told "yes", or nothing.
+    bool ticked{false};
+};
+
+/// A screen that takes the first window whole, for what is dangerous to mix with anything else: where one is in its steps, what to do
+/// now, what can be done, and a drawing. The scene draws it where the page says that its stage is, under the name `drawn`.
+struct Bench {
+    std::string title;
+    std::string state;
+    std::string tone; ///< "quiet", "live" or "alert".
+    std::vector<std::string> steps{};
+    std::size_t step{0}; ///< The one that is done now.
+    std::string told;
+    std::string place;
+    std::string foot; ///< What stays at its foot while nothing is guarded.
+    std::string more; ///< What its lines are, which it folds.
+    std::string drawn;
+    std::vector<BenchControl> controls{};
+    std::vector<Caption> captions{};
+    std::vector<Row> rows{};
+};
+
 /// What a window shows, held on an adapter and drawn there. Every function can be called from any
 /// thread.
 class Scene {
@@ -186,6 +214,8 @@ public:
         static_cast<void>(watched);
         return std::nullopt;
     }
+    /// The screen that takes the first window whole, when there is one now. Read again and again.
+    [[nodiscard]] virtual std::optional<Bench> bench() const { return std::nullopt; }
     /// The loop that takes the keys and the pointer turned. Said several times a second.
     virtual void turned() const {}
     /// What is drawn over time.

@@ -82,7 +82,7 @@ completed, and each is now seen. **No scenario shows that a real arm stops.** Wh
 The window arms it, asks it one move of 4 mm at a time, and keeps the record of the run (ADR-025, point 20), in `worldbolt.app.armed`. It passes on that it is alive only when its page asks and its loop turns. On 2026-12-27, on an imitated arm
 and on one machine, the window was held still five times during a move: the arm was stopped 0.79 to 0.98 s later, for a limit of 1 s after the last word.
 
-![An imitated arm, armed and moving, in the window: its place, where it is sent, and the band with the stop](../images/real-arm-armed.png)
+![An imitated arm, armed and moving, on the screen of its own: the step, what to look at, its place, where it is sent, its moves, and the band with the stop](../images/real-arm-armed.png)
 
 **On the bench, on 2026-12-27**, the author asked the arm where it is with `worldbolt --read-arm`, in three places where it had been put by hand with its power off. It was seen not to move in the first; nothing was noted of the two others.
 
