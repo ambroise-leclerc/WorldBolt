@@ -725,6 +725,10 @@ public:
         if (realArm_ != nullptr && realArm_->shown().live()) {
             return std::unexpected("the real arm is armed: it is stopped first");
         }
+        if (id != "realarm:read" && onBench()) {
+            // Such as one that was on its way when the screen of the arm was shown: its controls are gone, and it is not done unseen.
+            return std::unexpected("the screen of the real arm is shown: nothing of the session is done from it");
+        }
         if (id == "run") {
             conductor_.pause(!conductor_.state().paused);
             return {};

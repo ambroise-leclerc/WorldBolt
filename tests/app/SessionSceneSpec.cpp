@@ -1047,6 +1047,8 @@ const speclab::Register armsARealArm{"In the scene a real arm is armed by a pers
             Assertions::require(waits([&] { return arm.shown().last && !arm.shown().reading; }), "it is read");
             Assertions::require(scene.act("realarm:session", "").has_value() && !scene.bench() && described(scene, "realarm:bench") && !described(scene, "realarm:arm") && !scene.act("realarm:pen", "yes").has_value() && !scene.act("realarm:arm", "").has_value(), "from the session it cannot be armed");
             Assertions::require(scene.act("realarm:bench", "").has_value() && scene.bench(), "its screen is shown again");
+            const auto starts = conductor->state().starts;
+            Assertions::require(!scene.act("run", "").has_value() && !scene.act("restart", "").has_value() && !scene.act("takeout:source", "").has_value() && !conductor->state().paused && conductor->state().starts == starts && scene.detached().empty(), "what was asked of the session just before is not done there");
             const auto arms = [&] {
                 if (!arm.shown().last) {
                     Assertions::require(scene.bench()->step == 0 && !on("realarm:arm").enabled && !scene.act("realarm:arm", "").has_value(), "each run starts from a reading");
