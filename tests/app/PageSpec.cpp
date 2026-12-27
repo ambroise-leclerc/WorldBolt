@@ -120,7 +120,7 @@ const speclab::Register wordsStandOut{"The words of the window stand out from wh
                                                 "background: rgba(var(--link-ground), var(--veil-link));", "background: rgba(var(--panel), var(--veil-more));",
                                                 "background: rgba(var(--status), var(--veil-status));", "background-color: rgb(var(--button));",
                                                 "background-color: rgb(var(--button-hover));", "color: var(--muted);", "color: var(--text);", "color: var(--warn);",
-                                                "color: var(--alert);", "stroke: var(--accent);", "stroke: var(--against);"}) {
+                                                "color: var(--alert);", "background: rgb(var(--guard)); color: var(--text);", "stroke: var(--accent);", "stroke: var(--against);"}) {
                 Assertions::require(page.contains(rule), "the style uses what its root names: {}", rule);
             }
             const std::string_view style = std::string_view{page}.substr(page.find(":root {"), page.find("` }));") - page.find(":root {"));
@@ -179,6 +179,7 @@ const speclab::Register wordsStandOut{"The words of the window stand out from wh
                 holds("the value of a line of a view", text, ofMore, 4.5);
                 holds("the label of a line of a view", muted, ofMore, 4.5);
             }
+            holds("what is said of an arm that is armed", text, {"the band above everything", colourOf(values, "--guard")}, 4.5);
             // Where a device was taken out, the words are on the ground of the scene itself.
             holds("the words of a device that was taken out", text, {"the ground of the scene", ground}, 4.5);
             holds("their other lines", muted, {"the ground of the scene", ground}, 4.5);
@@ -225,6 +226,24 @@ const speclab::Register findsItsLinkAgain{"The page of the window makes its link
             Assertions::assertTrue(workshop.find("if (globalThis.worldboltPage) return;") < workshop.find("webFront.reconnect = {") &&
                                        workshop.find("webFront.reconnect = {") < workshop.find("webFront.cppFunction(") && workshop.contains("webFront.onReconnect("),
                                    "the page of the browser makes its link again too");
+        })
+        .Execute();
+}};
+
+const speclab::Register watchesAnArmedArm{"The page of the window says that it is alive while an arm is armed, and stops it with one key", "app,unit", [] {
+    return speclab::Test("APP-PAGE-003")
+        .Then("the page asks what is guarded one call after the other, 200 ms apart, by nothing that would go on without it; Escape is taken before anything else of the page has it, presses the same control as the button, and is not repeated; what is said when the program no longer answers was given by the program", [] {
+            std::ifstream in{std::filesystem::path{WORLDBOLT_APP_DIR} / "ui" / "window.js"};
+            Assertions::require(in.good(), "the page of the window must be read");
+            const std::string page{std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
+            Assertions::assertTrue(page.contains("await Promise.race([call(\"window.guarded\", which)") && page.contains("setTimeout(watch, guarded ? 200 : 500);") && !page.contains("setInterval") && !page.contains("new Worker"),
+                                   "it is asked by the page itself, once at a time");
+            const auto key = page.find("addEventListener(\"keydown\"");
+            Assertions::require(key != std::string::npos && page.find("addEventListener(\"keydown\"", key + 1) == std::string::npos, "the page takes one key, in one place");
+            const std::string taken = page.substr(key, page.find("}, true);", key) + 9 - key);
+            Assertions::require(taken.contains("guarded[4] !== \"1\" || event.key !== \"Escape\"") && taken.contains("event.stopImmediatePropagation();") && taken.contains("if (!event.repeat) release();"), "it is Escape, before all else: {}", taken);
+            Assertions::assertTrue(page.contains("guardStop.addEventListener(\"click\", release);") && page.contains("guardWords.textContent = guarded[3];"), "the button does the same");
+            Assertions::assertTrue(page.contains("if (note.textContent !== small) note.textContent = small;"), "the heading of a view follows what the view is: it said that an arm that moved was not armed");
         })
         .Execute();
 }};

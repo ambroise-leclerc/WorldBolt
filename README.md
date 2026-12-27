@@ -308,6 +308,12 @@ build-gcc/app/worldbolt --read-arm /dev/ttyACM0 --arm-would-go 0,310,0
 # The same beside a session, in the window: a view of its own, read again when you ask (ADR-025)
 build-gcc/app/worldbolt --view --read-arm /dev/ttyACM0 --arm-would-go 0,310,0
 
+# THIS CAN MOVE A REAL ARM. Only beside it, its power switch in reach: the switch is the emergency stop. The
+# program that moves it is built with -DWORLDBOLT_ARM_MOVES=ON; you arm it in the window, for one run, and
+# ask one move of 4 mm at a time. It met imitated arms only (ADR-025, ADR-026)
+build-gcc/app/worldbolt --view --frames 0 --read-arm /dev/ttyACM0 \
+    --arm-program build-gcc/mover/worldbolt-arm --arm-record arm-run.txt
+
 # The page, in your browser (press Enter in the terminal to stop); with weights, it offers the
 # learned predictor too
 build-gcc/app/worldbolt --ui --weights models/patch-predictor-v1.safetensors

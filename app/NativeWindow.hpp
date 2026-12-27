@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <expected>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -99,6 +100,15 @@ struct Control {
     bool enabled{true};
 };
 
+/// What needs the window to be watched: what is said of it, and the control that ends it.
+struct Guarded {
+    std::string id;    ///< Of the control, for `Scene::act`.
+    std::string label; ///< Of the control.
+    std::string words;
+    std::string unheard; ///< What the page says when it no longer hears the program.
+    bool key{true};      ///< Escape presses the control. Not that of a warning, which has to be read.
+};
+
 /// Values over time, already brought to the height of a drawing: the scene scales them, the page
 /// only joins them. `points` are between 0 and 1, oldest first.
 struct Chart {
@@ -169,6 +179,15 @@ public:
     /// Does what a control stands for: `value` is the answer taken, for a choice. The reason when
     /// it cannot be done.
     [[nodiscard]] virtual std::expected<void, std::string> act(const std::string& id, const std::string& value) const = 0;
+    /// Something that goes on only as long as this window is watched, such as an arm that is armed, or nothing. The page of the first
+    /// window asks it several times a second while there is something, which is the sign that it is alive; `watched` says that the
+    /// one who asks is that page. Every window shows it above all else, with its control, which one key presses.
+    [[nodiscard]] virtual std::optional<Guarded> guarded(bool watched) const {
+        static_cast<void>(watched);
+        return std::nullopt;
+    }
+    /// The loop that takes the keys and the pointer turned. Said several times a second.
+    virtual void turned() const {}
     /// What is drawn over time.
     [[nodiscard]] virtual std::vector<Chart> charts() const = 0;
     /// The views that can float over the scene of the first window.

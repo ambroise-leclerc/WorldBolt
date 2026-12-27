@@ -23,6 +23,7 @@ import worldbolt.app.shown;
 import worldbolt.app.devices;
 import worldbolt.arm;
 import worldbolt.app.arm;
+import worldbolt.app.armed;
 import worldbolt.app.realarm;
 import worldbolt.app.latentview;
 import worldbolt.app.videoview;
@@ -60,6 +61,11 @@ int runWindow(const Options& options) {
         run = std::move(*read);
     }
     // A real arm beside the session (ADR-025). What cannot be read of its place asked for is said at once. The scene reads it when its view opens: a window that does not open leaves it alone.
+    // The program that moves it is started only when a person arms it.
+    std::optional<ArmedArm> armedArm;
+    if (!options.armProgram.empty()) {
+        armedArm.emplace(options.armRecord, [program = options.armProgram, port = options.readArm] { return startArmProgram(program, port); });
+    }
     std::optional<RealArm> realArm;
     if (!options.readArm.empty()) {
         std::optional<ArmPlace> toward;
@@ -77,7 +83,7 @@ int runWindow(const Options& options) {
                 return std::unexpected(link.error());
             }
             return ArmReader{std::move(*link)};
-        });
+        }, armedArm ? &*armedArm : nullptr);
     }
     // The engine always tells what it does here: the window shows it.
     auto made = Conductor::create(options, std::make_shared<EventStream>());
@@ -145,7 +151,9 @@ int runWindow(const Options& options) {
     }
 
     if (realArm) {
-        std::println("real arm    {}: read once when its view opens, then when the window is asked. It is not moved: this program has no command that moves it", options.readArm.string());
+        std::println("real arm    {}: read once when its view opens, then when the window is asked. {}", options.readArm.string(),
+                     armedArm ? std::format("A PERSON CAN ARM IT in the window, which then starts {}; everything is kept in {}", options.armProgram.string(), options.armRecord.string())
+                              : "It is not moved: this program has no command that moves it");
     }
 
     const StreamDescription stream = conductor.with().stream;
@@ -176,6 +184,12 @@ int runWindow(const Options& options) {
                                            .seconds = static_cast<double>(options.closeAfter),
                                            .overlay = !options.beside,
                                            .report = options.events});
+    if (armedArm) {
+        armedArm->end("the window was closed"); // before anything else is taken down
+        if (const ArmedShown arm = armedArm->shown(); arm.runs != 0) {
+            std::println("real arm    armed {} times; the last run ended: {}{}", arm.runs, arm.stopped, arm.cutPower ? ". CUT ITS POWER: that it stopped is not known" : "");
+        }
+    }
     beating.request_stop();
     beating.join();
     if (training) {

@@ -12,6 +12,7 @@ import worldbolt.compute.vulkan.backend;
 import worldbolt.app.arm;
 import worldbolt.app.shown;
 import worldbolt.app.devices;
+import worldbolt.app.armed;
 import worldbolt.app.realarm;
 
 namespace {

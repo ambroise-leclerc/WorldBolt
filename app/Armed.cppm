@@ -1,0 +1,399 @@
+// SPDX-License-Identifier: EUPL-1.2
+// Author: Ambroise Leclerc
+//
+// WorldBolt - worldbolt.app.armed
+// Role: what the window does with the program that moves a real arm (ADR-026): it starts it when a person arms the
+//       arm, gives it one place at a time, tells it that the window is alive, asks it to stop, and keeps everything it says.
+//
+// Nothing here reaches an arm, holds a limit or is trusted by the program that does: it checks everything again, and stops
+// when it hears nothing. The arm is named by the person, and so is that program: without it nothing can be armed.
+// The system's side, a program and its files, is in ArmedLinux.cpp.
+
+export module worldbolt.app.armed;
+
+import std;
+import worldbolt.core;
+import worldbolt.arm;
+
+export namespace worldbolt::app {
+
+/// The program that moves an arm, once started.
+class ArmProgram {
+public:
+    ArmProgram() = default;
+    ArmProgram(const ArmProgram&) = delete;
+    ArmProgram& operator=(const ArmProgram&) = delete;
+    virtual ~ArmProgram() = default;
+
+    struct Said {
+        std::optional<std::string> line{}; ///< A whole line, or none came in that time.
+        bool ended{false};                 ///< It will say nothing more.
+    };
+    /// Gives it a line, without waiting: false when it was not taken whole.
+    [[nodiscard]] virtual bool tell(std::string_view line) = 0;
+    [[nodiscard]] virtual Said said(std::chrono::milliseconds patience) = 0;
+    /// Lets go of the way to it, which stops the arm: it says so by `said`.
+    virtual void leave() = 0;
+};
+
+/// Starts the program that moves an arm, on the serial port of the arm.
+[[nodiscard]] Result<std::unique_ptr<ArmProgram>> startArmProgram(const std::filesystem::path& program, const std::filesystem::path& port);
+
+enum class ArmedIs : std::uint8_t { Off, Arming, Armed, Moving, Stopping };
+
+/// What the person says before the arm is armed (ADR-025, points 1, 7 and 13). It holds for one run.
+struct ArmDeclared {
+    bool pen{false};    ///< A pen, or nothing that can do harm, is mounted.
+    bool clear{false};  ///< Nobody and nothing is within reach of the arm.
+    bool power{false};  ///< The power switch is within reach.
+
+    [[nodiscard]] bool whole() const noexcept { return pen && clear && power; }
+};
+
+struct ArmedShown {
+    ArmedIs is{ArmedIs::Off};
+    ArmDeclared declared{};
+    std::optional<ArmPlace> place{};  ///< Where the program last said the arm was, in this run.
+    std::optional<ArmPlace> toward{}; ///< Where the move that is not over leads.
+    std::string last{};               ///< What the last move came to, or why it was refused.
+    std::string stopped{};            ///< Why the last run ended, in the words of the program.
+    bool cutPower{false};             ///< That the arm stopped is not known: the person has to cut its power.
+    bool fresh{false};                ///< It was armed less than `ArmedArm::settling` ago: no move is taken yet.
+    std::uint64_t runs{0};
+    std::string record{};             ///< The file everything is kept in.
+
+    [[nodiscard]] bool live() const noexcept { return is != ArmedIs::Off; }
+};
+
+/// One move that can be asked from where the arm is.
+struct ArmWay {
+    std::string_view id;
+    std::string_view words;
+    ArmPlace to;
+    bool offered{false}; ///< It ends well within the box.
+};
+
+/// A move of the window: 4 mm, between the 2 and the 5 the program takes, from the place it gives as well as from the one it planned.
+inline constexpr double armWayMillimetres = 4.0;
+/// The sensors tell about 0.5 mm apart, and an arm that reads beyond the edge is stopped: no move is offered that ends nearer to it.
+inline constexpr double armEdgeMillimetres = 1.0;
+
+[[nodiscard]] std::array<ArmWay, 6> waysFrom(const ArmPlace& at) {
+    constexpr double far = armWayMillimetres;
+    std::array<ArmWay, 6> ways{{{"up", "up", {at.x, at.y, at.z + far}},
+                                {"down", "down", {at.x, at.y, at.z - far}},
+                                {"away", "away from its base", {at.x, at.y + far, at.z}},
+                                {"back", "towards its base", {at.x, at.y - far, at.z}},
+                                {"plus", "to +X", {at.x + far, at.y, at.z}},
+                                {"minus", "to -X", {at.x - far, at.y, at.z}}}};
+    for (ArmWay& way : ways) {
+        constexpr double edge = armEdgeMillimetres;
+        way.offered = ArmLimits::holds({way.to.x - edge, way.to.y - edge, way.to.z - edge}) && ArmLimits::holds({way.to.x + edge, way.to.y + edge, way.to.z + edge});
+    }
+    return ways;
+}
+
+/// The arm as the window arms it. Every call returns at once.
+class ArmedArm {
+public:
+    using Clock = std::chrono::steady_clock;
+    using Starts = std::function<Result<std::unique_ptr<ArmProgram>>()>;
+
+    /// How long ago the loop of the window, which takes its keys, may have turned for the window to be said alive.
+    static constexpr std::chrono::milliseconds turning{500};
+    /// How long after it is armed no move is taken: its buttons come where others were, under a pointer that may press twice.
+    static constexpr std::chrono::milliseconds settling{1000};
+    /// How long the program may take to say that it stopped, and may say nothing at all: it looks at an armed arm every second.
+    static constexpr std::chrono::milliseconds stopping{3000};
+
+    /// `record` is the file everything is kept in: it is added to, and nothing is armed without it.
+    ArmedArm(std::filesystem::path record, Starts starts) : record_{std::move(record)}, starts_{std::move(starts)} { shown_.record = record_.string(); }
+    ArmedArm(const ArmedArm&) = delete;
+    ArmedArm& operator=(const ArmedArm&) = delete;
+    /// The arm is stopped if it was armed, and what is still said of it is kept.
+    ~ArmedArm() { end("the window was closed"); }
+
+    [[nodiscard]] ArmedShown shown() const {
+        const std::lock_guard lock{mutex_};
+        ArmedShown now = shown_;
+        now.fresh = fresh();
+        return now;
+    }
+
+    /// What the person says of the arm. It cannot be changed once it is armed.
+    [[nodiscard]] Result<void> declare(const ArmDeclared& declared) {
+        const std::lock_guard lock{mutex_};
+        if (shown_.live()) {
+            return fail(ErrorCode::InvalidArgument, "the arm is armed: it is stopped first");
+        }
+        shown_.declared = declared;
+        return {};
+    }
+
+    /// Arms it, for one run. What was said of the arm is used up, whatever comes of it.
+    [[nodiscard]] Result<void> arm() {
+        const std::lock_guard running{running_};
+        {
+            const std::lock_guard lock{mutex_};
+            if (shown_.live()) {
+                return fail(ErrorCode::InvalidArgument, "the arm is armed already");
+            }
+            if (shown_.cutPower) {
+                return fail(ErrorCode::InvalidArgument, "that the arm stopped is not known: its power is cut first");
+            }
+            if (!shown_.declared.whole()) {
+                return fail(ErrorCode::InvalidArgument, "say first what is mounted on the arm, that nobody and nothing is within its reach, and that its power switch is within yours");
+            }
+        }
+        if (listening_.joinable()) {
+            listening_.join(); // of the run before, which is over
+        }
+        const std::lock_guard lock{mutex_};
+        shown_.declared = {};
+        file_ = std::ofstream{record_, std::ios::app};
+        keep("window: armed by a person, who said: a pen is mounted, nobody and nothing is within reach of the arm, its power switch is within reach");
+        if (!file_) {
+            return fail(ErrorCode::Io, std::format("nothing is armed without its record, and '{}' cannot be written to", record_.string()));
+        }
+        auto program = starts_();
+        if (!program) {
+            keep("window: the program was not started: " + program.error().message);
+            return std::unexpected(program.error());
+        }
+        program_ = *std::move(program);
+        ++shown_.runs;
+        shown_.is = ArmedIs::Arming;
+        shown_.place.reset();
+        shown_.toward.reset();
+        shown_.last.clear();
+        shown_.stopped.clear();
+        shown_.cutPower = false;
+        begun_ = false;
+        told_ = false;
+        asked_.clear();
+        other_.clear();
+        turned_ = Clock::now();
+        heard_ = turned_;
+        listening_ = std::jthread{[this] { listen(); }};
+        give("arm pen");
+        return {};
+    }
+
+    /// The person cut its power, after a stop that is not known to have been made. Nothing is armed before that.
+    void powerCut() {
+        const std::lock_guard lock{mutex_};
+        if (!shown_.live() && std::exchange(shown_.cutPower, false)) {
+            shown_.stopped += "; a person said that they cut its power";
+            std::ofstream file{record_, std::ios::app};
+            std::swap(file, file_);
+            keep("window: a person said that they cut its power");
+            std::swap(file, file_);
+        }
+    }
+
+    /// Asks for one move, one of those of `waysFrom` the place the arm is at.
+    [[nodiscard]] Result<void> go(std::string_view way) {
+        const std::lock_guard lock{mutex_};
+        if (shown_.is != ArmedIs::Armed || !shown_.place) {
+            return fail(ErrorCode::InvalidArgument, shown_.is == ArmedIs::Moving ? "the last move is not over" : "the arm is not armed");
+        }
+        if (fresh()) {
+            return fail(ErrorCode::InvalidArgument, "it was only just armed: ask again");
+        }
+        const auto ways = waysFrom(*shown_.place);
+        const auto chosen = std::ranges::find(ways, way, &ArmWay::id);
+        if (chosen == ways.end() || !chosen->offered) {
+            return fail(ErrorCode::InvalidArgument, "this move is not offered from where the arm is");
+        }
+        shown_.is = ArmedIs::Moving;
+        shown_.toward = chosen->to;
+        shown_.last.clear();
+        give(std::format("go {:.2f} {:.2f} {:.2f}", chosen->to.x, chosen->to.y, chosen->to.z));
+        return {};
+    }
+
+    /// Stops it. Nothing happens when it is not armed.
+    void stop(std::string_view why) {
+        const std::lock_guard lock{mutex_};
+        stopIt(why);
+    }
+
+    /// The loop of the window that takes its keys has turned.
+    void turned() {
+        const std::lock_guard lock{mutex_};
+        turned_ = Clock::now();
+    }
+
+    /// The page of the window has asked, which it does several times a second. It is only passed on when the loop turns too: a page
+    /// that goes on in a window that takes no key any more is no sign of life. Nothing else says to the program that the window is alive.
+    void seen() {
+        const std::lock_guard lock{mutex_};
+        if (shown_.live() && shown_.is != ArmedIs::Stopping && Clock::now() - turned_ <= turning) {
+            give("alive", false);
+        }
+    }
+
+    /// Stops it and waits until its program said the last of it.
+    void end(std::string_view why) {
+        const std::lock_guard running{running_};
+        {
+            const std::lock_guard lock{mutex_};
+            stopIt(why);
+        }
+        if (listening_.joinable()) {
+            listening_.join(); // it waits for the program, for a bounded time
+        }
+    }
+
+private:
+    // What follows is called under the mutex.
+
+    [[nodiscard]] bool fresh() const { return shown_.live() && Clock::now() - armedAt_ < settling; }
+
+    void keep(std::string_view line) { file_ << std::format("{:%FT%TZ} {}", std::chrono::floor<std::chrono::milliseconds>(std::chrono::system_clock::now()), line) << std::endl; }
+
+    void give(std::string_view line, bool kept = true) {
+        if (kept) {
+            keep(std::format("window: asks '{}'", line));
+        }
+        if (!file_ || !program_->tell(line)) {
+            // The one sure way to stop it that is left.
+            shown_.is = ArmedIs::Stopping;
+            since_ = Clock::now();
+            program_->leave();
+        }
+    }
+
+    void stopIt(std::string_view why) {
+        if (!shown_.live() || shown_.is == ArmedIs::Stopping) {
+            return;
+        }
+        keep(std::format("window: stops it: {}", why));
+        shown_.is = ArmedIs::Stopping;
+        since_ = Clock::now();
+        if (!program_->tell("stop")) {
+            program_->leave();
+        }
+    }
+
+    void heard(const std::string& whole) {
+        // A line of the program begins with its time; what else it writes, such as why it did not start, does not.
+        const bool dated = whole.size() > 25 && whole[10] == 'T' && whole[23] == 'Z' && whole[24] == ' ';
+        if (dated) {
+            file_ << whole << std::endl;
+        } else {
+            keep("program: " + whole);
+            other_ = whole;
+        }
+        if (!file_) {
+            stopIt("its record cannot be written any more");
+        }
+        if (!dated) {
+            return;
+        }
+        begun_ = true;
+        const std::string_view line = std::string_view{whole}.substr(25);
+        if (line.starts_with("sending ")) {
+            asked_ = line.substr(8);
+        } else if (line.starts_with("received ") && asked_ == "M895") {
+            if (const auto place = placeOf(line.substr(9))) {
+                shown_.place = place;
+            }
+        } else if (line.starts_with("armed ")) {
+            armedAt_ = Clock::now();
+            if (shown_.is == ArmedIs::Arming) {
+                shown_.is = ArmedIs::Armed;
+            }
+        } else if (line.starts_with("arrived ") || line.starts_with("refused: ")) {
+            shown_.last = line;
+            shown_.toward.reset();
+            if (shown_.is == ArmedIs::Moving) {
+                shown_.is = ArmedIs::Armed;
+            }
+        } else if (line.starts_with("stopped: ")) {
+            told_ = true;
+            shown_.stopped = line.substr(9);
+            shown_.cutPower = line.contains("cut the power");
+        }
+    }
+
+    /// "X:0.00 Y:300.00 Z:0.00"
+    [[nodiscard]] static std::optional<ArmPlace> placeOf(std::string_view line) {
+        std::array<double, 3> values{};
+        for (std::size_t i = 0; i < values.size(); ++i) {
+            const std::size_t at = line.find(std::array{"X:", "Y:", "Z:"}[i]);
+            if (at == std::string_view::npos) {
+                return std::nullopt;
+            }
+            const auto [end, wrong] = std::from_chars(line.data() + at + 2, line.data() + line.size(), values[i]);
+            if (wrong != std::errc{} || !std::isfinite(values[i])) {
+                return std::nullopt;
+            }
+        }
+        return ArmPlace{values[0], values[1], values[2]};
+    }
+
+    /// Keeps what the program says until it is over. On a thread of its own.
+    void listen() {
+        for (;;) {
+            const ArmProgram::Said said = program_->said(std::chrono::milliseconds{50});
+            const std::lock_guard lock{mutex_};
+            const auto now = Clock::now();
+            if (said.line) {
+                heard_ = now;
+                heard(*said.line);
+            }
+            const bool mute = now - heard_ > stopping;
+            const bool late = mute || (shown_.is == ArmedIs::Stopping && now - since_ > stopping);
+            if (!said.ended && !late) {
+                continue;
+            }
+            if (!told_) {
+                // It ended, or does not end, without a word of the stop.
+                shown_.cutPower = begun_ || late;
+                shown_.stopped = mute     ? "its program says nothing any more"
+                                 : late   ? "its program does not say that it stopped it"
+                                 : begun_ ? "its program ended without saying that it stopped it"
+                                          : "its program ended before anything was sent to the arm" + (other_.empty() ? std::string{} : ": " + other_);
+            }
+            keep(std::format("window: the run is over: {}{}", shown_.stopped, shown_.cutPower ? ". THAT THE ARM STOPPED IS NOT KNOWN" : ""));
+            shown_.is = ArmedIs::Off;
+            shown_.place.reset(); // where it is after a stop is not known
+            shown_.toward.reset();
+            program_.reset();
+            file_.close();
+            return;
+        }
+    }
+
+    std::filesystem::path record_;
+    Starts starts_;
+    std::mutex running_;       ///< Held to arm and to end: one at a time.
+    mutable std::mutex mutex_; ///< Of all that follows. `program_` is only replaced when nothing listens.
+    ArmedShown shown_;
+    std::ofstream file_;
+    std::unique_ptr<ArmProgram> program_;
+    Clock::time_point turned_{};
+    Clock::time_point since_{}; ///< When the stop was asked for.
+    Clock::time_point heard_{}; ///< When the program last said something.
+    Clock::time_point armedAt_{};
+    std::string asked_;         ///< What the program last sent to the arm.
+    std::string other_;         ///< What it last said that is no line of a run.
+    bool begun_{false};         ///< The program gave a line of this run, which it does before it sends anything: from then on the arm may be armed.
+    bool told_{false};          ///< It said that it stopped.
+    std::jthread listening_;    ///< Last: it is joined before what it uses goes.
+};
+
+/// "armed", in the words of the panel of the real arm.
+[[nodiscard]] std::string_view armedInWords(ArmedIs is) noexcept {
+    switch (is) {
+    case ArmedIs::Off: return "not armed";
+    case ArmedIs::Arming: return "BEING ARMED";
+    case ArmedIs::Armed: return "ARMED, still";
+    case ArmedIs::Moving: return "ARMED, MOVING";
+    case ArmedIs::Stopping: return "BEING STOPPED";
+    }
+    return "";
+}
+
+} // namespace worldbolt::app

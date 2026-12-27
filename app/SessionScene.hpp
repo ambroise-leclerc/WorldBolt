@@ -13,7 +13,7 @@
 // and by the scenarios of the scene.
 //
 //   std, worldbolt.core, worldbolt.events, worldbolt.sinks, worldbolt.compute.vulkan.backend,
-//   worldbolt.app.options, .engine, .compared, .shown, .devices, .realarm, .latentview, .videoview, .modelview, .conductor,
+//   worldbolt.app.options, .engine, .compared, .shown, .devices, .armed, .realarm, .latentview, .videoview, .modelview, .conductor,
 //   .explained, .guided, .eventsread, .eventsview, .experiment, .experimentview, .graphview, .places, .machineview, .linksview, .train, .trainingwatch
 
 #pragma once
@@ -74,7 +74,7 @@ public:
 
     [[nodiscard]] std::vector<window::Row> facts(const window::View& view) const override {
         if (view == "realarm") {
-            return {{"Real arm", realArm_ != nullptr ? realArm_->shown().port : "none", false, "the serial port named on the command line. It is a real arm, no part of the session, and nothing here moves it (ADR-025)"}};
+            return {{"Real arm", realArm_ != nullptr ? realArm_->shown().port : "none", false, "the serial port named on the command line. It is a real arm, no part of the session (ADR-025)"}};
         }
         return told(explainedFacts(conductor_, view));
     }
@@ -85,7 +85,7 @@ public:
             std::vector<window::Row> rows;
             if (realArm_ != nullptr) {
                 for (auto& [label, value] : realArmRows(realArm_->shown())) {
-                    rows.push_back({std::move(label), std::move(value), false, "from the last reading of the real arm: what it answered to the questions of ADR-025, and what the program makes of it. No part of the session"});
+                    rows.push_back({std::move(label), std::move(value), false, "from the real arm: what it answered to the questions of ADR-025 the last time it was read or, while it is armed, what the program that moves it says. No part of the session"});
                 }
             }
             return rows;
@@ -246,7 +246,7 @@ public:
         }
         if (realArm_ != nullptr) {
             // A real arm is never named as the simulated one, which the session may have too.
-            window::Inset arm{.id = "realarm", .title = "Real arm", .note = "real: read, not moved, not armed"};
+            window::Inset arm{.id = "realarm", .title = "Real arm", .note = noteOf(realArm_->shown())};
             if (floatingAt("realarm").open) {
                 const Area place = drawnIn("realarm", {0.0F, 0.0F, 620.0F, 380.0F});
                 DeviceDrawing drawn = isTakenOut("realarm") ? realArmTakenOut(place) : drawRealArm(place, realArm_->shown());
@@ -468,7 +468,41 @@ public:
         }
     }
 
+    /// An armed arm is watched: it goes on only as long as the page asks and the loop turns, and as the session runs (ADR-025, point 15).
+    [[nodiscard]] std::optional<window::Guarded> guarded(bool watched) const override {
+        ArmedArm* const armed = realArm_ != nullptr ? realArm_->moves() : nullptr;
+        if (armed == nullptr) {
+            return std::nullopt;
+        }
+        const ArmedShown now = armed->shown();
+        constexpr std::string_view unheard = "THE PROGRAM NO LONGER ANSWERS THIS PAGE. CUT THE POWER OF THE ARM: whether it was stopped is not known.";
+        if (!now.live()) {
+            // A warning stays until the person says what they did.
+            return now.cutPower ? std::optional{window::Guarded{.id = "realarm:cut", .label = "I have cut its power", .words = std::format("CUT THE POWER OF THE REAL ARM: that it stopped is not known. {}", now.stopped), .unheard = std::string{unheard}, .key = false}}
+                                : std::nullopt;
+        }
+        if (watched) {
+            if (const Conducted state = conductor_.state(); state.over || state.paused) {
+                armed->stop(state.over ? "the session is over" : "the session is paused");
+            } else {
+                armed->seen();
+            }
+        }
+        return window::Guarded{.id = "realarm:stop",
+                               .label = "STOP (Esc)",
+                               .words = std::format("THE REAL ARM IS {}. This stop is a convenience: the emergency stop is its power switch.", armedInWords(now.is)),
+                               .unheard = std::string{unheard}};
+    }
+    void turned() const override {
+        if (realArm_ != nullptr && realArm_->moves() != nullptr) {
+            realArm_->moves()->turned();
+        }
+    }
+
     [[nodiscard]] std::vector<window::Control> controls() const override {
+        if (realArm_ != nullptr && realArm_->shown().live()) {
+            return controlsOfTheArmed(*realArm_->shown().armed); // nothing else is done meanwhile
+        }
         const Conducted state = conductor_.state();
         std::vector<window::Control> result{
             {.id = "run", .label = state.paused ? "Run" : "Pause", .enabled = !state.over},
@@ -507,6 +541,22 @@ public:
             result.push_back({.id = "takeout:realarm", .label = isTakenOut("realarm") ? "Bring the real arm back" : "Take the real arm out"});
             if (floatingAt("realarm").open || isTakenOut("realarm")) {
                 result.push_back({.id = "realarm:read", .label = reading ? "The real arm is being read" : "Read the real arm again", .enabled = !reading});
+                if (const auto armed = realArm_->shown().armed; armed) {
+                    // Said by the person each time: nothing of it is kept from one run to the next.
+                    const auto said = [&](std::string id, std::string label, std::string yes, bool is) {
+                        result.push_back({.id = std::move(id), .label = std::move(label), .choices = {{.value = "", .label = "not said"}, {.value = "yes", .label = std::move(yes)}}, .value = is ? "yes" : ""});
+                    };
+                    said("realarm:pen", "On the arm", "I see a pen or an empty holder", armed->declared.pen);
+                    said("realarm:clear", "Around it", "nobody and nothing within its reach", armed->declared.clear);
+                    said("realarm:power", "Its power switch", "I am beside it and can reach it", armed->declared.power);
+                    result.push_back({.id = "realarm:arm", .label = std::format("ARM THE REAL ARM{}", state.over             ? " (not while the session is over)"
+                                                                                                      : state.paused         ? " (not while the session is paused)"
+                                                                                                      : reading              ? " (not while it is read)"
+                                                                                                      : armed->cutPower      ? " (cut its power first)"
+                                                                                                      : !armed->declared.whole() ? " (say the three things first)"
+                                                                                                                             : ""),
+                                      .enabled = armed->declared.whole() && !armed->cutPower && !reading && !state.paused && !state.over});
+                }
             }
         }
         if (conductor_.hasVideo() && floatingAt("video").open) {
@@ -648,6 +698,12 @@ public:
             }
             return {};
         };
+        if (id.starts_with("realarm:") && id != "realarm:read") {
+            return told(actOnTheReal(id, value));
+        }
+        if (realArm_ != nullptr && realArm_->shown().live()) {
+            return std::unexpected("the real arm is armed: it is stopped first");
+        }
         if (id == "run") {
             conductor_.pause(!conductor_.state().paused);
             return {};
@@ -668,7 +724,7 @@ public:
             return {};
         }
         if (id == "realarm:read" && realArm_ != nullptr && (floatingAt("realarm").open || isTakenOut("realarm"))) {
-            return realArm_->read() ? std::expected<void, std::string>{} : std::unexpected("the real arm is being read: it is not asked twice at once");
+            return realArm_->read() ? std::expected<void, std::string>{} : std::unexpected("the real arm is being read or is armed: it is not asked twice at once");
         }
         if (id == "record" && conductor_.canRecord()) {
             const std::optional<RecorderShown> recorder = conductor_.state().recorder;
@@ -1115,6 +1171,47 @@ private:
     }
 
     /// What stands for the real arm in its panel. No link of the session goes to it.
+    [[nodiscard]] static std::string noteOf(const RealArmShown& arm) { return !arm.armed ? std::string{"real: read, not moved, not armed"} : std::format("real: {}", armedInWords(arm.armed->is)); }
+    /// What can be asked of an arm that is armed: one move at a time, each with the place it ends at.
+    [[nodiscard]] static std::vector<window::Control> controlsOfTheArmed(const ArmedShown& armed) {
+        std::vector<window::Control> result;
+        if (armed.place) {
+            for (const ArmWay& way : waysFrom(armed.toward.value_or(*armed.place))) {
+                result.push_back({.id = std::format("realarm:go:{}", way.id), .label = std::format("Real arm {}: X{:.2f} Y{:.2f} Z{:.2f}", way.words, way.to.x, way.to.y, way.to.z), .enabled = armed.is == ArmedIs::Armed && !armed.fresh && way.offered});
+            }
+        }
+        return result;
+    }
+    [[nodiscard]] Result<void> actOnTheReal(const std::string& id, const std::string& value) const {
+        ArmedArm* const armed = realArm_ != nullptr ? realArm_->moves() : nullptr;
+        if (armed == nullptr) {
+            return fail(ErrorCode::InvalidArgument, "no program that moves the real arm was named: it cannot be armed");
+        }
+        if (id == "realarm:stop") { // wherever its view is
+            armed->stop("a person pressed the stop of the window");
+            return {};
+        }
+        if (id == "realarm:cut") {
+            armed->powerCut();
+            return {};
+        }
+        if (!floatingAt("realarm").open && !isTakenOut("realarm")) {
+            return fail(ErrorCode::InvalidArgument, "the view of the real arm is closed: it is opened first");
+        }
+        if (id == "realarm:pen" || id == "realarm:clear" || id == "realarm:power") {
+            ArmDeclared declared = armed->shown().declared;
+            (id == "realarm:pen" ? declared.pen : id == "realarm:clear" ? declared.clear : declared.power) = value == "yes";
+            return armed->declare(declared);
+        }
+        if (id == "realarm:arm") {
+            if (const Conducted state = conductor_.state(); state.over || state.paused) {
+                return fail(ErrorCode::InvalidArgument, "the arm is armed only while the session runs");
+            }
+            return realArm_->arm();
+        }
+        constexpr std::string_view go = "realarm:go:";
+        return id.starts_with(go) ? armed->go(std::string_view{id}.substr(go.size())) : fail(ErrorCode::InvalidArgument, std::format("nothing of the real arm is named '{}'", id));
+    }
     [[nodiscard]] static DeviceDrawing realArmTakenOut(Area place) { return drawTakenOut(place, "the real arm", "the session does not reach it", place.x + 0.5F * place.width, false, 0.0, true); }
 
     /// What stands for the recorder in its panel: its link goes to the edge of the panel, towards the session.

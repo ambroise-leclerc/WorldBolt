@@ -682,6 +682,12 @@ int run(const Scene& scene, const Options& options) {
         const auto done = scene.act(id, value);
         return {done.has_value(), done ? std::string{} : done.error()};
     });
+    // What goes on only as long as the window is watched. Any page may see it; only the one of the first window, which this program
+    // mounted, is a sign that it is watched.
+    app.cppFunction("window.guarded", [&](App::UI ui, std::string which) -> std::string {
+        const auto guarded = scene.guarded(ui.isEmbeddedView() && viewOf(which).empty());
+        return guarded ? std::format("{}\t{}\t{}\t{}\t{}", plain(guarded->id), plain(guarded->label), plain(guarded->words), plain(guarded->unheard), guarded->key ? 1 : 0) : std::string{};
+    });
     const auto windowOf = [](const std::string& which) { return viewOf(which).empty() ? std::string{"main"} : viewOf(which); };
     app.cppFunction("window.places", [&](std::string which) -> std::string { return scene.places(windowOf(which)); });
     app.cppFunction("window.keepPlaces", [&](App::UI ui, std::string which, std::string text) -> bool {
@@ -852,6 +858,7 @@ int run(const Scene& scene, const Options& options) {
             continue;
         }
         look = Clock::now() + 100ms;
+        scene.turned();
         const std::vector<DetachedView> wanted = scene.detached();
         for (const auto& one : everDetached) {
             if (one->open && std::ranges::none_of(wanted, [&](const DetachedView& view) { return view.view == one->view; })) {

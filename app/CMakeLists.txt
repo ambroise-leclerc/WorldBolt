@@ -21,6 +21,7 @@ target_sources(worldbolt_app_support
             Run.cppm
             Shown.cppm
             Devices.cppm
+            Armed.cppm
             RealArm.cppm
             LatentView.cppm
             ModelView.cppm
@@ -44,6 +45,12 @@ target_sources(worldbolt_app_support
             Train.cppm
             TrainingWatch.cppm
             Dataset.cppm)
+# The window starts the program that moves a real arm, and only when it is named: it is a program of its own (ADR-026).
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_sources(worldbolt_app_support PRIVATE ArmedLinux.cpp)
+else()
+    target_sources(worldbolt_app_support PRIVATE ArmedAbsent.cpp)
+endif()
 target_link_libraries(worldbolt_app_support PUBLIC WorldBolt::WorldBolt)
 worldbolt_set_warnings(worldbolt_app_support)
 

@@ -54,7 +54,7 @@
            draw under it, a white image (APP-PAGE-001). A colour or a veil written elsewhere than here is not measured. */
         :root { --panel: 22, 27, 34; --link-ground: 14, 17, 22; --button: 48, 56, 68; --button-hover: 64, 74, 90; --status: 242, 204, 96;
                 --veil: 0.82; --veil-caption: 0.82; --veil-link: 0.78; --veil-more: 0.92; --veil-status: 0.12;
-                --line: rgba(255, 255, 255, 0.14); --text: #e6edf3; --muted: #b6bfc9;
+                --guard: 110, 18, 22; --line: rgba(255, 255, 255, 0.14); --text: #e6edf3; --muted: #b6bfc9;
                 --accent: #58a6ff; --against: #f2cc60; --warn: #f2cc60; --alert: #ffa198; }
         * { box-sizing: border-box; }
         html, body { margin: 0; padding: 0; min-height: 0; display: block; text-align: start; height: 100%;
@@ -100,6 +100,11 @@
         .controls label { display: flex; align-items: center; gap: 6px; color: var(--muted); }
         .said { padding: 0 12px 8px; color: var(--alert); }
         .said:empty { display: none; }
+        /* What goes on only as long as the window is watched, with what ends it: above everything, and never folded. */
+        .guard { position: fixed; z-index: 2147483647; left: 0; right: 0; bottom: 0; display: flex; align-items: center; gap: 16px; padding: 10px 16px;
+                 background: rgb(var(--guard)); color: var(--text); font-size: 15px; font-weight: 600; }
+        .guard[hidden] { display: none; }
+        .guard button { flex: none; font-size: 18px; font-weight: 700; padding: 10px 28px; }
         .note { padding: 8px 12px 10px; border-top: 1px solid var(--line); color: var(--muted); }
         .chart { display: flex; flex-direction: column; height: 100%; min-height: 90px; padding: 6px 12px 8px; gap: 2px; color: var(--muted); }
         .chart svg { flex: 1; min-height: 40px; width: 100%; border-left: 1px solid var(--line); border-bottom: 1px solid var(--line); }
@@ -333,6 +338,11 @@
             floating.set(id, { stage, listed, tell, panel });
             tell();
         }
+        // What a view is can change, such as whether a real arm is armed: its heading says it as it is now.
+        for (const [, id, , small] of given.filter(([kind]) => kind === "I")) {
+            const note = floating.get(id).panel.querySelector("header > small");
+            if (note.textContent !== small) note.textContent = small;
+        }
         // The views the scene asks for are opened, side by side along the foot of the window, where they hide one
         // another the least: the user moves them from there. Telling the scene where each is ends the asking.
         const wanted = given.filter(([kind, id, , , asked]) => kind === "I" && asked === "1" && floating.get(id)?.panel.classList.contains("folded"));
@@ -483,6 +493,41 @@
         });
     };
 
+    // ----- What goes on only as long as this window is watched: an arm that is armed. It is asked five times a second while there is
+    // something, which is how the program knows that this page is alive; it is not done by anything else, so that a page that hangs is
+    // not heard. It is shown above everything with what ends it, which Escape presses too, wherever the focus is.
+    const guard = element("div", { className: "guard", hidden: true, role: "alert" });
+    const guardStop = element("button", { type: "button" });
+    const guardWords = element("span");
+    guard.append(guardStop, guardWords);
+    document.body.append(guard);
+    let guarded = null;
+    const release = () => { if (guarded) act(guarded[0], ""); };
+    guardStop.addEventListener("click", release);
+    addEventListener("keydown", (event) => {
+        if (!guarded || guarded[4] !== "1" || event.key !== "Escape") return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (!event.repeat) release();
+    }, true);
+    async function watch() {
+        const was = guarded !== null;
+        try {
+            // A program that does not answer within a second is not waited for in silence: what it last said may no longer be so.
+            const text = await Promise.race([call("window.guarded", which), new Promise((_, late) => setTimeout(() => late(new Error("late")), 1000))]);
+            guarded = text === "" ? null : text.split("\t");
+            if (guarded) {
+                if (guardStop.textContent !== guarded[1]) guardStop.textContent = guarded[1];
+                if (guardWords.textContent !== guarded[2]) guardWords.textContent = guarded[2];
+            }
+        } catch {
+            if (guarded) guardWords.textContent = guarded[3];
+        }
+        guard.hidden = guarded === null;
+        if (was !== (guarded !== null)) read(true);
+        setTimeout(watch, guarded ? 200 : 500);
+    }
+
     // ----- Everything that changes is read twice a second, and at once after a control was used.
     // A call that fails ends the reading: the window is closing.
     // An answer is shown only if nothing was asked since: a reading made at once, after a control, is not undone by
@@ -528,4 +573,5 @@
         read(true);
     });
     read();
+    watch();
 })();
