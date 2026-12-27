@@ -5,6 +5,8 @@
 // Role: scenarios for worldbolt.app.armed, what the window does with the program that moves a real arm (ADR-026). That
 //       program is imitated, then is the real gate on an imitated arm, in a process of its own. No port is opened.
 
+#include <sys/wait.h>
+
 import std;
 import speclab;
 import worldbolt.core;
@@ -222,6 +224,14 @@ const speclab::Register armedByAPerson{"An arm is armed in the window by what a 
             ends("the stop was answered", false, [](Bench& bench) { bench.script->say("stopped: it was asked to; M410 was sent and answered"); bench.script->end(); });
             ends("the stop was not answered", true, [](Bench& bench) { bench.script->say("stopped: it was asked to; M410 WAS SENT, and that it was answered IS NOT KNOWN, cut the power"); bench.script->end(); });
             ends("the program ended without a word", true, [](Bench& bench) { bench.script->end(); });
+            {
+                Bench bench;
+                Assertions::require(bench.arm.declare(everything).has_value() && bench.arm.arm().has_value(), "it is asked to arm");
+                bench.script->say("sending M114");
+                bench.script->end();
+                bench.over();
+                Assertions::require(bench.arm.shown().cutPower && !bench.arm.arm(), "a program that ends while it arms may have armed it: {}", bench.arm.shown().stopped);
+            }
             ends("the program does not say that it stopped it", true, [](Bench& bench) {
                 bench.arm.stop("a test");
                 Assertions::require(comes([&] { bench.script->say("sending M895"); return !bench.arm.shown().live(); }), "it is not waited for without end");
@@ -296,7 +306,16 @@ const speclab::Register startsItsProgram{"The window starts the program that mov
             ArmedArm ends{record.path(), [] { return startArmProgram("/bin/false", "/dev/null"); }};
             Assertions::require(ends.declare(everything).has_value(), "it is said to be ready");
             static_cast<void>(ends.arm());
-            Assertions::assertTrue(comes([&] { return !ends.shown().live(); }) && ends.shown().runs == 1 && !ends.shown().cutPower && ends.shown().stopped.contains("before it was armed"), ends.shown().stopped);
+            Assertions::assertTrue(comes([&] { return !ends.shown().live(); }) && ends.shown().runs == 1 && !ends.shown().cutPower && ends.shown().stopped.contains("before anything was sent"), ends.shown().stopped);
+        })
+        .Then("a program that takes long to end is not waited for, and leaves nothing behind", [] {
+            {
+                const auto slow = startArmProgram("/bin/sleep", "0.8");
+                Assertions::require(slow.has_value(), "it is started");
+            }
+            ::siginfo_t child{};
+            Assertions::require(::waitid(P_ALL, 0, &child, WEXITED | WNOHANG | WNOWAIT) == 0, "it still runs");
+            Assertions::require(comes([&] { return ::waitid(P_ALL, 0, &child, WEXITED | WNOHANG | WNOWAIT) == -1; }), "once it ended, nothing of it is left");
         })
         .Execute();
 }};

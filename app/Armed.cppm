@@ -168,7 +168,7 @@ public:
         shown_.last.clear();
         shown_.stopped.clear();
         shown_.cutPower = false;
-        armed_ = false;
+        begun_ = false;
         told_ = false;
         asked_.clear();
         other_.clear();
@@ -291,6 +291,7 @@ private:
         if (!dated) {
             return;
         }
+        begun_ = true;
         const std::string_view line = std::string_view{whole}.substr(25);
         if (line.starts_with("sending ")) {
             asked_ = line.substr(8);
@@ -299,7 +300,6 @@ private:
                 shown_.place = place;
             }
         } else if (line.starts_with("armed ")) {
-            armed_ = true;
             armedAt_ = Clock::now();
             if (shown_.is == ArmedIs::Arming) {
                 shown_.is = ArmedIs::Armed;
@@ -350,11 +350,11 @@ private:
             }
             if (!told_) {
                 // It ended, or does not end, without a word of the stop.
-                shown_.cutPower = armed_ || late;
+                shown_.cutPower = begun_ || late;
                 shown_.stopped = mute     ? "its program says nothing any more"
                                  : late   ? "its program does not say that it stopped it"
-                                 : armed_ ? "its program ended without saying that it stopped it"
-                                          : "its program ended before it was armed" + (other_.empty() ? std::string{} : ": " + other_);
+                                 : begun_ ? "its program ended without saying that it stopped it"
+                                          : "its program ended before anything was sent to the arm" + (other_.empty() ? std::string{} : ": " + other_);
             }
             keep(std::format("window: the run is over: {}{}", shown_.stopped, shown_.cutPower ? ". THAT THE ARM STOPPED IS NOT KNOWN" : ""));
             shown_.is = ArmedIs::Off;
@@ -379,7 +379,7 @@ private:
     Clock::time_point armedAt_{};
     std::string asked_;         ///< What the program last sent to the arm.
     std::string other_;         ///< What it last said that is no line of a run.
-    bool armed_{false};         ///< It was, in this run.
+    bool begun_{false};         ///< The program gave a line of this run, which it does before it sends anything: from then on the arm may be armed.
     bool told_{false};          ///< It said that it stopped.
     std::jthread listening_;    ///< Last: it is joined before what it uses goes.
 };

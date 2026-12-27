@@ -34,9 +34,14 @@ public:
         ::close(in_);
         ::close(out_);
         // It ends by itself once nobody asks it anything. It is not killed: it may be stopping the arm.
-        for (int i = 0; i < 20 && ::waitpid(program_, nullptr, WNOHANG) == 0; ++i) {
+        for (int i = 0; i < 20; ++i) {
+            if (::waitpid(program_, nullptr, WNOHANG) != 0) {
+                return;
+            }
             std::this_thread::sleep_for(std::chrono::milliseconds{10});
         }
+        // It takes longer: it is not waited for here, and leaves nothing behind when it ends.
+        std::thread{[program = program_] { ::waitpid(program, nullptr, 0); }}.detach();
     }
 
     [[nodiscard]] bool tell(std::string_view line) override {
