@@ -373,7 +373,7 @@ The arm that holds the probe of the simulated source (ADR-007). Nothing real is 
 ## 8b. A real arm, read
 
 The arm on the bench of ADR-025, which has nothing to do with the simulated one of section 8. The workshop reads it, and **nothing in the program `worldbolt` can move it**; its window can start the program that does, and ask it (REQ-APP-92). What can is a separate program, in Class B (ADR-026), of which
-REQ-ARM-04 to REQ-ARM-07 are the requirements. Its scenarios run on imitated arms; the real arm made one move with it (ADR-026).
+REQ-ARM-04 to REQ-ARM-07 are the requirements. Its scenarios run on imitated arms; the real arm made one move with it, and was stopped during a second (ADR-026).
 
 | Id | Requirement | Scenarios |
 |---|---|---|
