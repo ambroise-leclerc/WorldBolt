@@ -35,6 +35,7 @@ cites them.
 | [ADR-022](ADR-022-weights-under-restricted-terms.md) | Weights trained on restricted data are committed apart, and say their limits wherever they are used | Accepted |
 | [ADR-023](ADR-023-png-images.md) | PNG images, read by the workshop's own decoder, greys only | Accepted |
 | [ADR-024](ADR-024-a-camera-as-a-source.md) | A camera joined to the machine is a source, read through the interface of the kernel | Accepted |
+| [ADR-025](ADR-025-a-real-arm.md) | A real arm moves only when the person beside it asks, within limits the workshop holds | Accepted |
 
 To add a record: copy [`template.md`](template.md), take the next number, add a line to this table,
 and update the documents of the regulatory file that the decision changes in the same commit.

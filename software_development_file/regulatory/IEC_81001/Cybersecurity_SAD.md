@@ -75,7 +75,7 @@ the default branch.
 ## 7. Planned interfaces that will widen this analysis
 
 The compute engine (ADR-006, ADR-012) will open optional vendor runtimes at run time and stream
-large weights. None of that exists yet. Each arrives with its row in sections 3 and 4, and none may ask for
+large weights. A serial port to a desktop arm is *planned* (ADR-025). None of that exists yet. Each arrives with its row in sections 3 and 4, and none may ask for
 elevated privileges.
 
 ## 8. Not done

@@ -1,0 +1,121 @@
+# ADR-025: A real arm moves only when the person beside it asks, within limits the workshop holds
+
+## Status
+Accepted (2026-12-27), as it was proposed on 2026-12-26. The first trials that move the arm also wait for the explicit agreement of the author, given while beside it.
+
+## Context
+Track P of the roadmap goes from a camera to a small desktop arm on a bench, with a printed target. Everything the workshop has
+commanded so far is simulated (ADR-007), and a mistake there costs a figure. Here it can cost a pinched finger, a broken
+arm or a camera knocked off its stand.
+
+The arm that is joined to the development machine is believed to be a Rotrics DexArm. This was not confirmed: the machine sees a USB serial port
+of a general kind (STMicroelectronics, 0483:5740), which other devices have too, and the workshop never opened it.
+
+What follows was read in its maker's manual (manual.rotrics.com) and in the maker's own Python client, on 2026-12-26. **None of it was tried.**
+
+| Question | What the maker says |
+|---|---|
+| Commands | G-code compatible with Marlin, over a serial link; `ok` after a command, `unknown command` when it is not one |
+| Where it is | `M114` gives the position in mm. That it means something before the arm went to its origin is not said |
+| Origin | `M1112` goes to X0 Y300 Z0, and is to be sent first after power is given. By what path and how fast is not said |
+| Speed | The manual gives `F` in mm/s, 40 by default. The maker's client sends 2000 by default and states no unit |
+| Limits of place, of speed | No figure was found, nor what the arm does when asked to go out of reach |
+| Stopping | `M410` stops the motors at once, and their position is then not to be trusted. `M112` stops it until it is started again |
+| Motors released | `M18` lets the arm be moved by hand. Whether it falls is not said, nor what it does when power is cut |
+| Link lost | Nothing was found: no time after which an arm that hears nothing stops, and nothing on moves already accepted |
+
+Two things follow. **The arm cannot be counted on to stop by itself** when the workshop, the machine or the cable fails. And **the limits have to be held by the workshop**,
+since none is known to be held by the arm.
+
+## Medical Device Considerations
+- **Scope.** ADR-007 says that driving a physical robot is outside the workshop. This record changes that for one case only: a desktop arm on a bench,
+  with a printed target. No person, animal, tissue or ultrasound probe is in its reach. Anything else stays outside, and needs a record of its own.
+- **IEC 62304.** ADR-009 gives Class A because no injury can result from a failure of the software. That reason does not hold for a part that moves
+  something beside a person. The classification of that part is to be made again before P5.
+- **ISO 14971.** The hazards are below. They enter the risk management file with the code that brings them, each with what verifies its control.
+- **IEC 62366-1.** What says that an arm is real, armed or stopped is an interface that safety rests on, for the first time in the workshop.
+- **IEC 81001-5-1.** Whoever can send bytes to the port can move the arm, by the workshop or without it. The workshop protects only its own way to it.
+
+## Decision
+
+### Who may ask
+1. **Only a person who is beside the arm, sees it, and can reach its power switch.** They name the device on the command line; nothing looks for one.
+2. **They arm it, for one run, in the native window.** Arming is never a default, is not kept, and ends with the run, at any stop, and when the window closes.
+3. **Nothing else can arm it or ask it to move**: not an experiment file, a recording, a training, a scenario, the browser page, a program that drives the workshop, or an
+   assistant that writes code in this repository.
+4. **A model never commands.** It gives an estimate of where a target is. What is sent is made by one gate, which holds the limits below whatever it is asked.
+
+### What may be sent
+5. **One file talks to the arm, and it knows a list of commands.** What is not in the list cannot be sent: there is no way to pass text through.
+6. **The list has two parts, and the first is all there is until P5.** Reading: the version of the firmware and of the hardware, the position, the module that is mounted. Moving: going to the origin, a
+   straight move, and stopping. A build has the second part only when it was configured for it, which is off by default.
+7. **Never in either part**: releasing the motors, writing or resetting settings, changing the calibration, restarting into the loader, and any command of a laser, a heater, a pump or a conveyor. If the module that is mounted is a laser or a heater, or is not known, the arm is not armed.
+
+### Limits
+8. **Of place**: a box in the coordinates of the arm, set by the person at the bench, no larger at first than 30 mm to each side of the origin, and never under it. A move is refused, not cut short, when its end is out of the box.
+9. **Of a move**: 5 mm at most at first. **One at a time**: the next is sent only when the arm said that it received the last one, and when the position it gives says that it arrived. No move ever waits in the arm behind another, so that an arm that is no longer
+   talked to has at most one short move to end.
+10. **Of speed**: 10 mm/s at most at first. Until the unit of `F` is measured on the arm, the value sent is one that respects the limit in both readings, mm/s and mm/min.
+11. **These figures are choices of prudence and not measures.** They are raised only by a change to this record, on what P5 measured.
+12. **Going to the origin is a case apart**: its path and its speed are the arm's own, and no limit above holds it. It is asked for by itself, each time, after the person said that all the space the arm can reach is clear. It is never sent by the workshop of its own accord, nor to
+    recover from a stop.
+
+### Stopping
+13. **The emergency stop is the power switch of the arm, or its plug, within reach of the person.** What the arm does when power is cut is to be seen before the first move, the person holding it or with nothing under it.
+14. **The stop of the workshop is a convenience and is said to be one.** It is one key and one place in the window, always there while the arm is armed. It sends `M410`, sends nothing after it, and disarms.
+15. **It stops unasked** when any of these happens, and says which:
+    - an answer is missing after a time that is stated, is `unknown command`, or cannot be read;
+    - the arm says that it is out of the box, or not where it was sent by more than a distance that is stated;
+    - the port gives an error or disappears;
+    - while images guide it: no new image came within a time that is stated, the image is too old, or the target is not found in it;
+    - the window is closed, the session is paused, ends or fails.
+16. **While images guide it (P6), a person holds a control down.** Released, the arm stops. A run lasts one minute at most at first.
+17. **After a stop nothing starts again by itself.** Where the arm says it is may be wrong after `M410`: it is armed again only by the person, who looked at it, and it goes to the origin before anything else.
+18. **A real arm never goes on without seeing.** `--go-on-unseen` (ADR-007) is refused with it.
+
+### What is said
+19. **A real arm is never drawn or named as the simulated one.** Its panel says that it is real and whether it is armed, and what is only shown and not sent is said to be so.
+20. **Everything that is sent and received is kept for the run**, with its time: what was refused and why, and what stopped it.
+
+## Hazards
+To be entered in the risk management file with the code (P4 for those that reading brings, P5 for the others).
+
+| Hazardous situation | Cause | Control proposed | What remains |
+|---|---|---|---|
+| A hand or a finger is caught, or struck | The person is near, by decision 1 | Short, slow moves in a small box; one at a time; power switch in reach | The force of the arm is not known. Going to the origin is held by no limit |
+| The arm goes on when the workshop, the machine or the cable fails | It is not known to stop when it hears nothing | No move waits behind another | The end of one move of 5 mm; or whatever the arm does of itself |
+| The arm goes faster than asked | The unit of `F` is in doubt | A value that is slow enough in both readings, then a measure | A third reading |
+| The arm goes where it was not sent | Its position is wrong: before the origin, after a stop, after it was pushed | Origin first; the position is read after each move; the camera is compared with it (P5) | A position that is wrong and agrees with itself |
+| The arm falls on something | Power cut, or motors released | Motors are never released by the workshop; what power does is looked at first | Not known until it is seen |
+| A stop is trusted that does not stop | `M410` is late, is not read, or the port is lost | The switch is the emergency stop, and the window says so | A person who reaches for the key first |
+| A laser or a heater is turned on | A module is mounted | No such command is in the list; not armed with such a module | A module that turns on by itself |
+| Another device is commanded | The port is of a general kind | The device is named; its answers are compared with those of the arm expected before anything else; otherwise it is closed | What a stranger does with the question that is asked to know it |
+| The arm moves with no one there | A script, a scenario, a file, a program that drives the workshop | Decisions 2, 3 and 6 | Someone who arms it and leaves |
+| Another program sends to the port at the same time | A serial port is not reserved by itself | It is asked for alone, and refused if it cannot be | A program that ignores this, or has more rights |
+| The real arm is taken for the simulated one, or its results for those of a medical robot | They do the same task | Decision 19; ADR-009 | A picture quoted without its words |
+
+## Alternatives Considered
+- **Trust the arm to hold its limits.** None was found in its documents.
+- **Send a path and let the arm follow it.** Smoother and faster; what was accepted goes on when nothing speaks to it any more.
+- **`M112` as the stop.** It leaves the arm deaf until it is started again, which is safer, but what the motors do then is not said. To be looked at in P5; this record changes if it is better.
+- **A relay that cuts power, held by the workshop or by the person.** Better than a key on a keyboard. It is hardware to choose and to test: wanted before the arm is ever larger or faster.
+- **The maker's Python client.** It waits for `ok` without end, rounds positions to whole millimetres, and adds Python and a library to what has to be analysed.
+- **Refusing commands on a list rather than allowing those on one.** A command that nobody thought of would pass.
+- **Stay in simulation.** Nothing is risked, and nothing says what the simulation is worth.
+
+## Consequences
+### Positive
+- What can go wrong is written before anything can.
+- P4 can be built and verified with nothing that moves in the program.
+
+### Negative
+- Small, slow moves one at a time, each one waited for: a loop that follows a target will be late. P6 will measure how much, and it may be too much for a target that moves fast.
+- No scenario can show that the arm stops: a scenario shows what is sent. The rest is looked at on the bench, by a person.
+
+### Risks
+- The table of the maker's words is from its manual and not from the arm: any line of it may be wrong for this firmware.
+- One person is at once the author, the operator and the reviewer of these limits.
+
+## Verification
+Nothing yet. With P4, on an arm that is imitated: no byte outside of the reading list leaves, whatever is asked; and a build that was not configured for it holds no command that moves. With P5, before the first move: every line of
+decisions 8 to 10 and 15 has a scenario on the imitated arm, and what is looked at by hand on the bench is written with its day and the version of the firmware.
