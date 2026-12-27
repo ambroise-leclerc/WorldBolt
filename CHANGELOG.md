@@ -44,7 +44,7 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   fitted on the same images does better than it, and the document says so.
 - `worldbolt-train --judge` compares each guide that looks further with persistence that looks as far, seed by seed. On 32 seeds, versions 7 and 9 are nearer than
   persistence with late commands, by 16 to 23 %. Out of the plane on a regular drift they were farther, which 32 other seeds did not show again for version 7; version 9 was not judged again (ADR-007).
-- ADR-025, proposed: a real arm moves only when the person beside it asks, within limits the workshop holds. Nothing in the workshop can reach such an arm.
+- ADR-025: a real arm moves only when the person beside it asks, within limits the workshop holds. Nothing in the workshop can reach such an arm.
 - A training on recordings in which the cavity leaves the plane of the image, beside a control: tried, no better as a guide there, and no version was made of it (ADR-007).
 - A camera joined to the machine as a source, on Linux: `--source camera --input /dev/video0` (ADR-024). Grey frames of the middle of its images, always the
   newest, with its own numbers and times; no library is added.

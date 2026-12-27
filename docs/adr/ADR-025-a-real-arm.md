@@ -1,7 +1,7 @@
 # ADR-025: A real arm moves only when the person beside it asks, within limits the workshop holds
 
 ## Status
-Proposed (2026-12-26). Until the author accepts it, no command that could move an arm is written, let alone sent.
+Accepted (2026-12-27), as it was proposed on 2026-12-26. The first trials that move the arm also wait for the explicit agreement of the author, given while beside it.
 
 ## Context
 Track P of the roadmap goes from a camera to a small desktop arm on a bench, with a printed target. Everything the workshop has

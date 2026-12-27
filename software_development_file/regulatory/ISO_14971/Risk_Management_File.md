@@ -121,7 +121,7 @@ Hazards that planned items will add, to be analysed when they arrive: figures co
 different precisions, a low precision that degrades a model unnoticed (ADR-006), a plan across
 several executors whose transfers cost more than they save, and a prediction that arrives late in an action loop (ADR-012);
 weights trained on acquired images that keep traces of them, and a licence of a data set carried over to weights (roadmap, tracks D and T);
-a real arm on a bench beside a person, whose hazards are listed in ADR-025, which is proposed: nothing in the workshop can reach such an arm today.
+a real arm on a bench beside a person, whose hazards are listed in ADR-025: nothing in the workshop can reach such an arm today.
 
 ### 3.1 A display that is taken for a measure
 
