@@ -39,6 +39,7 @@ void VulkanBackend::endPart() const {}
 void VulkanBackend::dropPart() const {}
 std::string VulkanBackend::device() const { return {}; }
 bool VulkanBackend::yields() const noexcept { return false; }
+void VulkanBackend::forgetNextBatch() const {}
 Result<Tensor> VulkanBackend::place(Tensor) const { return std::unexpected(absent()); }
 Result<Tensor> VulkanBackend::fetch(Tensor) const { return std::unexpected(absent()); }
 Result<Tensor> VulkanBackend::fetchTimed(Tensor, FetchTook&) const { return std::unexpected(absent()); }

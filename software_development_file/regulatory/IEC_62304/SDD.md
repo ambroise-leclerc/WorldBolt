@@ -341,7 +341,10 @@ batch: two copies to the adapter, twenty-two kernels, one copy back. A batch is 
 it holds 256 kernels or 64 MiB waiting to be placed. Each command is followed by a barrier that
 makes what it wrote visible to the next. The buffers a batch refers to are kept until it is done;
 a buffer keeps its adapter open, so a tensor may outlive the backend that made it. One mutex
-guards the batch.
+guards the batch. The last command of a batch writes its number in four bytes the processor reads once the driver says
+that the batch is done: when the number is not there, the operation fails, and the buffers the batch was to write are
+marked and refused wherever they are given. A prediction of version 7 took 1.09 to 1.24 ms on the R9700 without it and
+1.09 to 1.22 ms with it, over eight runs of 600 frames each, the card being used by another program.
 
 The kernels are GLSL compute shaders under `src/compute/shaders`, compiled to SPIR-V by `glslc`
 when the project is built and included as words in `VulkanBackendDriver.cpp`; no compiled kernel
