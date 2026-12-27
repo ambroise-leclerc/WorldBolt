@@ -288,7 +288,7 @@ const speclab::Register oneStepAtATime{"The screen of a real arm says what to do
                 return app::armBench(arm, false, false);
             };
             bench = made({8.28, 299.82, 17.96});
-            Assertions::require(bench.way == "Up" && bench.made == "1.0 mm made, 4.0 asked" && bench.place.contains("up to 2 mm from there") && std::abs(bench.part - 0.25) < 1e-9 && bench.axes.size() == 3 && bench.axes.back().second == "17.96", "{} {} {}", bench.way, bench.made, bench.part);
+            Assertions::require(bench.way == "Up" && bench.made == "1.0 mm made, 4.0 asked" && bench.place.contains("up to 2 mm off its target") && std::abs(bench.part - 0.25) < 1e-9 && bench.axes.size() == 3 && bench.axes.back().second == "17.96", "{} {} {}", bench.way, bench.made, bench.part);
             Assertions::assertTrue(made({12.28, 299.82, 16.96}).part == 0.0 && made({8.28, 299.82, 15.0}).part == 0.0 && made({8.28, 299.82, 25.0}).part == 1.0, "an arm that goes aside or back has made none of its way, and none is made twice");
             Assertions::assertTrue(made({8.28, 299.80, 20.71}).live && app::armBench(arm, false, false).step == 3 && app::armBench(arm, false, false).state == "Armed, moving", "how full the bar is does not say that a move is over");
             // Its drawing: where it is and where it is sent, at the scale of the lines.

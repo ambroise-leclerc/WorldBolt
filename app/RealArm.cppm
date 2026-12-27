@@ -274,7 +274,7 @@ struct ArmBench {
         bench.step = armed.is == ArmedIs::Arming ? 2 : 3;
         if (armed.place) {
             shows(*armed.place);
-            bench.place = armed.is == ArmedIs::Moving ? "By its sensors. It may end up to 2 mm from there." : "By its sensors.";
+            bench.place = armed.is == ArmedIs::Moving ? "By its sensors: up to 2 mm off its target at the end." : "By its sensors.";
         }
         const double seconds = armWayMillimetres / (ArmLimits::feed / 60.0);
         const std::string last = armed.last.empty() ? "" : std::format("Last move: {}. ", armed.last);
