@@ -262,6 +262,7 @@ const speclab::Register hidesTheRest{"A screen of its own hides the rest of the 
             const auto from = page.find("const showBench = ");
             const std::string shows = page.substr(from, page.find("// ----- Charts", from) - from);
             Assertions::assertTrue(!shows.contains("replaceWith") && !shows.contains("replaceChildren") && shows.contains("node.disabled = enabled !== \"1\";"), "its controls are changed, not replaced");
+            Assertions::assertTrue(page.contains("over ? benchStage : benchWords, benchDoes)") && shows.contains("over ? [] : of(\"W\")") && shows.contains("rows(benchWords, listed);"), "beside the scene, the words of its drawing are listed");
         })
         .Execute();
 }};

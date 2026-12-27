@@ -152,6 +152,7 @@
         .bench .told { font-size: 18px; min-height: 68px; margin: 0; }
         .bench > .work { background: none; padding: 0; flex: 1; min-height: 0; display: flex; ${over ? "" : "flex-direction: column;"} }
         .bench .stage > div { font-size: 13px; }
+        .bench .work > .rows { background: rgb(var(--panel)); padding: 8px 20px; font-size: 13px; flex: none; }
         .bench .does { background: rgb(var(--panel)); ${over ? "width: 560px;" : ""} padding: 8px 20px; display: flex; flex-direction: column; gap: 10px; overflow-y: auto; }
         .bench .does > .where { font-size: 18px; font-weight: 600; min-height: 27px; font-variant-numeric: tabular-nums; }
         .bench .does button { font-size: 16px; min-height: 52px; white-space: pre-line; }
@@ -489,11 +490,12 @@
     benchDoes.append(benchSaid);
     const benchMore = element("summary");
     const benchRows = element("dl", { className: "rows" });
+    const benchWords = element("dl", { className: "rows" });
     const benchLeave = element("div");
     const benchFoot = element("span", { style: "flex: 1" });
     const bench = element("section", { className: "bench", hidden: true },
         element("header", {}, benchTitle, benchState, benchLeave), benchStatus, benchLimits, benchSteps, benchTold,
-        element("div", { className: "work" }, ...(over ? [benchStage] : []), benchDoes),
+        element("div", { className: "work" }, over ? benchStage : benchWords, benchDoes),
         element("details", { className: "more" }, benchMore, benchRows), element("footer", {}, benchFoot));
     Object.assign(benchChecks.style, { display: "flex", flexDirection: "column", gap: "10px" });
     document.body.append(bench);
@@ -566,7 +568,10 @@
             const wanted = controls.map(([id]) => benchControls.get(id)).filter((node) => node.parentElement === holder);
             if (wanted.some((node, index) => holder.children[index] !== node)) holder.append(...wanted);
         }
-        writeWords(benchStage, of("W"));
+        if (over) writeWords(benchStage, of("W"));
+        // Beside the scene the words of the drawing cannot be on it: they are listed, in sight, before what is folded.
+        const listed = over ? [] : of("W").map(([words]) => { const [first, ...rest] = words.split("\u001f"); return [first, rest.join("; ")]; });
+        rows(benchWords, listed);
         rows(benchRows, of("R").map(([label, value, from, id]) => [label, value, , from, id]));
         tellBench();
     };
