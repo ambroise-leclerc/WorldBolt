@@ -59,7 +59,7 @@ int runWindow(const Options& options) {
         }
         run = std::move(*read);
     }
-    // A real arm beside the session (ADR-025). What cannot be read of its place asked for is said at once; it is read once the window can open.
+    // A real arm beside the session (ADR-025). What cannot be read of its place asked for is said at once. The scene reads it when its view opens: a window that does not open leaves it alone.
     std::optional<RealArm> realArm;
     if (!options.readArm.empty()) {
         std::optional<ArmPlace> toward;
@@ -145,8 +145,7 @@ int runWindow(const Options& options) {
     }
 
     if (realArm) {
-        std::println("real arm    {}: read once now, then when the window is asked. It is not moved: this program has no command that moves it", options.readArm.string());
-        realArm->read();
+        std::println("real arm    {}: read once when its view opens, then when the window is asked. It is not moved: this program has no command that moves it", options.readArm.string());
     }
 
     const StreamDescription stream = conductor.with().stream;

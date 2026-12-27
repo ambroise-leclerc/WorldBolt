@@ -463,6 +463,9 @@ public:
                              .width = static_cast<float>(width),
                              .height = static_cast<float>(height)};
         }
+        if (id == "realarm" && open && realArm_ != nullptr && !realArmOpened_.exchange(true)) {
+            realArm_->read(); // its view opens for the first time: a person is there to see it, and nothing was sent to it before
+        }
     }
 
     [[nodiscard]] std::vector<window::Control> controls() const override {
@@ -1583,6 +1586,7 @@ private:
     const RunRead* run_;
     mutable std::size_t runStep_; ///< The step of the run told again that was asked, or that it is played from. Under the mutex.
     RealArm* realArm_; ///< A real arm read beside the session, or nothing.
+    mutable std::atomic<bool> realArmOpened_{false}; ///< Its view was opened once, which read it.
     mutable std::optional<std::chrono::steady_clock::time_point> runPlayed_{}; ///< When it was asked to be played, or nothing. Under the mutex.
     mutable std::vector<std::filesystem::path> saved_; ///< The experiments saved from the window so far. Under the mutex.
     /// An experiment that was saved: its file, the frames it holds, and which start of the session it is of.
