@@ -70,7 +70,8 @@ public:
 
 /// Opens the serial port of an arm, at 115200 bauds, for this program alone. Nothing is sent. The port has to be named: none is
 /// looked for. Opening one can start some devices again: whether it does this arm is not known.
-/// Fails with Io when it cannot be opened or is used by another program, and with Unsupported when it is no serial port, or on a
+/// Nobody opens it after that. A program of another user that had it open before is not seen, and is not refused.
+/// Fails with Io when it cannot be opened or another program of this user has it, and with Unsupported when it is no serial port, or on a
 /// system the workshop cannot reach one on.
 [[nodiscard]] Result<std::shared_ptr<ArmLink>> openArm(const std::filesystem::path& port);
 
