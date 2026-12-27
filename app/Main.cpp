@@ -138,7 +138,7 @@ int main(int argc, char** argv) {
         std::print("{}", worldbolt::app::usage);
         return 0;
     }
-    if (!options->readArm.empty() || options->armWouldGo) {
+    if (!options->view && (!options->readArm.empty() || options->armWouldGo)) {
         return runArm(*options);
     }
     if (!options->weightsInfo.empty()) {

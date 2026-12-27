@@ -80,7 +80,8 @@
 | `worldbolt.app.options` | `app/Options.cppm` | `app_spec` |
 | `worldbolt.app.engine` | `app/Engine.cppm` | `app_spec`, `cli.learned`, `cli.learned_reference`, `cli.learned_vulkan` |
 | `worldbolt.app.probe` | `app/Probe.cppm` | `app_spec`, `cli.probe`, `cli.probe_read` |
-| `worldbolt.app.arm` | `app/Arm.cppm` | `app_spec` |
+| `worldbolt.app.arm` | `app/Arm.cppm` | `app_spec` (APP-ARM-001) |
+| `worldbolt.app.realarm` | `app/RealArm.cppm` | `app_spec` (APP-ARM-002, APP-ARM-003, APP-WINDOW-025) |
 | `worldbolt.app.workbench` | `app/Workbench.cppm` | `app_spec` |
 | Interface adapter and server | `app/Interface.cpp`, `app/InterfaceServer.cpp`, `app/InterfaceBridge.hpp` | by hand |
 | Page | `app/ui/workshop.js` | by hand |
@@ -242,6 +243,8 @@ text to an arm. `ArmReader` listens for a second when the port was opened, asks,
 anything else it lets its link go, which closes the port. The port is locked (`flock`) and made exclusive (`TIOCEXCL`), 115200 bauds, eight bits,
 no parity, one stop bit; `HUPCL` is cleared, so that closing it says nothing on its control lines. `movesToward` gives `MoveShown`, whose words are
 written for a person: nothing takes them.
+In a window, `RealArm::read` starts a thread that opens the port, asks the four questions and closes it, and refuses while one runs. What it gave replaces the
+reading before when it is over; the window draws a copy. Closing the window waits for a reading that runs, whose waits are bounded.
 
 **Ages.** `Source::taken` gives when the last frame was taken, on the steady clock, for a source that does not wait. The session
 reads that clock when the source returns and when the model does, and puts both ages in the step; `LatenessSink` keeps them. `ShownSession` reads it

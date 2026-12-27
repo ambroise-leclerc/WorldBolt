@@ -19,6 +19,36 @@ struct ArmReport {
     std::optional<Error> stopped;
 };
 
+/// What one reading of an arm gave: its answers, what stopped it when something did, and everything that was sent and received.
+struct ArmRead {
+    std::optional<ArmPlace> place{};
+    std::string firmware{};
+    std::string hardware{};
+    std::string module{}; ///< The one it was set to, which may not be the one that is mounted.
+    std::optional<Error> stopped{};
+    std::vector<ArmExchange> exchanges{};
+};
+
+/// Asks an arm every question of the list, until its end or an answer amiss. The way to it goes with the reader: its port is then closed.
+[[nodiscard]] ArmRead readOf(ArmReader reader) {
+    ArmRead read;
+    if (const auto place = reader.place(); place) {
+        read.place = *place;
+        for (const auto& [question, into] : {std::pair{ArmQuestion::Firmware, &read.firmware}, std::pair{ArmQuestion::Hardware, &read.hardware}, std::pair{ArmQuestion::Module, &read.module}}) {
+            const auto said = reader.says(question);
+            if (!said) {
+                read.stopped = said.error();
+                break;
+            }
+            *into = *said;
+        }
+    } else {
+        read.stopped = place.error();
+    }
+    read.exchanges = reader.exchanges();
+    return read;
+}
+
 /// Reads the place asked for: X,Y,Z in millimetres, in the coordinates of the arm. Fails with InvalidArgument.
 [[nodiscard]] Result<ArmPlace> armPlaceNamed(std::string_view text) {
     std::array<double, 3> read{};
@@ -56,33 +86,26 @@ struct ArmReport {
 
 /// Asks an arm every question of the list and says what it answered. With `toward`, the moves that would lead there from where it is.
 [[nodiscard]] ArmReport armReport(std::string_view port, ArmReader reader, const std::optional<ArmPlace>& toward) {
+    const ArmRead read = readOf(std::move(reader));
     ArmReport report;
     report.text = std::format("arm         {}, a real one, read and not moved\n", port);
-    const auto stoppedBy = [&](const Error& error) {
-        report.stopped = error;
-        report.text += std::format("stopped     {}\n", error.message);
-    };
-    const auto place = reader.place();
-    if (!place) {
-        stoppedBy(place.error());
-    } else {
-        report.text += std::format("place       X{:.2f} Y{:.2f} Z{:.2f} mm, as it says: it may not know before it went to its origin\n", place->x, place->y, place->z);
-        for (const auto& [question, what] : {std::pair{ArmQuestion::Firmware, "firmware"}, std::pair{ArmQuestion::Hardware, "hardware"}, std::pair{ArmQuestion::Module, "module"}}) {
-            const auto said = reader.says(question);
-            if (!said) {
-                stoppedBy(said.error());
-                break;
-            }
-            report.text += std::format("{:<12}{}{}\n", what, *said,
-                                       question == ArmQuestion::Module ? ": what it was set to, and not what is mounted. Look at it" : "");
+    report.stopped = read.stopped;
+    if (read.place) {
+        report.text += std::format("place       X{:.2f} Y{:.2f} Z{:.2f} mm, as it says: it may not know before it went to its origin\n", read.place->x, read.place->y, read.place->z);
+    }
+    for (const auto& [what, said] : {std::pair{"firmware", &read.firmware}, std::pair{"hardware", &read.hardware}, std::pair{"module", &read.module}}) {
+        if (!said->empty()) {
+            report.text += std::format("{:<12}{}{}\n", what, *said, said == &read.module ? ": what it was set to, and not what is mounted. Look at it" : "");
         }
     }
-    if (toward && !report.stopped) {
-        const ArmReport moves = movesReport(*place, "where it says it is", *toward);
+    if (read.stopped) {
+        report.text += std::format("stopped     {}\n", read.stopped->message);
+    } else if (toward) {
+        const ArmReport moves = movesReport(*read.place, "where it says it is", *toward);
         report.text += moves.text;
         report.stopped = moves.stopped;
     }
-    for (const ArmExchange& exchange : reader.exchanges()) {
+    for (const ArmExchange& exchange : read.exchanges) {
         report.text += exchange.sent.empty() ? std::format("heard       {} lines it was not asked for\n", exchange.received.size())
             : !exchange.whole                ? std::format("sent        {}, in part or not at all\n", exchange.sent)
                                              : std::format("sent        {}, answered in {:.0f} ms\n", exchange.sent, std::chrono::duration<double, std::milli>(exchange.took).count());

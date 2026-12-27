@@ -13,7 +13,7 @@
 // and by the scenarios of the scene.
 //
 //   std, worldbolt.core, worldbolt.events, worldbolt.sinks, worldbolt.compute.vulkan.backend,
-//   worldbolt.app.options, .engine, .compared, .shown, .devices, .latentview, .videoview, .modelview, .conductor,
+//   worldbolt.app.options, .engine, .compared, .shown, .devices, .realarm, .latentview, .videoview, .modelview, .conductor,
 //   .explained, .guided, .eventsread, .eventsview, .experiment, .experimentview, .graphview, .places, .machineview, .linksview, .train, .trainingwatch
 
 #pragma once
@@ -44,9 +44,13 @@ public:
     /// `training` is a training the window can start and follow, or nothing.
     /// `saveTo` is the file the experiment of the session is saved to when it is asked, or nothing.
     /// `run` is a run told again beside the session, or nothing; `runStep` the step of it shown first.
+    /// `realArm` is a real arm that is read beside the session, or nothing. It is no part of the session (ADR-025).
     SessionScene(Conductor& conductor, Places& places, const MachineView* machine, bool sourceOut, TrainingWatch* training = nullptr,
-                 std::filesystem::path saveTo = {}, const RunRead* run = nullptr, std::size_t runStep = 0)
-        : conductor_{conductor}, places_{places}, machine_{machine}, training_{training}, saveTo_{std::move(saveTo)}, run_{run}, runStep_{runStep} {
+                 std::filesystem::path saveTo = {}, const RunRead* run = nullptr, std::size_t runStep = 0, RealArm* realArm = nullptr)
+        : conductor_{conductor}, places_{places}, machine_{machine}, training_{training}, saveTo_{std::move(saveTo)}, run_{run}, runStep_{runStep}, realArm_{realArm} {
+        if (realArm_ != nullptr) {
+            asked_.insert("realarm"); // it was named on the command line: its view opens with the window
+        }
         if (run_ != nullptr) {
             asked_.insert("events"); // it was asked for when the window was: its view opens with it
         }
@@ -68,10 +72,24 @@ public:
 
     [[nodiscard]] std::string terms() const override { return statementOf(conductor_.with().terms); }
 
-    [[nodiscard]] std::vector<window::Row> facts(const window::View& view) const override { return told(explainedFacts(conductor_, view)); }
+    [[nodiscard]] std::vector<window::Row> facts(const window::View& view) const override {
+        if (view == "realarm") {
+            return {{"Real arm", realArm_ != nullptr ? realArm_->shown().port : "none", false, "the serial port named on the command line. It is a real arm, no part of the session, and nothing here moves it (ADR-025)"}};
+        }
+        return told(explainedFacts(conductor_, view));
+    }
 
     /// Every line of the session comes with where its value comes from (`worldbolt.app.explained`).
     [[nodiscard]] std::vector<window::Row> figures(const window::View& view) const override {
+        if (view == "realarm") {
+            std::vector<window::Row> rows;
+            if (realArm_ != nullptr) {
+                for (auto& [label, value] : realArmRows(realArm_->shown())) {
+                    rows.push_back({std::move(label), std::move(value), false, "from the last reading of the real arm: what it answered to the questions of ADR-025, and what the program makes of it. No part of the session"});
+                }
+            }
+            return rows;
+        }
         if (view == "recorder") {
             // With what the storage of the file says is left, which the session does not ask.
             Conducted state = conductor_.state();
@@ -131,6 +149,14 @@ public:
 
     [[nodiscard]] std::vector<window::Caption> captions(const window::View& view, std::uint32_t width, std::uint32_t height) const override {
         std::vector<window::Caption> result;
+        if (view == "realarm") {
+            if (realArm_ != nullptr) {
+                for (Caption& caption : drawRealArm(whole(width, height), realArm_->shown()).captions) {
+                    result.push_back(told(std::move(caption)));
+                }
+            }
+            return result;
+        }
         if (view == "arm") {
             if (const auto arm = conductor_.state().arm; arm) {
                 for (Caption& caption : drawArm(whole(width, height), *arm, armEye()).captions) {
@@ -174,6 +200,13 @@ public:
         for (const std::string& device : takenOut_) {
             const bool arm = device == "arm";
             const bool recorder = device == "recorder";
+            if (device == "realarm") {
+                result.push_back({.view = device,
+                                  .title = "WorldBolt - the real arm, taken out",
+                                  .heading = "a real arm: read, not moved, not armed",
+                                  .note = "The view of the real arm can be taken out of the machine's window. Close this window, or use the control of the first one, to bring it back."});
+                continue;
+            }
             result.push_back({.view = device,
                               .title = std::format("WorldBolt - {}, taken out", arm ? "the arm" : recorder ? "the recorder" : "the source"),
                               .heading = "a device of the experiment, taken out of the machine",
@@ -202,6 +235,21 @@ public:
                 // in the size it was last drawn at.
                 const Area place = armDrawnIn();
                 DeviceDrawing drawn = isTakenOut("arm") ? armTakenOut(place) : drawArm(place, *state.arm, armEye());
+                for (Caption& caption : drawn.captions) {
+                    arm.captions.push_back(told(std::move(caption)));
+                }
+                for (auto& [label, value] : drawn.rows) {
+                    arm.rows.push_back({std::move(label), std::move(value), true});
+                }
+            }
+            result.push_back(std::move(arm));
+        }
+        if (realArm_ != nullptr) {
+            // A real arm is never named as the simulated one, which the session may have too.
+            window::Inset arm{.id = "realarm", .title = "Real arm", .note = "real: read, not moved, not armed"};
+            if (floatingAt("realarm").open) {
+                const Area place = drawnIn("realarm", {0.0F, 0.0F, 620.0F, 380.0F});
+                DeviceDrawing drawn = isTakenOut("realarm") ? realArmTakenOut(place) : drawRealArm(place, realArm_->shown());
                 for (Caption& caption : drawn.captions) {
                     arm.captions.push_back(told(std::move(caption)));
                 }
@@ -397,7 +445,7 @@ public:
     }
 
     void placeInset(const std::string& id, bool open, double x, double y, double width, double height) const override {
-        if (id == "machine" || id == "arm" || id == "latents" || id == "video" || id == "training" || id == "model" || id == "path" || id == "experiment" || id == "graph" || id == "recorder" || id == "events" || id == "links") {
+        if (id == "machine" || id == "arm" || id == "latents" || id == "video" || id == "training" || id == "model" || id == "path" || id == "experiment" || id == "graph" || id == "recorder" || id == "events" || id == "links" || (id == "realarm" && realArm_ != nullptr)) {
             const std::lock_guard lock{mutex_};
             if (open) {
                 asked_.erase(id); // it is open: the page did what was asked, or the user did
@@ -449,6 +497,13 @@ public:
                     eye.choices.push_back({.value = std::string{name}, .label = std::string{label}});
                 }
                 result.push_back(std::move(eye));
+            }
+        }
+        if (realArm_ != nullptr) {
+            const bool reading = realArm_->shown().reading;
+            result.push_back({.id = "takeout:realarm", .label = isTakenOut("realarm") ? "Bring the real arm back" : "Take the real arm out"});
+            if (floatingAt("realarm").open || isTakenOut("realarm")) {
+                result.push_back({.id = "realarm:read", .label = reading ? "The real arm is being read" : "Read the real arm again", .enabled = !reading});
             }
         }
         if (conductor_.hasVideo() && floatingAt("video").open) {
@@ -601,13 +656,16 @@ public:
         if (id == "restart") {
             return told(conductor_.restart());
         }
-        if (id == "takeout:source" || (id == "takeout:arm" && conductor_.state().arm) || (id == "takeout:recorder" && conductor_.state().recorder)) {
+        if (id == "takeout:source" || (id == "takeout:arm" && conductor_.state().arm) || (id == "takeout:recorder" && conductor_.state().recorder) || (id == "takeout:realarm" && realArm_ != nullptr)) {
             const std::string device = id.substr(std::string_view{"takeout:"}.size());
             const std::lock_guard lock{mutex_};
             if (!takenOut_.erase(device)) {
                 takenOut_.insert(device);
             }
             return {};
+        }
+        if (id == "realarm:read" && realArm_ != nullptr && (floatingAt("realarm").open || isTakenOut("realarm"))) {
+            return realArm_->read() ? std::expected<void, std::string>{} : std::unexpected("the real arm is being read: it is not asked twice at once");
         }
         if (id == "record" && conductor_.canRecord()) {
             const std::optional<RecorderShown> recorder = conductor_.state().recorder;
@@ -1023,7 +1081,7 @@ private:
     /// the window of the arm, and the session in the first window, without its source when that
     /// was taken out.
     static View viewOf(const window::View& view, bool sourceOut) {
-        return view == "source" ? View::Source : view == "arm" || view == "recorder" ? View::Nothing : sourceOut ? View::SessionWithoutSource : View::Session;
+        return view == "source" ? View::Source : view == "arm" || view == "recorder" || view == "realarm" ? View::Nothing : sourceOut ? View::SessionWithoutSource : View::Session;
     }
 
     static Area whole(std::uint32_t width, std::uint32_t height) { return {0.0F, 0.0F, static_cast<float>(width), static_cast<float>(height)}; }
@@ -1052,6 +1110,9 @@ private:
         return drawTakenOut(place, "the arm", runs() ? "the session still commands it" : "the session commands nothing now", place.x + 8.0F, runs(),
                             seconds(), true);
     }
+
+    /// What stands for the real arm in its panel. No link of the session goes to it.
+    [[nodiscard]] static DeviceDrawing realArmTakenOut(Area place) { return drawTakenOut(place, "the real arm", "the session does not reach it", place.x + 0.5F * place.width, false, 0.0, true); }
 
     /// What stands for the recorder in its panel: its link goes to the edge of the panel, towards the session.
     [[nodiscard]] DeviceDrawing recorderTakenOut(Area place, RecorderIs is) const {
@@ -1214,7 +1275,7 @@ private:
 
     /// The title a view that floats has in the window.
     [[nodiscard]] static std::string titleOf(std::string_view id) {
-        return id == "machine" ? "Machine" : id == "arm" ? "Arm" : id == "recorder" ? "Recorder" : id == "latents" ? "Latents" : id == "video" ? "Video latents" : id == "model" ? "Model" : id == "training" ? "Training"
+        return id == "machine" ? "Machine" : id == "arm" ? "Arm" : id == "realarm" ? "Real arm" : id == "recorder" ? "Recorder" : id == "latents" ? "Latents" : id == "video" ? "Video latents" : id == "model" ? "Model" : id == "training" ? "Training"
                : id == "experiment" ? "Experiment" : id == "graph" ? "Graph" : id == "events" ? "Run told again" : id == "links" ? "Links" : "Guided path";
     }
 
@@ -1343,6 +1404,12 @@ private:
             }
             return shapes;
         }
+        if (view == "realarm") {
+            if (realArm_ != nullptr) {
+                add(drawRealArm(whole(width, height), realArm_->shown()).shapes);
+            }
+            return shapes;
+        }
         if (view == "recorder") {
             if (const auto recorder = recorderNow(state); recorder) {
                 add(drawRecorder(whole(width, height), *recorder, runs(), seconds()).shapes);
@@ -1367,6 +1434,14 @@ private:
                 armDrawn_ = {0.0F, 0.0F, where.width, where.height};
             }
             add(isTakenOut("arm") ? armTakenOut(where).shapes : drawArm(where, *state.arm, armEye()).shapes);
+        }
+        if (const Floating floating = floatingAt("realarm"); realArm_ != nullptr && floating.open) {
+            const Area where = placeOf(floating, {0.5F * w - 8.0F, 0.5F * h - 8.0F, 0.5F * w, 0.5F * h});
+            {
+                const std::lock_guard lock{mutex_};
+                drawn_["realarm"] = {0.0F, 0.0F, where.width, where.height};
+            }
+            add(isTakenOut("realarm") ? realArmTakenOut(where).shapes : drawRealArm(where, realArm_->shown()).shapes);
         }
         if (const Floating floating = floatingAt("recorder"); state.recorder && floating.open) {
             const Area where = placeOf(floating, {8.0F, 0.66F * h - 8.0F, 0.46F * w, 0.34F * h});
@@ -1507,6 +1582,7 @@ private:
     std::filesystem::path saveTo_;
     const RunRead* run_;
     mutable std::size_t runStep_; ///< The step of the run told again that was asked, or that it is played from. Under the mutex.
+    RealArm* realArm_; ///< A real arm read beside the session, or nothing.
     mutable std::optional<std::chrono::steady_clock::time_point> runPlayed_{}; ///< When it was asked to be played, or nothing. Under the mutex.
     mutable std::vector<std::filesystem::path> saved_; ///< The experiments saved from the window so far. Under the mutex.
     /// An experiment that was saved: its file, the frames it holds, and which start of the session it is of.

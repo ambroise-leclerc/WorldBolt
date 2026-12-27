@@ -51,6 +51,9 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
   they are short by 2 to 10 ms for the newest light an image holds, and by some 35 ms for the oldest.
 - A real arm is read, and not moved: `--read-arm DEVICE` asks it where it is and what it is, by four questions that are all the program can send to it, and prints every line sent and
   received; `--arm-would-go X,Y,Z` prints the moves it would be given, which are not sent. A DexArm was read; the module it names is the one it was set to, not the one mounted.
+- A real arm that is read has a view in the window (`--view --read-arm DEVICE`), beside the session and apart from the simulated arm: where it said it was, how long ago, and the moves it would be
+  given, which are not sent. It is read again only when a control is pressed.
+- Setting the module of the DexArm that was read (`M888 P0`, sent by hand, by no program of the workshop) moved it against its own stop: a command that sets something is taken for one that moves (ADR-025).
 - ADR-025: a real arm moves only when the person beside it asks, within limits the workshop holds. The workshop has no command that moves one.
 - A training on recordings in which the cavity leaves the plane of the image, beside a control: tried, no better as a guide there, and no version was made of it (ADR-007).
 - A camera joined to the machine as a source, on Linux: `--source camera --input /dev/video0` (ADR-024). Grey frames of the middle of its images, always the

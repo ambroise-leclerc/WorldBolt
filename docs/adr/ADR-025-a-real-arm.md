@@ -91,6 +91,7 @@ To be entered in the risk management file with the code (P4 for those that readi
 | The arm goes where it was not sent | Its position is wrong: before the origin, after a stop, after it was pushed | Origin first; the position is read after each move; the camera is compared with it (P5) | A position that is wrong and agrees with itself |
 | The arm falls on something | Power cut, or motors released | Motors are never released by the workshop; what power does is looked at first | Not known until it is seen |
 | A stop is trusted that does not stop | `M410` is late, is not read, or the port is lost | The switch is the emergency stop, and the window says so | A person who reaches for the key first |
+| The arm forces against its own stop, or strikes, on a command that was taken for a setting | The maker's words do not say that it moves: `M888 P0` did | No command that sets anything is in the list; what a command does is looked at with the arm unfolded, the hand on the switch, before it enters the list | It was heard to force at its stop, once; joints that feel right by hand do not show that nothing in it was worn |
 | A laser or a heater is turned on | A module is mounted, and the arm says another | No such command is in the list; not armed with such a module, nor when the person and the arm do not say the same | A module that turns on by itself; a person who does not look |
 | Another device is commanded | The port is of a general kind | The device is named; its answers are compared with those of the arm expected before anything else; otherwise it is closed | What a stranger does with the question that is asked to know it |
 | The arm moves with no one there | A script, a scenario, a file, a program that drives the workshop | Decisions 2, 3 and 6 | Someone who arms it and leaves |
@@ -123,14 +124,20 @@ To be entered in the risk management file with the code (P4 for those that readi
 *(added on 2026-12-27)* `arm_spec`, on an arm imitated at the other end of a pseudo-terminal: the bytes that reach it are the four questions of the reading list (ARM-READ-001), and nothing after an answer amiss
 (ARM-STOP-001). The first question is where the arm is (`M114`), because the only name the maker's client is known to look for is in its answer; the module is asked with `M888`, without a letter after it, since one would set it.
 
-*(added on 2026-12-27)* **One arm was read**, by `--read-arm`, twice, on the bench, the author beside it. It is a DexArm: firmware V2.4.4, hardware V3.2, position X35.09 Y291.83 Z-19.24, which is out of the box of point 8, as it may be
+*(added on 2026-12-27)* **One arm was read**, by `--read-arm`, three times, on the bench, the author beside it. It is a DexArm: firmware V2.4.4, hardware V3.2, position X35.09 Y291.83 Z-19.24 the first two times, which is out of the box of point 8, as it may be
 before it went to its origin. Each answer came within about a millisecond. What this says of the table above:
 - its answers have the form the maker's client expects, and `wait` comes unasked when it has nothing to do;
 - opening its port did not start it again: nothing was said of a start, and the machine did not see it leave;
 - `M880`, which the manual gives to ask what is mounted, is an unknown command to it. The first reading stopped there; the second asked `M888`;
 - **what it says is mounted is what it was set to, and not what is there**: it said `The current module is LASER`, with a pen holder on it. So its answer cannot show that no laser is mounted, nor that one is. By point 7
-  this arm is not armed as it is set. The workshop does not set it, by the same point: that is done with the maker's own means, and read again;
+  an arm that is set so is not armed. The workshop does not set it, by the same point: that is done with the maker's own means, and read again;
+- **setting the module moves the arm.** The author, beside it, sent `M888 P0` by hand, by no program of the workshop, to set it to a pen holder. The maker describes a setting and names no move. The arm folded at once, though it was folded
+  already, and was heard to force against its stop; the author then cut its power, and later moved each joint by hand: nothing out of the ordinary was felt. So a command that sets something is a command that moves until it was seen not to, and it is sent only with the arm unfolded and its space clear;
+- read a third time after it was started again, it said `The current module is PEN`: the setting is kept, and what it says is right once it is set. The same pen holder was there when it said a laser. It was at X-8.11 Y311.01 Z12.05;
 - on images taken before and after each reading, the arm is at the same place, to what a camera shows.
+
+*(added on 2026-12-27)* **In the window** (point 19): the view of a real arm says that it is real, not moved and not armed, and is not that of the simulated one (APP-WINDOW-025). Its place is that of the last
+reading, whose age is said. It was looked at on an imitated arm only; the real one was read from the command line.
 
 No option of the build adds a command that moves: there is none to add. With P5, before the first move: every line of
 decisions 8 to 10 and 15 has a scenario on the imitated arm, and what is looked at by hand on the bench is written with its day and the version of the firmware.

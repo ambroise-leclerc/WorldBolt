@@ -1,0 +1,245 @@
+// SPDX-License-Identifier: EUPL-1.2
+// Author: Ambroise Leclerc
+//
+// WorldBolt - worldbolt.app.realarm
+// Role: a real arm in the window of a session (ADR-025, points 19 and 20). It is read beside the
+//       session, on a thread of its own, once when the window opens and again each time a person
+//       asks: its port is opened, the questions of the list are asked, and its port is closed. Its
+//       view shows where it says it is, seen from above and from the side, the box its first moves
+//       will have to stay in, and the moves that would lead to a place, which are not sent.
+//
+// Nothing here moves an arm: what reaches it is what `ArmReader` asks. The view is never that of
+// the simulated arm (`worldbolt.app.devices`), and says at its head that this one is real.
+
+export module worldbolt.app.realarm;
+
+import std;
+import worldbolt.core;
+import worldbolt.arm;
+import worldbolt.compute.vulkan.backend;
+import worldbolt.app.arm;
+import worldbolt.app.shown;
+import worldbolt.app.devices;
+
+export namespace worldbolt::app {
+
+/// A real arm as the window shows it.
+struct RealArmShown {
+    std::string port;
+    std::optional<ArmPlace> toward{}; ///< Where its moves would lead, when it was asked on the command line.
+    bool reading{false};              ///< It is being asked now: what follows is of the reading before.
+    std::uint64_t readings{0};        ///< Those that are over, whether they went to their end or not.
+    std::optional<ArmRead> last{};    ///< What the last one that is over gave.
+    double secondsAgo{0.0};           ///< Since it was over.
+};
+
+/// Reads a real arm when it is asked, and keeps what the last reading gave. The one who asks does not wait.
+class RealArm {
+public:
+    /// Opens the way to the arm for one reading, which closes it.
+    using Opens = std::function<Result<ArmReader>()>;
+
+    RealArm(std::string port, std::optional<ArmPlace> toward, Opens opens) : opens_{std::move(opens)} {
+        shown_.port = std::move(port);
+        shown_.toward = toward;
+    }
+    RealArm(const RealArm&) = delete;
+    RealArm& operator=(const RealArm&) = delete;
+    /// A reading that runs ends first: each of its waits is bounded.
+    ~RealArm() = default;
+
+    /// Starts a reading. False when one runs: the arm is not asked twice at once.
+    bool read() {
+        const std::lock_guard asking{asking_};
+        {
+            const std::lock_guard lock{mutex_};
+            if (shown_.reading) {
+                return false;
+            }
+            shown_.reading = true;
+        }
+        thread_ = std::jthread{[this] {
+            ArmRead gave;
+            if (auto reader = opens_(); reader) {
+                gave = readOf(*std::move(reader));
+            } else {
+                gave.stopped = reader.error();
+            }
+            const std::lock_guard lock{mutex_};
+            shown_.last = std::move(gave);
+            ++shown_.readings;
+            shown_.reading = false;
+            over_ = std::chrono::steady_clock::now();
+        }};
+        return true;
+    }
+
+    [[nodiscard]] RealArmShown shown() const {
+        const std::lock_guard lock{mutex_};
+        RealArmShown now = shown_;
+        if (now.last) {
+            now.secondsAgo = std::chrono::duration<double>(std::chrono::steady_clock::now() - over_).count();
+        }
+        return now;
+    }
+
+private:
+    Opens opens_;
+    std::mutex asking_;
+    mutable std::mutex mutex_;
+    RealArmShown shown_;                          ///< Under the mutex.
+    std::chrono::steady_clock::time_point over_{}; ///< When the last reading was over. Under the mutex.
+    std::jthread thread_;                         ///< Last: it is joined before what it uses goes.
+};
+
+/// "3 s ago", "2 min ago"
+[[nodiscard]] std::string agoInWords(double seconds) { return seconds < 120.0 ? std::format("{:.0f} s ago", std::floor(seconds)) : std::format("{:.0f} min ago", std::floor(seconds / 60.0)); }
+
+/// The lines of a real arm: what it said, when, and everything that was sent to it.
+[[nodiscard]] std::vector<std::pair<std::string, std::string>> realArmRows(const RealArmShown& arm) {
+    std::vector<std::pair<std::string, std::string>> rows;
+    rows.emplace_back("Arm", std::format("at {}: a real one. It is read and not moved, and it is not armed: this program has no command that moves it", arm.port));
+    if (!arm.last) {
+        rows.emplace_back("Read", arm.reading ? "it is being asked, for the first time" : "not yet");
+        return rows;
+    }
+    const ArmRead& read = *arm.last;
+    rows.emplace_back("Read", std::format("{}{}; its port is closed between two readings, and where it went since is not known", agoInWords(arm.secondsAgo), arm.reading ? ", and it is being asked again" : ""));
+    if (read.stopped) {
+        rows.emplace_back("Stopped", std::format("{}. Nothing more was sent to it", read.stopped->message));
+    }
+    if (read.place) {
+        rows.emplace_back("Place", std::format("X{:.2f} Y{:.2f} Z{:.2f} mm, as it says: it may not know before it went to its origin", read.place->x, read.place->y, read.place->z));
+    }
+    if (!read.firmware.empty()) {
+        rows.emplace_back("Firmware", read.firmware);
+    }
+    if (!read.hardware.empty()) {
+        rows.emplace_back("Hardware", read.hardware);
+    }
+    if (!read.module.empty()) {
+        rows.emplace_back("Module", read.module + ": what it was set to, and not what is mounted. Look at it");
+    }
+    if (read.place) {
+        rows.emplace_back("Box", std::format("{} the box of its first moves: {:.0f} mm to each side of X{:.0f} Y{:.0f}, and from Z{:.0f} to Z{:.0f}", ArmLimits::holds(*read.place) ? "in" : "out of", ArmLimits::sideMillimetres,
+                                             ArmLimits::origin.x, ArmLimits::origin.y, ArmLimits::origin.z, ArmLimits::origin.z + ArmLimits::sideMillimetres));
+    }
+    if (arm.toward && read.place && !read.stopped) {
+        const std::string to = std::format("X{:.2f} Y{:.2f} Z{:.2f}", arm.toward->x, arm.toward->y, arm.toward->z);
+        if (const auto moves = movesToward(*read.place, *arm.toward); !moves) {
+            rows.emplace_back("Dry run", std::format("to {}: refused: {}", to, moves.error().message));
+        } else {
+            rows.emplace_back("Dry run", moves->empty() ? std::format("to {}: it is there, no move", to) : std::format("to {}: {} moves, none of which is sent", to, moves->size()));
+            for (const MoveShown& move : *moves) {
+                rows.emplace_back("Not sent", move.words);
+            }
+        }
+    }
+    for (const ArmExchange& exchange : read.exchanges) {
+        std::string lines;
+        for (const std::string& line : exchange.received) {
+            lines += (lines.empty() ? "" : " / ") + line;
+        }
+        if (exchange.sent.empty()) {
+            if (!lines.empty()) {
+                rows.emplace_back("Heard", "unasked: " + lines);
+            }
+        } else {
+            rows.emplace_back("Sent", !exchange.whole ? std::format("{}, in part or not at all", exchange.sent)
+                                                      : std::format("{}, answered in {:.0f} ms: {}", exchange.sent, std::chrono::duration<double, std::milli>(exchange.took).count(), lines));
+        }
+    }
+    return rows;
+}
+
+/// The view of a real arm: on the left from above, what is in front of its base towards the top; on
+/// the right from the side. Its base is out of both, or the box would be too small to be read. The box of its first moves is drawn in both, on one
+/// scale, with where it says it is, in white, and the moves that would lead to a place, in hollow
+/// amber. A reading that was stopped before it said where it is has no drawing of a place.
+[[nodiscard]] DeviceDrawing drawRealArm(Area where, const RealArmShown& arm) {
+    using Shape = compute::VulkanBackend::Shape;
+    DeviceDrawing drawing;
+    drawing.rows = realArmRows(arm);
+    if (where.width <= 0.0F || where.height <= 0.0F) {
+        return drawing;
+    }
+    std::vector<Shape>& shapes = drawing.shapes;
+    shapes.push_back({.x0 = where.x, .y0 = where.y, .x1 = where.x + where.width, .y1 = where.y + where.height, .radius = 10.0F, .colour = DeviceColours::backdrop});
+    const auto words = [&](std::string text, float left, float top, float right, float bottom) {
+        drawing.captions.push_back({.text = std::move(text),
+                                    .x = static_cast<double>((left - where.x) / where.width),
+                                    .y = static_cast<double>((top - where.y) / where.height),
+                                    .width = static_cast<double>((right - left) / where.width),
+                                    .height = static_cast<double>((bottom - top) / where.height),
+                                    .place = CaptionPlace::Inside});
+    };
+    const float pad = 14.0F;
+    if (where.width < 380.0F || where.height < 240.0F) {
+        words("a real arm, read and not moved\nthis view is too small to draw it: enlarge it", where.x + 8.0F, where.y + 8.0F, where.x + where.width - 8.0F, where.y + where.height - 8.0F);
+        return drawing;
+    }
+    const std::optional<ArmPlace> place = arm.last ? arm.last->place : std::nullopt;
+    const bool stopped = arm.last && arm.last->stopped;
+    words(std::format("a real arm at {}: read, not moved, not armed\n{}", arm.port,
+                      !arm.last     ? std::string{arm.reading ? "it is being asked where it is" : "not read yet"}
+                      : arm.reading ? std::format("read {}; it is being asked again", agoInWords(arm.secondsAgo))
+                      : stopped     ? std::format("the reading of {} was stopped: its lines say why", agoInWords(arm.secondsAgo))
+                                    : std::format("where it said it was, {}", agoInWords(arm.secondsAgo))),
+          where.x + pad, where.y + 6.0F, where.x + where.width - pad, where.y + 40.0F);
+    if (!place) {
+        return drawing;
+    }
+    std::vector<ArmPlace> path;
+    if (arm.toward && !stopped) {
+        if (const auto moves = movesToward(*place, *arm.toward); moves) {
+            for (const MoveShown& move : *moves) {
+                path.push_back(move.to);
+            }
+        }
+    }
+    // One scale for both, which holds the box and the place, wherever it says it is.
+    constexpr ArmPlace origin = ArmLimits::origin;
+    constexpr double side = ArmLimits::sideMillimetres;
+    const double left = std::min(origin.x - side, place->x);
+    const double right = std::max(origin.x + side, place->x);
+    const double back = std::min(origin.y - side, place->y);
+    const double front = std::max(origin.y + side, place->y);
+    const double low = std::min(origin.z, place->z);
+    const double high = std::max(origin.z + side, place->z);
+    const float top = where.y + 50.0F;
+    const float bottom = where.y + where.height - 42.0F;
+    const float split = where.x + 0.55F * where.width;
+    const double scale = std::min({static_cast<double>(bottom - top - 24.0F) / std::max(front - back, high - low), static_cast<double>(split - where.x - 2.0F * pad - 24.0F) / (right - left),
+                                   static_cast<double>(where.x + where.width - split - 2.0F * pad - 24.0F) / (front - back)});
+    const float middleOfAbove = 0.5F * (where.x + pad + split);
+    const float middleOfSide = 0.5F * (split + where.x + where.width - pad);
+    const float middle = 0.5F * (top + bottom);
+    using Point = std::pair<float, float>;
+    const auto above = [&](double x, double y) -> Point {
+        return {middleOfAbove + static_cast<float>((x - 0.5 * (left + right)) * scale), middle - static_cast<float>((y - 0.5 * (back + front)) * scale)};
+    };
+    const auto beside = [&](double y, double z) -> Point {
+        return {middleOfSide + static_cast<float>((y - 0.5 * (back + front)) * scale), middle - static_cast<float>((z - 0.5 * (low + high)) * scale)};
+    };
+    const auto box = [&](Point a, Point b) {
+        shapes.push_back({.x0 = std::min(a.first, b.first), .y0 = std::min(a.second, b.second), .x1 = std::max(a.first, b.first), .y1 = std::max(a.second, b.second), .radius = 2.0F, .outline = 1.4F, .colour = DeviceColours::line});
+    };
+    const auto dot = [&](Point at, float radius, float outline, std::uint32_t colour) {
+        shapes.push_back({.x0 = at.first - radius, .y0 = at.second - radius, .x1 = at.first + radius, .y1 = at.second + radius, .radius = radius, .outline = outline, .colour = colour});
+    };
+    box(above(origin.x - side, origin.y - side), above(origin.x + side, origin.y + side));
+    box(beside(origin.y - side, origin.z), beside(origin.y + side, origin.z + side));
+    for (const ArmPlace& to : path) {
+        dot(above(to.x, to.y), 4.0F, 1.4F, DeviceColours::commanded);
+        dot(beside(to.y, to.z), 4.0F, 1.4F, DeviceColours::commanded);
+    }
+    dot(above(place->x, place->y), 5.0F, 0.0F, DeviceColours::tip);
+    dot(beside(place->y, place->z), 5.0F, 0.0F, DeviceColours::tip);
+    words("from above: its base is further down", where.x + pad, bottom + 2.0F, split - 4.0F, bottom + 20.0F);
+    words("from the side: its base is further left", split + 4.0F, bottom + 2.0F, where.x + where.width - pad, bottom + 20.0F);
+    words(std::format("white: the place, {}{}", ArmLimits::holds(*place) ? "in the box of its first moves" : "out of the box of its first moves", path.empty() ? "" : "; hollow amber: moves that are not sent"), where.x + pad, bottom + 20.0F,
+          where.x + where.width - pad, where.y + where.height - 4.0F);
+    return drawing;
+}
+
+} // namespace worldbolt::app
