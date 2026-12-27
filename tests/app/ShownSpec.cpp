@@ -313,4 +313,40 @@ const speclab::Register pointsAtAPixel{"A point of a scene is a pixel of one of 
         .Execute();
 }};
 
+const speclab::Register agesWhenShown{"The age of an image is kept when it is first given to a window", "app,integration", [] {
+    return speclab::Test("APP-SHOWN-004")
+        .Then("once for an image, however many times it is drawn, and only by a scene that has it, which one too small has not; no older than when the scene was given; and nothing for a frame that has no age", [] {
+            using namespace std::chrono_literals;
+            const auto card = firstCard();
+            if (!card) {
+                return; // no adapter to draw on
+            }
+            ShownSession shown{card, nullptr, "none"};
+            const auto observe = [&](std::uint64_t sequence, std::optional<Lateness> late) {
+                const auto frame = Frame::create({8, 8}, sequence, Timestamp{0});
+                Assertions::require(frame.has_value() && shown.consume(Step{.observed = *frame, .late = late}).has_value(), "a frame is shown");
+            };
+            const auto draw = [&](View view) { Assertions::require(shown.pixels(view, 64, 32).has_value(), "the scene must be drawn"); };
+            observe(0, std::nullopt);
+            draw(View::Session);
+            Assertions::assertEqual(std::uint64_t{0}, shown.ages().count);
+            const auto taken = std::chrono::steady_clock::now() - 25ms;
+            observe(1, Lateness{.taken = {.at = taken}, .received = 20ms});
+            draw(View::SessionWithoutSource);
+            draw(View::Nothing);
+            Assertions::require(shown.pixels(View::Session, 12, 12).has_value(), "a scene too small for its images is drawn, with none");
+            Assertions::assertEqual(std::uint64_t{0}, shown.ages().count);
+            draw(View::Source);
+            const double most = std::chrono::duration<double>{std::chrono::steady_clock::now() - taken}.count();
+            const Ages once = shown.ages();
+            Assertions::assertTrue(once.count == 1 && once.last >= 0.025 && once.last <= most, std::format("{} s, and {} at most", once.last, most));
+            draw(View::Session);
+            Assertions::assertTrue(shown.ages().count == 1 && shown.ages().last == once.last, "drawn again, it is the same image");
+            observe(2, Lateness{.taken = {.at = std::chrono::steady_clock::now()}, .received = 1ms});
+            draw(View::Session);
+            Assertions::assertEqual(std::uint64_t{2}, shown.ages().count);
+        })
+        .Execute();
+}};
+
 } // namespace

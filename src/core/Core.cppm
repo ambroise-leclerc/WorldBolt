@@ -134,6 +134,13 @@ struct StreamDescription {
     std::map<std::string, std::string, std::less<>> terms{};
 };
 
+/// When the last frame of a source that does not wait was taken: a camera goes on whether it is read or not (ADR-024).
+struct Taken {
+    std::chrono::steady_clock::time_point at;
+    bool byTheDevice{true};  ///< Whether the device said when. Otherwise it is when the image came, and what went before is not known.
+    std::uint64_t missed{0}; ///< How many images the device counted since the first frame given, and that nobody took.
+};
+
 /// What is done to the scene between two frames, as far as whoever does it knows: here, how far
 /// the probe was moved along the surface (ADR-007). It is what a robot knows of itself, with no
 /// image: an action says what was done, never what was seen.

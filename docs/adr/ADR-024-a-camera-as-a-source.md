@@ -37,6 +37,8 @@ buffers was old.
    unless a recording is asked for.
 7. **An experiment is not saved from a camera**: the same frames never come twice. They are recorded, and the experiment is that of the recording.
 8. **No image of a camera is committed**, nor put in a document or a pull request.
+9. *(added on 2026-12-26)* **A source of what goes on by itself says when its last frame was taken and what it missed** (`Source::taken`), and a session says how old each
+   frame was when it reached it and when the prediction of it was ready. This adds to the interfaces of ADR-005; no source that existed had to change.
 
 ## Alternatives Considered
 - **OpenCV or FFmpeg.** Either reads any camera, and either is a large item to analyse for one format.
@@ -54,11 +56,17 @@ buffers was old.
 - The learned predictors were trained on ultrasound: nothing says they are of any use here.
 - The predictors take one frame as one step of time. The images of a camera are not evenly spaced, and no model is told so.
 
+- *(added on 2026-12-26)* **A prediction comes after what it predicts.** It is made without having seen the image it is of, but the session asks for it once that image is there. Measured
+  on the development machine, 128 x 128, 200 images each, while other programs used it: an image reached the session 31 to 32 ms after the time the driver gives it,
+  33 ms at worst; the prediction of it was ready at 31 ms with persistence, and at 39 ms with version 7 on the AVX2 backend, 42 ms at worst. In the window, drawn by the card, an image was first given to it at 49 ms on average, 91 ms at worst, over 290 images. No image was missed. To guide
+  something by what will be there, a prediction has to look further than that.
+
 ### Risks
+- *(added on 2026-12-26)* These ages start at the time the driver gives. What the camera takes before it is not known, until a clock is looked at in the image.
 - Greys are taken as going from 0 to 255. A camera whose blacks are at 16 gives frames a little pale.
 - A camera whose driver gives no uncompressed image is refused.
 
 ## Verification
-`sources_spec` checks the frames and their numbers on images given as numbers, and that what is no camera is refused (SRC-CAM-001 to SRC-CAM-003). **The reader
+`sources_spec` checks the frames and their numbers on images given as numbers, and that what is no camera is refused (SRC-CAM-001 to SRC-CAM-004), and SES-LATE-001 the ages. **The reader
 of the kernel's interface is verified by no scenario**: it was tried by hand, on one camera, on the development machine, on 2026-12-26: sessions of
-90 and 60 frames in text, a session in the window started again from its panel, and its second device path refused with the reason.
+90 and 60 frames in text (and, for the ages, of 200 frames in text and 290 in a window of a desktop without a screen), a session in the window started again from its panel, and its second device path refused with the reason.

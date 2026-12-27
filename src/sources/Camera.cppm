@@ -30,7 +30,8 @@ struct CameraFormat {
 struct CameraImage {
     std::vector<std::uint8_t> bytes;
     std::uint64_t sequence{0}; ///< The camera's own count: it counts those nobody took.
-    Timestamp time{0};         ///< When it was taken, as the driver says, or came, when it does not: on a clock that only goes forward.
+    Timestamp time{0};         ///< When it was taken, as the driver says, or came, when it does not: on the steady clock of the machine.
+    bool timed{true};          ///< Whether the driver said when it was taken.
 };
 
 class CameraDevice {
@@ -92,6 +93,7 @@ public:
         }
         last_ = image->sequence;
         lastTime_ = image->time;
+        timed_ = image->timed;
         auto frame = Frame::create(description_.geometry, image->sequence - first_->first, image->time - first_->second);
         if (!frame) {
             return std::unexpected(frame.error());
@@ -115,6 +117,13 @@ public:
 
     /// How many images the camera counted between the frames given, and that nobody took.
     [[nodiscard]] std::uint64_t missed() const noexcept { return missed_; }
+
+    [[nodiscard]] std::optional<Taken> taken() const noexcept override {
+        if (!first_) {
+            return std::nullopt;
+        }
+        return Taken{.at = std::chrono::steady_clock::time_point{std::chrono::duration_cast<std::chrono::steady_clock::duration>(lastTime_)}, .byTheDevice = timed_, .missed = missed_};
+    }
 
 private:
     /// A row or a column of the image, a row or a column of the frame it is part of, and for how much.
@@ -161,6 +170,7 @@ private:
     std::optional<std::pair<std::uint64_t, Timestamp>> first_; ///< The number and the time of the first image given.
     std::uint64_t last_{0};
     Timestamp lastTime_{0};
+    bool timed_{true};
     std::uint64_t missed_{0};
 };
 

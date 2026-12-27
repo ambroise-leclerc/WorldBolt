@@ -153,7 +153,8 @@ public:
                     image.bytes.assign(start, start + kept->bytesused);
                     image.sequence = count(kept->sequence);
                     // A driver that does not say on what clock its times are is not believed: the image is of when it came.
-                    image.time = (kept->flags & V4L2_BUF_FLAG_TIMESTAMP_MASK) == V4L2_BUF_FLAG_TIMESTAMP_MONOTONIC
+                    image.timed = (kept->flags & V4L2_BUF_FLAG_TIMESTAMP_MASK) == V4L2_BUF_FLAG_TIMESTAMP_MONOTONIC;
+                    image.time = image.timed
                                      ? Timestamp{std::chrono::seconds{kept->timestamp.tv_sec} + std::chrono::microseconds{kept->timestamp.tv_usec}}
                                      : std::chrono::duration_cast<Timestamp>(std::chrono::steady_clock::now().time_since_epoch());
                 }

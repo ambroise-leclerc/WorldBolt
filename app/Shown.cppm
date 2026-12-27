@@ -87,7 +87,8 @@ public:
                    .predicted = std::nullopt,
                    .predictedLayout = {},
                    .predictionWasThere = false,
-                   .sequence = step.observed.sequence()};
+                   .sequence = step.observed.sequence(),
+                   .taken = step.late ? std::optional{step.late->taken.at} : std::nullopt};
         if (step.predicted != nullptr) {
             // Computed on this adapter: it is there already, as the model holds it.
             if (learned_ != nullptr && learned_->sharedBackend().get() == static_cast<const compute::Backend*>(backend_.get())) {
@@ -128,6 +129,7 @@ public:
         if (!image) {
             return std::unexpected(image.error());
         }
+        given(view, !images.empty(), shown);
         return Drawn{.image = *image, .sequence = shown ? std::optional{shown->sequence} : std::nullopt};
     }
 
@@ -140,6 +142,7 @@ public:
         auto drawn = backend_->drawDrawingToHost({.tiles = images, .shapes = over, .background = ground}, width, height);
         if (drawn) {
             broughtBack_ += drawn->size();
+            given(view, !images.empty(), shown);
         }
         return drawn;
     }
@@ -240,6 +243,12 @@ public:
         const std::lock_guard lock{mutex_};
         return shown_ ? std::optional{shown_->sequence} : std::nullopt;
     }
+    /// How old the observed images of a source that does not wait were when they were first given to a window, drawn. What the
+    /// window then does with them, and the screen, is not in it. Empty for the other sources.
+    [[nodiscard]] Ages ages() const {
+        const std::lock_guard lock{mutex_};
+        return ages_;
+    }
     /// Whether the prediction now shown is drawn from where the model computed it.
     [[nodiscard]] bool predictionWasOnTheAdapter() const {
         const std::lock_guard lock{mutex_};
@@ -255,6 +264,7 @@ private:
         compute::VulkanBackend::ImageLayout predictedLayout{};
         bool predictionWasThere{false};
         std::uint64_t sequence{0}; ///< The number the observed frame carries.
+        std::optional<std::chrono::steady_clock::time_point> taken{}; ///< When it was, for a source that does not wait.
     };
     struct Rectangle {
         std::uint32_t x{0};
@@ -277,6 +287,20 @@ private:
             drawnWidth = std::max<std::uint32_t>(static_cast<std::uint32_t>(static_cast<std::uint64_t>(where.height) * geometry.width / geometry.height), 1);
         }
         return {.x = where.x + (where.width - drawnWidth) / 2, .y = where.y + (where.height - drawnHeight) / 2, .width = drawnWidth, .height = drawnHeight};
+    }
+
+    /// A scene of `shown` was drawn for a window: the age of its observed image is kept, once for an image. A scene too small
+    /// for its images has none of them, which `hasImages` says.
+    void given(View view, bool hasImages, const std::optional<Shown>& shown) const {
+        if (!hasImages || !shown || !shown->taken || view == View::SessionWithoutSource || view == View::Nothing) {
+            return;
+        }
+        const auto age = std::chrono::steady_clock::now() - *shown->taken;
+        const std::lock_guard lock{mutex_};
+        if (!lastGiven_ || *lastGiven_ < shown->sequence) {
+            lastGiven_ = shown->sequence;
+            ages_.add(age);
+        }
     }
 
     [[nodiscard]] std::optional<Shown> current() const {
@@ -338,6 +362,8 @@ private:
     mutable std::mutex mutex_;
     std::optional<Shown> shown_;
     std::uint64_t steps_{0};
+    mutable Ages ages_;                               ///< Under the mutex, as what follows.
+    mutable std::optional<std::uint64_t> lastGiven_; ///< The number of the last image whose age was kept.
     mutable std::atomic<std::uint64_t> broughtBack_{0};
 };
 

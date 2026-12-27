@@ -56,6 +56,14 @@ export namespace worldbolt::app {
     return "unknown";
 }
 
+/// How late a session is on a source that does not wait, as a window says it.
+struct LatenessShown {
+    LatenessStatistics session{};
+    Ages given{}; ///< Of the observed images when they were given to a window, drawn.
+    /// How long ago the image that stays shown was taken, in seconds, while the session does not step.
+    std::optional<double> standing{};
+};
+
 /// Where a conducted session stands.
 struct Conducted {
     ModelKind kind{ModelKind::Persistence};
@@ -76,6 +84,8 @@ struct Conducted {
     bool predictionOnAdapter{false};
     /// The simulated arm as it was at the last step, when the session has one.
     std::optional<ArmShown> arm;
+    /// How old its images are, when its source does not wait: at the last step, but for what stands, which is read when it is asked.
+    std::optional<LatenessShown> late;
     /// The recorder of the session as it was at the last step, when the session is recorded or can be from the window.
     /// What is left of its storage is not asked here: a view asks it.
     std::optional<RecorderShown> recorder;
@@ -250,6 +260,9 @@ private:
         }
         state_.statistics = statistics;
         state_.lastFrame = shown_->lastSequence();
+        if (const LatenessStatistics& late = run_->lateness.statistics(); late.received.count != 0) {
+            state_.late = LatenessShown{.session = late};
+        }
         if (run_->compared) {
             state_.compared = run_->compared->compared();
         }
@@ -556,7 +569,14 @@ public:
 
     [[nodiscard]] Conducted state() const {
         const std::lock_guard lock{mutex_};
-        return state_;
+        Conducted state = state_;
+        if (state.late) {
+            state.late->given = shown_->ages();
+            if (const auto& taken = state.late->session.lastTaken; taken && !stepping_ && (state.over || (state.paused && !single_))) {
+                state.late->standing = std::chrono::duration<double>{std::chrono::steady_clock::now() - *taken}.count();
+            }
+        }
+        return state;
     }
 
     [[nodiscard]] ConductedWith with() const {
