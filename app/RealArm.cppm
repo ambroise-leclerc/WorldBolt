@@ -3,8 +3,8 @@
 //
 // WorldBolt - worldbolt.app.realarm
 // Role: a real arm in the window of a session (ADR-025, points 19 and 20). It is read beside the
-//       session, on a thread of its own, once when the window opens and again each time a person
-//       asks: its port is opened, the questions of the list are asked, and its port is closed. Its
+//       session, on a thread of its own, once when the window opens, again each time a person asks,
+//       and once some time after a run that moved it was stopped: its port is opened, the questions of the list are asked, and its port is closed. Its
 //       view shows where it says it is, seen from above and from the side, the box its first moves
 //       will have to stay in, and the moves that would lead to a place, which are not sent.
 //
@@ -34,6 +34,8 @@ struct RealArmShown {
     std::optional<ArmRead> last{};    ///< What the last one that is over gave.
     double secondsAgo{0.0};           ///< Since it was asked where it is, or since the reading was over when it did not say.
     std::optional<ArmedShown> armed{}; ///< What the program that moves it says, when one was named.
+    std::optional<double> looksIn{};   ///< It was stopped, and is asked where it is, by itself, in so many seconds.
+    std::string after{};               ///< What that reading found, in words, or nothing.
 
     [[nodiscard]] bool live() const noexcept { return armed && armed->live(); }
 };
@@ -44,8 +46,13 @@ public:
     /// Opens the way to the arm for one reading, which closes it.
     using Opens = std::function<Result<ArmReader>()>;
 
+    /// How long after a run it is asked where it is. An arm that went on at 10 mm a minute is then 1.7 mm further, which its sensors show.
+    static constexpr std::chrono::milliseconds lookingAfter{10000};
+    /// How far from where it was at the stop it may be found. The sensors go by steps of up to 0.3 mm, and this is what the program that moves it allows an arm at rest.
+    static constexpr double stillMillimetres = 1.0;
+
     /// `armed` is what moves it, or nothing: it then cannot be armed.
-    RealArm(std::string port, std::optional<ArmPlace> toward, Opens opens, ArmedArm* armed = nullptr) : opens_{std::move(opens)}, armed_{armed} {
+    RealArm(std::string port, std::optional<ArmPlace> toward, Opens opens, ArmedArm* armed = nullptr, std::chrono::milliseconds after = lookingAfter) : opens_{std::move(opens)}, armed_{armed}, wait_{after} {
         shown_.port = std::move(port);
         shown_.toward = toward;
     }
@@ -69,12 +76,31 @@ public:
         if (armed) {
             const std::lock_guard lock{mutex_};
             shown_.last.reset(); // where it was before it was armed says nothing of where it is after
+            shown_.after.clear();
         }
         return armed;
     }
 
     /// Starts a reading. False when one runs, or when it is armed: the arm is not asked twice at once.
-    bool read() {
+    bool read() { return read(std::nullopt); }
+
+    /// An answer to the stop does not say that the arm stands still: once, some time after each run, it is asked where it is. To be called often, by
+    /// the page: it returns at once. Nothing is asked of an arm whose power is to be cut, which says so already, nor of one that was not heard in that run.
+    void lookAfterStop() {
+        if (armed_ == nullptr) {
+            return;
+        }
+        const ArmedShown run = armed_->shown();
+        if (due(run) && run.secondsOver >= std::chrono::duration<double>(wait_).count()) {
+            read(run);
+        }
+    }
+
+private:
+    [[nodiscard]] bool due(const ArmedShown& run) const { return !run.live() && !run.cutPower && run.left && run.runs != looked_; }
+
+    /// `run` is the one after which the arm is looked at, or nothing when a person asks.
+    bool read(std::optional<ArmedShown> run) {
         const std::lock_guard asking{asking_};
         if (armed_ != nullptr && armed_->shown().live()) {
             return false;
@@ -85,15 +111,30 @@ public:
                 return false;
             }
             shown_.reading = true;
+            if (run) {
+                looked_ = run->runs;
+            }
         }
-        thread_ = std::jthread{[this] {
+        thread_ = std::jthread{[this, run = std::move(run)] {
             ArmRead gave;
             if (auto reader = opens_(); reader) {
                 gave = readOf(*std::move(reader));
             } else {
                 gave.stopped = reader.error();
             }
+            std::string after;
+            if (run) {
+                // Said before the reading is: until then the arm cannot be armed.
+                const double seconds = armed_->shown().secondsOver;
+                const double apart = gave.sensed ? std::hypot(gave.sensed->x - run->left->x, gave.sensed->y - run->left->y, gave.sensed->z - run->left->z) : 0.0;
+                after = gave.sensed ? std::format("{:.0f} s after the stop, its sensors were {:.2f} mm from where they were just before it", seconds, apart)
+                                    : std::format("{:.0f} s after the stop, it did not say where its sensors were: that it stands still is not known", seconds);
+                armed_->foundAfter(run->runs, after, apart > stillMillimetres);
+            }
             const std::lock_guard lock{mutex_};
+            if (run) {
+                shown_.after = std::move(after);
+            }
             since_ = gave.place ? gave.placeAsked : std::chrono::steady_clock::now();
             shown_.last = std::move(gave);
             ++shown_.readings;
@@ -102,11 +143,15 @@ public:
         return true;
     }
 
+public:
     [[nodiscard]] RealArmShown shown() const {
         const std::lock_guard lock{mutex_};
         RealArmShown now = shown_;
         if (armed_ != nullptr) {
             now.armed = armed_->shown();
+            if (due(*now.armed) && !now.reading) {
+                now.looksIn = std::max(std::chrono::duration<double>(wait_).count() - now.armed->secondsOver, 0.0);
+            }
         }
         if (now.last) {
             now.secondsAgo = std::chrono::duration<double>(std::chrono::steady_clock::now() - since_).count();
@@ -117,6 +162,8 @@ public:
 private:
     Opens opens_;
     ArmedArm* armed_;
+    std::chrono::milliseconds wait_;
+    std::atomic<std::uint64_t> looked_{0}; ///< The last run after which it was asked where it is.
     std::mutex asking_;
     mutable std::mutex mutex_;
     RealArmShown shown_;                          ///< Under the mutex.
@@ -146,6 +193,9 @@ private:
         }
         if (!armed.live() && armed.runs != 0) {
             rows.emplace_back("Stopped", armed.stopped + (armed.cutPower ? ". CUT ITS POWER: that it stopped is not known" : ""));
+        }
+        if (!armed.live() && !arm.after.empty()) {
+            rows.emplace_back("After it", arm.after);
         }
         rows.emplace_back("Kept in", armed.record + ": everything that is sent, received, refused or asked, with its time");
         if (armed.live()) {
@@ -316,7 +366,7 @@ struct ArmBench {
         }
         return bench;
     }
-    const std::string before = armed.runs == 0 ? "" : std::format("The last run is over: {}. ", armed.stopped);
+    const std::string before = armed.runs == 0 ? "" : std::format("The last run is over: {}. {}", armed.stopped, arm.after.empty() ? "" : arm.after + ". ");
     if (arm.last && arm.last->place) {
         shows(arm.last->sensed.value_or(*arm.last->place));
         bench.place = arm.last->sensed ? std::format("Read {}. Its sensors are {:.2f} mm from the place it says.", agoInWords(arm.secondsAgo),
@@ -328,6 +378,8 @@ struct ArmBench {
         bench.told = "Cut the power of the arm, then press the button below.";
     } else if (arm.reading) {
         bench.told = "It is being asked where it is. Nothing moves.";
+    } else if (!arm.last && arm.looksIn) {
+        bench.told = before + std::format("That does not say that it stands still. It is asked where it is, by itself, in {:.0f} s: this moves nothing. If it still moves, cut its power.", std::ceil(*arm.looksIn));
     } else if (!arm.last) {
         bench.told = before + "Read where the arm is: this moves nothing.";
     } else if (amiss) {

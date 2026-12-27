@@ -478,6 +478,9 @@ public:
         if (armed == nullptr) {
             return std::nullopt;
         }
+        if (watched) {
+            realArm_->lookAfterStop();
+        }
         const ArmedShown now = armed->shown();
         constexpr std::string_view unheard = "THE PROGRAM NO LONGER ANSWERS THIS PAGE. CUT THE POWER OF THE ARM: whether it was stopped is not known.";
         if (!now.live()) {

@@ -61,6 +61,8 @@ struct ArmedShown {
     bool cutPower{false};             ///< That the arm stopped is not known: the person has to cut its power.
     bool fresh{false};                ///< It was armed less than `ArmedArm::settling` ago: no move is taken yet.
     std::uint64_t runs{0};
+    std::optional<ArmPlace> left{};   ///< Where its sensors last said it was in the run that is over: just before the stop.
+    double secondsOver{0.0};          ///< Since that run was over.
     std::string record{};             ///< The file everything is kept in.
 
     [[nodiscard]] bool live() const noexcept { return is != ArmedIs::Off; }
@@ -119,6 +121,7 @@ public:
         const std::lock_guard lock{mutex_};
         ArmedShown now = shown_;
         now.fresh = fresh();
+        now.secondsOver = now.left ? std::chrono::duration<double>(Clock::now() - overAt_).count() : 0.0;
         return now;
     }
 
@@ -168,6 +171,7 @@ public:
         shown_.place.reset();
         shown_.toward.reset();
         shown_.from.reset();
+        shown_.left.reset();
         shown_.last.clear();
         shown_.stopped.clear();
         shown_.cutPower = false;
@@ -187,10 +191,21 @@ public:
         const std::lock_guard lock{mutex_};
         if (!shown_.live() && std::exchange(shown_.cutPower, false)) {
             shown_.stopped += "; a person said that they cut its power";
-            std::ofstream file{record_, std::ios::app};
-            std::swap(file, file_);
-            keep("window: a person said that they cut its power");
-            std::swap(file, file_);
+            shown_.left.reset(); // it may be put elsewhere by hand from now on
+            keepAfter("window: a person said that they cut its power");
+        }
+    }
+
+    /// The arm was read again after the run `run`, and this is what was found, in words. One that `wentOn` was not stopped: its power is to be cut.
+    void foundAfter(std::uint64_t run, std::string_view found, bool wentOn) {
+        const std::lock_guard lock{mutex_};
+        if (shown_.live() || shown_.runs != run) {
+            return;
+        }
+        keepAfter(std::format("window: {}{}", found, wentOn ? ". THE ARM WENT ON AFTER THE STOP" : ""));
+        if (wentOn) {
+            shown_.cutPower = true;
+            shown_.stopped += std::format(". THE ARM WENT ON: {}", found);
         }
     }
 
@@ -255,6 +270,14 @@ private:
     [[nodiscard]] bool fresh() const { return shown_.live() && Clock::now() - armedAt_ < settling; }
 
     void keep(std::string_view line) { file_ << std::format("{:%FT%TZ} {}", std::chrono::floor<std::chrono::milliseconds>(std::chrono::system_clock::now()), line) << std::endl; }
+
+    /// The same, when the run is over and its record closed.
+    void keepAfter(std::string_view line) {
+        std::ofstream file{record_, std::ios::app};
+        std::swap(file, file_);
+        keep(line);
+        std::swap(file, file_);
+    }
 
     void give(std::string_view line, bool kept = true) {
         if (kept) {
@@ -363,6 +386,8 @@ private:
             }
             keep(std::format("window: the run is over: {}{}", shown_.stopped, shown_.cutPower ? ". THAT THE ARM STOPPED IS NOT KNOWN" : ""));
             shown_.is = ArmedIs::Off;
+            shown_.left = shown_.place;
+            overAt_ = now;
             shown_.place.reset(); // where it is after a stop is not known
             shown_.toward.reset();
             shown_.from.reset();
@@ -383,6 +408,7 @@ private:
     Clock::time_point since_{}; ///< When the stop was asked for.
     Clock::time_point heard_{}; ///< When the program last said something.
     Clock::time_point armedAt_{};
+    Clock::time_point overAt_{}; ///< When the last run was over.
     std::string asked_;         ///< What the program last sent to the arm.
     std::string other_;         ///< What it last said that is no line of a run.
     bool begun_{false};         ///< The program gave a line of this run, which it does before it sends anything: from then on the arm may be armed.

@@ -1104,6 +1104,39 @@ const speclab::Register armsARealArm{"In the scene a real arm is armed by a pers
             Assertions::require(warned && warned->id == "realarm:cut" && !warned->key && warned->words.contains("CUT THE POWER") && scene.bench()->tone == "alert" && !on("realarm:read").enabled && !on("realarm:session").enabled && !scene.act("realarm:session", "").has_value(), "every window says to cut its power, and no key takes that away");
             Assertions::assertTrue(scene.act("realarm:cut", "").has_value() && !scene.guarded(false) && on("realarm:read").enabled, "until the person says that they did");
         })
+        .Then("after a stop, the page of the first window has the arm asked where it is, and no other window does", [] {
+            Options options;
+            options.source = SourceKind::Simulated;
+            options.geometry = {64, 64};
+            options.frames = 0;
+            const auto conductor = conducting(options);
+            if (!conductor) {
+                return;
+            }
+            Places places{{}};
+            const TempFile record{"arm-run"};
+            const auto heard = std::make_shared<ImitatedProgram::Heard>();
+            ArmedArm armed{record.path(), [heard]() -> Result<std::unique_ptr<ArmProgram>> { return std::make_unique<ImitatedProgram>(heard); }};
+            const auto asked = std::make_shared<std::atomic<int>>(0);
+            RealArm arm{"/dev/imitated", std::nullopt, [asked]() -> Result<ArmReader> { return ArmReader{std::make_shared<ImitatedLink>(asked), std::chrono::milliseconds{0}}; }, &armed, std::chrono::milliseconds{50}};
+            const SessionScene scene{*conductor, places, nullptr, false, nullptr, {}, nullptr, 0, &arm};
+            const auto waits = [](const auto& until) {
+                for (int i = 0; i < 5000 && !until(); ++i) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds{1});
+                }
+                return until();
+            };
+            Assertions::require(armed.declare({.pen = true, .clear = true, .power = true}).has_value() && arm.arm().has_value() && waits([&] { return armed.shown().is == ArmedIs::Armed; }), "it is armed");
+            Assertions::require(scene.act("realarm:stop", "").has_value() && waits([&] { return !armed.shown().live(); }), "then stopped");
+            std::this_thread::sleep_for(std::chrono::milliseconds{100});
+            static_cast<void>(scene.guarded(false));
+            static_cast<void>(scene.bench());
+            Assertions::require(!arm.shown().reading && *asked == 0, "a window that only shows it asks nothing, nor does what is drawn");
+            static_cast<void>(scene.guarded(true));
+            Assertions::require(waits([&] { return arm.shown().last && !arm.shown().reading; }) && *asked != 0, "the first one has it asked");
+            const auto warned = scene.guarded(false); // the arm that is read is imitated 10 mm from the one that was moved
+            Assertions::require(warned && warned->id == "realarm:cut" && warned->words.contains("WENT ON") && warned->words.contains("10.00 mm") && scene.bench()->tone == "alert", "found elsewhere, every window says to cut its power");
+        })
         .Execute();
 }};
 
