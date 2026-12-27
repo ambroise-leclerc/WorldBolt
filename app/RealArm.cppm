@@ -223,11 +223,16 @@ struct ArmBenchControl {
 struct ArmBench {
     static constexpr std::array<std::string_view, 4> steps{"Read", "Check", "Arm", "Move"};
     std::size_t step{0};
-    std::string state; ///< "NOT ARMED"
+    std::string state; ///< "Not armed"
     bool live{false};  ///< It is armed, or being stopped.
     bool alert{false}; ///< Its power has to be cut.
     std::string told;  ///< What to do now, or what goes on.
-    std::string place; ///< Where the arm is, and since when that is known.
+    std::vector<std::pair<std::string, std::string>> axes; ///< Where the arm is, by its sensors, in millimetres.
+    std::string place; ///< Since when that is known, and how far its sensors are from what it says.
+    std::string way;   ///< "Up, 4 mm", while it moves.
+    std::string made;  ///< "1.4 of 3.8 mm"
+    double part{0.0};  ///< Of the way, by its sensors: from 0 to 1.
+    std::string each;  ///< The length of each move that is offered.
     std::vector<ArmBenchControl> controls;
 };
 
@@ -255,22 +260,31 @@ struct ArmBench {
 [[nodiscard]] ArmBench armBench(const RealArmShown& arm, bool paused, bool over) {
     ArmBench bench;
     const ArmedShown armed = arm.armed.value_or(ArmedShown{});
-    const auto at = [](const ArmPlace& place) { return std::format("X {:.2f}   Y {:.2f}   Z {:.2f} mm", place.x, place.y, place.z); };
+    const auto shows = [&bench](const ArmPlace& place) { bench.axes = {{"X", std::format("{:.2f}", place.x)}, {"Y", std::format("{:.2f}", place.y)}, {"Z", std::format("{:.2f}", place.z)}}; };
+    // "ARMED, MOVING" shouts where it is read among other things. Here it has a place of its own.
+    const auto sentence = [](std::string_view words) {
+        std::string said{words};
+        std::transform(said.begin() + 1, said.end(), said.begin() + 1, [](unsigned char letter) { return static_cast<char>(std::tolower(letter)); });
+        return said;
+    };
     bench.live = armed.live();
     bench.alert = !bench.live && armed.cutPower;
-    bench.state = bench.alert ? "CUT ITS POWER" : bench.live ? armedInWords(armed.is) : "NOT ARMED";
+    bench.state = bench.alert ? "CUT ITS POWER" : bench.live ? sentence(armedInWords(armed.is)) : "Not armed";
     if (bench.live) {
         bench.step = armed.is == ArmedIs::Arming ? 2 : 3;
-        bench.place = armed.place ? at(*armed.place) : "";
+        if (armed.place) {
+            shows(*armed.place);
+            bench.place = armed.is == ArmedIs::Moving ? "By its sensors, as it moves." : "By its sensors.";
+        }
+        const double seconds = armWayMillimetres / (ArmLimits::feed / 60.0);
         const std::string last = armed.last.empty() ? "" : std::format("Last move: {}. ", armed.last);
         switch (armed.is) {
         case ArmedIs::Arming: bench.told = "It is being armed. The arm must not move: if it does, cut its power."; break;
         case ArmedIs::Moving:
-            bench.told = armed.toward ? std::format("It goes to X{:.2f} Y{:.2f} Z{:.2f}, in about {:.0f} s: too slowly to be seen, but its place below changes. If it goes elsewhere, moves fast or makes a noise, cut its power.", armed.toward->x, armed.toward->y, armed.toward->z,
-                                                  armWayMillimetres / (ArmLimits::feed / 60.0)) : "It moves. Look at the arm.";
+            bench.told = std::format("It is too slow to be seen, about {:.0f} s: watch its place change. If it goes elsewhere, moves fast or makes a noise, cut its power.", seconds);
             break;
         case ArmedIs::Stopping: bench.told = "It is being stopped. Wait: this screen will say whether the arm answered."; break;
-        default: bench.told = last + "A hand on the power switch, your eyes on the arm: press one move, and wait until it is over.";
+        default: bench.told = last + std::format("A hand on the power switch: ask one move, and wait until it is over, about {:.0f} s.", seconds);
         }
         if (armed.place) {
             struct Named {
@@ -278,19 +292,34 @@ struct ArmBench {
                 std::string_view label;
                 char axis;
             };
-            constexpr std::array<Named, 6> names{{{"up", "Up", 'Z'}, {"down", "Down", 'Z'}, {"away", "Away from its base", 'Y'}, {"back", "Towards its base", 'Y'}, {"plus", "To +X", 'X'}, {"minus", "To -X", 'X'}}};
+            constexpr std::array<Named, 6> names{{{"up", "Up", 'Z'}, {"down", "Down", 'Z'}, {"away", "Away", 'Y'}, {"back", "Towards", 'Y'}, {"plus", "To +X", 'X'}, {"minus", "To -X", 'X'}}};
             for (const ArmWay& way : waysFrom(armed.toward.value_or(*armed.place))) {
                 const Named& named = *std::ranges::find(names, way.id, &Named::id);
                 const double end = named.axis == 'X' ? way.to.x : named.axis == 'Y' ? way.to.y : way.to.z;
-                bench.controls.push_back({.id = std::format("realarm:go:{}", way.id), .place = std::string{way.id}, .label = std::format("{}, {:.0f} mm\nto {}{:.2f}", named.label, armWayMillimetres, named.axis, end),
+                bench.controls.push_back({.id = std::format("realarm:go:{}", way.id), .place = std::string{way.id}, .label = std::format("{}\nto {}{:.2f}", named.label, named.axis, end),
                                           .enabled = armed.is == ArmedIs::Armed && !armed.fresh && way.offered});
+            }
+            bench.each = std::format("{:.0f} mm\neach", armWayMillimetres);
+            if (armed.toward && armed.from) {
+                // What was made of the way, along it: an arm that goes aside, or back, has made none of it by that.
+                const ArmPlace way{armed.toward->x - armed.from->x, armed.toward->y - armed.from->y, armed.toward->z - armed.from->z};
+                const double length = std::hypot(way.x, way.y, way.z);
+                const double along = length > 0.0 ? ((armed.place->x - armed.from->x) * way.x + (armed.place->y - armed.from->y) * way.y + (armed.place->z - armed.from->z) * way.z) / length : 0.0;
+                bench.part = length > 0.0 ? std::clamp(along / length, 0.0, 1.0) : 0.0;
+                bench.made = std::format("{:.1f} of {:.1f} mm", std::max(along, 0.0), length);
+                const bool vertical = std::abs(way.z) > std::max(std::abs(way.x), std::abs(way.y));
+                const bool ahead = std::abs(way.y) > std::abs(way.x);
+                bench.way = vertical ? (way.z > 0.0 ? "Up" : "Down") : ahead ? (way.y > 0.0 ? "Away from its base" : "Towards its base") : (way.x > 0.0 ? "To +X" : "To -X");
             }
         }
         return bench;
     }
     const std::string before = armed.runs == 0 ? "" : std::format("The last run is over: {}. ", armed.stopped);
     if (arm.last && arm.last->place) {
-        bench.place = std::format("{}, {}", at(arm.last->sensed.value_or(*arm.last->place)), agoInWords(arm.secondsAgo));
+        shows(arm.last->sensed.value_or(*arm.last->place));
+        bench.place = arm.last->sensed ? std::format("Read {}. Its sensors are {:.2f} mm from the place it says.", agoInWords(arm.secondsAgo),
+                                                     std::hypot(arm.last->sensed->x - arm.last->place->x, arm.last->sensed->y - arm.last->place->y, arm.last->sensed->z - arm.last->place->z))
+                                       : std::format("Read {}, without its sensors.", agoInWords(arm.secondsAgo));
     }
     const std::optional<std::string> amiss = arm.last ? readingAmiss(*arm.last) : std::nullopt;
     if (bench.alert) {
@@ -312,14 +341,15 @@ struct ArmBench {
         bench.told = "Put a hand on the power switch. Arming moves nothing: if the arm moves, cut its power.";
     }
     if (bench.step == 0) {
-        bench.controls.push_back({.id = "realarm:read", .place = "main", .label = arm.reading ? "The arm is being read" : "Read where the arm is\nnothing moves", .enabled = !arm.reading && !bench.alert});
+        bench.controls.push_back({.id = "realarm:read", .place = "main", .label = arm.reading ? "The arm is being read" : "Read where the arm is\nNothing moves.", .enabled = !arm.reading && !bench.alert});
     } else {
         // Said by the person each time: nothing of it is kept from one run to the next.
         const bool runs = !paused && !over;
-        bench.controls.push_back({.id = "realarm:pen", .place = "check", .label = "On the arm, I see a pen or an empty holder", .enabled = runs, .check = true, .ticked = armed.declared.pen});
+        const int left = (armed.declared.pen ? 0 : 1) + (armed.declared.clear ? 0 : 1) + (armed.declared.power ? 0 : 1);
+        bench.controls.push_back({.id = "realarm:pen", .place = "check", .label = "I see a pen, or an empty holder", .enabled = runs, .check = true, .ticked = armed.declared.pen});
         bench.controls.push_back({.id = "realarm:clear", .place = "check", .label = "Nobody and nothing is within its reach", .enabled = runs, .check = true, .ticked = armed.declared.clear});
         bench.controls.push_back({.id = "realarm:power", .place = "check", .label = "I am beside it, and can reach its power switch", .enabled = runs, .check = true, .ticked = armed.declared.power});
-        bench.controls.push_back({.id = "realarm:arm", .place = "main", .label = "ARM THE REAL ARM\nit does not move yet", .enabled = bench.step == 2});
+        bench.controls.push_back({.id = "realarm:arm", .place = "main", .label = std::format("Arm the real arm\n{}Arming does not move it.", left == 0 ? "" : left == 1 ? "One thing is left to tick. " : left == 2 ? "Two things are left to tick. " : "Three things are to be ticked. "), .enabled = bench.step == 2});
         bench.controls.push_back({.id = "realarm:read", .place = "again", .label = "Read it again", .enabled = true});
     }
     bench.controls.push_back({.id = "realarm:session", .place = "leave", .label = "Show the session", .enabled = !bench.alert});
@@ -419,6 +449,178 @@ struct ArmBench {
     words("from the side: its base is further left", split + 4.0F, bottom + 2.0F, where.x + where.width - pad, bottom + 20.0F);
     words(std::format("white: the place, {}{}", ArmLimits::holds(*place) ? "in the box of its first moves" : "out of the box of its first moves", path.empty() ? "" : live ? "; hollow amber: where it is sent" : "; hollow amber: moves that are not sent"), where.x + pad, bottom + 20.0F,
           where.x + where.width - pad, where.y + where.height - 4.0F);
+    return drawing;
+}
+
+/// The drawing of the screen of a real arm: from above, from the side, on one scale with a line every 10 mm, and under them the arm whole. The
+/// arm gives the place of its tip and not its shape: that last one is a sketch, which says so, and only its tip is where the arm says it is.
+[[nodiscard]] DeviceDrawing drawArmBench(Area where, const RealArmShown& arm) {
+    using Shape = compute::VulkanBackend::Shape;
+    using Point = std::pair<float, float>;
+    constexpr std::uint32_t inside = 0xFF11161DU;
+    constexpr std::uint32_t grid = 0xFF26303BU;
+    constexpr std::uint32_t edge = 0xFF5B6775U;
+    constexpr std::uint32_t reach = 0xFF2A4868U;
+    constexpr std::uint32_t limb = 0xFF2B3542U;
+    constexpr std::uint32_t rim = 0xFF6D7A89U;
+    constexpr std::uint32_t joint = 0xFF8B98A7U;
+    constexpr std::uint32_t boxed = 0xFF58A6FFU;
+    DeviceDrawing drawing;
+    drawing.rows = realArmRows(arm);
+    if (where.width <= 0.0F || where.height <= 0.0F) {
+        return drawing;
+    }
+    std::vector<Shape>& shapes = drawing.shapes;
+    const auto words = [&](std::string text, float left, float top, float width, CaptionPlace place = CaptionPlace::Inside) {
+        drawing.captions.push_back({.text = std::move(text),
+                                    .x = static_cast<double>((left - where.x) / where.width),
+                                    .y = static_cast<double>((top - where.y) / where.height),
+                                    .width = static_cast<double>(width / where.width),
+                                    .height = static_cast<double>(20.0F / where.height),
+                                    .place = place});
+    };
+    const float pad = 24.0F;
+    const float gap = 48.0F;
+    const float head = 32.0F;
+    const float foot = 26.0F;
+    const float size = std::min(0.5F * (where.width - 2.0F * pad - gap), where.height - head - foot);
+    if (size < 190.0F) {
+        words("This drawing is too small to be read: enlarge the window.", where.x + 8.0F, where.y + 8.0F, where.width - 16.0F);
+        return drawing;
+    }
+    const auto line = [&](Point from, Point to, float half, std::uint32_t colour) { shapes.push_back({.kind = Shape::Kind::Line, .x0 = from.first, .y0 = from.second, .x1 = to.first, .y1 = to.second, .radius = half, .colour = colour}); };
+    const auto box = [&](Point a, Point b, float radius, float outline, std::uint32_t colour) {
+        shapes.push_back({.x0 = std::min(a.first, b.first), .y0 = std::min(a.second, b.second), .x1 = std::max(a.first, b.first), .y1 = std::max(a.second, b.second), .radius = radius, .outline = outline, .colour = colour});
+    };
+    const auto dot = [&](Point at, float radius, float outline, std::uint32_t colour) { box({at.first - radius, at.second - radius}, {at.first + radius, at.second + radius}, radius, outline, colour); };
+
+    const bool live = arm.live();
+    const std::optional<ArmPlace> place = live ? arm.armed->place : arm.last ? (arm.last->sensed ? arm.last->sensed : arm.last->place) : std::nullopt;
+    const std::optional<ArmPlace> toward = live ? arm.armed->toward : std::nullopt;
+    // One scale for both, which holds the box and the place, wherever it says it is.
+    constexpr ArmPlace origin = ArmLimits::origin;
+    constexpr double side = ArmLimits::sideMillimetres;
+    const ArmPlace seen = place.value_or(origin);
+    const double left = std::min(origin.x - side, seen.x);
+    const double right = std::max(origin.x + side, seen.x);
+    const double back = std::min(origin.y - side, seen.y);
+    const double front = std::max(origin.y + side, seen.y);
+    const double low = std::min(origin.z, seen.z);
+    const double high = std::max(origin.z + side, seen.z);
+    const double wide = static_cast<double>(size);
+    const double scale = std::min({wide / (right - left), wide / (front - back), 0.5 * wide / (high - low)});
+    const float x0 = where.x + pad;
+    const float x1 = x0 + size + gap;
+    const float y0 = where.y + head;
+    const auto above = [&](double x, double y) -> Point {
+        return {x0 + 0.5F * size + static_cast<float>((x - 0.5 * (left + right)) * scale), y0 + 0.5F * size - static_cast<float>((y - 0.5 * (back + front)) * scale)};
+    };
+    const auto beside = [&](double y, double z) -> Point {
+        return {x1 + 0.5F * size + static_cast<float>((y - 0.5 * (back + front)) * scale), y0 + 0.25F * size - static_cast<float>((z - 0.5 * (low + high)) * scale)};
+    };
+    const Point nearLeft = above(origin.x - side, origin.y - side);
+    const Point farRight = above(origin.x + side, origin.y + side);
+    const Point lowBack = beside(origin.y - side, origin.z);
+    const Point highFront = beside(origin.y + side, origin.z + side);
+    box(nearLeft, farRight, 4.0F, 0.0F, inside);
+    box(lowBack, highFront, 4.0F, 0.0F, inside);
+    for (double at = 10.0; at < 2.0 * side; at += 10.0) {
+        line(above(origin.x - side + at, origin.y - side), above(origin.x - side + at, origin.y + side), 0.5F, grid);
+        line(above(origin.x - side, origin.y - side + at), above(origin.x + side, origin.y - side + at), 0.5F, grid);
+        line(beside(origin.y - side + at, origin.z), beside(origin.y - side + at, origin.z + side), 0.5F, grid);
+        if (at < side) {
+            line(beside(origin.y - side, origin.z + at), beside(origin.y + side, origin.z + at), 0.5F, grid);
+        }
+    }
+    const bool within = place && ArmLimits::holds(*place);
+    if (within) {
+        line(above(place->x, origin.y - side), above(place->x, origin.y + side), 0.5F, reach);
+        line(above(origin.x - side, place->y), above(origin.x + side, place->y), 0.5F, reach);
+        line(beside(place->y, place->z), beside(place->y, origin.z), 0.5F, reach);
+    }
+    box(nearLeft, farRight, 4.0F, 1.2F, edge);
+    box(lowBack, highFront, 4.0F, 1.2F, edge);
+    if (toward) {
+        const ArmPlace from = arm.armed->from.value_or(seen);
+        line(above(from.x, from.y), above(toward->x, toward->y), 1.5F, DeviceColours::commanded);
+        line(beside(from.y, from.z), beside(toward->y, toward->z), 1.5F, DeviceColours::commanded);
+        dot(above(toward->x, toward->y), 11.0F, 2.5F, DeviceColours::commanded);
+        dot(beside(toward->y, toward->z), 11.0F, 2.5F, DeviceColours::commanded);
+    }
+    if (place) {
+        dot(above(place->x, place->y), 6.0F, 0.0F, DeviceColours::tip);
+        dot(beside(place->y, place->z), 6.0F, 0.0F, DeviceColours::tip);
+    }
+
+    // The arm whole, from the side: 450 mm across. Its base and its limbs are a sketch.
+    const float unit = size / 360.0F;
+    const float ys = y0 + 0.5F * size;
+    const auto sketch = [&](float x, float y) -> Point { return {x1 + x * unit, ys + y * unit}; };
+    const auto placed = [](const ArmPlace& at) -> Point { return {51.0F + 0.8F * static_cast<float>(at.y), 104.0F - 0.8F * static_cast<float>(at.z)}; };
+    constexpr float table = 180.0F;
+    box(sketch(20.0F, 120.0F), sketch(82.0F, table), 8.0F * unit, 0.0F, limb);
+    box(sketch(20.0F, 120.0F), sketch(82.0F, table), 8.0F * unit, 1.2F, rim);
+    line(sketch(0.0F, table), sketch(360.0F, table), 1.0F, edge);
+    const Point shoulder{51.0F, 110.0F};
+    if (place) {
+        constexpr float upper = 94.0F;
+        constexpr float fore = 148.0F;
+        const Point tip = placed(*place);
+        const Point wrist{tip.first - 38.0F, tip.second - 33.0F};
+        const float across = wrist.first - shoulder.first;
+        const float down = wrist.second - shoulder.second;
+        const float apart = std::hypot(across, down);
+        // Where no such limbs would reach, none are drawn.
+        if (apart > fore - upper + 1.0F && apart < fore + upper - 1.0F && tip.second < table && tip.first < 355.0F) {
+            const float along = (upper * upper - fore * fore + apart * apart) / (2.0F * apart);
+            const float off = std::sqrt(upper * upper - along * along);
+            const Point elbow{shoulder.first + (along * across + off * down) / apart, shoulder.second + (along * down - off * across) / apart};
+            const std::array<std::pair<Point, Point>, 2> limbs{{{shoulder, elbow}, {elbow, wrist}}};
+            for (const auto& [half, colour] : {std::pair{8.0F, rim}, std::pair{6.6F, limb}}) {
+                for (const auto& [from, to] : limbs) {
+                    line(sketch(from.first, from.second), sketch(to.first, to.second), half * unit, colour);
+                }
+            }
+            line(sketch(wrist.first, wrist.second), sketch(tip.first, wrist.second), 3.0F * unit, rim);
+            line(sketch(tip.first, wrist.second), sketch(tip.first, tip.second), 3.0F * unit, rim);
+            for (const Point& at : {shoulder, elbow, wrist}) {
+                dot(sketch(at.first, at.second), 5.0F * unit, 0.0F, joint);
+            }
+        }
+    }
+    const Point inner = placed({.x = 0.0, .y = origin.y - side, .z = origin.z});
+    const Point outer = placed({.x = 0.0, .y = origin.y + side, .z = origin.z + side});
+    box(sketch(inner.first, inner.second), sketch(outer.first, outer.second), 2.0F, 1.4F, boxed);
+    if (place && placed(*place).second < table && placed(*place).first < 355.0F) {
+        const Point tip = placed(*place);
+        dot(sketch(tip.first, tip.second), 4.0F, 0.0F, DeviceColours::tip);
+    }
+
+    words(std::format("From above, {:.0f} by {:.0f} mm", 2.0 * side, 2.0 * side), x0, where.y + 6.0F, size, CaptionPlace::Told);
+    words(std::format("From the side, {:.0f} by {:.0f} mm", 2.0 * side, side), x1, where.y + 6.0F, size, CaptionPlace::Told);
+    words("\u2193 its base is this way; one square is 10 mm", x0, y0 + size + 6.0F, size);
+    words("\u2190 its base is this way", x1, y0 + 0.5F * size + 4.0F, 0.42F * size);
+    words("The arm: a sketch, not a measure", x1 + 0.42F * size, y0 + 0.5F * size + 4.0F, 0.58F * size);
+    words("the box above", x1 + 0.66F * size, ys + (inner.second + 5.0F) * unit, 0.33F * size);
+    words("its table, whose height it does not know", x1 + 0.24F * size, y0 + size + 6.0F, 0.76F * size);
+    if (place) {
+        const Point at = beside(place->y, place->z);
+        // Beside the place, on the side that has room, and apart from the word on where it is sent.
+        const bool turned = at.first + 190.0F > x1 + size + pad;
+        const auto start = [&](float length) { return turned ? at.first - 14.0F - length : at.first + 18.0F; };
+        const bool under = toward && beside(toward->y, toward->z).second <= at.second;
+        words(std::format("Z {:.2f}", place->z), start(58.0F), at.second + (toward ? under ? 2.0F : -20.0F : -10.0F), 80.0F, CaptionPlace::Told);
+        if (toward) {
+            const Point to = beside(toward->y, toward->z);
+            const bool vertical = std::abs(toward->z - arm.armed->from.value_or(seen).z) > 1.0;
+            words(vertical ? std::format("sent to Z {:.2f}", toward->z) : std::format("sent to X {:.2f} Y {:.2f}", toward->x, toward->y), start(vertical ? 104.0F : 172.0F), to.second + (under ? -20.0F : 2.0F), 190.0F, CaptionPlace::Told);
+        }
+        if (!within) {
+            words("The arm is out of the box of its first moves.", x0, y0 + 6.0F, size);
+        }
+    } else {
+        words(arm.reading ? "It is being asked where it is." : "Where it is: not read.", x0, y0 + 0.5F * size - 10.0F, size);
+    }
     return drawing;
 }
 

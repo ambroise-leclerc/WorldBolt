@@ -1071,12 +1071,12 @@ const speclab::Register armsARealArm{"In the scene a real arm is armed by a pers
             Assertions::assertTrue(heard->count("alive") == 0, "a window that only shows it is no sign that it is watched");
             scene.turned();
             Assertions::assertTrue(scene.guarded(true).has_value() && heard->count("alive") == 1, "the first window is");
-            Assertions::assertTrue(scene.bench()->state == "ARMED, still" && scene.drawToHost("", 1100, 800).has_value() && scene.bench()->captions.front().text.contains("ARMED") && !scene.bench()->captions.front().text.contains("not armed"), "its screen says that it is armed");
+            Assertions::assertTrue(scene.bench()->state == "Armed, still" && scene.drawToHost("", 1100, 800).has_value() && !scene.bench()->captions.empty() && scene.bench()->figures.size() == 3 && scene.bench()->way.empty(), "its screen says that it is armed");
             Assertions::require(on("realarm:go:up").label.contains("Z14.00") && scene.act("realarm:go:up", "").has_value() && heard->count("go 0.00 300.00 14.00") == 1, "a move is asked where its button says");
-            Assertions::assertTrue(!scene.act("realarm:go:up", "").has_value() && moves() == 0 && scene.bench()->state == "ARMED, MOVING" && scene.bench()->told.contains("Z14.00"), "and no other until it is over");
+            Assertions::assertTrue(!scene.act("realarm:go:up", "").has_value() && moves() == 0 && scene.bench()->state == "Armed, moving" && scene.bench()->way == "Up" && std::ranges::any_of(scene.bench()->captions, [](const window::Caption& caption) { return caption.text.contains("sent to Z 14.00"); }), "and no other until it is over");
             scene.placeInset("bench", false, 0.0, 0.0, 0.0, 0.0);
             Assertions::require(scene.act("realarm:stop", "").has_value() && waits([&] { return !armed.shown().live(); }) && heard->count("stop") == 1, "it is stopped, wherever its drawing is");
-            Assertions::assertTrue(!scene.guarded(true) && scene.bench()->tone == "quiet" && scene.bench()->place.empty() && scene.bench()->step == 0, "where it was before it was armed is no longer shown");
+            Assertions::assertTrue(!scene.guarded(true) && scene.bench()->tone == "quiet" && scene.bench()->place.empty() && scene.bench()->figures.empty() && scene.bench()->step == 0, "where it was before it was armed is no longer shown");
             for (const std::string said : {"yes", ""}) {
                 for (const std::string id : {"realarm:pen", "realarm:clear", "realarm:power"}) {
                     Assertions::require(scene.act(id, said).has_value(), "{} is said, or taken back", id);

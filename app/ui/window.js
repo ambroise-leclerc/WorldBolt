@@ -55,7 +55,10 @@
         :root { --panel: 22, 27, 34; --link-ground: 14, 17, 22; --button: 48, 56, 68; --button-hover: 64, 74, 90; --status: 242, 204, 96;
                 --veil: 0.82; --veil-caption: 0.82; --veil-link: 0.78; --veil-more: 0.92; --veil-status: 0.12;
                 --guard: 110, 18, 22; --line: rgba(255, 255, 255, 0.14); --text: #e6edf3; --muted: #b6bfc9;
-                --accent: #58a6ff; --against: #f2cc60; --warn: #f2cc60; --alert: #ffa198; }
+                --accent: #58a6ff; --against: #f2cc60; --warn: #f2cc60; --alert: #ffa198;
+                /* The screen of its own. */
+                --deep: #0e1116; --done: #7f93a8; --rim: #566271; --ahead: #3a4552; --armed: #8c1a20; --trough: #2a323d; --press-rim: #4a6484; --press: #253041;
+                --press-hover: #2f3e54; --still: #1a2029; --still-rim: #2f3843; --faint: #8b96a3; --main: #1f4f86; --ticked: #1a2838; --ticked-rim: #3d6da3; --stop-hover: #ffe3e1; --white: #ffffff; }
         * { box-sizing: border-box; }
         html, body { margin: 0; padding: 0; min-height: 0; display: block; text-align: start; height: 100%;
                      background: ${over ? "transparent" : "rgb(14, 17, 22)"}; color: var(--text);
@@ -101,10 +104,12 @@
         .said { padding: 0 12px 8px; color: var(--alert); }
         .said:empty { display: none; }
         /* What goes on only as long as the window is watched, with what ends it: above everything, and never folded. */
-        .guard { position: fixed; z-index: 2147483647; left: 0; right: 0; bottom: 0; display: flex; align-items: center; gap: 16px; padding: 10px 16px;
-                 background: rgb(var(--guard)); color: var(--text); font-size: 15px; font-weight: 600; }
+        .guard { position: fixed; z-index: 2147483647; left: 0; right: 0; bottom: 0; display: flex; align-items: center; gap: 24px; min-height: 76px; box-sizing: border-box; padding: 10px 24px;
+                 background: rgb(var(--guard)); color: var(--text); font-size: 15px; line-height: 1.4; white-space: pre-line; }
+        .guard > span::first-line { font-size: 17px; font-weight: 700; }
         .guard[hidden] { display: none; }
-        .guard button { flex: none; font-size: 18px; font-weight: 700; padding: 10px 28px; }
+        .guard button { flex: none; font-size: 20px; font-weight: 800; min-height: 52px; padding: 0 32px; border: 0; border-radius: 12px; background: var(--white); color: rgb(var(--guard)); }
+        .guard button:hover { background: var(--stop-hover); }
         .note { padding: 8px 12px 10px; border-top: 1px solid var(--line); color: var(--muted); }
         .chart { display: flex; flex-direction: column; height: 100%; min-height: 90px; padding: 6px 12px 8px; gap: 2px; color: var(--muted); }
         .chart svg { flex: 1; min-height: 40px; width: 100%; border-left: 1px solid var(--line); border-bottom: 1px solid var(--line); }
@@ -141,31 +146,67 @@
         .benched .panel, .benched .caption { ${over ? "visibility: hidden;" : "display: none;"} }
         .bench { display: flex; flex-direction: column; font-size: 16px; user-select: none; -webkit-user-select: none; ${over ? "position: fixed; inset: 0; z-index: 2147483646;" : "min-height: 100%;"} }
         .bench[hidden] { display: none; }
-        .bench > * { background: rgb(var(--panel)); flex: none; padding: 8px 20px; }
-        .bench > header { display: flex; align-items: center; gap: 16px; }
-        .bench h1 { margin: 0; font-size: 20px; flex: 1; }
-        .bench .state { font-size: 18px; font-weight: 700; padding: 4px 16px; border: 1px solid var(--line); border-radius: 6px; }
-        .bench.live .state, .bench.alert .state { background: rgb(var(--guard)); color: var(--text); }
-        .bench ol { display: flex; gap: 8px; margin: 0; list-style: none; }
-        .bench li { flex: 1; padding: 6px 12px; border-bottom: 3px solid var(--line); color: var(--muted); }
-        .bench li.now { border-color: var(--accent); color: var(--text); font-weight: 700; }
-        .bench .told { font-size: 18px; min-height: 68px; margin: 0; }
+        .bench > * { background: var(--deep); flex: none; padding: 0 24px; }
+        .bench > header { background: rgb(var(--panel)); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 24px; min-height: 72px; }
+        .bench h1 { margin: 0; font-size: 13px; font-weight: 400; color: var(--muted); white-space: pre-line; flex: 1 0 120px; }
+        .bench h1::first-line { font-size: 20px; font-weight: 700; color: var(--text); }
+        .bench .state { flex: 1 0 120px; text-align: right; }
+        .bench .state > span { display: inline-block; font-size: 16px; font-weight: 700; padding: 8px 18px; border: 1px solid var(--rim); border-radius: 20px; }
+        .bench.live .state > span, .bench.alert .state > span { background: var(--armed); border-color: var(--armed); color: var(--white); }
+        .bench ol { display: flex; flex-wrap: wrap; align-items: center; gap: ${over ? "12px" : "8px 14px"}; margin: 0; padding: 0; list-style: none; counter-reset: step; }
+        .bench li { display: flex; align-items: center; gap: 10px; color: var(--muted); counter-increment: step; }
+        .bench li::before { content: counter(step); box-sizing: border-box; width: 28px; height: 28px; border: 2px solid var(--rim); border-radius: 14px; display: flex; align-items: center; justify-content: center; font-size: 14px; font-weight: 700; }
+        .bench li:not(:last-child)::after { content: ""; display: ${over ? "block" : "none"}; width: 44px; height: 2px; background: var(--ahead); }
+        .bench li.done::before { content: "\\2713"; background: var(--done); border-color: var(--done); color: var(--deep); }
+        .bench li.done::after { background: var(--done) !important; }
+        .bench li.now { color: var(--text); font-weight: 700; }
+        .bench li.now::before { background: var(--accent); border-color: var(--accent); color: var(--deep); }
+        .bench .told { display: flex; align-items: center; font-size: 20px; line-height: 1.3; font-weight: 500; min-height: 72px; margin: 0; }
         .bench > .work { background: none; padding: 0; flex: 1; min-height: 0; display: flex; ${over ? "" : "flex-direction: column;"} }
-        .bench .stage > div { font-size: 13px; }
-        .bench .work > .rows { background: rgb(var(--panel)); padding: 8px 20px; font-size: 13px; flex: none; }
-        .bench .does { background: rgb(var(--panel)); ${over ? "width: 560px;" : ""} padding: 8px 20px; display: flex; flex-direction: column; gap: 10px; overflow-y: auto; }
-        .bench .does > .where { font-size: 18px; font-weight: 600; min-height: 27px; font-variant-numeric: tabular-nums; }
-        .bench .does button { font-size: 16px; min-height: 52px; white-space: pre-line; }
-        .bench .does button.main { font-size: 18px; font-weight: 700; min-height: 76px; }
-        .bench .does button.main:not(:disabled) { border: 2px solid var(--accent); }
-        .bench .does label { display: flex; align-items: center; gap: 14px; min-height: 48px; padding: 4px 12px; border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
-        .bench .does input { width: 26px; height: 26px; flex: none; }
+        .bench .stage > div { font-size: 12.5px; overflow: visible; }
+        .bench .stage > .told { display: block; min-height: 0; font-size: 13.5px; }
+        .bench .work > .rows { background: var(--deep); padding: 8px 24px; font-size: 13px; flex: none; }
+        /* The ground around the card is that of the scene, which is the same. */
+        .bench .does { background: rgb(var(--panel)); box-sizing: border-box; border-radius: 16px; ${over ? "width: 436px; margin: 0 24px 8px 0;" : "margin: 0 12px 8px;"} padding: 16px 18px; display: flex; flex-direction: column; gap: 14px; overflow-y: auto; }
+        .bench .figures { display: flex; align-items: baseline; justify-content: space-between; margin: 0; color: var(--muted); font-size: 15px; }
+        .bench .figures b { margin-left: ${over ? 8 : 4}px; font-size: ${over ? 29 : 20}px; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
+        .bench .figures:empty, .bench .where:empty, .bench .way[hidden] { display: none; }
+        .bench .does > .where { margin-top: -12px; font-size: 14px; color: var(--muted); }
+        .bench .way { display: grid; grid-template-columns: 1fr auto; gap: 8px; font-size: 15px; font-variant-numeric: tabular-nums; }
+        .bench .way > :first-child { color: var(--warn); font-weight: 600; }
+        .bench .way > .bar { grid-column: 1 / -1; height: 8px; border-radius: 4px; background: var(--trough); overflow: hidden; }
+        .bench .way > .bar > div { height: 100%; border-radius: 4px; background: var(--warn); }
+        .bench .checks { display: flex; flex-direction: column; gap: 10px; }
+        .bench .checks:not(:empty) { flex: 1; }
+        .bench button { font-size: 15px; min-height: 44px; border-radius: 12px; border: 1px solid var(--press-rim); background: var(--press); color: var(--text); white-space: pre-line; }
+        .bench > footer button { padding: 0 20px; }
+        .bench button:hover:not(:disabled) { background: var(--press-hover); }
+        .bench button:disabled { background: var(--still); border-color: var(--still-rim); color: var(--faint); opacity: 1; }
+        .bench .does button.main { margin-top: auto; font-size: 14px; min-height: 84px; }
+        .bench .does button.main::first-line { font-size: 20px; font-weight: 700; }
+        .bench .does button.main:not(:disabled) { background: var(--main); border: 2px solid var(--accent); }
+        .bench .does label { display: flex; align-items: center; gap: 14px; min-height: 54px; box-sizing: border-box; padding: 4px 16px; border: 1px solid var(--still-rim); border-radius: 12px; background: var(--still); color: var(--text); cursor: pointer; }
+        .bench .does label.ticked { background: var(--ticked); border-color: var(--ticked-rim); }
+        .bench .does input { width: 24px; height: 24px; flex: none; accent-color: var(--accent); }
         /* The moves are where they go on the drawing beside them: from above on the left, up and down apart on the right. */
-        .bench .moves { display: grid; gap: 10px; grid-template-columns: 1fr 1fr 24px 0.8fr; grid-template-areas: "away away . up" "minus plus . up" "minus plus . down" "back back . down"; }
-        .bench .moves:empty { display: none; }
+        .bench .moves { flex: 1; min-height: ${over ? "0" : "320px"}; display: grid; gap: 8px; grid-template-columns: 1fr 1fr 1fr 6px 1.05fr; grid-template-rows: repeat(6, minmax(0, 1fr));
+                        grid-template-areas: ". away . . up" ". away . . up" "minus each plus . up" "minus each plus . down" ". back . . down" ". back . . down"; }
+        .bench .moves[hidden] { display: none; }
+        .bench .moves > button { min-height: 0; padding: 4px; font-size: 14px; line-height: 1.45; }
+        .bench .moves > button:disabled { color: var(--faint); }
+        .bench .moves > button::before { display: block; font-size: 24px; line-height: 1.1; color: var(--accent); }
+        .bench .moves > button:disabled::before { color: var(--faint); }
+        .bench .moves > .up::before, .bench .moves > .away::before { content: "\\2191"; content: "\\2191" / ""; }
+        .bench .moves > .down::before, .bench .moves > .back::before { content: "\\2193"; content: "\\2193" / ""; }
+        .bench .moves > .minus::before { content: "\\2190"; content: "\\2190" / ""; }
+        .bench .moves > .plus::before { content: "\\2192"; content: "\\2192" / ""; }
+        .bench .moves > .each { grid-area: each; align-self: center; text-align: center; white-space: pre-line; font-size: 13px; color: var(--muted); }
+        .bench .moves > .each::first-line { font-size: 20px; font-weight: 700; color: var(--text); }
+        .bench > .status { font-size: 13px; padding: 2px 24px; }
         .bench .more > .rows { padding: 8px 0; font-size: 13px; }
-        .bench > .more { max-height: 30%; padding: 4px 20px; }
-        .bench > footer { display: flex; align-items: center; min-height: 68px; font-weight: 600; border-top: 1px solid var(--line); }
+        .bench > .more { max-height: 30%; padding: 2px 24px; border-top: 0; }
+        .bench > .more > summary { padding: 2px 0 4px; font-size: 13px; }
+        .bench > footer { background: rgb(var(--panel)); display: flex; align-items: center; min-height: 76px; color: var(--muted); }
         .unanswered .bench .does { visibility: hidden; }
     ` }));
 
@@ -476,16 +517,22 @@
     // ----- A screen of its own, which the scene asks for: where one is, what to do now, what can be done, and a drawing the scene makes
     // under its stage. The page writes what it is given, and changes a control in place: none is replaced under the pointer.
     const benchTitle = element("h1");
-    const benchState = element("span", { className: "state" });
+    const benchState = element("span");
     const benchStatus = element("div", { className: "status" });
     const benchLimits = element("div", { className: "status", hidden: true });
     const benchSteps = element("ol");
     const benchTold = element("p", { className: "told", role: "status" });
     const benchStage = element("div", { className: "stage" });
     const benchWhere = element("div", { className: "where" });
-    const benchChecks = element("div");
-    const benchMoves = element("div", { className: "moves" });
-    const benchDoes = element("div", { className: "does" }, benchWhere, benchChecks, benchMoves);
+    const benchFigures = element("p", { className: "figures" });
+    const benchWay = element("span");
+    const benchMade = element("span");
+    const benchPart = element("div");
+    const benchGoing = element("div", { className: "way", hidden: true }, benchWay, benchMade, element("div", { className: "bar" }, benchPart));
+    const benchChecks = element("div", { className: "checks" });
+    const benchEach = element("div", { className: "each" });
+    const benchMoves = element("div", { className: "moves", hidden: true }, benchEach);
+    const benchDoes = element("div", { className: "does" }, benchFigures, benchWhere, benchGoing, benchChecks, benchMoves);
     const benchSaid = element("div", { className: "said" });
     benchDoes.append(benchSaid);
     const benchMore = element("summary");
@@ -494,10 +541,9 @@
     const benchLeave = element("div");
     const benchFoot = element("span", { style: "flex: 1" });
     const bench = element("section", { className: "bench", hidden: true },
-        element("header", {}, benchTitle, benchState, benchLeave), benchStatus, benchLimits, benchSteps, benchTold,
+        element("header", {}, benchTitle, benchSteps, element("div", { className: "state" }, benchState)), benchTold,
         element("div", { className: "work" }, over ? benchStage : benchWords, benchDoes),
-        element("details", { className: "more" }, benchMore, benchRows), element("footer", {}, benchFoot));
-    Object.assign(benchChecks.style, { display: "flex", flexDirection: "column", gap: "10px" });
+        benchStatus, benchLimits, element("details", { className: "more" }, benchMore, benchRows), element("footer", {}, benchFoot, benchLeave));
     document.body.append(bench);
     const write = (node, text) => { if (node.textContent !== text) node.textContent = text; };
     const benchControls = new Map();
@@ -521,17 +567,33 @@
         document.documentElement.classList.toggle("benched", !bench.hidden);
         if (bench.hidden) { tellBench(); return; }
         const of = (kind) => given.filter(([is]) => is === kind).map(([, ...rest]) => rest);
-        const [[title, state, tone, step, told, where, foot, more, drawn]] = of("T");
+        const [[title, state, tone, step, told, where, foot, more, drawn, each]] = of("T");
         bench.classList.toggle("live", tone === "live");
         bench.classList.toggle("alert", tone === "alert");
-        [[benchTitle, title], [benchState, state], [benchTold, told], [benchWhere, where], [benchFoot, foot], [benchMore, more]].forEach(([node, words]) => write(node, words));
+        [[benchTitle, title.split("\u001f").join("\n")], [benchEach, each.split("\u001f").join("\n")], [benchState, state], [benchTold, told], [benchWhere, where], [benchFoot, foot], [benchMore, more]].forEach(([node, words]) => write(node, words));
         benchDrawn = drawn;
         const steps = of("S");
         while (benchSteps.children.length < steps.length) benchSteps.append(element("li"));
         steps.forEach(([words], index) => {
-            write(benchSteps.children[index], `${index + 1}. ${words}`);
-            benchSteps.children[index].className = index === Number(step) ? "now" : "";
+            const item = benchSteps.children[index];
+            write(item, words);
+            item.className = index === Number(step) ? "now" : index < Number(step) ? "done" : "";
+            if (index === Number(step)) item.setAttribute("aria-current", "step"); else item.removeAttribute("aria-current");
         });
+        const figures = of("F");
+        const figured = JSON.stringify(figures);
+        if (benchFigures.dataset.shown !== figured) {
+            benchFigures.dataset.shown = figured;
+            benchFigures.replaceChildren(...figures.map(([name, value]) => element("span", {}, name, element("b", { textContent: value }))),
+                                         ...(figures.length ? [element("span", { textContent: figures[0][2] })] : []));
+        }
+        const [going] = of("P");
+        benchGoing.hidden = !going;
+        if (going) {
+            write(benchWay, going[0]);
+            write(benchMade, going[1]);
+            benchPart.style.width = `${Number(going[2]) * 100}%`;
+        }
         const controls = of("C");
         for (const [id, node] of benchControls) {
             if (!controls.some(([is]) => is === id)) { node.remove(); benchControls.delete(id); }
@@ -552,10 +614,12 @@
             const holder = place === "leave" ? benchLeave : place === "main" || place === "again" || place === "check" ? benchChecks : benchMoves;
             if (node.parentElement !== holder) holder.append(node);
             node.style.gridArea = holder === benchMoves ? place : "";
+            if (holder === benchMoves) node.className = place;
             const words = label.split("\u001f").join("\n");
             if (check === "1") {
                 write(node.lastChild, words);
                 node.firstChild.checked = ticked === "1";
+                node.classList.toggle("ticked", ticked === "1");
                 node.firstChild.disabled = enabled !== "1";
             } else {
                 write(node, words);
@@ -564,10 +628,9 @@
             }
         }
         // In the order they were given, when one took the place of another.
-        for (const holder of [benchChecks, benchMoves]) {
-            const wanted = controls.map(([id]) => benchControls.get(id)).filter((node) => node.parentElement === holder);
-            if (wanted.some((node, index) => holder.children[index] !== node)) holder.append(...wanted);
-        }
+        const wanted = controls.map(([id]) => benchControls.get(id)).filter((node) => node.parentElement === benchChecks);
+        if (wanted.some((node, index) => benchChecks.children[index] !== node)) benchChecks.append(...wanted);
+        benchMoves.hidden = benchMoves.children.length < 2;
         if (over) writeWords(benchStage, of("W"));
         // Beside the scene the words of the drawing cannot be on it: they are listed, in sight, before what is folded.
         const listed = over ? [] : of("W").map(([words]) => { const [first, ...rest] = words.split("\u001f"); return [first, rest.join("; ")]; });
@@ -657,7 +720,8 @@
             guarded = text === "" ? null : text.split("\t");
             if (guarded) {
                 if (guardStop.textContent !== guarded[1]) guardStop.textContent = guarded[1];
-                if (guardWords.textContent !== guarded[2]) guardWords.textContent = guarded[2];
+                const said = guarded[2].split("\u001f").join("\n");
+                if (guardWords.textContent !== said) guardWords.textContent = said;
             }
         } catch {
             if (guarded) guardWords.textContent = guarded[3];

@@ -160,7 +160,13 @@ struct Bench {
     std::vector<std::string> steps{};
     std::size_t step{0}; ///< The one that is done now.
     std::string told;
-    std::string place;
+    std::vector<std::pair<std::string, std::string>> figures{}; ///< What is read first, large: a name and its value.
+    std::string unit;                                           ///< Of the figures.
+    std::string place;                                          ///< What is said of them.
+    std::string way;                                            ///< What goes on, with `made` beside it, and a bar that is `part` full.
+    std::string made;
+    double part{0.0}; ///< From 0 to 1, scaled by the scene.
+    std::string each; ///< What stands in the middle of the moves.
     std::string foot; ///< What stays at its foot while nothing is guarded.
     std::string more; ///< What its lines are, which it folds.
     std::string drawn;

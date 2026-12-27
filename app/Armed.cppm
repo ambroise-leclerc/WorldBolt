@@ -55,6 +55,7 @@ struct ArmedShown {
     ArmDeclared declared{};
     std::optional<ArmPlace> place{};  ///< Where the program last said the arm was, in this run.
     std::optional<ArmPlace> toward{}; ///< Where the move that is not over leads.
+    std::optional<ArmPlace> from{};   ///< Where the arm was when it was asked.
     std::string last{};               ///< What the last move came to, or why it was refused.
     std::string stopped{};            ///< Why the last run ended, in the words of the program.
     bool cutPower{false};             ///< That the arm stopped is not known: the person has to cut its power.
@@ -166,6 +167,7 @@ public:
         shown_.is = ArmedIs::Arming;
         shown_.place.reset();
         shown_.toward.reset();
+        shown_.from.reset();
         shown_.last.clear();
         shown_.stopped.clear();
         shown_.cutPower = false;
@@ -208,6 +210,7 @@ public:
         }
         shown_.is = ArmedIs::Moving;
         shown_.toward = chosen->to;
+        shown_.from = shown_.place;
         shown_.last.clear();
         give(std::format("go {:.2f} {:.2f} {:.2f}", chosen->to.x, chosen->to.y, chosen->to.z));
         return {};
@@ -308,6 +311,7 @@ private:
         } else if (line.starts_with("arrived ") || line.starts_with("refused: ")) {
             shown_.last = line;
             shown_.toward.reset();
+            shown_.from.reset();
             if (shown_.is == ArmedIs::Moving) {
                 shown_.is = ArmedIs::Armed;
             }
@@ -361,6 +365,7 @@ private:
             shown_.is = ArmedIs::Off;
             shown_.place.reset(); // where it is after a stop is not known
             shown_.toward.reset();
+            shown_.from.reset();
             program_.reset();
             file_.close();
             return;
