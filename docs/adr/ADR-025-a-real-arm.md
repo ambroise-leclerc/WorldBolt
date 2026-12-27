@@ -1,7 +1,7 @@
 # ADR-025: A real arm moves only when the person beside it asks, within limits the workshop holds
 
 ## Status
-Accepted (2026-12-27), as it was proposed on 2026-12-26. The first trials that move the arm also wait for the explicit agreement of the author, given while beside it.
+Accepted (2026-12-27), as it was proposed on 2026-12-26. The first trials that move the arm also wait for the explicit agreement of the author, given while beside it. Points 6, 12 and 17 are changed by [ADR-026](ADR-026-the-part-that-moves-an-arm.md) (2026-12-27): the arm is never sent to its origin.
 
 ## Context
 Track P of the roadmap goes from a camera to a small desktop arm on a bench, with a printed target. Everything the workshop has
@@ -137,7 +137,10 @@ before it went to its origin. Each answer came within about a millisecond. What 
 - on images taken before and after each reading, the arm is at the same place, to what a camera shows.
 
 *(added on 2026-12-27)* **In the window** (point 19): the view of a real arm says that it is real, not moved and not armed, and is not that of the simulated one (APP-WINDOW-025). Its place is that of the last
-reading, whose age is said. It was looked at on an imitated arm only; the real one was read from the command line.
+reading, whose age is said. It was looked at on an imitated arm, then on the real one, by the author beside it: it showed a place and the module `PEN`, and the arm did not move.
+
+*(added on 2026-12-27)* **The source of the firmware was read**, and says otherwise than the maker's manual on several lines of the table above: the origin, the unit of `F`, what `ok` and `M114` are worth. What was found, and what it changes
+in points 6, 12 and 17, are in [ADR-026](ADR-026-the-part-that-moves-an-arm.md).
 
 No option of the build adds a command that moves: there is none to add. With P5, before the first move: every line of
 decisions 8 to 10 and 15 has a scenario on the imitated arm, and what is looked at by hand on the bench is written with its day and the version of the firmware.

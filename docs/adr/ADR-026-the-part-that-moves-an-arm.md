@@ -1,0 +1,74 @@
+# ADR-026: What moves the arm is a program of its own, in a higher safety class, and never sends it to its origin
+
+## Status
+Accepted (2026-12-27), as it was proposed the same day. It changes points 6, 12 and 17 of ADR-025; the rest of that record holds. Nothing described here is built yet, and its acceptance is no agreement to move the arm: that is given by the author, beside it.
+
+## Context
+ADR-025 was written from the maker's manual. Two things were left to do before the first moves (P5): to classify again the part that moves something beside a
+person, and to find what the commands really do, since `M888 P0`, which the manual describes as a setting, moved the arm against its stop.
+
+The maker publishes the source of the firmware (github.com/Rotrics-Dev/Marlin_For_DexArm, branch `DexArm_Dev`, commit 4bc99b5 of 2024-12-09, GPL-3.0). It names itself
+V2.4.4 for hardware V3.2, which is what the arm on the bench answers. It was read, on 2026-12-27; nothing of it is copied here. **That the arm runs exactly this
+source is not shown.** One thing speaks for it: the geometry of the source, computed for the two places the arm gave, one set to a laser and one to a pen, gives the three angles it
+gave with each, to the hundredth of a degree.
+
+| Question | What the source does | What it changes |
+|---|---|---|
+| `M888 P…` | Changes the length of the tool, then moves the joints so that the tip keeps the same coordinates, without checking that the place can be reached. From laser to pen the tool is 13.3 mm longer: the arm has to fold by as much | It explains what happened on the bench. Setting a module is a move |
+| Its place when power is given | Read from a sensor on each joint. Moves are accepted from then on | **The origin is not needed first**, against what the manual says |
+| `M1112`, the origin | From wherever it is, turns the joints straight to those of X0 Y300 Z0, up to seven times over. The path is not checked | It can cross anything. It brings nothing that is needed |
+| `M114` | While it moves, `Real position` comes from the sensors. **At rest it repeats the place that was asked for** | It cannot show that the arm arrived |
+| `M895` | Gives the place from the sensors, at any time. Sets nothing, moves nothing | It can show it |
+| `ok` after a move | Says that the move was taken, not that it is over | Time has to be left, and the place read |
+| A place out of reach | The move is dropped, a line says `beyond limit`, **and `ok` follows** | `ok` alone proves nothing. A move can also stop on the way |
+| `F` | Millimetres per minute, not per second as in the manual | `F10` is 0.17 mm/s: 5 mm would take 30 s |
+| `G0` and `G1` | `G0` goes straight for the joints, not for the tip; `G1` cuts the line in pieces | Only `G1` keeps the tip on a line |
+| `M410`, the stop | Watched for as bytes arrive, the USB port included, then run again in its turn, which reads the place from the sensors. The motors keep holding | The right stop. For about a second after it moves are dropped |
+| `M112` | Stops everything until it is started again, **and releases the motors** | The arm may fall. Not a better stop |
+| Nothing is heard any more | No time limit was found: what was taken is ended, and the motors hold | One move at a time is the only limit, as ADR-025 supposed |
+
+The sensors have 4096 steps a turn in the usual variant of that source: 0.09 degree, which is about 0.5 mm sideways at 300 mm. The place they give is no finer than that.
+
+## Medical Device Considerations
+- **IEC 62304.** ADR-009 gives the workshop Class A because no injury can result from its failure. A part that moves an arm can fail in a way that pinches a finger, so Class A does not hold for it. Class B
+  supposes that no serious injury is possible. That rests on what is not software: a small arm on a bench, a power switch in reach, no face near it. **The force of the arm was not measured**, and a pen in
+  an eye is a serious injury. If either control cannot be kept, the class is C, and the arm does not move.
+- **This is the author's position**, as in ADR-009. Nobody else reviewed it. It is not a claim of conformity, and it does not travel: whoever reuses the part classifies it again.
+- **ISO 14971.** The hazards of ADR-025 enter the risk management file with the code. Two are added: *a move is taken for done* (`ok`, or `M114` at rest), and *the window hangs while the arm is armed*.
+
+## Decision
+1. **The part that moves the arm is a separate program**, small, that does nothing else. It alone holds the port while the arm is armed, and it holds the limits. The window asks it for a place; it refuses or
+   sends. It loads no model, reads no recording, draws nothing and links no library beyond the standard one.
+2. **It is Class B, and the rest of the workshop stays in Class A**, because of that separation: a fault of the window, of a driver or of a model cannot write in its memory, and what it asks is checked again.
+3. **It stops when it no longer hears the window**, within a time that is stated: it sends `M410`, sends nothing after it, and disarms.
+4. **The list of point 6 of ADR-025 becomes**: the four questions, `M895`, one straight move (`G1` with X, Y, Z and F, all four always there), and `M410`. **The origin leaves the list.** `M400`, `G0`, `M112` and every setting stay out.
+5. **The arm starts from where it is.** The person puts it in the box by hand with its power off, then gives power. If it does not say that it is in the box, it is not armed. This replaces going to the origin first (points 12 and 17 of
+   ADR-025), after a stop too.
+6. **A move is done when the sensors say so** (`M895`), within a distance and a time that are stated. An `ok` never says it. Any line that is not expected, `beyond limit` first of all, stops everything.
+7. **The unit of `F` is measured before it is believed.** The first moves are sent with `F10`: 5 mm in about 30 s if the source is right, in about half a second if the manual is. No other value is sent until that is written here.
+8. The other limits of ADR-025 do not change: its box, 5 mm, 10 mm/s, one move at a time, a person beside the arm who arms it for one run.
+
+## Alternatives Considered
+- **The whole workshop in Class B.** Simple to state. Every view, every backend and the libraries under them would have to be verified as if an injury could come from them, which would not be done.
+- **The mover as a module of the same program.** Less to write. A fault anywhere in the process could reach it, and a window that hangs would take the stop with it: the separation that keeps the rest in Class A would be words.
+- **Going to the origin first, as the manual asks.** Its path is held by none of the limits, and the source shows that nothing needs it.
+- **`M400`, to wait for the end of a move.** It answers when the move is over, but keeps other commands waiting meanwhile. Reading the place does as well and keeps the arm able to answer.
+- **Changing the firmware**, to add a time after which it stops when it hears nothing. It would be the best answer to a lost cable. It is also a way to make the arm unusable, and it would no longer be the one that was read.
+
+## Consequences
+### Positive
+- The one move that no limit held is gone from the plan.
+- What has to be verified most carefully is small, and can be tried whole on an imitated arm.
+
+### Negative
+- A second program to build, to start and to speak with.
+- With `F10` the first trials are very slow.
+
+### Risks
+- The source may not be what the arm runs. What rests on it is looked at on the bench before it is relied on: `M895` first, which only reads.
+- The arm still ends the move it has when the cable is lost.
+- One person is the author, the operator and the reviewer.
+
+## Verification
+None yet: nothing is built. With the program, before the first move, on an imitated arm that behaves as the table says, each has a scenario: points 3 to 6, and that nothing out of the list can reach the port. An imitated arm that says `ok`
+and does not move has to be found out. Then on the bench, by the author: the answer to `M895` beside that of `M114`, with nothing moved.

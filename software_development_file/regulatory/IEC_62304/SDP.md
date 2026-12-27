@@ -9,6 +9,7 @@ WorldBolt, a workshop to use, manipulate and demonstrate world models, first on 
 a C++23 library of six modules, a command-line and browser application, and their specifications.
 Provisional safety classification: **Class A** (ADR-009). The plan is nevertheless written with
 the activities a Class B item would need, so that they are practised.
+A part that would move a real arm cannot be in Class A (ADR-025). It does not exist yet: it will be a separate program, in Class B (ADR-026).
 
 ## 2. Life cycle and deliverables
 
