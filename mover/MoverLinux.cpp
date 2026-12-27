@@ -192,34 +192,47 @@ void serve(std::unique_ptr<Port> port, int in, int out) {
     none.sa_handler = SIG_IGN;
     ::sigaction(SIGPIPE, &none, nullptr);
 
-    Mover mover{std::move(port), [&](const std::string& line) {
-        const std::string whole = line + "\n";
-        pollfd ready{.fd = out, .events = POLLOUT, .revents = 0};
-        // A pipe that is ready takes a line this short whole; one that is full is not waited for.
-        return ::poll(&ready, 1, 0) == 1 && (ready.revents & POLLOUT) != 0 && ::write(out, whole.data(), whole.size()) == static_cast<ssize_t>(whole.size());
-    }};
-    std::string pending;
-    while (!mover.over()) {
-        if (ended != 0) {
-            mover.stop("the program was told to end");
-        }
-        pollfd waited{.fd = in, .events = POLLIN, .revents = 0};
-        if (!mover.over() && ::poll(&waited, 1, 20) == 1) {
+    std::string pending; // what the program that asks wrote and that was not looked at
+    bool gone = false;
+    // Takes what is there, without waiting for more than `patience`.
+    const auto take = [&](int patience) {
+        for (pollfd waited{.fd = in, .events = POLLIN, .revents = 0}; !gone && pending.size() <= longestLine && ::poll(&waited, 1, patience) == 1; patience = 0) {
             std::array<char, 256> bytes{};
             const ssize_t count = ::read(in, bytes.data(), bytes.size());
-            if (count == 0 || (count < 0 && errno != EAGAIN && errno != EINTR)) {
-                mover.stop("the program that asks is gone");
-            } else if (count > 0) {
-                pending.append(bytes.data(), static_cast<std::size_t>(count));
-            }
+            gone = count == 0 || (count < 0 && errno != EAGAIN && errno != EINTR);
+            pending.append(bytes.data(), static_cast<std::size_t>(std::max<ssize_t>(count, 0)));
         }
-        for (std::size_t at = pending.find('\n'); at != std::string::npos && !mover.over(); at = pending.find('\n')) {
+    };
+    Mover mover{std::move(port),
+                [&](const std::string& line) {
+                    const std::string whole = line + "\n";
+                    pollfd ready{.fd = out, .events = POLLOUT, .revents = 0};
+                    // A pipe that is ready takes a line this short whole; one that is full is not waited for.
+                    return ::poll(&ready, 1, 0) == 1 && (ready.revents & POLLOUT) != 0 && ::write(out, whole.data(), whole.size()) == static_cast<ssize_t>(whole.size());
+                },
+                [&]() -> std::string {
+                    take(0);
+                    if (ended != 0) {
+                        return "the program was told to end";
+                    }
+                    if (gone) {
+                        return "the program that asks is gone";
+                    }
+                    // A stop does not wait for the lines that were written before it.
+                    if (pending.starts_with("stop\n") || pending.contains("\nstop\n")) {
+                        return "it was asked to";
+                    }
+                    return pending.size() > longestLine ? "the program that asks sent too much at once" : "";
+                }};
+    while (!mover.over()) {
+        take(20);
+        if (const std::size_t at = pending.find('\n'); at != std::string::npos) {
             const std::string line = pending.substr(0, at);
-            pending.erase(0, at + 1);
+            // The stop is seen in what is pending: it is left there until it was.
+            if (line != "stop") {
+                pending.erase(0, at + 1);
+            }
             mover.heard(line);
-        }
-        if (pending.size() > longestLine) {
-            mover.stop("the program that asks sent a line without end");
         }
         mover.tick();
     }

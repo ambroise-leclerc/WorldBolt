@@ -119,13 +119,15 @@ struct Bench {
     std::shared_ptr<Imitated> arm = std::make_shared<Imitated>();
     std::vector<std::string> said;
     std::optional<std::string> deafTo; ///< Lines that begin so are not taken: who asks is gone.
+    std::string halt; ///< Why nothing more may be sent.
+    std::optional<std::pair<std::string, std::function<void()>>> during; ///< What happens when a line that begins so is said.
     std::unique_ptr<Mover> gate;
 
     explicit Bench(const std::function<void(Imitated&)>& amiss = {}) {
         if (amiss) {
             amiss(*arm);
         }
-        gate = std::make_unique<Mover>(std::make_unique<ImitatedPort>(arm), [this](const std::string& line) { said.push_back(line); return !(deafTo && line.starts_with(*deafTo)); }, [this] { return arm->now; });
+        gate = std::make_unique<Mover>(std::make_unique<ImitatedPort>(arm), [this](const std::string& line) { said.push_back(line); if (during && line.starts_with(during->first)) { during->second(); } return !(deafTo && line.starts_with(*deafTo)); }, [this] { return halt; }, [this] { return arm->now; });
     }
     /// Time goes by, the program that asks being there or not.
     void wait(std::chrono::milliseconds time, bool alive = true) {
@@ -345,6 +347,36 @@ const speclab::Register stopsUnasked{"What moves an arm stops it when it is aske
             talks.wait(1s);
             talks.stopped("unasked", "an error");
         })
+        .Then("what goes amiss while the arm says where it is, just before a move, or a silence that gets too long then, is seen before the move is sent", [] {
+            for (const bool silent : {false, true}) {
+                Bench bench;
+                bench.gate->heard("arm pen");
+                bench.during.emplace("sending M895", [&bench, silent] {
+                    if (silent) {
+                        bench.arm->now += 1100ms;
+                    } else {
+                        bench.halt = "the program was told to end";
+                    }
+                });
+                bench.gate->heard("go -8.11 315 12.05");
+                bench.stopped(silent ? "silent for too long" : "told to end", "between the question and the move");
+                Assertions::assertEqual(std::size_t{0}, bench.arm->moves());
+            }
+        })
+        .Then("an arm whose sensors say that it is out of the box, by however little, is stopped, at rest and on its way", [] {
+            for (const bool moves : {false, true}) {
+                Bench bench{[](Imitated& arm) { arm.at = arm.asked = arm.from = {0.0, 300.0, 0.0}; }};
+                bench.gate->heard("arm pen");
+                Assertions::require(bench.gate->armed(), "it is armed at the edge: {}", bench.last());
+                if (moves) {
+                    bench.gate->heard("go 0 304 0");
+                    Assertions::require(bench.gate->moving(), "and goes along it");
+                }
+                bench.arm->push = {0.0, 0.0, -0.5};
+                bench.wait(2s);
+                bench.stopped("out of the box", moves ? "on its way" : "at rest");
+            }
+        })
         .Then("once a line it says is not taken, no move is sent, be it already asked; an arm that was armed is stopped", [] {
             for (const std::string_view line : {"sending G1", "sending M895", "armed"}) {
                 Bench deaf;
@@ -437,6 +469,27 @@ private:
 
 const speclab::Register throughAPort{"Through a serial port, the program that moves an arm stops it when it is told to end, or the one that asks is gone, silent or deaf", "mover,integration", [] {
     return speclab::Test("ARM-MOVE-004")
+        .Then("a stop written right behind a move keeps that move from being sent", [] {
+            const Terminal arm;
+            std::array<int, 2> asks{};
+            std::array<int, 2> says{};
+            Assertions::require(::pipe2(asks.data(), O_CLOEXEC) == 0 && ::pipe2(says.data(), O_CLOEXEC) == 0, "pipes must open");
+            auto port = openPort(arm.port());
+            Assertions::require(port.has_value(), "the port must open");
+            {
+                std::jthread program{[&] { serve(std::move(*port), asks[0], says[1]); }};
+                const auto ask = [&](std::string_view lines) { static_cast<void>(::write(asks[1], lines.data(), lines.size())); };
+                ask("arm pen\n");
+                Assertions::require(arm.receives("M895\n"), "it is armed");
+                std::this_thread::sleep_for(100ms);
+                ask("go 0 304 10\nstop\n");
+                Assertions::require(arm.receives("M410\n"), "it stops");
+            }
+            Assertions::assertTrue(!arm.received().contains("G1"), "and never went");
+            for (const int file : {asks[0], asks[1], says[0], says[1]}) {
+                ::close(file);
+            }
+        })
         .Then("the lines that reach the port are the questions, one move and the stop, which is the last; and the port is then free", [] {
             for (const std::string_view how : {"gone", "silent", "deaf", "endless", "ended"}) {
                 const Terminal arm;

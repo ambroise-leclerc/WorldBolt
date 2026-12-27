@@ -166,20 +166,17 @@ public:
     using Clock = std::chrono::steady_clock;
     using Say = std::function<bool(const std::string&)>; ///< False when the line was not taken: nobody listens, and the arm is stopped.
 
-    Mover(std::unique_ptr<Port> port, Say say, std::function<Clock::time_point()> now = [] { return Clock::now(); })
-        : port_{std::move(port)}, say_{std::move(say)}, now_{std::move(now)}, heard_{now_()} {}
+    /// Why the arm must not be sent anything more, or nothing. It is asked before each line that is sent, the move above all: what
+    /// happens while the arm answers a question is seen before the next.
+    using Amiss = std::function<std::string()>;
+
+    Mover(std::unique_ptr<Port> port, Say say, Amiss amiss = [] { return std::string{}; }, std::function<Clock::time_point()> now = [] { return Clock::now(); })
+        : port_{std::move(port)}, say_{std::move(say)}, amiss_{std::move(amiss)}, now_{std::move(now)}, heard_{now_()} {}
 
     /// A line of the program that asks.
     void heard(std::string_view line) {
-        if (over_) {
-            return;
-        }
-        if (deaf()) {
-            return;
-        }
         // What it said before it fell silent for too long is not acted on.
-        if (now_() - heard_ > Limits::silence) {
-            stop("the program that asks was silent for too long");
+        if (halted()) {
             return;
         }
         heard_ = now_();
@@ -199,13 +196,7 @@ public:
 
     /// Looks at the arm when it is time to, and at the silence of the program that asks. To be called often.
     void tick() {
-        if (deaf()) {
-            return;
-        }
-        if (!over_ && now_() - heard_ > Limits::silence) {
-            stop("the program that asks was silent for too long");
-        }
-        if (over_ || !armed_ || now_() < look_) {
+        if (halted() || !armed_ || now_() < look_) {
             return;
         }
         const auto at = sensed();
@@ -274,10 +265,17 @@ public:
 private:
     void tell(const std::string& line) { listened_ = say_(line) && listened_; }
 
-    /// Nobody listens to what it says any more: it stopped.
-    [[nodiscard]] bool deaf() {
+    /// Whether nothing more may be sent: it stopped, or does now.
+    [[nodiscard]] bool halted() {
+        if (over_) {
+            return true;
+        }
         if (!listened_) {
             stop("the program that asks does not listen");
+        } else if (const std::string why = amiss_(); !why.empty()) {
+            stop(why);
+        } else if (now_() - heard_ > Limits::silence) {
+            stop("the program that asks was silent for too long");
         }
         return over_;
     }
@@ -416,7 +414,7 @@ private:
             return;
         }
         tell("sending " + step->words());
-        if (deaf()) { // the last thing that is looked at before a move
+        if (halted()) { // the last thing that is looked at before a move
             return;
         }
         left_ = now_();
@@ -446,6 +444,9 @@ private:
         const auto at = said->size() == 1 ? placeIn(said->front()) : std::nullopt;
         if (!at) {
             stop("the arm did not say where it is in a way that is understood");
+        } else if (armed_ && !Limits::holds(*at)) {
+            stop(std::format("the arm is out of the box, at X{:.2f} Y{:.2f} Z{:.2f}", at->x, at->y, at->z));
+            return std::nullopt;
         }
         return at;
     }
@@ -464,7 +465,7 @@ private:
 
     /// Nothing but "wait" may have come since the last answer.
     [[nodiscard]] bool quiet() {
-        if (deaf()) {
+        if (halted()) {
             return false;
         }
         for (int lines = 0; lines <= mostLines; ++lines) {
@@ -520,6 +521,7 @@ private:
 
     std::unique_ptr<Port> port_;
     Say say_;
+    Amiss amiss_;
     std::function<Clock::time_point()> now_;
     Clock::time_point heard_; ///< When the program that asks last said something.
     Clock::time_point look_;  ///< When to look at the arm next.
@@ -533,7 +535,7 @@ private:
 };
 
 /// Joins a gate to the program that asks, which writes lines to `in` and reads them from `out`, until the gate is over. The end of
-/// `in`, a line without end, an `out` that takes nothing more, and the signals that end a program stop it.
+/// `in`, too much at once, an `out` that takes nothing more, and the signals that end a program stop it.
 void serve(std::unique_ptr<Port> port, int in, int out);
 
 } // namespace worldbolt::mover
