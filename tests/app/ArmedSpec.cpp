@@ -11,7 +11,9 @@ import std;
 import speclab;
 import worldbolt.core;
 import worldbolt.arm;
+import worldbolt.app.arm;
 import worldbolt.app.armed;
+import worldbolt.app.realarm;
 
 #include "../TempFile.hpp"
 
@@ -245,6 +247,145 @@ const speclab::Register armedByAPerson{"An arm is armed in the window by what a 
                 Assertions::require(bench.arm.go("up").has_value() && comes([&] { const std::lock_guard lock{bench.script->mutex}; return bench.script->left; }), "the way to it is let go of, which stops it");
                 bench.script->end();
             });
+        })
+        .Execute();
+}};
+
+/// An arm that is only read, whose sensors are where a scenario puts them.
+struct Standing {
+    std::atomic<double> height{10.0};
+    std::atomic<bool> mute{false};
+    std::atomic<int> opened{0};
+};
+
+class StandingLink final : public ArmLink {
+public:
+    explicit StandingLink(Standing& arm) : arm_{arm} {}
+    [[nodiscard]] Result<void> ask(ArmQuestion question) override {
+        switch (question) {
+        case ArmQuestion::Position: lines_ = {"X:0.00 Y:300.00 Z:10.00 E:0.00", "DEXARM Theta A:1 B:2 C:3", "ok"}; break;
+        case ArmQuestion::Firmware: lines_ = {"Firmware V2.4.4", "ok"}; break;
+        case ArmQuestion::Hardware: lines_ = {"Hardware V3.2", "ok"}; break;
+        case ArmQuestion::Module: lines_ = {"The current module is PEN", "ok"}; break;
+        case ArmQuestion::Sensors: lines_ = arm_.mute ? std::deque<std::string>{} : std::deque<std::string>{std::format("X:0.00 Y:300.00 Z:{:.2f}", arm_.height.load()), "ok"}; break;
+        }
+        return {};
+    }
+    [[nodiscard]] Result<std::optional<std::string>> line(std::chrono::milliseconds) override {
+        if (lines_.empty()) {
+            return std::nullopt;
+        }
+        std::string next = lines_.front();
+        lines_.pop_front();
+        return next;
+    }
+    [[nodiscard]] bool midLine() const noexcept override { return false; }
+
+private:
+    Standing& arm_;
+    std::deque<std::string> lines_;
+};
+
+const speclab::Register lookedAtAfterAStop{"An arm that was stopped is asked where it is by itself, once, and one that went on is said to", "app,unit", [] {
+    static constexpr auto wait = 300ms;
+    struct Looked {
+        Bench bench;
+        Standing standing;
+        RealArm real{"/dev/imitated", std::nullopt, [this]() -> Result<ArmReader> {
+                         ++standing.opened;
+                         return ArmReader{std::make_shared<StandingLink>(standing), std::chrono::milliseconds{0}};
+                     }, &bench.arm, wait};
+
+        void stopped(std::string_view said = "stopped: it was asked to; M410 was sent and answered") {
+            bench.armed(false);
+            real.lookAfterStop();
+            Assertions::require(standing.opened == 0, "an arm that is armed is not asked by another");
+            bench.arm.stop("a test");
+            bench.script->say(std::string{said});
+            bench.script->end();
+            bench.over();
+        }
+        /// The page asks, until the reading is over.
+        [[nodiscard]] bool looks() {
+            return comes([&] {
+                real.lookAfterStop();
+                return !real.shown().after.empty();
+            });
+        }
+    };
+    return speclab::Test("APP-ARM-007")
+        .Then("it is asked once, not before its time, and how far it is from where it was just before the stop is said and kept", [] {
+            Looked arm;
+            arm.stopped();
+            const RealArmShown before = arm.real.shown();
+            Assertions::require(before.looksIn.has_value() && !before.last && armBench(before, false, false).told.contains("by itself, in"), "that it will be is said: {}", armBench(before, false, false).told);
+            arm.real.lookAfterStop();
+            Assertions::require(arm.standing.opened == 0, "not before its time");
+            std::this_thread::sleep_for(wait + 100ms);
+            Assertions::require(arm.standing.opened == 0, "nor unless the page asks");
+            arm.standing.height = 10.28;
+            Assertions::require(arm.looks(), "then it is");
+            const RealArmShown after = arm.real.shown();
+            Assertions::require(after.after.contains("0.28 mm from where they were just before it") && !after.armed->cutPower && !after.looksIn && after.last, "{}", after.after);
+            Assertions::assertTrue(armBench(after, false, false).told.contains("0.28 mm") && textOf(arm.bench.record.path()).contains("its sensors were 0.28 mm"), "on its screen and in its record");
+            for (int again = 0; again < 5; ++again) {
+                arm.real.lookAfterStop();
+                std::this_thread::sleep_for(20ms);
+            }
+            Assertions::assertTrue(arm.standing.opened == 1, "and once only");
+        })
+        .Then("one that is found elsewhere went on: its power is to be cut before it is armed again", [] {
+            Looked arm;
+            arm.stopped();
+            arm.standing.height = 8.33;
+            Assertions::require(arm.looks() && arm.real.shown().armed->cutPower && arm.real.shown().armed->stopped.contains("WENT ON"), "it is said: {}", arm.real.shown().armed->stopped);
+            Assertions::require(arm.bench.arm.declare(everything).has_value() && !arm.real.arm() && textOf(arm.bench.record.path()).contains("THE ARM WENT ON AFTER THE STOP"), "it is not armed, and that is kept");
+            arm.bench.arm.powerCut();
+            Assertions::assertTrue(arm.real.arm().has_value() && arm.real.shown().after.empty(), "until a person cut it; a new run says nothing of the one before");
+            arm.bench.script->end();
+        })
+        .Then("one that does not say where it is is not said to stand still, and one whose power is to be cut is asked nothing", [] {
+            Looked arm;
+            arm.stopped();
+            arm.standing.mute = true;
+            Assertions::require(arm.looks() && arm.real.shown().after.contains("that it stands still is not known") && armBench(arm.real.shown(), false, false).step == 0, "{}", arm.real.shown().after);
+
+            Looked cut;
+            cut.stopped("stopped: it was asked to; M410 WAS SENT, and that it was answered IS NOT KNOWN, cut the power");
+            std::this_thread::sleep_for(wait + 100ms);
+            cut.real.lookAfterStop();
+            cut.bench.arm.powerCut();
+            cut.real.lookAfterStop();
+            Assertions::assertTrue(cut.standing.opened == 0 && !cut.real.shown().looksIn && !cut.real.shown().reading, "neither before nor after its power is cut");
+        })
+        .Then("pages that ask at the same time have it asked once", [] {
+            std::array<Looked, 20> arms;
+            for (Looked& arm : arms) {
+                arm.stopped();
+            }
+            std::this_thread::sleep_for(wait);
+            for (Looked& arm : arms) {
+                std::barrier together{8};
+                {
+                    std::vector<std::jthread> pages;
+                    for (int page = 0; page < 8; ++page) {
+                        pages.emplace_back([&] {
+                            together.arrive_and_wait();
+                            for (int again = 0; again < 200; ++again) {
+                                arm.real.lookAfterStop();
+                            }
+                        });
+                    }
+                }
+                Assertions::require(arm.looks() && arm.standing.opened == 1, "it was asked {} times", arm.standing.opened.load());
+            }
+        })
+        .Then("a reading that a person asks meanwhile does not take its place", [] {
+            Looked arm;
+            arm.stopped();
+            Assertions::require(arm.real.read() && comes([&] { return !arm.real.shown().reading; }) && arm.real.shown().after.empty() && arm.real.shown().looksIn, "it is read, and still will be");
+            Assertions::require(armBench(arm.real.shown(), false, false).told.contains("tick what you see"), "what the person is to do now is not hidden by it");
+            Assertions::assertTrue(arm.looks() && arm.standing.opened == 2, "it is asked again at its time");
         })
         .Execute();
 }};
