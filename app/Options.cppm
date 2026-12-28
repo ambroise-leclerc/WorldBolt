@@ -123,6 +123,9 @@ struct Options {
     std::filesystem::path armProgram;        ///< The program that moves that arm (worldbolt-arm), which the window may start when a person arms it. Empty: it cannot be armed.
     std::filesystem::path armRecord;         ///< The file everything said to and by that program is added to.
     std::optional<std::string> armWouldGo{}; ///< Print the moves that would lead the arm there, which are not sent, then stop; with --view, show them.
+    std::filesystem::path measureCard;       ///< The camera that sees two printed cards: measure how far one goes, then stop (ADR-027).
+    double cardSide{0.0};                    ///< Millimetres between two neighbouring discs of a card, as they were measured on the paper.
+    std::uint64_t cardSeconds{3};            ///< How long each measure looks.
     std::filesystem::path weightsInfo; ///< Print what this weights file holds, then stop.
     /// Score the video model of this weights file on clips of the source, in its latent space, then stop.
     std::filesystem::path videoAhead;
@@ -352,6 +355,13 @@ constexpr std::string_view usage =
     "  --arm-would-go X,Y,Z        print the moves that would lead the arm there, in millimetres, from\n"
     "                              where it says it is with --read-arm, from its origin without. None is\n"
     "                              sent\n"
+    "  --measure-card DEVICE       measure with a camera, such as /dev/video0, how far a printed card went\n"
+    "                              between two moments, beside a second card that stays. You say when, in\n"
+    "                              the terminal. No image is kept, and nothing is sent to an arm. The\n"
+    "                              sheet to print is docs/bench/measuring-cards.svg\n"
+    "  --card-side MM              what you measured on the paper between the middles of two neighbouring\n"
+    "                              discs, from 5 to 200: 20 when the printer changed nothing\n"
+    "  --card-seconds N            how long each measure looks, from 1 to 600 (default: 3)\n"
     "  --weights-info FILE         print what a safetensors file holds, from its header alone: its\n"
     "                              tensors, their element types and what the engine reads of them\n"
     "  --encoder-info FILE         print what the image encoder of a safetensors file is, what it asks of\n"
@@ -506,6 +516,27 @@ template <typename Integer>
                 return fail(ErrorCode::InvalidArgument, std::format("{} needs a file", argument));
             }
             (argument == "--arm-program" ? options.armProgram : options.armRecord) = *text;
+        } else if (argument == "--measure-card") {
+            const auto text = value();
+            if (!text) { return std::unexpected(text.error()); }
+            if (text->empty()) {
+                return fail(ErrorCode::InvalidArgument, "--measure-card needs the device of a camera, such as /dev/video0: none is looked for");
+            }
+            options.measureCard = *text;
+        } else if (argument == "--card-side") {
+            const auto text = value();
+            if (!text) { return std::unexpected(text.error()); }
+            const auto [end, wrong] = std::from_chars(text->data(), text->data() + text->size(), options.cardSide);
+            if (wrong != std::errc{} || end != text->data() + text->size() || !(options.cardSide >= 5.0 && options.cardSide <= 200.0)) {
+                return fail(ErrorCode::InvalidArgument, std::format("--card-side needs what was measured on the paper, in millimetres from 5 to 200, not '{}'", *text));
+            }
+        } else if (argument == "--card-seconds") {
+            const auto text = value();
+            if (!text) { return std::unexpected(text.error()); }
+            const auto [end, wrong] = std::from_chars(text->data(), text->data() + text->size(), options.cardSeconds);
+            if (wrong != std::errc{} || end != text->data() + text->size() || options.cardSeconds < 1 || options.cardSeconds > 600) {
+                return fail(ErrorCode::InvalidArgument, std::format("--card-seconds needs a whole number from 1 to 600, not '{}'", *text));
+            }
         } else if (argument == "--arm-would-go") {
             const auto text = value();
             if (!text) { return std::unexpected(text.error()); }
@@ -1112,6 +1143,11 @@ template <typename Integer>
     }
     if (!options.view && (!options.readArm.empty() || options.armWouldGo) && arguments.size() != (!options.readArm.empty() && options.armWouldGo ? 4U : 2U)) {
         return fail(ErrorCode::InvalidArgument, "--read-arm DEVICE and --arm-would-go X,Y,Z are used alone, together, or with --view: no session reaches a real arm");
+    }
+    if (const bool seconds = std::ranges::contains(arguments, std::string_view{"--card-seconds"}); !options.measureCard.empty() || options.cardSide > 0.0 || seconds) {
+        if (options.measureCard.empty() || options.cardSide == 0.0 || arguments.size() != (seconds ? 6U : 4U)) {
+            return fail(ErrorCode::InvalidArgument, "--measure-card DEVICE and --card-side MM are used together, with --card-seconds N or alone: the side is what a person measured on the paper, and none is supposed");
+        }
     }
     if (!options.weightsInfo.empty() && arguments.size() != 2) {
         return fail(ErrorCode::InvalidArgument, "--weights-info FILE is used alone");

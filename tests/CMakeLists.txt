@@ -50,6 +50,8 @@ worldbolt_add_spec(compute_spec
 worldbolt_add_spec(recording_spec recording/RecordingSpec.cpp)
 worldbolt_add_spec(sources_spec sources/SourcesSpec.cpp sources/NiftiSpec.cpp sources/MetaImageSpec.cpp sources/InflateSpec.cpp sources/DicomSpec.cpp sources/PngSpec.cpp
     sources/SimulatedSpec.cpp sources/CameraSpec.cpp)
+worldbolt_add_spec(card_spec card/CardSpec.cpp)
+target_compile_definitions(card_spec PRIVATE WORLDBOLT_CARDS_SHEET="${PROJECT_SOURCE_DIR}/docs/bench/measuring-cards.svg")
 worldbolt_add_spec(models_spec models/ModelsSpec.cpp models/FilterSpec.cpp models/LearnedSpec.cpp models/VisionSpec.cpp models/VideoSpec.cpp models/TermsSpec.cpp)
 target_compile_definitions(models_spec PRIVATE WORLDBOLT_MODELS_DIR="${PROJECT_SOURCE_DIR}/models"
                                              WORLDBOLT_FETCHED_WEIGHTS_DIR="${PROJECT_SOURCE_DIR}/.cache/weights")
@@ -68,7 +70,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 
 if(WORLDBOLT_BUILD_APP)
-    worldbolt_add_spec(app_spec app/OptionsSpec.cpp app/ProbeSpec.cpp app/ArmSpec.cpp app/ArmedSpec.cpp app/WorkbenchSpec.cpp app/ShownSpec.cpp app/ConductorSpec.cpp app/PlacesSpec.cpp app/MachineViewSpec.cpp app/DevicesSpec.cpp app/RunSpec.cpp app/TrainSpec.cpp app/LoopSpec.cpp app/LatentsSpec.cpp app/LatentViewSpec.cpp app/TrainingWatchSpec.cpp app/ExplainedSpec.cpp app/ModelViewSpec.cpp app/EncoderSpec.cpp app/VideoAheadSpec.cpp app/VideoViewSpec.cpp app/ExperimentSpec.cpp app/GuidedPathSpec.cpp app/SessionSceneSpec.cpp app/SessionGraphSpec.cpp app/PageSpec.cpp app/DatasetSpec.cpp app/ExperimentViewSpec.cpp app/ComparedSpec.cpp app/TermsSpec.cpp app/EventsReadSpec.cpp app/EventsViewSpec.cpp app/LinksViewSpec.cpp app/GraphViewSpec.cpp app/ErrorPlacesSpec.cpp)
+    worldbolt_add_spec(app_spec app/OptionsSpec.cpp app/ProbeSpec.cpp app/ArmSpec.cpp app/ArmedSpec.cpp app/CardSpec.cpp app/WorkbenchSpec.cpp app/ShownSpec.cpp app/ConductorSpec.cpp app/PlacesSpec.cpp app/MachineViewSpec.cpp app/DevicesSpec.cpp app/RunSpec.cpp app/TrainSpec.cpp app/LoopSpec.cpp app/LatentsSpec.cpp app/LatentViewSpec.cpp app/TrainingWatchSpec.cpp app/ExplainedSpec.cpp app/ModelViewSpec.cpp app/EncoderSpec.cpp app/VideoAheadSpec.cpp app/VideoViewSpec.cpp app/ExperimentSpec.cpp app/GuidedPathSpec.cpp app/SessionSceneSpec.cpp app/SessionGraphSpec.cpp app/PageSpec.cpp app/DatasetSpec.cpp app/ExperimentViewSpec.cpp app/ComparedSpec.cpp app/TermsSpec.cpp app/EventsReadSpec.cpp app/EventsViewSpec.cpp app/LinksViewSpec.cpp app/GraphViewSpec.cpp app/ErrorPlacesSpec.cpp)
     target_link_libraries(app_spec PRIVATE worldbolt_app_support)
     target_compile_definitions(app_spec PRIVATE WORLDBOLT_MODELS_DIR="${PROJECT_SOURCE_DIR}/models" WORLDBOLT_APP_DIR="${PROJECT_SOURCE_DIR}/app")
     if(TARGET imitated_arm)

@@ -120,6 +120,7 @@ flowchart TB
 | `worldbolt.sources.metaimage` | A source that reads a MetaImage file frame by frame: elements that follow a header of text, compressed or not (ADR-019) | core, sources, sources.inflate |
 | `worldbolt.sources.png` | A source that reads a PNG image, or a folder of them as a series; greys only (ADR-023) | core, sources, sources.inflate |
 | `worldbolt.sources.camera` | A camera joined to the machine as a stream: the newest image, its greys, its own numbers and times. The interface of the kernel is behind one function, in a file of its own; a build for another system refuses (ADR-024) It says when each image was taken and how many were missed | core, sources |
+| `worldbolt.card` | Finds printed cards in a grey image, and tells in millimetres how far one went between two images (ADR-027). It opens no camera and knows no arm | core |
 | `worldbolt.sources.inflate` | The decoder of the zlib format, for compressed MetaImage files and PNG images; it only reads (ADR-019, ADR-023) | core |
 | `worldbolt.models.vision` | An image encoder made of the blocks of a transformer, assembled from bricks under the names its publisher gave its tensors, those of DINOv2 or those of BEiT, whose attentions add a number for two places apart: not a world model, the model the operations of a transformer enter the engine for | core, compute, models.transformer |
 | `worldbolt.models.video` | A video encoder made of the same blocks, whose attentions are told the time, the row and the column of their tokens by turning queries and keys, and its predictor, which gives the tokens of places that were not seen from those of places that were: a world model of the latent space, whose predictions are no images and which is not scored as a `WorldModel` | core, compute, models.transformer |
@@ -137,6 +138,7 @@ flowchart TB
 | `worldbolt.app.engine` | Prepares a learned model for the machine: its program, the plan of each backend allowed, a measured step on each when the choice is the workshop's | core, compute, models, models.learned, options |
 | `worldbolt.app.probe` | The text of `worldbolt --probe` | core, compute |
 | `worldbolt.app.arm` | What one reading of a real arm gave, and the text of `worldbolt --read-arm` and `--arm-would-go` | core, arm |
+| `worldbolt.app.card` | The text of `worldbolt --measure-card`: measures when a person asks, and says none when the still card moved | core, sources.camera, card |
 | `worldbolt.app.workbench` | A session driven step by step, each step as 8-bit images | library, options |
 | `Interface.cpp` | Adapts a workbench to the interface boundary | workbench, `InterfaceBridge.hpp` |
 | `InterfaceServer.cpp` | Serves the page and its three functions | WebFront, `InterfaceBridge.hpp` |

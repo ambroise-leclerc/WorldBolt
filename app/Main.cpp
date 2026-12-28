@@ -20,6 +20,8 @@ import worldbolt.app.engine;
 import worldbolt.app.run;
 import worldbolt.app.probe;
 import worldbolt.app.arm;
+import worldbolt.app.card;
+import worldbolt.sources.camera;
 import worldbolt.arm;
 import worldbolt.app.experiment;
 import worldbolt.app.encoder;
@@ -140,6 +142,14 @@ int main(int argc, char** argv) {
     }
     if (!options->view && (!options->readArm.empty() || options->armWouldGo)) {
         return runArm(*options);
+    }
+    if (!options->measureCard.empty()) {
+        const auto camera = worldbolt::openCamera(options->measureCard);
+        if (!camera) {
+            return report(camera.error());
+        }
+        const auto measured = worldbolt::app::runCards(**camera, options->cardSide, static_cast<double>(options->cardSeconds), std::cin, std::cout);
+        return measured ? 0 : report(measured.error());
     }
     if (!options->weightsInfo.empty()) {
         const auto report = worldbolt::app::weightsReport(options->weightsInfo);

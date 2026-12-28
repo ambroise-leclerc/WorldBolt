@@ -644,7 +644,7 @@ struct ExperimentRead {
             return fail(ErrorCode::InvalidArgument, "--save-experiment is not used with --experiment: the experiment is already a file");
         }
         // What runs no session of the experiment, or one whose figures nothing would compare, is not said beside it.
-        if (argument == "--probe" || argument == "--probe-read" || argument == "--weights-info" || argument == "--read-arm" || argument == "--arm-program" || argument == "--arm-record" || argument == "--arm-would-go" || argument == "--encoder-info" || argument == "--encoder-heads" || argument == "--encoder-video" || argument == "--video-ahead" ||
+        if (argument == "--probe" || argument == "--probe-read" || argument == "--weights-info" || argument == "--read-arm" || argument == "--arm-program" || argument == "--arm-record" || argument == "--arm-would-go" || argument == "--measure-card" || argument == "--card-side" || argument == "--card-seconds" || argument == "--encoder-info" || argument == "--encoder-heads" || argument == "--encoder-video" || argument == "--video-ahead" ||
             argument == "--ui" || argument == "--no-browser") {
             return fail(ErrorCode::InvalidArgument, std::format("{} is not used with --experiment: an experiment is run to its end, or shown in the native window", argument));
         }

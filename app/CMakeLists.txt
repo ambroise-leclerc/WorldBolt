@@ -14,6 +14,7 @@ target_sources(worldbolt_app_support
             Engine.cppm
             Probe.cppm
             Arm.cppm
+            Card.cppm
             Encoder.cppm
             VideoAhead.cppm
             EventsRead.cppm
