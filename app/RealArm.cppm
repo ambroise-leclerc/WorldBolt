@@ -20,6 +20,8 @@ import worldbolt.arm;
 import worldbolt.compute.vulkan.backend;
 import worldbolt.app.arm;
 import worldbolt.app.armed;
+import worldbolt.app.cardwatch;
+import worldbolt.card;
 import worldbolt.app.shown;
 import worldbolt.app.devices;
 
@@ -36,6 +38,8 @@ struct RealArmShown {
     std::optional<ArmedShown> armed{}; ///< What the program that moves it says, when one was named.
     std::optional<double> looksIn{};   ///< It was stopped, and is asked where it is, by itself, in so many seconds.
     std::string after{};               ///< What that reading found, in words, or nothing.
+    std::vector<ArmMade> made{};       ///< The moves of its last run.
+    std::optional<CardWatchShown> camera{}; ///< The camera that watches it, when one was named.
 
     [[nodiscard]] bool live() const noexcept { return armed && armed->live(); }
 };
@@ -65,6 +69,9 @@ public:
 
     [[nodiscard]] ArmedArm* moves() const noexcept { return armed_; }
 
+    /// A camera that watches it, told before anything is shown of it.
+    void watchedBy(const CardWatch& camera) noexcept { camera_ = &camera; }
+
     /// Arms it, by the program that moves it. Not while it is read: its port is for one alone.
     [[nodiscard]] Result<void> arm() {
         const std::lock_guard asking{asking_};
@@ -73,6 +80,9 @@ public:
         }
         if (shown().reading) {
             return fail(ErrorCode::InvalidArgument, "the real arm is being read: it is armed after that");
+        }
+        if (const auto now = shown(); now.camera && now.camera->measuring) {
+            return fail(ErrorCode::InvalidArgument, "the camera still measures the last move: a run that begins would leave it without a measure");
         }
         auto armed = armed_->arm();
         if (armed) {
@@ -155,9 +165,13 @@ public:
         RealArmShown now = shown_;
         if (armed_ != nullptr) {
             now.armed = armed_->shown();
+            now.made = armed_->made();
             if (due(*now.armed) && !now.reading) {
                 now.looksIn = std::max(std::chrono::duration<double>(wait_).count() - now.armed->secondsOver, 0.0);
             }
+        }
+        if (camera_ != nullptr) {
+            now.camera = camera_->shown();
         }
         if (now.last) {
             now.secondsAgo = std::chrono::duration<double>(std::chrono::steady_clock::now() - since_).count();
@@ -168,6 +182,7 @@ public:
 private:
     Opens opens_;
     ArmedArm* armed_;
+    const CardWatch* camera_{nullptr};
     std::chrono::milliseconds wait_;
     std::atomic<std::uint64_t> looked_{0}; ///< The last run after which it was asked where it is.
     std::mutex asking_;
@@ -288,6 +303,7 @@ struct ArmBench {
     std::string way;   ///< "Up, 4 mm", while it moves.
     std::string made;  ///< "1.4 mm made, 4.0 asked": the first by its sensors.
     double part{0.0};  ///< The first over the second, from 0 to 1.
+    std::vector<std::array<std::string, 5>> moves; ///< The last three of the run, the last one first: its way, then what was asked, what the arm says, what the camera saw and how far apart those two are.
     std::string each;  ///< The length of each move that is offered.
     std::vector<ArmBenchControl> controls;
 };
@@ -312,6 +328,23 @@ struct ArmBench {
     return std::nullopt;
 }
 
+/// The word of a move on its button, and the axis it goes along.
+struct ArmWayNamed {
+    std::string_view id;
+    std::string_view label;
+    char axis;
+};
+inline constexpr std::array<ArmWayNamed, 6> armWaysNamed{{{"up", "Up", 'Z'}, {"down", "Down", 'Z'}, {"away", "Away", 'Y'}, {"back", "Towards", 'Y'}, {"plus", "To +X", 'X'}, {"minus", "To -X", 'X'}}};
+
+/// What the camera saw of a move, or nothing when it did not say yet.
+[[nodiscard]] const CardMove* seenOf(const RealArmShown& arm, std::uint64_t number) {
+    if (!arm.camera) {
+        return nullptr;
+    }
+    const auto found = std::ranges::find(arm.camera->moves, number, &CardMove::number);
+    return found != arm.camera->moves.end() ? &*found : nullptr;
+}
+
 /// The screen of an arm that a program can move. `paused` and `over` are those of the session, without which it is not armed.
 [[nodiscard]] ArmBench armBench(const RealArmShown& arm, bool paused, bool over) {
     ArmBench bench;
@@ -323,6 +356,15 @@ struct ArmBench {
         std::transform(said.begin() + 1, said.end(), said.begin() + 1, [](unsigned char letter) { return static_cast<char>(std::tolower(letter)); });
         return said;
     };
+    // Its last moves, and what the camera saw of them.
+    const bool measuring = arm.camera && arm.camera->measuring;
+    const auto told = [](double value) { return std::format("{:.2f}", value); };
+    for (const ArmMade& move : arm.made | std::views::reverse | std::views::take(3)) {
+        const CardMove* const seen = seenOf(arm, move.number);
+        const bool saw = seen != nullptr && seen->way;
+        bench.moves.push_back({std::string{std::ranges::find(armWaysNamed, move.way, &ArmWayNamed::id)->label}, told(move.wanted()), told(move.far()), saw ? told(seen->way->far()) : "-",
+                               saw ? told(std::abs(seen->way->far() - move.far())) : "-"});
+    }
     bench.live = armed.live();
     bench.alert = !bench.live && armed.cutPower;
     bench.state = bench.alert ? "CUT ITS POWER" : bench.live ? sentence(armedInWords(armed.is)) : "Not armed";
@@ -332,6 +374,16 @@ struct ArmBench {
             shows(*armed.place);
             bench.place = armed.is == ArmedIs::Moving ? "By its sensors: up to 2 mm off its target at the end." : "By its sensors.";
         }
+        if (arm.camera && !arm.made.empty() && armed.is == ArmedIs::Armed) {
+            // What was asked, what the arm says and what the camera saw, side by side: the figures of its place are beside its moves.
+            const auto& [way, wanted, far, saw, between] = bench.moves.front();
+            const CardMove* const seen = seenOf(arm, arm.made.back().number);
+            bench.axes = {{"Asked", wanted}, {"Arm", far}, {"Camera", saw}};
+            bench.place = measuring ? std::format("{}: the camera measures.", way)
+                          : seen == nullptr ? std::format("{}: the camera said nothing of it.", way)
+                          : seen->way ? std::format("{}: the lengths differ by {} mm; directions are not compared.", way, between)
+                                      : std::format("{}: not measured {}.", way, seen->amiss);
+        }
         const double seconds = armWayMillimetres / (ArmLimits::feed / 60.0);
         const std::string last = armed.last.empty() ? "" : std::format("Last move: {}. ", armed.last);
         switch (armed.is) {
@@ -340,20 +392,14 @@ struct ArmBench {
             bench.told = std::format("It takes about {:.0f} s: look at the arm. If it goes elsewhere, goes on or makes a noise, cut its power.", seconds);
             break;
         case ArmedIs::Stopping: bench.told = "It is being stopped. Wait: this screen will say whether the arm answered."; break;
-        default: bench.told = last + std::format("A hand on the power switch: ask one move, and wait until it is over, about {:.0f} s.", seconds);
+        default: bench.told = measuring ? "The arm arrived. The camera measures how far it went." : arm.camera ? "A hand on the power switch: ask one move. The camera measures it by itself." : last + std::format("A hand on the power switch: ask one move, and wait until it is over, about {:.0f} s.", seconds);
         }
         if (armed.place) {
-            struct Named {
-                std::string_view id;
-                std::string_view label;
-                char axis;
-            };
-            constexpr std::array<Named, 6> names{{{"up", "Up", 'Z'}, {"down", "Down", 'Z'}, {"away", "Away", 'Y'}, {"back", "Towards", 'Y'}, {"plus", "To +X", 'X'}, {"minus", "To -X", 'X'}}};
             for (const ArmWay& way : waysFrom(armed.toward.value_or(*armed.place))) {
-                const Named& named = *std::ranges::find(names, way.id, &Named::id);
+                const ArmWayNamed& named = *std::ranges::find(armWaysNamed, way.id, &ArmWayNamed::id);
                 const double end = named.axis == 'X' ? way.to.x : named.axis == 'Y' ? way.to.y : way.to.z;
                 bench.controls.push_back({.id = std::format("realarm:go:{}", way.id), .place = std::string{way.id}, .label = std::format("{}\nto {}{:.2f}", named.label, named.axis, end),
-                                          .enabled = armed.is == ArmedIs::Armed && !armed.fresh && way.offered});
+                                          .enabled = armed.is == ArmedIs::Armed && !armed.fresh && way.offered && !measuring});
             }
             bench.each = std::format("{:.0f} mm\neach", armWayMillimetres);
             if (armed.toward && armed.from) {
@@ -414,6 +460,61 @@ struct ArmBench {
     }
     bench.controls.push_back({.id = "realarm:session", .place = "leave", .label = "Show the session", .enabled = !bench.alert});
     return bench;
+}
+
+/// What the camera that watches an arm sees, with its marks ringed, and the place of its image, whose proportions are kept. No image: no place.
+struct CardsDrawing {
+    DeviceDrawing drawing;
+    std::optional<Area> image;
+};
+
+[[nodiscard]] CardsDrawing drawCards(Area where, const CardWatchShown& camera) {
+    using Shape = compute::VulkanBackend::Shape;
+    constexpr float foot = 34.0F;
+    constexpr float pad = 24.0F;
+    CardsDrawing drawn;
+    if (where.width < 200.0F || where.height < 160.0F) {
+        return drawn;
+    }
+    const auto words = [&](std::string text, float top) {
+        drawn.drawing.captions.push_back({.text = std::move(text),
+                                          .x = static_cast<double>(pad / where.width),
+                                          .y = static_cast<double>((top - where.y) / where.height),
+                                          .width = static_cast<double>((where.width - 2.0F * pad) / where.width),
+                                          .height = static_cast<double>(24.0F / where.height),
+                                          .place = CaptionPlace::Told});
+    };
+    if (!camera.image) {
+        words(camera.amiss.empty() ? std::format("The camera {} is being opened.", camera.camera) : std::format("The camera gives no image: {}. It is tried again.", camera.amiss), where.y + 0.4F * where.height);
+        return drawn;
+    }
+    const FrameGeometry geometry = camera.image->geometry;
+    const float wide = static_cast<float>(geometry.width);
+    const float high = static_cast<float>(geometry.height);
+    const float scale = std::min((where.width - 2.0F * pad) / wide, (where.height - foot) / high);
+    const Area image{where.x + pad, where.y, std::floor(scale * wide), std::floor(scale * high)};
+    drawn.image = image;
+    for (const auto& [card, colour] : {std::pair{&camera.image->cards.carried, DeviceColours::commanded}, std::pair{&camera.image->cards.still, 0xFF58A6FFU}}) {
+        if (!*card) {
+            continue;
+        }
+        const auto& marks = (*card)->marks;
+        const double side = std::hypot(marks[1].x - marks[0].x, marks[1].y - marks[0].y);
+        const float radius = scale * static_cast<float>(side * (0.5 * CardShape::mark / CardShape::side)) + 3.0F;
+        for (const CardPoint& mark : marks) {
+            const float x = image.x + scale * (static_cast<float>(mark.x) + 0.5F);
+            const float y = image.y + scale * (static_cast<float>(mark.y) + 0.5F);
+            drawn.drawing.shapes.push_back(Shape{.x0 = x - radius, .y0 = y - radius, .x1 = x + radius, .y1 = y + radius, .radius = radius, .outline = 2.0F, .colour = colour});
+        }
+    }
+    const CardsSeen& cards = camera.image->cards;
+    words(camera.both() ? camera.measuring ? "Both cards are seen: measuring, keep still." : "Both cards are seen: the one that is carried in yellow, the one that stays in blue."
+          : cards.several ? "Two cards of one kind are seen: one with a disc in its middle, and one with a ring."
+          : cards.carried ? "The card that stays, with a ring in its middle, is not seen."
+          : cards.still   ? "The card on the arm, with a disc in its middle, is not seen."
+                          : "No card is seen: put both whole in the image, upright, facing the camera.",
+          image.y + image.height + 8.0F);
+    return drawn;
 }
 
 /// The view of a real arm: on the left from above, what is in front of its base towards the top; on

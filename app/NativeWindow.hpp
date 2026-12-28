@@ -166,6 +166,8 @@ struct Bench {
     std::string way;                                            ///< What goes on, with `made` beside it, and a bar that is `part` full.
     std::string made;
     double part{0.0}; ///< From 0 to 1, scaled by the scene.
+    std::vector<std::string> heads{};              ///< Of the table under its drawing, empty when there is none, and
+    std::vector<std::vector<std::string>> table{}; ///< its lines, three at most.
     std::string each; ///< What stands in the middle of the moves.
     std::string foot; ///< What stays at its foot while nothing is guarded.
     std::string more; ///< What its lines are, which it folds.

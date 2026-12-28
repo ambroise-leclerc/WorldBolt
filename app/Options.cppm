@@ -124,6 +124,7 @@ struct Options {
     std::filesystem::path armRecord;         ///< The file everything said to and by that program is added to.
     std::optional<std::string> armWouldGo{}; ///< Print the moves that would lead the arm there, which are not sent, then stop; with --view, show them.
     std::filesystem::path measureCard;       ///< The camera that sees two printed cards: measure how far one goes, then stop (ADR-027).
+    std::filesystem::path armCamera;         ///< The camera that watches the cards beside a real arm that can be moved.
     double cardSide{0.0};                    ///< Millimetres between two neighbouring discs of a card, as they were measured on the paper.
     std::uint64_t cardSeconds{3};            ///< How long each measure looks.
     std::filesystem::path weightsInfo; ///< Print what this weights file holds, then stop.
@@ -352,6 +353,9 @@ constexpr std::string_view usage =
     "                              the emergency stop. Used with --view, --read-arm and --arm-record\n"
     "  --arm-record FILE           where everything that is asked, sent and received is added, with its\n"
     "                              time: nothing is armed without it\n"
+    "  --arm-camera DEVICE         with it, a camera that watches two printed cards beside the arm: the\n"
+    "                              window shows what it sees, and measures each move by itself. Used with\n"
+    "                              --card-side. No image is kept\n"
     "  --arm-would-go X,Y,Z        print the moves that would lead the arm there, in millimetres, from\n"
     "                              where it says it is with --read-arm, from its origin without. None is\n"
     "                              sent\n"
@@ -523,6 +527,13 @@ template <typename Integer>
                 return fail(ErrorCode::InvalidArgument, "--measure-card needs the device of a camera, such as /dev/video0: none is looked for");
             }
             options.measureCard = *text;
+        } else if (argument == "--arm-camera") {
+            const auto text = value();
+            if (!text) { return std::unexpected(text.error()); }
+            if (text->empty()) {
+                return fail(ErrorCode::InvalidArgument, "--arm-camera needs the device of a camera, such as /dev/video0: none is looked for");
+            }
+            options.armCamera = *text;
         } else if (argument == "--card-side") {
             const auto text = value();
             if (!text) { return std::unexpected(text.error()); }
@@ -1144,7 +1155,13 @@ template <typename Integer>
     if (!options.view && (!options.readArm.empty() || options.armWouldGo) && arguments.size() != (!options.readArm.empty() && options.armWouldGo ? 4U : 2U)) {
         return fail(ErrorCode::InvalidArgument, "--read-arm DEVICE and --arm-would-go X,Y,Z are used alone, together, or with --view: no session reaches a real arm");
     }
-    if (const bool seconds = std::ranges::contains(arguments, std::string_view{"--card-seconds"}); !options.measureCard.empty() || options.cardSide > 0.0 || seconds) {
+    if (!options.armCamera.empty() && (options.armProgram.empty() || options.cardSide == 0.0)) {
+        return fail(ErrorCode::InvalidArgument, "--arm-camera DEVICE is used with --arm-program and --card-side MM: it watches a real arm that the window moves, and the side is what a person measured on the paper");
+    }
+    if (!options.armCamera.empty() && options.source == SourceKind::Camera) {
+        return fail(ErrorCode::InvalidArgument, "--arm-camera is not used with --source camera: the images of a camera go to one or to the other");
+    }
+    if (const bool seconds = std::ranges::contains(arguments, std::string_view{"--card-seconds"}); !options.measureCard.empty() || (options.cardSide > 0.0 && options.armCamera.empty()) || seconds) {
         if (options.measureCard.empty() || options.cardSide == 0.0 || arguments.size() != (seconds ? 6U : 4U)) {
             return fail(ErrorCode::InvalidArgument, "--measure-card DEVICE and --card-side MM are used together, with --card-seconds N or alone: the side is what a person measured on the paper, and none is supposed");
         }

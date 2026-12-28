@@ -163,15 +163,24 @@
         .bench li.now::before { background: var(--accent); border-color: var(--accent); color: var(--deep); }
         .bench .told { display: flex; align-items: center; font-size: 20px; line-height: 1.3; font-weight: 500; min-height: 72px; margin: 0; }
         .bench > .work { background: none; padding: 0; flex: 1; min-height: 0; display: flex; ${over ? "" : "flex-direction: column;"} }
+        .bench .seen { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+        .bench .seen > .stage { flex: 1; }
+        .bench .tabled > table { width: calc(100% - 48px); margin: 0 24px; border-collapse: collapse; background: var(--deep); font-size: 14px; font-variant-numeric: tabular-nums; }
+        .bench .tabled { flex: none; min-height: 118px; background: var(--deep); }
+        .bench .tabled[hidden] { display: none; }
+        .bench th { color: var(--muted); font-weight: 400; }
+        .bench th, .bench td { text-align: right; padding: 3px 8px; }
+        .bench td { border-top: 1px solid var(--line); }
+        .bench th:first-child, .bench td:first-child { text-align: left; }
         .bench .stage > div { font-size: 12.5px; overflow: visible; }
         .bench .stage > .told { display: block; min-height: 0; font-size: 13.5px; }
         .bench .work > .rows { background: var(--deep); padding: 8px 24px; font-size: 13px; flex: none; }
         /* The ground around the card is that of the scene, which is the same. */
-        .bench .does { background: rgb(var(--panel)); box-sizing: border-box; border-radius: 16px; ${over ? "width: 436px; margin: 0 24px 8px 0;" : "margin: 0 12px 8px;"} padding: 16px 18px; display: flex; flex-direction: column; gap: 14px; overflow-y: auto; }
+        .bench .does { overflow-wrap: anywhere; background: rgb(var(--panel)); box-sizing: border-box; border-radius: 16px; ${over ? "width: 436px; margin: 0 24px 8px 0;" : "margin: 0 12px 8px;"} padding: 16px 18px; display: flex; flex-direction: column; gap: 14px; overflow-y: auto; }
         .bench .figures { display: flex; align-items: baseline; justify-content: space-between; margin: 0; color: var(--muted); font-size: 15px; }
         .bench .figures b { margin-left: ${over ? 8 : 4}px; font-size: ${over ? 29 : 20}px; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
         .bench .figures:empty, .bench .where:empty, .bench .way[hidden] { display: none; }
-        .bench .does > .where { margin-top: -12px; font-size: 14px; color: var(--muted); }
+        .bench .does > .where { margin-top: -12px; min-height: 40px; line-height: 20px; font-size: 14px; color: var(--muted); }
         .bench .way { display: grid; grid-template-columns: 1fr auto; gap: 8px; font-size: 15px; font-variant-numeric: tabular-nums; }
         .bench .way > :first-child { color: var(--warn); font-weight: 600; }
         .bench .way > .bar { grid-column: 1 / -1; height: 8px; border-radius: 4px; background: var(--trough); overflow: hidden; }
@@ -523,6 +532,9 @@
     const benchSteps = element("ol");
     const benchTold = element("p", { className: "told", role: "status" });
     const benchStage = element("div", { className: "stage" });
+    const benchTable = element("table");
+    const benchTabled = element("div", { className: "tabled", hidden: true }, benchTable);
+    const benchSeen = element("div", { className: "seen" }, benchStage, benchTabled);
     const benchWhere = element("div", { className: "where" });
     const benchFigures = element("p", { className: "figures" });
     const benchWay = element("span");
@@ -542,7 +554,7 @@
     const benchFoot = element("span", { style: "flex: 1" });
     const bench = element("section", { className: "bench", hidden: true },
         element("header", {}, benchTitle, benchSteps, element("div", { className: "state" }, benchState)), benchTold,
-        element("div", { className: "work" }, over ? benchStage : benchWords, benchDoes),
+        element("div", { className: "work" }, ...(over ? [benchSeen] : [benchWords, benchTabled]), benchDoes),
         benchStatus, benchLimits, element("details", { className: "more" }, benchMore, benchRows), element("footer", {}, benchFoot, benchLeave));
     document.body.append(bench);
     const write = (node, text) => { if (node.textContent !== text) node.textContent = text; };
@@ -586,6 +598,14 @@
             benchFigures.dataset.shown = figured;
             benchFigures.replaceChildren(...figures.map(([name, value]) => element("span", {}, name, element("b", { textContent: value }))),
                                          ...(figures.length ? [element("span", { textContent: figures[0][2] })] : []));
+        }
+        const heads = of("H");
+        const tabled = JSON.stringify([heads, of("L")]);
+        if (benchTable.dataset.shown !== tabled) {
+            benchTable.dataset.shown = tabled;
+            const line = (kind) => (cells) => element("tr", {}, ...cells.map((textContent) => element(kind, { textContent })));
+            benchTable.replaceChildren(...heads.map(line("th")), ...of("L").map(line("td")));
+            benchTabled.hidden = heads.length === 0;
         }
         const [going] = of("P");
         benchGoing.hidden = !going;

@@ -132,7 +132,7 @@ std::string folded(std::string text) {
 }
 
 /// A screen of its own is several lines, each starting with what it is: "T", what it says of itself; "S", a step; "C", something to press or
-/// to tick; "F", a figure that is read first; "P", how far what goes on is; "W", a caption of its drawing; "R", a row.
+/// to tick; "F", a figure that is read first; "H" and "L", the heads and a line of its table; "P", how far what goes on is; "W", a caption of its drawing; "R", a row.
 std::string lines(const Bench& bench) {
     std::string text = std::format("T\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n", folded(bench.title), plain(bench.state), plain(bench.tone), bench.step, plain(bench.told), plain(bench.place), plain(bench.foot), plain(bench.more), plain(bench.drawn),
                                    folded(bench.each));
@@ -141,6 +141,19 @@ std::string lines(const Bench& bench) {
     }
     if (!bench.way.empty()) {
         text += std::format("P\t{}\t{}\t{:.3f}\n", plain(bench.way), plain(bench.made), std::clamp(bench.part, 0.0, 1.0));
+    }
+    const auto cells = [&text](std::string_view kind, const std::vector<std::string>& line) {
+        text += kind;
+        for (const std::string& cell : line) {
+            text += '\t' + plain(cell);
+        }
+        text += '\n';
+    };
+    if (!bench.heads.empty()) {
+        cells("H", bench.heads);
+        for (const std::vector<std::string>& line : bench.table) {
+            cells("L", line);
+        }
     }
     for (const std::string& step : bench.steps) {
         text += "S\t" + plain(step) + '\n';

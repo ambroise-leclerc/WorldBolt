@@ -12,8 +12,8 @@
 // NativeWindow.hpp and after the modules below are imported, by the file that opens the window
 // and by the scenarios of the scene.
 //
-//   std, worldbolt.core, worldbolt.events, worldbolt.sinks, worldbolt.compute.vulkan.backend,
-//   worldbolt.app.options, .engine, .compared, .shown, .devices, .armed, .realarm, .latentview, .videoview, .modelview, .conductor,
+//   std, worldbolt.core, worldbolt.card, worldbolt.compute.tensor, worldbolt.events, worldbolt.sinks, worldbolt.compute.vulkan.backend,
+//   worldbolt.app.options, .engine, .compared, .shown, .devices, .armed, .cardwatch, .realarm, .latentview, .videoview, .modelview, .conductor,
 //   .explained, .guided, .eventsread, .eventsview, .experiment, .experimentview, .graphview, .places, .machineview, .linksview, .train, .trainingwatch
 
 #pragma once
@@ -523,11 +523,17 @@ public:
                             .foot = "Not armed. The emergency stop is the power switch of the arm.",
                             .more = "Everything it said, and what was sent to it",
                             .drawn = "bench"};
+        if (shown.camera || !now.moves.empty()) { // with a camera its place is kept from the start: the image does not shrink at the first move
+            bench.heads = {"Length of the last moves, in mm", "Asked", "Arm", "Camera", "Difference"};
+            for (const auto& line : now.moves) {
+                bench.table.emplace_back(line.begin(), line.end());
+            }
+        }
         bench.steps.assign(ArmBench::steps.begin(), ArmBench::steps.end());
         for (ArmBenchControl& control : now.controls) {
             bench.controls.push_back({.id = std::move(control.id), .place = std::move(control.place), .label = std::move(control.label), .enabled = control.enabled, .check = control.check, .ticked = control.ticked});
         }
-        DeviceDrawing drawn = drawArmBench(drawnIn("bench", {0.0F, 0.0F, 820.0F, 480.0F}), shown);
+        DeviceDrawing drawn = benchDrawing(drawnIn("bench", {0.0F, 0.0F, 820.0F, 480.0F}), shown).drawing;
         for (Caption& caption : drawn.captions) {
             bench.captions.push_back(told(std::move(caption)));
         }
@@ -1133,11 +1139,63 @@ public:
         conductor_.pickPatch(shown->picked == patch ? std::nullopt : patch);
     }
 
+    /// The image of the camera that watches the real arm, held by the card that draws, and where it goes. It is brought there once.
+    struct Watched {
+        std::optional<compute::Tensor> image;
+        std::vector<VulkanBackend::Tile> tiles;
+    };
+    /// Which has the first window for itself with its arm: nothing of the session is then drawn under it. `into` holds what the tiles point to.
+    void watchedImage(const window::View& view, std::uint32_t width, std::uint32_t height, const std::optional<RealArmShown>& arm, Watched& into) const {
+        if (!arm || !arm->camera || !arm->camera->image) {
+            return;
+        }
+        const CardImage& image = *arm->camera->image;
+        const Floating floating = floatingAt("bench");
+        const Area where = floating.width > 0.0F ? floatingPlace(floating, whole(width, height), static_cast<float>(width), static_cast<float>(height)) : whole(width, height);
+        const std::optional<Area> place = benchDrawing(where, *arm).image;
+        if (!view.empty() || !place || place->x < 0.0F || place->y < 0.0F || place->x + place->width > static_cast<float>(width) || place->y + place->height > static_cast<float>(height)) {
+            return;
+        }
+        const auto card = conductor_.card();
+        const std::lock_guard lock{watchedMutex_};
+        if (watchedNumber_ != image.number || watchedBy_ != card) {
+            auto readable = compute::Tensor::fromFloats({image.geometry.height, image.geometry.width}, image.greys);
+            auto placed = readable ? card->place(std::move(*readable)) : std::move(readable);
+            if (!placed) {
+                return;
+            }
+            watchedImage_ = std::move(*placed);
+            watchedNumber_ = image.number;
+            watchedBy_ = card;
+        }
+        into.image = watchedImage_;
+        into.tiles.push_back({.shown = &*into.image,
+                              .layout = {.columns = image.geometry.width, .rows = image.geometry.height},
+                              .x = static_cast<std::uint32_t>(place->x),
+                              .y = static_cast<std::uint32_t>(place->y),
+                              .width = static_cast<std::uint32_t>(place->width),
+                              .height = static_cast<std::uint32_t>(place->height)});
+    }
+    /// What the screen of the real arm draws: what its camera sees, or the arm in its box when it has none.
+    [[nodiscard]] static CardsDrawing benchDrawing(Area where, const RealArmShown& arm) {
+        if (!arm.camera) {
+            return {.drawing = drawArmBench(where, arm), .image = {}};
+        }
+        CardsDrawing drawn = drawCards(where, *arm.camera);
+        drawn.drawing.rows = realArmRows(arm);
+        return drawn;
+    }
+    /// The real arm as it is now, when the first window is its screen: one image is drawn from one state of it.
+    [[nodiscard]] std::optional<RealArmShown> armOf(const window::View& view) const { return view.empty() && onBench() ? std::optional{realArm_->shown()} : std::nullopt; }
+
     [[nodiscard]] std::expected<window::Image, std::string> draw(const window::View& view, std::uint32_t width, std::uint32_t height,
                                                                  window::Format format) const override {
-        const auto over = shapesOver(view, width, height);
-        return out(view, conductor_.handOver(viewOf(view, view.empty() && isTakenOut("source")), width, height,
-                                       {.fourcc = format.fourcc, .modifier = format.modifier}, over));
+        const auto arm = armOf(view);
+        const auto over = shapesOver(view, width, height, arm);
+        Watched watched;
+        watchedImage(view, width, height, arm, watched);
+        const View drawn = arm ? View::Nothing : viewOf(view, view.empty() && isTakenOut("source")); // nothing of the session under the screen of an arm, whether its camera can be shown or not
+        return out(view, conductor_.handOver(drawn, width, height, {.fourcc = format.fourcc, .modifier = format.modifier}, over, watched.tiles));
     }
 
     void release(std::uint64_t ticket) const override {
@@ -1156,8 +1214,12 @@ public:
 
     [[nodiscard]] std::expected<std::vector<std::uint8_t>, std::string> drawToHost(const window::View& view, std::uint32_t width,
                                                                                  std::uint32_t height) const override {
-        const auto over = shapesOver(view, width, height);
-        auto pixels = conductor_.pixels(viewOf(view, view.empty() && isTakenOut("source")), width, height, over);
+        const auto arm = armOf(view);
+        const auto over = shapesOver(view, width, height, arm);
+        Watched watched;
+        watchedImage(view, width, height, arm, watched);
+        const View drawn = arm ? View::Nothing : viewOf(view, view.empty() && isTakenOut("source")); // nothing of the session under the screen of an arm, whether its camera can be shown or not
+        auto pixels = conductor_.pixels(drawn, width, height, over, watched.tiles);
         if (!pixels) {
             return std::unexpected(pixels.error().message);
         }
@@ -1257,6 +1319,9 @@ private:
             return realArm_->arm();
         }
         constexpr std::string_view go = "realarm:go:";
+        if (const RealArmShown shown = realArm_->shown(); id.starts_with(go) && shown.camera && shown.camera->measuring) {
+            return fail(ErrorCode::InvalidArgument, "the camera still measures the last move: ask again");
+        }
         return id.starts_with(go) ? armed->go(std::string_view{id}.substr(go.size())) : fail(ErrorCode::InvalidArgument, std::format("nothing of the real arm is named '{}'", id));
     }
     [[nodiscard]] static DeviceDrawing realArmTakenOut(Area place) { return drawTakenOut(place, "the real arm", "the session does not reach it", place.x + 0.5F * place.width, false, 0.0, true); }
@@ -1509,7 +1574,7 @@ private:
     /// first window: what stands for a source that was taken out, where its image was, and the
     /// views that float, the arm and the machine, each where its panel is. A panel that is not
     /// over the scene has its view in a corner of it.
-    [[nodiscard]] std::vector<VulkanBackend::Shape> shapesOver(const window::View& view, std::uint32_t width, std::uint32_t height) const {
+    [[nodiscard]] std::vector<VulkanBackend::Shape> shapesOver(const window::View& view, std::uint32_t width, std::uint32_t height, const std::optional<RealArmShown>& armShown = {}) const {
         std::vector<VulkanBackend::Shape> shapes;
         const auto add = [&](std::vector<VulkanBackend::Shape> more) { shapes.insert(shapes.end(), more.begin(), more.end()); };
         const Conducted state = conductor_.state();
@@ -1525,8 +1590,11 @@ private:
                 const std::lock_guard lock{mutex_};
                 drawn_["bench"] = {0.0F, 0.0F, where.width, where.height};
             }
-            shapes.push_back({.x0 = 0.0F, .y0 = 0.0F, .x1 = static_cast<float>(width), .y1 = static_cast<float>(height), .colour = 0xFF000000U | ShownSession::ground});
-            add(drawArmBench(where, realArm_->shown()).shapes);
+            CardsDrawing drawn = benchDrawing(where, armShown ? *armShown : realArm_->shown());
+            if (!drawn.image) {
+                shapes.push_back({.x0 = 0.0F, .y0 = 0.0F, .x1 = static_cast<float>(width), .y1 = static_cast<float>(height), .colour = 0xFF000000U | ShownSession::ground});
+            }
+            add(std::move(drawn.drawing.shapes));
             return shapes;
         }
         // The patch that was picked is framed on every image of the view, under what floats.
@@ -1742,6 +1810,10 @@ private:
     const RunRead* run_;
     mutable std::size_t runStep_; ///< The step of the run told again that was asked, or that it is played from. Under the mutex.
     RealArm* realArm_; ///< A real arm read beside the session, or nothing.
+    mutable std::mutex watchedMutex_; ///< Of the three that follow.
+    mutable std::optional<compute::Tensor> watchedImage_;
+    mutable std::uint64_t watchedNumber_{0};
+    mutable std::shared_ptr<const VulkanBackend> watchedBy_;
     mutable std::atomic<bool> realArmOpened_{false}; ///< Its view was opened once, which read it.
     mutable std::optional<std::chrono::steady_clock::time_point> runPlayed_{}; ///< When it was asked to be played, or nothing. Under the mutex.
     mutable std::vector<std::filesystem::path> saved_; ///< The experiments saved from the window so far. Under the mutex.

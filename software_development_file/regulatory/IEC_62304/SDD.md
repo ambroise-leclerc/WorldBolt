@@ -85,6 +85,7 @@
 | `worldbolt.app.arm` | `app/Arm.cppm` | `app_spec` (APP-ARM-001) |
 | `worldbolt.app.card` | `app/Card.cppm` | `app_spec` (APP-CARD-001), on a camera that gives computed images; the real camera by hand, with no card (ADR-027) |
 | `worldbolt.app.armed` | `app/Armed.cppm`, `app/ArmedLinux.cpp` or `ArmedAbsent.cpp` | `app_spec` (APP-ARM-004, APP-ARM-005, APP-ARM-007): on a program that is imitated, then on the real gate with an imitated arm, in a process of its own (`tests/mover/ImitatedArmMain.cpp`). It was used on the real arm, by the author (ADR-026) |
+| `worldbolt.app.cardwatch` | `app/CardWatch.cppm` | `app_spec` (APP-CARD-002, APP-WINDOW-027), on an imitated camera |
 | `worldbolt.app.realarm` | `app/RealArm.cppm` | `app_spec` (APP-ARM-002, APP-ARM-003, APP-ARM-006, APP-WINDOW-025, APP-WINDOW-026) |
 | `worldbolt.app.workbench` | `app/Workbench.cppm` | `app_spec` |
 | Interface adapter and server | `app/Interface.cpp`, `app/InterfaceServer.cpp`, `app/InterfaceBridge.hpp` | by hand |
