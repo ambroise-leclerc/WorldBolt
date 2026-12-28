@@ -155,7 +155,7 @@ const speclab::Register armedByAPerson{"An arm is armed in the window by what a 
             Assertions::require(bench.arm.go("up").has_value() && bench.script->heard().back() == "go 0.00 300.00 14.00" && bench.arm.shown().is == ArmedIs::Moving, "a move of 4 mm is asked");
             const auto told = bench.script->heard().size();
             Assertions::assertTrue(!bench.arm.go("up") && !bench.arm.go("down") && bench.script->heard().size() == told, "no other is, until it is over");
-            bench.script->say("sending G1 X0.00 Y300.00 Z14.00 F10");
+            bench.script->say("sending G1 X0.00 Y300.00 Z14.00 F300");
             bench.script->say("sending M895");
             bench.script->say("received X:0.00 Y:300.00 Z:12.00");
             Assertions::require(comes([&] { return bench.arm.shown().place->z == 12.0; }) && bench.arm.shown().is == ArmedIs::Moving, "it is seen to move, and is not there yet");
@@ -296,10 +296,13 @@ const speclab::Register lookedAtAfterAStop{"An arm that was stopped is asked whe
                          return ArmReader{std::make_shared<StandingLink>(standing), std::chrono::milliseconds{0}};
                      }, &bench.arm, wait};
 
-        void stopped(std::string_view said = "stopped: it was asked to; M410 was sent and answered") {
+        void stopped(std::string_view said = "stopped: it was asked to; M410 was sent and answered", bool moving = false) {
             bench.armed(false);
             real.lookAfterStop();
             Assertions::require(standing.opened == 0, "an arm that is armed is not asked by another");
+            if (moving) {
+                Assertions::require(comes([&] { return !bench.arm.shown().fresh; }) && bench.arm.go("up").has_value(), "a move is asked");
+            }
             bench.arm.stop("a test");
             bench.script->say(std::string{said});
             bench.script->end();
@@ -343,6 +346,14 @@ const speclab::Register lookedAtAfterAStop{"An arm that was stopped is asked whe
             arm.bench.arm.powerCut();
             Assertions::assertTrue(arm.real.arm().has_value() && arm.real.shown().after.empty(), "until a person cut it; a new run says nothing of the one before");
             arm.bench.script->end();
+        })
+        .Then("one that was stopped while it moved went on a little between its last reading and the stop: 1.5 mm more are allowed it, and no more", [] {
+            for (const auto& [height, wentOn] : {std::pair{12.3, false}, std::pair{12.7, true}}) {
+                Looked arm;
+                arm.stopped("stopped: it was asked to; M410 was sent and answered", true);
+                arm.standing.height = height;
+                Assertions::require(arm.looks() && arm.real.shown().armed->cutPower == wentOn, "Z{}: {}", height, arm.real.shown().after);
+            }
         })
         .Then("one that does not say where it is is not said to stand still, and one whose power is to be cut is asked nothing", [] {
             Looked arm;
@@ -417,14 +428,17 @@ const speclab::Register startsItsProgram{"The window starts the program that mov
             window.armed();
             Assertions::require(window.arm.shown().place && std::abs(window.arm.shown().place->z - 12.05) < 0.01, "where it is, is read");
             Assertions::require(window.arm.go("down").has_value(), "a move is asked");
-            std::this_thread::sleep_for(2500ms);
-            const ArmedShown moving = window.arm.shown();
-            Assertions::require(moving.is == ArmedIs::Moving && moving.place->z < 12.05 - 0.2 && moving.place->z > 12.05 - 0.7, "for longer than the silence it is allowed, it goes at 0.17 mm/s: Z{:.2f}", moving.place->z);
+            ArmedShown moving;
+            Assertions::require(comes([&] { moving = window.arm.shown(); return moving.place && moving.place->z < 12.05 - 0.2; }) && moving.is == ArmedIs::Moving && moving.place->z > 8.05 + 0.2, "it is seen on its way: Z{:.2f}", moving.place ? moving.place->z : -1.0);
+            Assertions::require(comes([&] { return window.arm.shown().is == ArmedIs::Armed; }) && std::abs(window.arm.shown().place->z - 8.05) < 0.05, "it arrives");
+            std::this_thread::sleep_for(1500ms);
+            Assertions::require(window.arm.shown().is == ArmedIs::Armed, "for longer than the silence it is allowed, it stays armed");
+            Assertions::require(window.arm.go("up").has_value(), "another is asked");
             window.arm.stop("a test");
             Assertions::require(comes([&] { return !window.arm.shown().live(); }), "it stops");
             Assertions::assertTrue(!window.arm.shown().cutPower && window.arm.shown().stopped.contains("M410 was sent and answered"), window.arm.shown().stopped);
             const std::string kept = textOf(window.record.path());
-            Assertions::assertTrue(kept.contains(" sending G1 X-8.11 Y311.01 Z8.05 F10") && kept.find("sending", kept.find("M410")) == std::string::npos, "nothing is sent after the stop");
+            Assertions::assertTrue(kept.contains(" sending G1 X-8.11 Y311.01 Z8.05 F300") && kept.find("sending", kept.find("M410")) == std::string::npos, "nothing is sent after the stop");
         })
         .Then("when the window hangs it is stopped a second later, and when it closes at once", [] {
             Window window;

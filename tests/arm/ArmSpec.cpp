@@ -318,7 +318,7 @@ const speclab::Register movesAreShown{"The moves an arm would be given stay with
             const auto written = [](const std::string& words) {
                 ArmPlace at;
                 double feed = 0.0;
-                Assertions::require(std::sscanf(words.c_str(), "G1 X%lf Y%lf Z%lf F%lf", &at.x, &at.y, &at.z, &feed) == 4 && feed == 10.0, "a move is a straight line at a speed of 10: {}", words);
+                Assertions::require(std::sscanf(words.c_str(), "G1 X%lf Y%lf Z%lf F%lf", &at.x, &at.y, &at.z, &feed) == 4 && feed == 300.0, "a move is a straight line at 5 mm/s: {}", words);
                 return at;
             };
             for (int trial = 0; trial < 500; ++trial) {

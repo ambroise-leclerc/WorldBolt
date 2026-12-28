@@ -40,12 +40,13 @@ The sensors have 4096 steps a turn in the usual variant of that source: 0.09 deg
 1. **The part that moves the arm is a separate program**, small, that does nothing else. It alone holds the port while the arm is armed, and it holds the limits. The window asks it for a place; it refuses or
    sends. It loads no model, reads no recording, draws nothing and links no library beyond the standard one.
 2. **It is Class B, and the rest of the workshop stays in Class A**, because of that separation: a fault of the window, of a driver or of a model cannot write in its memory, and what it asks is checked again.
-3. **It stops when it no longer hears the window**, within a time that is stated: it sends `M410`, sends nothing after it, and disarms. *(added on 2026-12-27, as the author agreed)* **The window then asks the arm where it is, by itself, once, 10 s after**, with the five questions that set nothing: an answer to `M410` does not say that the arm stands still. Found more than 1 mm from where its sensors were just before the stop, it is said to have gone on, and its power is to be cut.
+3. **It stops when it no longer hears the window**, within a time that is stated: it sends `M410`, sends nothing after it, and disarms. *(added on 2026-12-27, as the author agreed)* **The window then asks the arm where it is, by itself, once, 10 s after** (3 s since moves are sent at 5 mm a second), with the five questions that set nothing: an answer to `M410` does not say that the arm stands still. Found more than 1 mm from where its sensors were just before the stop, it is said to have gone on, and its power is to be cut.
 4. **The list of point 6 of ADR-025 becomes**: the four questions, `M895`, one straight move (`G1` with X, Y, Z and F, all four always there), and `M410`. **The origin leaves the list.** `M400`, `G0`, `M112` and every setting stay out.
 5. **The arm starts from where it is.** The person puts it in the box by hand with its power off, then gives power. If it does not say that it is in the box, it is not armed. This replaces going to the origin first (points 12 and 17 of
    ADR-025), after a stop too.
 6. **A move is done when the sensors say so** (`M895`), within a distance and a time that are stated. An `ok` never says it. Any line that is not expected, `beyond limit` first of all, stops everything. *(added on 2026-12-27)* The distance is counted from what the sensors were from the place the arm plans from when it was armed, which is itself held within 1 mm. The box holds for the sensors as they are.
-7. **The unit of `F` is measured before it is believed.** The first moves are sent with `F10`: 5 mm in about 30 s if the source is right, in about half a second if the manual is. No other value is sent until that is written here. *(added on 2026-12-27)* **It was measured: `F10` is 10 mm a minute**, as the source says. No other value is sent for all that: that is another decision.
+7. **The unit of `F` is measured before it is believed.** The first moves are sent with `F10`: 5 mm in about 30 s if the source is right, in about half a second if the manual is. No other value is sent until that is written here. *(added on 2026-12-27)* **It was measured: `F10` is 10 mm a minute**, as the source says. No other value is sent for all that: that is another decision. *(added on 2026-12-28)* **That decision is taken: a move is sent with `F300`, which is 5 mm a second**, and nothing else is. The author took it: a move of 4 mm took 24 s, could not be seen, and a camera that measures it
+   may drift meanwhile. It is half of what point 10 of ADR-025 allows. It rests on the unit that was measured, on this arm; the arm is armed only when it gives the firmware and the hardware that were on it.
 8. The other limits of ADR-025 do not change: its box, 5 mm, 10 mm/s, one move at a time, a person beside the arm who arms it for one run.
 
 ## Alternatives Considered
@@ -131,3 +132,30 @@ It stopped on its way, 1.85 mm above its end, and the reading after gives the he
 **What this does not show.** Every figure is of the arm's own sensors: nothing outside the arm measured a move. It is two moves, one up and one down, in one place, and one stop on the way, at the slowest speed: how far an arm that goes faster runs on is not known. The program reads nothing after a stop: where the arm stopped was known because the author asked it again.
 
 **Since then the window asks by itself** (point 3). At 10 mm a minute an arm that went on is 1.7 mm further after 10 s, and its sensors go by steps of up to 0.3 mm: 1 mm lies between the two. What this does not see: an arm stopped less than about 1 mm from its end, which has no further to go; one that went on by less than 1 mm, whose distance is said and nothing more; and one that is armed again within the 10 s, which its program looks at instead. Nothing is asked when the window is closed, nor when the power is to be cut already. It was tried on imitated arms only.
+
+**Three moves more, on 2026-12-27**, by the author beside the arm, in one run at `F10`:
+
+| Sent to | Where its sensors said it ended | |
+|---|---|---|
+| Y303.52, away from its base | Y303.30 | near its end after 18.7 s |
+| Z22.16, up | Z21.81 | near its end after 18.1 s |
+| Z25.81, up | Z23.43 at the last reading | stopped by the author on its way; `M410` answered in 1.00 s |
+
+**Up then down, seen by a camera, on 2026-12-28**, by the author beside the arm, at `F10`, both cards at 3.1 pixels a millimetre (ADR-027):
+
+| | Asked | By its sensors | By the camera |
+|---|---|---|---|
+| Up | 4.00 mm | 3.87 mm | 3.88 mm |
+| Down | 4.13 mm | 4.01 mm | 3.94 mm |
+| There and back | 0.15 mm | 0.23 mm | 0.17 mm |
+
+The still card moved by 0.05 mm at most meanwhile. **For these two moves, what the arm says and what the camera sees agree within 0.07 mm**, which is less than one step of its sensors (0.12 to 0.29 mm). It is one axis, one place, one pace, and the millimetre of the camera is the one the author measured on the paper.
+
+The record of that run has no end. A window whose terminal was closed left such a record, on an imitated arm: the program that moves the arm stops it by itself then, but nobody writes that it did. How the author ended this one is not known. The window now takes such an end for its closing, and the record says so.
+
+**What 5 mm a second changes** *(2026-12-28)*. It has moved no real arm yet.
+
+- A move of 4 mm takes some 0.8 s, and what the arm needs to gather its speed. **Hardly anybody stops one on its way**: what holds is that a move is of 5 mm at most, that none waits behind it, and the power switch.
+- A window that hangs is found out after a second: the move is over by then.
+- The place is read every 0.2 s, in which the arm goes 1 mm. An arm that goes aside is found out that much later than it was.
+- The window asks where the arm is 3 s after a stop, and no longer 10. An arm that was stopped on its way may be found 2.5 mm from its last reading, 1 mm when it was at rest, before it is said to have gone on: most moves have less than that left to go, and **an arm that ignored the stop then ends its move without being told from one that obeyed**.

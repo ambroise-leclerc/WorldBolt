@@ -11,7 +11,7 @@ namespace worldbolt::test {
 
 using namespace worldbolt::mover;
 
-/// An arm with its time, that goes where it is sent at the speed of F10, unless it is told to be amiss.
+/// An arm with its time, that goes where it is sent at the speed it is sent with, unless it is told to be amiss.
 struct Imitated {
     Mover::Clock::time_point now{};
     Place at{-8.11, 311.01, 12.05}; ///< Where its sensors say it is.
