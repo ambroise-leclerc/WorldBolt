@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <!-- SPDX-License-Identifier: EUPL-1.2. Author: Ambroise Leclerc. An arm of two links on its base, over the two cards that measure it. -->
+  <rect x="4" y="4" width="120" height="120" rx="26" fill="#161b22"/>
+  <path d="M34 92V58L68 32 94 56" fill="none" stroke="#58a6ff" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M20 98h28" stroke="#8b9bb0" stroke-width="10" stroke-linecap="round"/>
+  <circle cx="34" cy="58" r="5" fill="#161b22"/><circle cx="68" cy="32" r="5" fill="#161b22"/>
+  <path d="M94 56v18" stroke="#f0c64f" stroke-width="8" stroke-linecap="round"/>
+  <g fill="#e6edf3"><circle cx="74" cy="96" r="5"/><circle cx="90" cy="96" r="5"/><circle cx="106" cy="96" r="5"/></g>
+</svg>

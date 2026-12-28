@@ -120,6 +120,7 @@ struct Options {
     std::filesystem::path probeRead; ///< With the probe: a file whose storage is read directly.
     bool graph{false}; ///< Print the graph of the session, then stop: no frame is run.
     std::filesystem::path readArm;           ///< The serial port of a real arm to read, then stop; with --view, to show beside the session. It is never moved (ADR-025).
+    bool chooseArm{false};                   ///< That arm, and the camera that watches it, are chosen in the window among what is plugged in.
     std::filesystem::path armProgram;        ///< The program that moves that arm (worldbolt-arm), which the window may start when a person arms it. Empty: it cannot be armed.
     std::filesystem::path armRecord;         ///< The file everything said to and by that program is added to.
     std::optional<std::string> armWouldGo{}; ///< Print the moves that would lead the arm there, which are not sent, then stop; with --view, show them.
@@ -353,6 +354,9 @@ constexpr std::string_view usage =
     "                              the emergency stop. Used with --view, --read-arm and --arm-record\n"
     "  --arm-record FILE           where everything that is asked, sent and received is added, with its\n"
     "                              time: nothing is armed without it\n"
+    "  --choose-arm                in place of --read-arm: the arm, and the camera that measures it, are\n"
+    "                              chosen in the window among what is plugged in. Nothing is opened\n"
+    "                              before Connect is pressed\n"
     "  --arm-camera DEVICE         with it, a camera that watches two printed cards beside the arm: the\n"
     "                              window shows what it sees, and measures each move by itself. Used with\n"
     "                              --card-side. No image is kept\n"
@@ -527,6 +531,8 @@ template <typename Integer>
                 return fail(ErrorCode::InvalidArgument, "--measure-card needs the device of a camera, such as /dev/video0: none is looked for");
             }
             options.measureCard = *text;
+        } else if (argument == "--choose-arm") {
+            options.chooseArm = true;
         } else if (argument == "--arm-camera") {
             const auto text = value();
             if (!text) { return std::unexpected(text.error()); }
@@ -1146,8 +1152,8 @@ template <typename Integer>
     if (options.view && options.armWouldGo && options.readArm.empty()) {
         return fail(ErrorCode::InvalidArgument, "--arm-would-go is only used with --view when --read-arm names the arm it is shown for");
     }
-    if (options.armProgram.empty() != options.armRecord.empty() || (!options.armProgram.empty() && (!options.view || options.readArm.empty()))) {
-        return fail(ErrorCode::InvalidArgument, "--arm-program and --arm-record are used together, with --view and --read-arm: a real arm is armed by a person, in the window, and what was done is kept");
+    if (options.armProgram.empty() != options.armRecord.empty() || (!options.armProgram.empty() && (!options.view || options.readArm.empty() != options.chooseArm))) {
+        return fail(ErrorCode::InvalidArgument, "--arm-program and --arm-record are used together, with --view and either --read-arm or --choose-arm: a real arm is armed by a person, in the window, and what was done is kept");
     }
     if (!options.readArm.empty() && (options.probe || options.graph || !options.encoderInfo.empty() || !options.videoAhead.empty())) {
         return fail(ErrorCode::InvalidArgument, "--read-arm is not used with --probe, --graph, --encoder-info or --video-ahead: they open no window, and the arm would not be read");
@@ -1157,6 +1163,9 @@ template <typename Integer>
     }
     if (!options.armCamera.empty() && (options.armProgram.empty() || options.cardSide == 0.0)) {
         return fail(ErrorCode::InvalidArgument, "--arm-camera DEVICE is used with --arm-program and --card-side MM: it watches a real arm that the window moves, and the side is what a person measured on the paper");
+    }
+    if (options.chooseArm && (options.armProgram.empty() || !options.armCamera.empty() || options.cardSide != 0.0 || options.armWouldGo || options.source == SourceKind::Camera)) {
+        return fail(ErrorCode::InvalidArgument, "--choose-arm is used with --view, --arm-program and --arm-record, and without --arm-camera, --card-side, --arm-would-go or --source camera: the arm and its camera are chosen in the window");
     }
     if (!options.armCamera.empty() && options.source == SourceKind::Camera) {
         return fail(ErrorCode::InvalidArgument, "--arm-camera is not used with --source camera: the images of a camera go to one or to the other");

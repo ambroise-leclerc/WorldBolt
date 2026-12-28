@@ -21,11 +21,28 @@ import worldbolt.compute.vulkan.backend;
 import worldbolt.app.arm;
 import worldbolt.app.armed;
 import worldbolt.app.cardwatch;
+import worldbolt.app.armdevices;
 import worldbolt.card;
 import worldbolt.app.shown;
 import worldbolt.app.devices;
 
 export namespace worldbolt::app {
+
+/// What can be chosen, and what is. Nothing is opened of it.
+struct ArmChoosing {
+    PluggedDevices plugged;
+    ArmChoice choice;
+    std::string cameraGone{}; ///< The name of the camera that was chosen and is not plugged in: that is no choice of having none.
+
+    /// What is missing before it can be connected, or nothing.
+    [[nodiscard]] std::string missing() const {
+        return plugged.arms.empty()                                   ? "No arm is plugged in, or its power is off. It appears here once it is."
+               : choice.arm.path.empty()                              ? "Choose the arm. Nothing is opened before you press Connect."
+               : !cameraGone.empty()                                  ? "The camera that was chosen is not plugged in: plug it in, choose another, or choose to have none."
+               : !choice.camera.path.empty() && !cardSideOf(choice.side) ? "Type what you measured on the paper between the middles of two neighbouring discs, or choose no camera."
+                                                                      : "";
+    }
+};
 
 /// A real arm as the window shows it.
 struct RealArmShown {
@@ -40,6 +57,8 @@ struct RealArmShown {
     std::string after{};               ///< What that reading found, in words, or nothing.
     std::vector<ArmMade> made{};       ///< The moves of its last run.
     std::optional<CardWatchShown> camera{}; ///< The camera that watches it, when one was named.
+    std::optional<ArmChoosing> choosing{}; ///< It is still to be chosen: nothing is opened.
+    bool fromList{false};                  ///< It is chosen in the window, and not on the command line.
 
     [[nodiscard]] bool live() const noexcept { return armed && armed->live(); }
 };
@@ -70,13 +89,140 @@ public:
     [[nodiscard]] ArmedArm* moves() const noexcept { return armed_; }
 
     /// A camera that watches it, told before anything is shown of it.
-    void watchedBy(const CardWatch& camera) noexcept { camera_ = &camera; }
+    void watchedBy(const CardWatch& camera) { camera_ = std::shared_ptr<const CardWatch>{std::shared_ptr<void>{}, &camera}; }
+
+    /// Gives what is plugged in.
+    using Lists = std::function<PluggedDevices()>;
+    /// Told what a person chose, once they press Connect: gives the camera that then watches the arm, or nothing.
+    using Connects = std::function<std::shared_ptr<const CardWatch>(const ArmChoice&)>;
+
+    /// The arm is chosen in the window, told before anything is shown of it. `last` is what was chosen the last time.
+    void chooses(Lists lists, Connects connects, std::optional<ArmChoice> last) {
+        const std::lock_guard asking{asking_};
+        lists_ = std::move(lists);
+        connects_ = std::move(connects);
+        cameraSaid_ = last && last->camera.path.empty();
+        wanted_ = std::move(last).value_or(ArmChoice{});
+        const std::lock_guard lock{mutex_};
+        shown_.fromList = true;
+        shown_.port = "nothing is opened yet";
+        shown_.choosing.emplace();
+    }
+    /// Looks at what is plugged in while it is to be chosen. To be called often, by the page.
+    void lookAround() {
+        const std::lock_guard asking{asking_};
+        if (!shown().choosing) {
+            return;
+        }
+        PluggedDevices plugged = lists_();
+        const std::lock_guard lock{mutex_};
+        ArmChoosing& now = *shown_.choosing;
+        if (lookedAround_ && plugged == now.plugged) {
+            return;
+        }
+        // One that was chosen and is no longer there may come back; no other is taken for it.
+        if (!std::ranges::contains(plugged.arms, now.choice.arm)) {
+            if (!now.choice.arm.path.empty()) {
+                wanted_.arm = now.choice.arm;
+            }
+            now.choice.arm = firstOf(plugged.arms, wanted_.arm);
+        }
+        // No camera is an answer too, once it was given.
+        const bool none = now.choice.camera.path.empty() && cameraSaid_;
+        if (!none && !std::ranges::contains(plugged.cameras, now.choice.camera)) {
+            if (!now.choice.camera.path.empty()) {
+                wanted_.camera = now.choice.camera;
+            }
+            now.choice.camera = firstOf(plugged.cameras, wanted_.camera);
+        }
+        now.cameraGone = !none && now.choice.camera.path.empty() ? wanted_.camera.name : "";
+        if (now.choice.side.empty() && !lookedAround_) {
+            now.choice.side = wanted_.side;
+        }
+        lookedAround_ = true;
+        now.plugged = std::move(plugged);
+    }
+    /// `what` is "arm", "camera" or "side".
+    [[nodiscard]] Result<void> choose(std::string_view what, const std::string& value) {
+        const std::lock_guard asking{asking_};
+        const std::lock_guard lock{mutex_};
+        if (!shown_.choosing) {
+            return fail(ErrorCode::InvalidArgument, "nothing is to be chosen now");
+        }
+        ArmChoosing& now = *shown_.choosing;
+        if (what == "side") {
+            now.choice.side = cardSideOf(value) ? value : "";
+            return {};
+        }
+        if (what != "arm" && what != "camera") {
+            return fail(ErrorCode::InvalidArgument, std::format("nothing to choose is named '{}'", what));
+        }
+        const auto& among = what == "arm" ? now.plugged.arms : now.plugged.cameras;
+        const auto found = std::ranges::find(among, value, &PluggedDevice::path);
+        if (found == among.end() && (what == "arm" || !value.empty())) {
+            return fail(ErrorCode::InvalidArgument, std::format("'{}' is not plugged in", value));
+        }
+        (what == "arm" ? now.choice.arm : now.choice.camera) = found == among.end() ? PluggedDevice{} : *found;
+        if (what == "camera") {
+            now.cameraGone.clear();
+        }
+        cameraSaid_ = what == "camera" ? found == among.end() : cameraSaid_;
+        return {};
+    }
+    /// What was chosen is used from now on: what was given, for the next time. The arm is then read, by the one who asks.
+    [[nodiscard]] Result<ArmChoice> connect() {
+        const std::lock_guard asking{asking_};
+        const auto choosing = shown().choosing;
+        if (!choosing) {
+            return fail(ErrorCode::InvalidArgument, "nothing is to be chosen now");
+        }
+        if (const std::string missing = choosing->missing(); !missing.empty()) {
+            return fail(ErrorCode::InvalidArgument, missing);
+        }
+        // What was unplugged since it was listed is not opened: another device may have its place.
+        if (const PluggedDevices now = lists_(); !std::ranges::contains(now.arms, choosing->choice.arm) || (!choosing->choice.camera.path.empty() && !std::ranges::contains(now.cameras, choosing->choice.camera))) {
+            return fail(ErrorCode::InvalidArgument, "what was chosen is no longer plugged in: choose again");
+        }
+        auto camera = connects_(choosing->choice);
+        wanted_ = choosing->choice;
+        const std::lock_guard lock{mutex_};
+        camera_ = std::move(camera);
+        shown_.port = choosing->choice.arm.path;
+        shown_.choosing.reset();
+        shown_.last.reset();
+        shown_.after.clear();
+        return choosing->choice;
+    }
+    /// Lets go of both, to choose again. Not of an arm that is armed, read, or about to be read by itself.
+    [[nodiscard]] Result<void> letGo() {
+        std::shared_ptr<const CardWatch> camera; // it ends while what is shown is not locked: its last image is waited for
+        const std::lock_guard asking{asking_};
+        if (const RealArmShown now = shown(); !now.fromList || now.choosing || now.live() || now.reading || now.looksIn || (now.armed && now.armed->cutPower)) {
+            return fail(ErrorCode::InvalidArgument, "the real arm is armed or being read, or was not chosen here: another is not chosen now");
+        }
+        {
+            const std::lock_guard lock{mutex_};
+            camera.swap(camera_);
+            shown_.choosing.emplace().choice = wanted_;
+            shown_.port = "nothing is opened yet";
+            shown_.last.reset();
+            shown_.after.clear();
+        }
+        camera.reset(); // it says in the record what it had still to say, before the moves are forgotten
+        if (armed_ != nullptr) {
+            armed_->forget();
+        }
+        return {};
+    }
 
     /// Arms it, by the program that moves it. Not while it is read: its port is for one alone.
     [[nodiscard]] Result<void> arm() {
         const std::lock_guard asking{asking_};
         if (armed_ == nullptr) {
             return fail(ErrorCode::InvalidArgument, "no program that moves the arm was named: it cannot be armed");
+        }
+        if (shown().choosing) {
+            return fail(ErrorCode::InvalidArgument, "no real arm was chosen: it cannot be armed");
         }
         if (shown().reading) {
             return fail(ErrorCode::InvalidArgument, "the real arm is being read: it is armed after that");
@@ -123,7 +269,7 @@ private:
         }
         {
             const std::lock_guard lock{mutex_};
-            if (shown_.reading) {
+            if (shown_.reading || shown_.choosing) {
                 return false;
             }
             shown_.reading = true;
@@ -182,7 +328,12 @@ public:
 private:
     Opens opens_;
     ArmedArm* armed_;
-    const CardWatch* camera_{nullptr};
+    std::shared_ptr<const CardWatch> camera_; ///< Under the mutex.
+    Lists lists_;                    ///< Under `asking_`, as the three that follow.
+    Connects connects_;
+    ArmChoice wanted_;               ///< What was chosen last, here or the last time: it is shown as chosen as soon as it is plugged in.
+    bool cameraSaid_{false};         ///< The person chose to have no camera.
+    bool lookedAround_{false};
     std::chrono::milliseconds wait_;
     std::atomic<std::uint64_t> looked_{0}; ///< The last run after which it was asked where it is.
     std::mutex asking_;
@@ -212,7 +363,7 @@ private:
         if (!armed.last.empty()) {
             rows.emplace_back("Last move", armed.last);
         }
-        if (!armed.live() && armed.runs != 0) {
+        if (!armed.live() && armed.ran()) {
             rows.emplace_back("Stopped", armed.stopped + (armed.cutPower ? ". CUT ITS POWER: that it stopped is not known" : ""));
         }
         if (!armed.live() && !arm.after.empty()) {
@@ -224,7 +375,7 @@ private:
         }
     }
     if (!arm.last) {
-        rows.emplace_back("Read", arm.reading ? "it is being asked" : arm.armed && arm.armed->runs != 0 ? "not since it was armed: where it is now is not known" : "not yet");
+        rows.emplace_back("Read", arm.reading ? "it is being asked" : arm.armed && arm.armed->ran() ? "not since it was armed: where it is now is not known" : "not yet");
         return rows;
     }
     const ArmRead& read = *arm.last;
@@ -283,11 +434,14 @@ private:
 /// What can be pressed or ticked on the screen of a real arm, and where it is on it.
 struct ArmBenchControl {
     std::string id;
-    std::string place; ///< "main", "check", "again", "leave", or the name of a move: up, down, away, back, plus, minus.
+    std::string place; ///< "main", "check", "choose", "again", "leave", or the name of a move: up, down, away, back, plus, minus.
     std::string label; ///< Its second line, after a line feed, says more.
     bool enabled{false};
     bool check{false}; ///< It is ticked, and not pressed.
     bool ticked{false};
+    std::string value{}; ///< Of what is chosen among `choices`, or typed.
+    std::vector<std::pair<std::string, std::string>> choices{}; ///< Each with the words that stand for it.
+    bool number{false}; ///< It is typed, a number.
 };
 
 /// The screen from which a real arm is armed and moved: one step at a time, and what to do now.
@@ -418,7 +572,31 @@ inline constexpr std::array<ArmWayNamed, 6> armWaysNamed{{{"up", "Up", 'Z'}, {"d
         }
         return bench;
     }
-    const std::string before = armed.runs == 0 ? "" : std::format("The last run is over: {}. {}", armed.stopped, arm.after.empty() ? "" : arm.after + ". ");
+    if (arm.choosing) {
+        const auto& [plugged, choice, gone] = *arm.choosing;
+        const std::string missing = arm.choosing->missing();
+        bench.told = missing.empty() ? "Check what is chosen. Nothing is opened before you press Connect." : missing;
+        const auto listed = [](const std::vector<PluggedDevice>& devices, std::string none) {
+            std::vector<std::pair<std::string, std::string>> choices{{"", std::move(none)}};
+            for (const PluggedDevice& device : devices) {
+                choices.emplace_back(device.path, std::format("{}, {}", device.name, device.path));
+            }
+            return choices;
+        };
+        bench.controls.push_back({.id = "realarm:choose:arm", .place = "choose", .label = "Arm", .enabled = !plugged.arms.empty(), .value = choice.arm.path, .choices = listed(plugged.arms, plugged.arms.empty() ? "None is plugged in" : "Choose the arm")});
+        auto cameras = listed(plugged.cameras, "No camera: the arm alone");
+        if (!gone.empty()) { // a line of its own, so that having none can be chosen
+            cameras.insert(cameras.begin(), {"gone", std::format("{}: not plugged in", gone)});
+        }
+        bench.controls.push_back({.id = "realarm:choose:camera", .place = "choose", .label = "Camera that measures", .enabled = cameras.size() > 1, .value = gone.empty() ? choice.camera.path : "gone", .choices = std::move(cameras)});
+        if (!choice.camera.path.empty()) {
+            bench.controls.push_back({.id = "realarm:choose:side", .place = "choose", .label = "Between two discs of a card, in mm", .enabled = true, .value = choice.side, .number = true});
+        }
+        bench.controls.push_back({.id = "realarm:connect", .place = "main", .label = "Connect\nThe arm is asked where it is. Nothing moves.", .enabled = missing.empty()});
+        bench.controls.push_back({.id = "realarm:session", .place = "leave", .label = "Show the session", .enabled = true});
+        return bench;
+    }
+    const std::string before = !armed.ran() ? "" : std::format("The last run is over: {}. {}", armed.stopped, arm.after.empty() ? "" : arm.after + ". ");
     if (arm.last && arm.last->place) {
         shows(arm.last->sensed.value_or(*arm.last->place));
         bench.place = arm.last->sensed ? std::format("Read {}. Its sensors are {:.2f} mm from the place it says.", agoInWords(arm.secondsAgo),
@@ -457,6 +635,9 @@ inline constexpr std::array<ArmWayNamed, 6> armWaysNamed{{{"up", "Up", 'Z'}, {"d
         bench.controls.push_back({.id = "realarm:power", .place = "check", .label = "I am beside it, and can reach its power switch", .enabled = runs, .check = true, .ticked = armed.declared.power});
         bench.controls.push_back({.id = "realarm:arm", .place = "main", .label = std::format("Arm the real arm\n{}Arming does not move it.", left == 0 ? "" : left == 1 ? "One thing is left to tick. " : left == 2 ? "Two things are left to tick. " : "Three things are to be ticked. "), .enabled = bench.step == 2});
         bench.controls.push_back({.id = "realarm:read", .place = "again", .label = "Read it again", .enabled = true});
+    }
+    if (arm.fromList) {
+        bench.controls.push_back({.id = "realarm:choose:again", .place = "leave", .label = "Choose another", .enabled = !bench.alert && !arm.reading && !arm.looksIn});
     }
     bench.controls.push_back({.id = "realarm:session", .place = "leave", .label = "Show the session", .enabled = !bench.alert});
     return bench;
@@ -548,7 +729,7 @@ struct CardsDrawing {
     const bool stopped = arm.last && arm.last->stopped;
     words(live ? std::format("a real arm at {}: {}\n{}", arm.port, armedInWords(arm.armed->is), arm.armed->toward ? "where its sensors say it is, and where it is sent" : "where its sensors say it is")
                : std::format("a real arm at {}: read, {}not armed\n{}", arm.port, arm.armed ? "" : "not moved, ",
-                      !arm.last     ? arm.reading ? std::string{"it is being asked where it is"} : arm.armed && arm.armed->runs != 0 ? "it was stopped: " + arm.armed->stopped : std::string{"not read yet"}
+                      !arm.last     ? arm.reading ? std::string{"it is being asked where it is"} : arm.armed && arm.armed->ran() ? "it was stopped: " + arm.armed->stopped : std::string{"not read yet"}
                       : arm.reading ? std::format("read {}; it is being asked again", agoInWords(arm.secondsAgo))
                       : stopped     ? std::format("the reading of {} was stopped: its lines say why", agoInWords(arm.secondsAgo))
                                     : std::format("where it said it was, {}", agoInWords(arm.secondsAgo))),

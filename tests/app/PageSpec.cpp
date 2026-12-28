@@ -271,6 +271,7 @@ const speclab::Register hidesTheRest{"A screen of its own hides the rest of the 
             Assertions::assertTrue(!shows.contains("replaceWith") && !shows.contains("benchMoves.replaceChildren") && !shows.contains("benchChecks.replaceChildren") && shows.contains("node.disabled = enabled !== \"1\";"), "its controls are changed, not replaced");
             Assertions::assertTrue(shows.contains("benchPart.style.width = `${Number(going[2]) * 100}%`;"), "the bar is as full as the scene says");
             Assertions::assertTrue(shows.contains("...heads.map(line(\"th\")), ...of(\"L\").map(line(\"td\"))") && shows.contains("element(kind, { textContent })"), "its table holds the words it is given, and computes none");
+            Assertions::assertTrue(shows.contains("if (document.activeElement !== field || choices !== \"\") field.value = value;") && shows.contains("field.dataset.shown !== choices"), "what is being typed is left alone, and an open list is replaced only when what is listed changed");
             Assertions::assertTrue(page.contains("...(over ? [benchSeen] : [benchWords, benchTabled]), benchDoes)") && shows.contains("over ? [] : of(\"W\")") && shows.contains("rows(benchWords, listed);"), "beside the scene, the words of its drawing are listed");
         })
         .Execute();

@@ -33,7 +33,7 @@ buffers was old.
    the time the driver gave its image, from the first one taken, or the time it came when the driver does not say on what clock its times are; an image nobody took is a gap in the numbers, and a run says how many.
 5. **Its data is `Real`, of the new modality `Camera`** (5 in a recording; a workshop older than this record refuses such a file, as
    it does any modality it does not know).
-6. **A camera is opened only when its device is named** (`--source camera --input /dev/video0`). Nothing looks for one, and nothing is kept
+6. **A camera is opened only when its device is named** (`--source camera --input /dev/video0`), or chosen in the window beside a real arm (`--choose-arm`, 2026-12-28), which lists the names of the cameras without opening one. Nothing looks for one, and nothing is kept
    unless a recording is asked for.
 7. **An experiment is not saved from a camera**: the same frames never come twice. They are recorded, and the experiment is that of the recording.
 8. **No image of a camera is committed**, nor put in a document or a pull request.

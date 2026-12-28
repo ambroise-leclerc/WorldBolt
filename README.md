@@ -315,6 +315,10 @@ build-gcc/app/worldbolt --view --frames 0 --read-arm /dev/ttyACM0 \
     --arm-program build-gcc/mover/worldbolt-arm --arm-record arm-run.txt \
     --arm-camera /dev/video0 --card-side 20 # a camera that measures each move, with two printed cards (ADR-027); or without it
 
+# The same without a terminal: adds "WorldBolt, real arm" to your applications, where you choose the arm and the camera
+# by their names; nothing is opened before you press Connect (--choose-arm, ADR-025)
+cmake --build --preset gcc --target worldbolt_menu
+
 # How far a printed card went, seen by a camera, beside a card that stays: print docs/bench/measuring-cards.svg, and
 # give what you measured on the paper between two neighbouring discs (ADR-027)
 build-gcc/app/worldbolt --measure-card /dev/video0 --card-side 20

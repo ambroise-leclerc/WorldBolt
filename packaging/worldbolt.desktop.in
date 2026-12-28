@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=WorldBolt, real arm
+Comment=A research workshop, not a medical device. Choose a desktop arm and a camera, then arm it beside it
+Comment[fr]=Un atelier de recherche, pas un dispositif médical. Choisir un bras de table et une caméra, puis l'armer à côté de lui
+Exec="@PROGRAM@" --view --frames 0 --choose-arm --arm-program "@MOVER@" --arm-record "@RECORD@"
+Icon=worldbolt
+Terminal=false
+Categories=Science;Robotics;
+StartupWMClass=worldbolt

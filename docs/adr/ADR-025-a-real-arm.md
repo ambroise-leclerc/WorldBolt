@@ -39,7 +39,7 @@ since none is known to be held by the arm.
 ## Decision
 
 ### Who may ask
-1. **Only a person who is beside the arm, sees it, and can reach its power switch.** They name the device on the command line; nothing looks for one.
+1. **Only a person who is beside the arm, sees it, and can reach its power switch.** They name the device on the command line; nothing looks for one. *(changed on 2026-12-28)* Or they choose it in the window (`--choose-arm`), among the serial ports on USB that are plugged in, listed by the names that the system has read: choosing it and pressing Connect is naming it. **Nothing is opened before.** The author asked for an application that is easy to use, started from the menu and not from a terminal. A name is no proof of what is at the other end: what the arm answers is still compared before anything else.
 2. **They arm it, for one run, in the native window.** Arming is never a default, is not kept, and ends with the run, at any stop, and when the window closes.
 3. **Nothing else can arm it or ask it to move**: not an experiment file, a recording, a training, a scenario, the browser page, a program that drives the workshop, or an
    assistant that writes code in this repository.

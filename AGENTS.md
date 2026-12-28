@@ -109,7 +109,7 @@ Warnings are errors.
   pass text to an arm, nor a command that moves, sets or releases something, outside of what
   [ADR-025](docs/adr/ADR-025-a-real-arm.md) decides. A scenario never opens a real port; an assistant never moves an arm.
 - **What moves an arm is `mover/`, a program of its own, in Class B** ([ADR-026](docs/adr/ADR-026-the-part-that-moves-an-arm.md)). It imports nothing of the workshop and nothing of the workshop links it. It never sends an arm
-  to its origin, never takes an `ok` for a move that was made, and its limits change only with that record. An assistant never runs `worldbolt-arm` on a real port, nor names it to the window with one (`--arm-program`).
+  to its origin, never takes an `ok` for a move that was made, and its limits change only with that record. An assistant never runs `worldbolt-arm` on a real port, nor names it to the window with one (`--arm-program`), nor opens on this machine the list from which one is chosen (`--choose-arm`): `imitated_bench` lists imitated devices only.
 - **Nothing but the page of the first window, with the loop of its keys, says that the window is alive** (`worldbolt.app.armed`): never add a timer or a thread that says it for them.
 - **Only `src/robot/RobotMujoco.cpp` includes MuJoCo.** The arm is simulated: never describe a
   result of it as evidence about a real robot or a patient, and keep "nothing real is moved" in

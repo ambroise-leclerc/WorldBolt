@@ -11,12 +11,13 @@ import worldbolt.core;
 import worldbolt.sources.camera;
 import worldbolt.card;
 import worldbolt.app.options;
+import worldbolt.app.armdevices;
 
 #include "../card/PaintedCards.hpp"
 #include "../card/WatchedCards.hpp"
 
 namespace worldbolt::app {
-int runWindow(const Options& options, const std::function<Result<std::shared_ptr<CameraDevice>>(const std::filesystem::path&)>& opens);
+int runWindow(const Options& options, const WindowDevices& devices);
 } // namespace worldbolt::app
 
 int main(int count, char** values) {
@@ -50,5 +51,12 @@ int main(int count, char** values) {
             }
         }
     }};
-    return app::runWindow(*options, [stand](const std::filesystem::path&) -> Result<std::shared_ptr<CameraDevice>> { return std::make_shared<test::LiveCamera>(stand); });
+    // With --choose-arm, the only arm that is listed is the imitated one, whose place is given apart: what is plugged in is not looked at.
+    const char* const imitated = std::getenv("WORLDBOLT_IMITATED_ARM");
+    app::PluggedDevices plugged{.arms = {}, .cameras = {{"/dev/imitated-camera", "Imitated camera"}}};
+    if (imitated != nullptr) {
+        plugged.arms.push_back({imitated, "Imitated arm"});
+    }
+    return app::runWindow(*options, {.opensCamera = [stand](const std::filesystem::path&) -> Result<std::shared_ptr<CameraDevice>> { return std::make_shared<test::LiveCamera>(stand); },
+                                     .plugged = [plugged] { return plugged; }});
 }

@@ -141,7 +141,7 @@ struct Inset {
     std::vector<Row> rows{}; ///< What says more than the picture, folded under it.
 };
 
-/// Something that is pressed or ticked on a screen of its own, and where: the page has one place for each word of `place`.
+/// Something that is pressed, ticked, chosen or typed on a screen of its own, and where: the page has one place for each word of `place`.
 struct BenchControl {
     std::string id;
     std::string place;
@@ -149,6 +149,9 @@ struct BenchControl {
     bool enabled{false};
     bool check{false}; ///< Ticked, and not pressed: `Scene::act` is told "yes", or nothing.
     bool ticked{false};
+    std::string value{};           ///< Of what is chosen or typed: `Scene::act` is told the new one.
+    std::vector<Choice> choices{}; ///< It is chosen among these.
+    bool number{false};            ///< It is typed.
 };
 
 /// A screen that takes the first window whole, for what is dangerous to mix with anything else: where one is in its steps, what to do
