@@ -1,8 +1,8 @@
 # ADR-027: Two printed cards and a camera measure what a real arm did
 
 ## Status
-Proposed (2026-12-28). The author agreed to the method and asked for it to be prepared. The command is written and was tried on
-computed images; no card has been printed, and nothing of an arm has been measured with it.
+Accepted (2026-12-28), as it was proposed the same day. Its acceptance is no agreement to move the arm. The command is written and was tried on
+computed images; nothing of an arm has been measured with it.
 
 ## Context
 P5 of the roadmap ends when where the arm says it is agrees with what a camera sees, within a distance that is measured. So far every
