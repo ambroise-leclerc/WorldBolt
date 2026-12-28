@@ -1164,7 +1164,7 @@ const speclab::Register showsWhatTheCameraSees{"The screen of a real arm shows w
             const auto asked = std::make_shared<std::atomic<int>>(0);
             RealArm arm{"/dev/imitated", std::nullopt, [asked]() -> Result<ArmReader> { return ArmReader{std::make_shared<ImitatedLink>(asked), std::chrono::milliseconds{0}}; }, &armed};
             const auto stand = std::make_shared<CardsStand>();
-            const CardWatch watch{"/dev/imitated-camera", 20.0, [stand]() -> Result<std::shared_ptr<CameraDevice>> { return std::make_shared<LiveCamera>(stand); }, armed};
+            const CardWatch watch{"/dev/imitated-camera", 20.0, [stand]() -> Result<std::shared_ptr<CameraDevice>> { return std::make_shared<LiveCamera>(stand); }, armed, 1.0};
             arm.watchedBy(watch);
             const SessionScene scene{*conductor, places, nullptr, false, nullptr, {}, nullptr, 0, &arm};
             const auto waits = [](const auto& until) {

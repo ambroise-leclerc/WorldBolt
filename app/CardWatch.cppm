@@ -68,8 +68,9 @@ public:
     /// The fewest images before a move, and after it. A choice: at 30 images a second, a sixth of them.
     static constexpr std::size_t fewest = 5;
 
+    /// `gap` is another `longestGap`, for a scenario: a machine that runs many others gives images late.
     /// `side` is that of the cards, as a person measured it on the paper. The camera is opened at once, and again when it is lost.
-    CardWatch(std::string device, double side, Opens opens, ArmedArm& arm) : side_{side}, opens_{std::move(opens)}, arm_{arm} {
+    CardWatch(std::string device, double side, Opens opens, ArmedArm& arm, double gap = longestGap) : gap_{gap}, side_{side}, opens_{std::move(opens)}, arm_{arm} {
         shown_.camera = std::move(device);
         thread_ = std::jthread{[this](const std::stop_token& stop) { watch(stop); }};
     }
@@ -215,7 +216,7 @@ private:
                 }
             }
             auto measure = measureOf(cards, side_, std::chrono::duration<double>(to - from).count());
-            if (const double unseen = std::chrono::duration<double>(std::max(gap, to - last)).count(); measure && unseen > longestGap) {
+            if (const double unseen = std::chrono::duration<double>(std::max(gap, to - last)).count(); measure && unseen > gap_) {
                 measure = fail(ErrorCode::InvalidArgument, std::format("no image came for {:.2f} s of the second: the card may have moved unseen", unseen));
             }
             return measure;
@@ -259,6 +260,7 @@ private:
     /// More than the longest a move may take, with what is looked at before and after it.
     static constexpr std::chrono::seconds remembered{10};
 
+    double gap_;
     double side_;
     Opens opens_;
     ArmedArm& arm_;

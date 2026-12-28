@@ -85,14 +85,15 @@ struct Watched {
     std::shared_ptr<Saying::Lines> lines = std::make_shared<Saying::Lines>();
     std::shared_ptr<CardsStand> stand = std::make_shared<CardsStand>();
     ArmedArm arm{record.path(), [this]() -> Result<std::unique_ptr<ArmProgram>> { return std::make_unique<Saying>(lines); }};
+    double gap = 1.0;
     CardWatch watch{"/dev/imitated", 20.0, [this]() -> Result<std::shared_ptr<CameraDevice>> {
                         if (stand->unplugged) {
                             return fail(ErrorCode::Io, "the camera is gone");
                         }
                         return std::make_shared<LiveCamera>(stand);
-                    }, arm};
+                    }, arm, gap};
 
-    Watched() {
+    explicit Watched(double longest = 1.0) : gap{longest} {
         Assertions::require(arm.declare({.pen = true, .clear = true, .power = true}).has_value() && arm.arm().has_value(), "it is asked to arm");
         lines->say("sending M895");
         lines->say("received X:0.00 Y:300.00 Z:10.00");
@@ -154,7 +155,7 @@ const speclab::Register measuresEachMove{"A camera measures each move of a real 
             std::vector<std::future<std::string>> found; // side by side: each looks for some seconds
             for (const Case& one : cases) {
                 found.push_back(std::async(std::launch::async, [&one]() -> std::string {
-                    Watched bench;
+                    Watched bench{one.said.contains("unseen") ? CardWatch::longestGap : 1.0};
                     bench.moves(14.0, one.cards);
                     const auto since = std::chrono::steady_clock::now();
                     if (!comes([&] { return !bench.watch.shown().moves.empty(); })) {
