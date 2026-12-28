@@ -23,7 +23,7 @@ struct CardMeasure {
     std::size_t used{0};      ///< Those that showed one card of each kind.
     double seconds{0.0};
     double spread{0.0};       ///< Millimetres: the root mean square of how far the carried card was, in one image, from its mean.
-    double drift{0.0};        ///< Millimetres between the two means of one second that are furthest apart.
+    std::optional<double> drift{}; ///< Millimetres between the two means of one second that are furthest apart; nothing when there are not two to compare.
 };
 
 /// How far the still card may seem to go before what is measured of the other is worth nothing. A choice, not a measure (ADR-027).
@@ -97,9 +97,15 @@ inline constexpr double cardStillMillimetres = 0.2;
         }
     }
     measure.spread = std::sqrt(squares / static_cast<double>(measure.used));
+    if (each.size() > 1) {
+        measure.drift = 0.0;
+    }
     for (const auto& [a, one] : each) {
         for (const auto& [b, other] : each) {
-            measure.drift = std::max(measure.drift, std::hypot(one.first.x / static_cast<double>(one.second) - other.first.x / static_cast<double>(other.second),
+            if (a >= b) {
+                continue;
+            }
+            measure.drift = std::max(*measure.drift, std::hypot(one.first.x / static_cast<double>(one.second) - other.first.x / static_cast<double>(other.second),
                                                                one.first.y / static_cast<double>(one.second) - other.first.y / static_cast<double>(other.second)));
         }
     }
@@ -131,7 +137,8 @@ inline constexpr double cardStillMillimetres = 0.2;
             std::println(out, "NO MEASURE  {}", measure.error().message);
         } else {
             std::println(out, "images      {} of {} show both cards, in {:.1f} s", measure->used, measure->images, measure->seconds);
-            std::println(out, "at rest     {:.3f} mm of spread from one image to another; means of one second {:.3f} mm apart at most", measure->spread, measure->drift);
+            std::println(out, "at rest     {:.3f} mm of spread from one image to another; {}", measure->spread,
+                         measure->drift ? std::format("means of one second {:.3f} mm apart at most", *measure->drift) : std::string{"a drift is not known: it takes two seconds of images at least"});
             if (!origin) {
                 auto carried = CardPlane::of(measure->carried, side);
                 auto still = CardPlane::of(measure->still, side);

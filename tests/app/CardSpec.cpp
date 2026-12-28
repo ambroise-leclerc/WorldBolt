@@ -89,6 +89,17 @@ const speclab::Register measuresWhenAsked{"How far a card went is measured when 
             const auto last = figures("from last ");
             Assertions::require(first.size() == 2 && last.size() == 2 && near(first[0], 0.0, 4.0) && near(first[1], 2.0, 4.0) && near(last[0], 0.0, 4.0) && near(last[1], 2.0, 0.0), "4 mm up, then 2 mm to the right:\n{}", text);
         })
+        .Then("a drift is said when there are two seconds to compare, and is not said to be nothing when there are not", [] {
+            const StandingCard still{.x = 22.0, .ring = true};
+            // Two measures of one second in the list of the camera are one of two seconds here: the card goes by 0.5 mm in its middle.
+            PaintedCamera camera{{{{.x = -22.0}, still}, {{.x = -22.0, .y = 0.5}, still}}};
+            const auto drifted = app::measureCards(camera, 20.0, 2.0);
+            Assertions::require(drifted && drifted->drift && *drifted->drift > 0.4 && *drifted->drift < 0.55, "it drifted by {}", drifted && drifted->drift ? *drifted->drift : -1.0);
+            PaintedCamera quick{{{{.x = -22.0}, still}}};
+            std::istringstream asks;
+            std::ostringstream said;
+            Assertions::require(app::runCards(quick, 20.0, 1.0, asks, said).has_value() && said.str().contains("a drift is not known") && !said.str().contains("apart at most"), "one second tells none:\n{}", said.str());
+        })
         .Then("when the still card moved, or a card is not seen, nothing is said of the way, and the next measure is counted from the last good one", [] {
             const StandingCard still{.x = 22.0, .ring = true};
             PaintedCamera camera{{{{.x = -22.0}, still}, {{.x = -22.0, .y = 4.0}, {.x = 22.0, .y = 0.4, .ring = true}}, {still}, {{.x = -22.0, .y = 2.0}, still}}};
