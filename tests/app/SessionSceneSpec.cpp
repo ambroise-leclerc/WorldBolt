@@ -30,6 +30,7 @@ import worldbolt.arm;
 import worldbolt.app.arm;
 import worldbolt.app.armed;
 import worldbolt.app.cardwatch;
+import worldbolt.app.armdevices;
 import worldbolt.card;
 import worldbolt.sources.camera;
 import worldbolt.compute.tensor;
@@ -1214,6 +1215,91 @@ const speclab::Register showsWhatTheCameraSees{"The screen of a real arm shows w
                                 "the three are side by side: {} / {}", bench->figures[2].second, bench->place);
             Assertions::assertTrue(bench->table.size() == 1 && bench->table[0].size() == bench->heads.size() && bench->table[0][0] == "Up" && bench->table[0][2] == "3.90", "and it is a line of the table");
             Assertions::require(scene.act("realarm:stop", "").has_value() && waits([&] { return !armed.shown().live(); }) && scene.bench()->table.size() == 1, "which stays after the run");
+        })
+        .Execute();
+}};
+
+const speclab::Register choosesTheArm{"A real arm and its camera are chosen in the window, which opens neither before a person presses Connect", "app,integration", [] {
+    return speclab::Test("APP-WINDOW-028")
+        .Then("they are chosen among what is plugged in, connected and read once asked, kept for the next time, and let go of to choose again", [] {
+            Options options;
+            options.source = SourceKind::Simulated;
+            options.geometry = {64, 64};
+            options.frames = 0;
+            const auto conductor = conducting(options);
+            if (!conductor) {
+                return;
+            }
+            const TempFile kept{"places"};
+            Places places{kept.path()};
+            const TempFile record{"arm-chosen"};
+            const auto heard = std::make_shared<ImitatedProgram::Heard>();
+            ArmedArm armed{record.path(), [heard]() -> Result<std::unique_ptr<ArmProgram>> { return std::make_unique<ImitatedProgram>(heard); }};
+            const auto asked = std::make_shared<std::atomic<int>>(0);
+            RealArm arm{"", std::nullopt, [asked]() -> Result<ArmReader> { return ArmReader{std::make_shared<ImitatedLink>(asked), std::chrono::milliseconds{0}}; }, &armed, std::chrono::milliseconds{1}};
+            const PluggedDevice first{"/dev/ttyACM0", "An arm"};
+            const PluggedDevice second{"/dev/ttyUSB0", "A converter"};
+            const PluggedDevice camera{"/dev/video0", "A camera"};
+            PluggedDevices plugged;
+            std::vector<ArmChoice> connected;
+            const auto stand = std::make_shared<CardsStand>();
+            arm.chooses([&] { return plugged; },
+                        [&](const ArmChoice& choice) -> std::shared_ptr<const CardWatch> {
+                            connected.push_back(choice);
+                            return choice.camera.path.empty() ? nullptr : std::make_shared<const CardWatch>(choice.camera.path, *cardSideOf(choice.side), [stand]() -> Result<std::shared_ptr<CameraDevice>> { return std::make_shared<LiveCamera>(stand); }, armed);
+                        },
+                        std::nullopt);
+            const SessionScene scene{*conductor, places, nullptr, false, nullptr, {}, nullptr, 0, &arm};
+            const auto on = [&](std::string_view id) {
+                const auto bench = scene.bench();
+                const auto found = std::ranges::find(bench->controls, id, &window::BenchControl::id);
+                return found == bench->controls.end() ? window::BenchControl{} : *found;
+            };
+            const auto waits = [](const auto& until) {
+                for (int i = 0; i < 8000 && !until(); ++i) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds{1});
+                }
+                return until();
+            };
+            scene.placeInset("bench", true, 0.0, 0.25, 0.6, 0.6);
+            Assertions::require(scene.bench()->steps.front() == "Connect" && scene.bench()->told.contains("No arm is plugged in") && !on("realarm:connect").enabled && !scene.act("realarm:connect", ""), "with no arm, that is said");
+            plugged = {.arms = {first, second}, .cameras = {camera}};
+            Assertions::require(on("realarm:choose:arm").choices.size() == 3 && on("realarm:choose:arm").value.empty() && !on("realarm:connect").enabled && scene.bench()->told.contains("Choose the arm"), "none is chosen among two");
+            Assertions::assertTrue(!scene.act("realarm:choose:arm", "/dev/sda").has_value() && !scene.act("realarm:choose:arm", "").has_value() && !scene.act("realarm:choose:other", "x").has_value(), "nor one that is not listed");
+            Assertions::require(scene.act("realarm:choose:arm", first.path).has_value() && on("realarm:choose:camera").value == camera.path && on("realarm:choose:side").number && !on("realarm:connect").enabled && scene.bench()->told.contains("measured on the paper"), "the only camera is shown as chosen, and the side of the cards is never supposed");
+            Assertions::require(scene.act("realarm:choose:side", "2").has_value() && !on("realarm:connect").enabled && scene.act("realarm:choose:side", "20").has_value() && on("realarm:connect").enabled, "it is typed");
+            for (const std::string id : {"realarm:pen", "realarm:clear", "realarm:power"}) {
+                Assertions::require(!scene.act(id, "yes").has_value(), "{} is said of an arm that is connected", id);
+            }
+            Assertions::assertTrue(!scene.act("realarm:arm", "").has_value() && !scene.act("realarm:read", "").has_value() && connected.empty() && *asked == 0 && heard->lines.empty() && places.of(SessionScene::chosenDevices).empty(), "until Connect nothing is opened, read, armed or kept");
+            plugged.arms = {second};
+            Assertions::assertTrue(!scene.act("realarm:connect", "").has_value() && connected.empty(), "what was unplugged since is not opened");
+            Assertions::assertTrue(on("realarm:choose:arm").value.empty() && !on("realarm:connect").enabled, "nor is the only one that is left put in its place");
+            plugged.arms = {first, second};
+            Assertions::require(on("realarm:choose:arm").value == first.path, "it is shown as chosen once it is back");
+            plugged.cameras = {};
+            Assertions::require(on("realarm:choose:camera").value == "gone" && !on("realarm:connect").enabled && scene.bench()->told.contains("camera that was chosen is not plugged in") && !scene.act("realarm:connect", "").has_value() && !scene.act("realarm:choose:camera", "gone").has_value(), "a camera that is gone is not a choice of having none");
+            Assertions::require(scene.act("realarm:choose:camera", "").has_value() && on("realarm:choose:camera").value.empty() && on("realarm:connect").enabled, "which is said");
+            plugged.cameras = {camera};
+            Assertions::require(on("realarm:choose:camera").value.empty() && scene.act("realarm:choose:camera", camera.path).has_value(), "and kept to, until another is chosen");
+            Assertions::require(scene.act("realarm:choose:arm", first.path).has_value() && scene.act("realarm:connect", "").has_value() && connected.size() == 1 && connected[0].arm == first && connected[0].camera == camera && connected[0].side == "20", "it is connected as chosen");
+            Assertions::require(waits([&] { return arm.shown().last && !arm.shown().reading && arm.shown().camera && arm.shown().camera->both(); }) && *asked > 0 && scene.bench()->step == 1 && scene.bench()->title.contains(first.path), "then the arm is read, and the camera watches");
+            Assertions::assertTrue(!scene.act("realarm:connect", "").has_value() && !scene.act("realarm:choose:arm", second.path).has_value() && on("realarm:choose:arm").id.empty(), "nothing is chosen under a connected arm");
+            const auto last = choiceOf(Places{kept.path()}.of(SessionScene::chosenDevices));
+            Assertions::require(last && last->arm == first && last->camera == camera && last->side == "20", "the choice is kept");
+            for (const std::string id : {"realarm:pen", "realarm:clear", "realarm:power", "realarm:arm"}) {
+                Assertions::require(scene.act(id, "yes").has_value(), "{}", id);
+            }
+            Assertions::require(waits([&] { return armed.shown().is == ArmedIs::Armed; }) && !scene.act("realarm:choose:again", "").has_value() && on("realarm:choose:again").id.empty(), "an armed arm is not let go of");
+            Assertions::require(scene.act("realarm:stop", "").has_value() && waits([&] { static_cast<void>(scene.guarded(true)); return !armed.shown().live() && !arm.shown().looksIn && !arm.shown().reading; }), "it is stopped, and looked at");
+            // The two that are imitated do not say the same place: the arm was found elsewhere than it was stopped.
+            Assertions::require(armed.shown().cutPower && !scene.act("realarm:choose:again", "").has_value() && scene.act("realarm:cut", "").has_value(), "an arm whose power has to be cut is not let go of before a person did");
+            const auto again = scene.act("realarm:choose:again", "");
+            Assertions::require(again.has_value(), "it is let go of: {}", again ? "" : again.error());
+            Assertions::assertTrue(!armed.shown().ran() && armed.made().empty() && armed.shown().stopped.empty() && !scene.bench()->told.contains("last run"), "nothing of its runs is said of the next one");
+            Assertions::require(!arm.shown().camera && scene.bench()->step == 0 && on("realarm:choose:arm").value == first.path && on("realarm:choose:side").value == "20", "both are let go of, and shown as they were chosen");
+            Assertions::require(scene.act("realarm:choose:camera", "").has_value() && on("realarm:choose:side").id.empty() && scene.act("realarm:connect", "").has_value() && connected.back().camera.path.empty() && !arm.shown().camera, "without a camera, the arm alone");
+            Assertions::require(waits([&] { return !arm.shown().reading; }), "it is read");
         })
         .Execute();
 }};

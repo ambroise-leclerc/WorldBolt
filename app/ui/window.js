@@ -196,7 +196,10 @@
         .bench .does button.main:not(:disabled) { background: var(--main); border: 2px solid var(--accent); }
         .bench .does label { display: flex; align-items: center; gap: 14px; min-height: 54px; box-sizing: border-box; padding: 4px 16px; border: 1px solid var(--still-rim); border-radius: 12px; background: var(--still); color: var(--text); cursor: pointer; }
         .bench .does label.ticked { background: var(--ticked); border-color: var(--ticked-rim); }
-        .bench .does input { width: 24px; height: 24px; flex: none; accent-color: var(--accent); }
+        .bench .does label.choose { flex-direction: column; align-items: stretch; justify-content: center; gap: 6px; padding: 10px 16px; font-size: 14px; }
+        .bench .does label.choose > select, .bench .does label.choose > input { width: 100%; height: 40px; box-sizing: border-box; padding: 0 12px; font: inherit; font-size: 15px; color: var(--text); background-color: var(--press); border: 1px solid var(--press-rim); border-radius: 8px; }
+        .bench .does label.choose > select { padding-right: 26px; text-overflow: ellipsis; }
+        .bench .does input[type="checkbox"] { width: 24px; height: 24px; flex: none; accent-color: var(--accent); }
         /* The moves are where they go on the drawing beside them: from above on the left, up and down apart on the right. */
         .bench .moves { flex: 1; min-height: ${over ? "0" : "320px"}; display: grid; gap: 8px; grid-template-columns: 1fr 1fr 1fr 6px 1.05fr; grid-template-rows: repeat(6, minmax(0, 1fr));
                         grid-template-areas: ". away . . up" ". away . . up" "minus each plus . up" "minus each plus . down" ". back . . down" ". back . . down"; }
@@ -618,20 +621,25 @@
         for (const [id, node] of benchControls) {
             if (!controls.some(([is]) => is === id)) { node.remove(); benchControls.delete(id); }
         }
-        for (const [id, place, label, enabled, check, ticked] of controls) {
+        for (const [id, place, label, enabled, check, ticked, value, number, choices] of controls) {
+            const chosen = number === "1" || choices !== "";
             let node = benchControls.get(id);
             if (!node) {
                 if (check === "1") {
                     const box = element("input", { type: "checkbox" });
                     box.addEventListener("change", () => act(id, box.checked ? "yes" : ""));
                     node = element("label", {}, box, element("span"));
+                } else if (chosen) {
+                    const field = number === "1" ? element("input", { type: "number", min: "5", max: "200", step: "0.1" }) : element("select");
+                    field.addEventListener("input", () => act(id, field.value));
+                    node = element("label", { className: "choose" }, element("span"), field);
                 } else {
                     node = element("button", { type: "button" });
                     node.addEventListener("click", () => act(id, ""));
                 }
                 benchControls.set(id, node);
             }
-            const holder = place === "leave" ? benchLeave : place === "main" || place === "again" || place === "check" ? benchChecks : benchMoves;
+            const holder = place === "leave" ? benchLeave : place === "main" || place === "again" || place === "check" || place === "choose" ? benchChecks : benchMoves;
             if (node.parentElement !== holder) holder.append(node);
             node.style.gridArea = holder === benchMoves ? place : "";
             if (holder === benchMoves) node.className = place;
@@ -641,6 +649,18 @@
                 node.firstChild.checked = ticked === "1";
                 node.classList.toggle("ticked", ticked === "1");
                 node.firstChild.disabled = enabled !== "1";
+            } else if (chosen) {
+                const field = node.lastChild;
+                write(node.firstChild, words);
+                if (choices !== "" && field.dataset.shown !== choices) {
+                    field.dataset.shown = choices;
+                    field.replaceChildren(...choices.split("|").map((choice) => {
+                        const [answer, textContent] = choice.split("=");
+                        return element("option", { value: answer, textContent });
+                    }));
+                }
+                if (document.activeElement !== field || choices !== "") field.value = value; // what is being typed is left alone
+                field.disabled = enabled !== "1";
             } else {
                 write(node, words);
                 node.classList.toggle("main", place === "main");

@@ -44,6 +44,9 @@ public:
     /// `training` is a training the window can start and follow, or nothing.
     /// `saveTo` is the file the experiment of the session is saved to when it is asked, or nothing.
     /// `run` is a run told again beside the session, or nothing; `runStep` the step of it shown first.
+    /// Under what name the arm and the camera that were chosen last are kept, beside the places of the windows.
+    static constexpr std::string_view chosenDevices = "bench-devices";
+
     /// `realArm` is a real arm that is read beside the session, or nothing. It is no part of the session (ADR-025).
     SessionScene(Conductor& conductor, Places& places, const MachineView* machine, bool sourceOut, TrainingWatch* training = nullptr,
                  std::filesystem::path saveTo = {}, const RunRead* run = nullptr, std::size_t runStep = 0, RealArm* realArm = nullptr)
@@ -505,6 +508,7 @@ public:
         if (!onBench()) {
             return std::nullopt;
         }
+        realArm_->lookAround();
         const RealArmShown shown = realArm_->shown();
         const Conducted state = conductor_.state();
         ArmBench now = armBench(shown, state.paused, state.over);
@@ -530,8 +534,14 @@ public:
             }
         }
         bench.steps.assign(ArmBench::steps.begin(), ArmBench::steps.end());
+        if (shown.fromList) {
+            bench.steps.front() = "Connect";
+        }
         for (ArmBenchControl& control : now.controls) {
-            bench.controls.push_back({.id = std::move(control.id), .place = std::move(control.place), .label = std::move(control.label), .enabled = control.enabled, .check = control.check, .ticked = control.ticked});
+            bench.controls.push_back({.id = std::move(control.id), .place = std::move(control.place), .label = std::move(control.label), .enabled = control.enabled, .check = control.check, .ticked = control.ticked, .value = std::move(control.value), .number = control.number});
+            for (auto& [value, words] : control.choices) {
+                bench.controls.back().choices.push_back({.value = std::move(value), .label = std::move(words)});
+            }
         }
         DeviceDrawing drawn = benchDrawing(drawnIn("bench", {0.0F, 0.0F, 820.0F, 480.0F}), shown).drawing;
         for (Caption& caption : drawn.captions) {
@@ -1301,7 +1311,25 @@ private:
         if (!onBench()) {
             return fail(ErrorCode::InvalidArgument, "a real arm is armed and moved from its own screen: it is shown first");
         }
+        if (id == "realarm:connect") {
+            const auto chosen = realArm_->connect();
+            if (!chosen) {
+                return std::unexpected(chosen.error());
+            }
+            static_cast<void>(places_.keep(chosenDevices, lineOf(*chosen))); // what cannot be kept is chosen again the next time
+            realArm_->read();
+            return {};
+        }
+        if (id == "realarm:choose:again") {
+            return realArm_->letGo();
+        }
+        if (constexpr std::string_view choose = "realarm:choose:"; id.starts_with(choose)) {
+            return realArm_->choose(std::string_view{id}.substr(choose.size()), value);
+        }
         if (id == "realarm:pen" || id == "realarm:clear" || id == "realarm:power") {
+            if (realArm_->shown().choosing) {
+                return fail(ErrorCode::InvalidArgument, "what is seen of an arm is said once it is connected");
+            }
             ArmDeclared declared = armed->shown().declared;
             (id == "realarm:pen" ? declared.pen : id == "realarm:clear" ? declared.clear : declared.power) = value == "yes";
             return armed->declare(declared);

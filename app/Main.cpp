@@ -31,12 +31,13 @@ import worldbolt.app.encoderphase;
 import worldbolt.app.eventsread;
 import worldbolt.app.graphtext;
 import worldbolt.robot;
+import worldbolt.app.armdevices;
 
 namespace worldbolt::app {
 /// Defined in Interface.cpp when the build has an interface.
 int runInterface(const Options& options);
-/// Defined in SessionWindow.cpp when the build has the native window. `opens` opens the camera that watches a real arm.
-int runWindow(const Options& options, const std::function<Result<std::shared_ptr<CameraDevice>>(const std::filesystem::path&)>& opens);
+/// Defined in SessionWindow.cpp when the build has the native window. `devices` are those that a real arm's screen may reach.
+int runWindow(const Options& options, const WindowDevices& devices);
 } // namespace worldbolt::app
 
 namespace {
@@ -222,7 +223,7 @@ int main(int argc, char** argv) {
     }
     if (options->view) {
 #ifdef WORLDBOLT_HAS_WINDOW
-        return worldbolt::app::runWindow(*options, worldbolt::openCamera);
+        return worldbolt::app::runWindow(*options, {.opensCamera = worldbolt::openCamera, .plugged = [] { return worldbolt::app::pluggedDevices("/sys"); }});
 #else
         std::println(std::cerr, "worldbolt: this build has no native window (it is built on Linux, with WORLDBOLT_BUILD_UI=ON); run without --view");
         return 2;

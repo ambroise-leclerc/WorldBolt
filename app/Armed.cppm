@@ -61,12 +61,15 @@ struct ArmedShown {
     bool cutPower{false};             ///< That the arm stopped is not known: the person has to cut its power.
     bool fresh{false};                ///< It was armed less than `ArmedArm::settling` ago: no move is taken yet.
     std::uint64_t runs{0};
+    std::uint64_t forgotten{0};       ///< Those of them that were of another arm.
     std::optional<ArmPlace> left{};   ///< Where its sensors last said it was in the run that is over: just before the stop.
     bool leftMoving{false};           ///< A move was not over then: the arm went on between that reading and the stop.
     double secondsOver{0.0};          ///< Since that run was over.
     std::string record{};             ///< The file everything is kept in.
 
     [[nodiscard]] bool live() const noexcept { return is != ArmedIs::Off; }
+    /// Whether this arm was armed since it was chosen.
+    [[nodiscard]] bool ran() const noexcept { return runs != forgotten; }
 };
 
 /// A move that was made: its program said that the arm arrived.
@@ -150,6 +153,17 @@ public:
         }
         shown_.declared = declared;
         return {};
+    }
+
+    /// Another arm may be chosen: nothing of the runs of this one is said of it. The record keeps them. Not of an arm that is armed, or whose power is to be cut.
+    void forget() {
+        const std::lock_guard running{running_};
+        const std::lock_guard lock{mutex_};
+        if (shown_.live() || shown_.cutPower) {
+            return;
+        }
+        shown_ = {.runs = shown_.runs, .forgotten = shown_.runs, .record = shown_.record};
+        made_.clear();
     }
 
     /// Arms it, for one run. What was said of the arm is used up, whatever comes of it.

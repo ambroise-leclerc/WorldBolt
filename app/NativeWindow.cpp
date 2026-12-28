@@ -91,6 +91,22 @@ std::string plain(std::string text) {
     return text;
 }
 
+/// A text that is one word among others in a line.
+std::string word(std::string text) {
+    text = plain(std::move(text));
+    std::ranges::replace(text, '|', ' ');
+    std::ranges::replace(text, '=', ' ');
+    return text;
+}
+
+std::string lines(const std::vector<Choice>& choices) {
+    std::string text;
+    for (const Choice& choice : choices) {
+        text += (text.empty() ? "" : "|") + word(choice.value) + '=' + word(choice.label);
+    }
+    return text;
+}
+
 std::string lines(const std::vector<Row>& rows) {
     std::string text;
     for (const Row& row : rows) {
@@ -159,7 +175,7 @@ std::string lines(const Bench& bench) {
         text += "S\t" + plain(step) + '\n';
     }
     for (const BenchControl& control : bench.controls) {
-        text += std::format("C\t{}\t{}\t{}\t{}\t{}\t{}\n", plain(control.id), plain(control.place), folded(control.label), control.enabled ? 1 : 0, control.check ? 1 : 0, control.ticked ? 1 : 0);
+        text += std::format("C\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n", plain(control.id), plain(control.place), folded(control.label), control.enabled ? 1 : 0, control.check ? 1 : 0, control.ticked ? 1 : 0, plain(control.value), control.number ? 1 : 0, lines(control.choices));
     }
     std::istringstream captions{lines(bench.captions)};
     for (std::string caption; std::getline(captions, caption);) {
@@ -172,19 +188,10 @@ std::string lines(const Bench& bench) {
 }
 
 std::string lines(const std::vector<Control>& controls) {
-    const auto word = [](std::string text) {
-        text = plain(std::move(text));
-        std::ranges::replace(text, '|', ' ');
-        std::ranges::replace(text, '=', ' ');
-        return text;
-    };
     std::string text;
     for (const Control& control : controls) {
         text += word(control.id) + '\t' + plain(control.label) + '\t' + word(control.value) + '\t' + (control.enabled ? '1' : '0') + '\t';
-        for (std::size_t i = 0; i < control.choices.size(); ++i) {
-            text += (i == 0 ? "" : "|") + word(control.choices[i].value) + '=' + word(control.choices[i].label);
-        }
-        text += '\n';
+        text += lines(control.choices) + '\n';
     }
     return text;
 }

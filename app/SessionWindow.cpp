@@ -28,6 +28,7 @@ import worldbolt.arm;
 import worldbolt.app.arm;
 import worldbolt.app.armed;
 import worldbolt.app.cardwatch;
+import worldbolt.app.armdevices;
 import worldbolt.app.realarm;
 import worldbolt.app.latentview;
 import worldbolt.app.videoview;
@@ -50,7 +51,7 @@ import worldbolt.app.trainingwatch;
 
 namespace worldbolt::app {
 
-int runWindow(const Options& options, const std::function<Result<std::shared_ptr<CameraDevice>>(const std::filesystem::path&)>& opens) {
+int runWindow(const Options& options, const WindowDevices& devices) {
     // A run told again is read before anything is started: a file that is not one is said at once.
     std::optional<RunRead> run;
     if (!options.eventsRead.empty()) {
@@ -66,12 +67,20 @@ int runWindow(const Options& options, const std::function<Result<std::shared_ptr
     }
     // A real arm beside the session (ADR-025). What cannot be read of its place asked for is said at once. The scene reads it when its view opens: a window that does not open leaves it alone.
     // The program that moves it is started only when a person arms it.
+    struct Port {
+        std::mutex mutex;
+        std::filesystem::path path;
+        [[nodiscard]] std::filesystem::path now() {
+            const std::lock_guard lock{mutex};
+            return path;
+        }
+    } port{.mutex = {}, .path = options.readArm}; // of the arm that was named, or chosen since
     std::optional<ArmedArm> armedArm;
     if (!options.armProgram.empty()) {
-        armedArm.emplace(options.armRecord, [program = options.armProgram, port = options.readArm] { return startArmProgram(program, port); });
+        armedArm.emplace(options.armRecord, [program = options.armProgram, &port] { return startArmProgram(program, port.now()); });
     }
     std::optional<RealArm> realArm;
-    if (!options.readArm.empty()) {
+    if (!options.readArm.empty() || options.chooseArm) {
         std::optional<ArmPlace> toward;
         if (options.armWouldGo) {
             const auto place = armPlaceNamed(*options.armWouldGo);
@@ -81,8 +90,8 @@ int runWindow(const Options& options, const std::function<Result<std::shared_ptr
             }
             toward = *place;
         }
-        realArm.emplace(options.readArm.string(), toward, [port = options.readArm]() -> Result<ArmReader> {
-            auto link = openArm(port);
+        realArm.emplace(options.readArm.string(), toward, [&port]() -> Result<ArmReader> {
+            auto link = openArm(port.now());
             if (!link) {
                 return std::unexpected(link.error());
             }
@@ -92,7 +101,7 @@ int runWindow(const Options& options, const std::function<Result<std::shared_ptr
     // It watches the arm and commands nothing (ADR-027).
     std::optional<CardWatch> cardWatch;
     if (!options.armCamera.empty()) {
-        cardWatch.emplace(options.armCamera.string(), options.cardSide, [&opens, device = options.armCamera] { return opens(device); }, *armedArm);
+        cardWatch.emplace(options.armCamera.string(), options.cardSide, [&devices, device = options.armCamera] { return devices.opensCamera(device); }, *armedArm);
         realArm->watchedBy(*cardWatch);
     }
     // The engine always tells what it does here: the window shows it.
@@ -107,6 +116,18 @@ int runWindow(const Options& options, const std::function<Result<std::shared_ptr
         return std::string{value != nullptr ? value : ""};
     };
     Places places{Places::defaultFile(environment("XDG_CONFIG_HOME"), environment("HOME"))};
+    if (options.chooseArm) {
+        realArm->chooses(devices.plugged,
+                         [&](const ArmChoice& chosen) -> std::shared_ptr<const CardWatch> {
+                             {
+                                 const std::lock_guard lock{port.mutex};
+                                 port.path = chosen.arm.path;
+                             }
+                             return chosen.camera.path.empty() ? nullptr
+                                                               : std::make_shared<const CardWatch>(chosen.camera.path, *cardSideOf(chosen.side), [&devices, device = chosen.camera.path] { return devices.opensCamera(device); }, *armedArm);
+                         },
+                         choiceOf(places.of(SessionScene::chosenDevices)));
+    }
     std::println("WorldBolt, a session in a native window (ADR-017). A research workshop: not a medical device.");
 
     // The machine is surveyed and its links measured now, before the session runs: at rest.
@@ -161,7 +182,7 @@ int runWindow(const Options& options, const std::function<Result<std::shared_ptr
     }
 
     if (realArm) {
-        std::println("real arm    {}: read once when its view opens, then when the window is asked. {}", options.readArm.string(),
+        std::println("real arm    {}: read once when its view opens, then when the window is asked. {}", options.chooseArm ? std::string{"to be chosen in the window"} : options.readArm.string(),
                      armedArm ? std::format("A PERSON CAN ARM IT in the window, which then starts {}; everything is kept in {}", options.armProgram.string(), options.armRecord.string())
                               : "It is not moved: this program has no command that moves it");
     }
