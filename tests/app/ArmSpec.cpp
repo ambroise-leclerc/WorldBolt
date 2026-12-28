@@ -57,7 +57,7 @@ const speclab::Register theReport{"What an arm said is printed with everything t
             const auto read = app::armReport("/dev/imitated", ArmReader{std::make_shared<ListedLink>(answers), std::chrono::milliseconds{0}}, ArmPlace{0.0, 308.0, 0.0});
             Assertions::require(!read.stopped, "nothing stops it: {}", read.stopped ? read.stopped->message : "");
             for (const std::string_view said : {"/dev/imitated, a real one, read and not moved", "X0.00 Y300.00 Z0.00 mm, as it says", "firmware    V9.9", "hardware    V8.8", "module      PEN: what it was set to, and not what is mounted. Look at it", "sent        M114", "sensors     X0.03 Y300.04 Z0.00 mm, 0.05 mm from where it says it is", "sent        M895",
-                                                "DEXARM Theta A:1 B:2 C:3", "nothing below is sent", "not sent    G1 X0.00 Y304.00 Z0.00 F10\n", "not sent    G1 X0.00 Y308.00 Z0.00 F10\n"}) {
+                                                "DEXARM Theta A:1 B:2 C:3", "nothing below is sent", "not sent    G1 X0.00 Y304.00 Z0.00 F300\n", "not sent    G1 X0.00 Y308.00 Z0.00 F300\n"}) {
                 Assertions::require(read.text.contains(said), "'{}' is said in:\n{}", said, read.text);
             }
             Assertions::assertTrue(!read.text.contains("sent        G"), "no move is among what was sent");
@@ -280,7 +280,7 @@ const speclab::Register oneStepAtATime{"The screen of a real arm says what to do
             arm.armed->is = app::ArmedIs::Moving;
             arm.armed->toward = ArmPlace{8.28, 299.82, 20.96};
             bench = app::armBench(arm, false, false);
-            Assertions::assertTrue(std::ranges::none_of(bench.controls, &app::ArmBenchControl::enabled) && bench.told.contains("too slow to be seen, about 24 s") && bench.told.contains("If it goes elsewhere, moves fast or makes a noise, cut its power"), "one move at a time");
+            Assertions::assertTrue(std::ranges::none_of(bench.controls, &app::ArmBenchControl::enabled) && bench.told.contains("It takes about 1 s: look at the arm") && bench.told.contains("If it goes elsewhere, goes on or makes a noise, cut its power"), "one move at a time");
             Assertions::assertTrue(bench.way.empty(), "how far it is of a move whose start is not known is not said");
             arm.armed->from = ArmPlace{8.28, 299.82, 16.96};
             const auto made = [&](ArmPlace at) {

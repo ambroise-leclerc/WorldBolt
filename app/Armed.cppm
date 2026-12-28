@@ -62,6 +62,7 @@ struct ArmedShown {
     bool fresh{false};                ///< It was armed less than `ArmedArm::settling` ago: no move is taken yet.
     std::uint64_t runs{0};
     std::optional<ArmPlace> left{};   ///< Where its sensors last said it was in the run that is over: just before the stop.
+    bool leftMoving{false};           ///< A move was not over then: the arm went on between that reading and the stop.
     double secondsOver{0.0};          ///< Since that run was over.
     std::string record{};             ///< The file everything is kept in.
 
@@ -387,6 +388,7 @@ private:
             keep(std::format("window: the run is over: {}{}", shown_.stopped, shown_.cutPower ? ". THAT THE ARM STOPPED IS NOT KNOWN" : ""));
             shown_.is = ArmedIs::Off;
             shown_.left = shown_.place;
+            shown_.leftMoving = shown_.toward.has_value();
             overAt_ = now;
             shown_.place.reset(); // where it is after a stop is not known
             shown_.toward.reset();

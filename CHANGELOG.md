@@ -67,6 +67,8 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
 - The real arm was stopped while it moved, by the author beside it: `M410` was answered in a second, and a reading asked afterwards gave the height of the last one before the stop (ADR-026).
 - Once 10 s after a run is over, the window asks a real arm where it is, by itself, and says how far it is from where it was just before the stop. One that went on has the window say to cut its power (ADR-026).
 - `--measure-card`: a camera measures how far a printed card went between two moments, beside a second card that must not move (ADR-027). No library is added and no image is kept. It was tried on computed images, and has measured no arm.
+- Closing the terminal of a window, or Ctrl+C in it, closes the window as its button does: the record of a real arm then says how its run ended.
+- `worldbolt-arm` sends moves at 5 mm/s, `F300`, and no longer at 0.17 (ADR-026). The window looks 3 s after a stop, and allows for what the arm went between its last reading and the stop.
 - A training on recordings in which the cavity leaves the plane of the image, beside a control: tried, no better as a guide there, and no version was made of it (ADR-007).
 - A camera joined to the machine as a source, on Linux: `--source camera --input /dev/video0` (ADR-024). Grey frames of the middle of its images, always the
   newest, with its own numbers and times; no library is added.

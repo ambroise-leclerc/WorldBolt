@@ -46,10 +46,12 @@ public:
     /// Opens the way to the arm for one reading, which closes it.
     using Opens = std::function<Result<ArmReader>()>;
 
-    /// How long after a run it is asked where it is. An arm that went on at 10 mm a minute is then 1.7 mm further, which its sensors show.
-    static constexpr std::chrono::milliseconds lookingAfter{10000};
+    /// How long after a run it is asked where it is: an arm that was not stopped has then ended its move, which takes a second.
+    static constexpr std::chrono::milliseconds lookingAfter{3000};
     /// How far from where it was at the stop it may be found. The sensors go by steps of up to 0.3 mm, and this is what the program that moves it allows an arm at rest.
     static constexpr double stillMillimetres = 1.0;
+    /// How much further when it was stopped while it moved: its place is read every 0.2 s, and a stop may come 0.3 s after the last one was, the time of its answer in it.
+    static constexpr double onItsWayMillimetres = 0.3 * ArmLimits::feed / 60.0;
 
     /// `armed` is what moves it, or nothing: it then cannot be armed.
     RealArm(std::string port, std::optional<ArmPlace> toward, Opens opens, ArmedArm* armed = nullptr, std::chrono::milliseconds after = lookingAfter) : opens_{std::move(opens)}, armed_{armed}, wait_{after} {
@@ -133,7 +135,7 @@ private:
                 const double apart = gave.sensed ? std::hypot(gave.sensed->x - run->left->x, gave.sensed->y - run->left->y, gave.sensed->z - run->left->z) : 0.0;
                 after = gave.sensed ? std::format("{:.0f} s after the stop, its sensors were {:.2f} mm from where they were just before it", seconds, apart)
                                     : std::format("{:.0f} s after the stop, it did not say where its sensors were: that it stands still is not known", seconds);
-                armed_->foundAfter(run->runs, after, apart > stillMillimetres);
+                armed_->foundAfter(run->runs, after, apart > stillMillimetres + (run->leftMoving ? onItsWayMillimetres : 0.0));
             }
             const std::lock_guard lock{mutex_};
             if (run) {
@@ -189,7 +191,7 @@ private:
         if (armed.live()) {
             rows.emplace_back("Place", armed.place ? std::format("X{:.2f} Y{:.2f} Z{:.2f} mm, as its sensors last said", armed.place->x, armed.place->y, armed.place->z) : std::string{"not said yet"});
             if (armed.toward) {
-                rows.emplace_back("Going to", std::format("X{:.2f} Y{:.2f} Z{:.2f}, sent with F10: 10 mm a minute, as was measured on the bench (ADR-026)", armed.toward->x, armed.toward->y, armed.toward->z));
+                rows.emplace_back("Going to", std::format("X{:.2f} Y{:.2f} Z{:.2f}, sent with F{:.0f}: {:.0f} mm/s (ADR-026)", armed.toward->x, armed.toward->y, armed.toward->z, ArmLimits::feed, ArmLimits::feed / 60.0));
             }
         }
         if (!armed.last.empty()) {
@@ -335,7 +337,7 @@ struct ArmBench {
         switch (armed.is) {
         case ArmedIs::Arming: bench.told = "It is being armed. The arm must not move: if it does, cut its power."; break;
         case ArmedIs::Moving:
-            bench.told = std::format("It is too slow to be seen, about {:.0f} s: watch its place change. If it goes elsewhere, moves fast or makes a noise, cut its power.", seconds);
+            bench.told = std::format("It takes about {:.0f} s: look at the arm. If it goes elsewhere, goes on or makes a noise, cut its power.", seconds);
             break;
         case ArmedIs::Stopping: bench.told = "It is being stopped. Wait: this screen will say whether the arm answered."; break;
         default: bench.told = last + std::format("A hand on the power switch: ask one move, and wait until it is over, about {:.0f} s.", seconds);

@@ -55,7 +55,7 @@ since none is known to be held by the arm.
 8. **Of place**: a box in the coordinates of the arm, set by the person at the bench, no larger at first than 30 mm to each side of the origin, and never under it. A move is refused, not cut short, when its end is out of the box.
 9. **Of a move**: 5 mm at most at first. **One at a time**: the next is sent only when the arm said that it received the last one, and when the position it gives says that it arrived. No move ever waits in the arm behind another, so that an arm that is no longer
    talked to has at most one short move to end.
-10. **Of speed**: 10 mm/s at most at first. Until the unit of `F` is measured on the arm, the value sent is one that respects the limit in both readings, mm/s and mm/min.
+10. **Of speed**: 10 mm/s at most at first. Until the unit of `F` is measured on the arm, the value sent is one that respects the limit in both readings, mm/s and mm/min. *(added on 2026-12-28)* It was measured, and moves are sent at 5 mm/s (ADR-026, point 7).
 11. **These figures are choices of prudence and not measures.** They are raised only by a change to this record, on what P5 measured.
 12. **Going to the origin is a case apart**: its path and its speed are the arm's own, and no limit above holds it. It is asked for by itself, each time, after the person said that all the space the arm can reach is clear. It is never sent by the workshop of its own accord, nor to
     recover from a stop.

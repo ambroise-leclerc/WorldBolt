@@ -24,6 +24,7 @@
 #include <cmath>
 #include <sstream>
 #include <condition_variable>
+#include <csignal>
 #include <cstdio>
 #include <deque>
 #include <functional>
@@ -576,7 +577,20 @@ void reportPainted(std::string_view what, const std::vector<gtk::FrameTiming>& t
 
 } // namespace
 
+namespace {
+/// The signal that asked the program to end: Ctrl+C, the end of its terminal, or `kill`.
+volatile std::sig_atomic_t toldToEnd = 0;
+} // namespace
+
 int run(const Scene& scene, const Options& options) {
+    // They close the window as its button does: what goes on is ended, and its record says so. Told twice, the program ends at once.
+    toldToEnd = 0;
+    struct sigaction ends{};
+    ends.sa_handler = [](int signal) { toldToEnd = signal; };
+    ends.sa_flags = SA_RESETHAND;
+    for (const int signal : {SIGINT, SIGTERM, SIGHUP}) {
+        ::sigaction(signal, &ends, nullptr);
+    }
     constexpr int panelWidth = 360;
     gtk::Options first;
     first.title = options.title + " (research workshop, not a medical device)";
@@ -884,7 +898,7 @@ int run(const Scene& scene, const Options& options) {
     const auto length = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(options.seconds));
     const auto end = bounded ? origin + length : Clock::time_point::max();
     auto look = Clock::now();
-    while (!window->closed() && Clock::now() < end) {
+    while (!window->closed() && Clock::now() < end && toldToEnd == 0) {
         pumpFor(*window, 10ms);
         for (const auto& one : everDetached) {
             if (one->open && one->window->closed()) {
@@ -913,6 +927,10 @@ int run(const Scene& scene, const Options& options) {
         }
     }
     const auto finished = Clock::now();
+    if (toldToEnd == SIGHUP) { // the terminal is gone, and writing to it fails: what is still to be kept is kept all the same
+        static_cast<void>(std::freopen("/dev/null", "w", stdout));
+        static_cast<void>(std::freopen("/dev/null", "w", stderr));
+    }
 
     // What GTK painted and how many images it turned into a texture, before the windows go.
     const auto painted = window->frameTimings();

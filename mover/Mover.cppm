@@ -35,7 +35,9 @@ struct Limits {
     static constexpr double shortest = 2.0;  ///< Of a move: twice `near`, so that an arm that stays where it is never passes for one that arrived.
     static constexpr double near = 1.0;      ///< How far from where it should be the arm may say it is. Its sensors tell about 0.5 mm apart. When it is armed, it is how
                                              ///< far they may be from the place it plans from; after that it is counted from there, that distance taken off.
-    static constexpr double speed = 10.0 / 60.0; ///< In mm/s, what F10 stands for: in the source of the firmware, and as measured on the bench (ADR-026). In the manual it is 10 mm/s.
+    static constexpr int feed = 300;         ///< The number after F, in mm a minute: as in the source of the firmware, and as measured on the bench with F10, against the manual (ADR-026, point 7).
+    static constexpr double speed = feed / 60.0; ///< In mm/s.
+    static_assert(speed <= 10.0, "ADR-025, point 10");
     static constexpr std::chrono::milliseconds silence{1000};  ///< The longest the program that asks may say nothing.
     static constexpr std::chrono::milliseconds answer{500};    ///< The longest for the whole of an answer of the arm.
     static constexpr std::chrono::milliseconds stopped{2000};  ///< The longest for its answer to the stop, which its firmware keeps for about a second (ADR-026).
@@ -87,9 +89,9 @@ public:
         return Step{from, to};
     }
 
-    [[nodiscard]] std::string words() const { return std::format("G1 X{:.2f} Y{:.2f} Z{:.2f} F10", to_.x, to_.y, to_.z); }
+    [[nodiscard]] std::string words() const { return std::format("G1 X{:.2f} Y{:.2f} Z{:.2f} F{}", to_.x, to_.y, to_.z, Limits::feed); }
     [[nodiscard]] const Place& to() const noexcept { return to_; }
-    /// The time it takes at the slowest reading of its speed.
+    /// The time it takes at the speed it is sent with, without what the arm needs to gather it.
     [[nodiscard]] std::chrono::milliseconds takes() const {
         return std::chrono::ceil<std::chrono::milliseconds>(std::chrono::duration<double>{apart(from_, to_) / Limits::speed});
     }
@@ -242,7 +244,7 @@ public:
         if (there && !reached_) {
             reached_ = since;
         }
-        // The next move is only taken once this one is over even if the arm is as slow as its source says: none waits behind it.
+        // The next move is only taken once this one had its time, even if the arm seems to be there sooner: none waits behind it.
         if (there && since >= step_->takes()) {
             // Near its end and late is not over: the motors have made every step.
             const auto made = still();

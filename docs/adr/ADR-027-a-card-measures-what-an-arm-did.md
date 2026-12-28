@@ -28,8 +28,8 @@ move of 4 mm is some 21 pixels: the middle of a printed disc has to be placed to
    no way is said. That figure is a choice, to be looked at again on what the bench gives.
 5. **What the method is worth is measured first**, with everything at rest: how far an image is from the mean, and how far apart the means of one second are.
 6. **The command says no figure of an arm and reaches none.** It prints the time of each measure, UTC, which the record of a run of the arm also has: the two are compared by a person.
-7. **The still card stands at 60 mm at least from the carried one**, to the side, out of the box of the first moves, on a light support. It is the one thing that may then be
-   within reach of the arm, and the person beside it knows it.
+7. **The still card stands at 60 mm at least from the carried one**, to the side, out of the box of the first moves, on a light support. It and the camera may then be
+   within reach of the arm. The person beside it judges whether anything is in the way of its moves, which are of a few millimetres.
 
 ## Alternatives Considered
 - **A ruler, by eye.** Tried: the author could tell nothing.
@@ -53,6 +53,18 @@ move of 4 mm is some 21 pixels: the middle of a printed disc has to be placed to
 - The lens bends straight lines, and by how much is not known. A way of 4 mm is measured near the card that gives its scale, which leaves little of it; that was reasoned, not measured.
 - A card that comes nearer to the camera while it moves looks larger, and its way is then not in the plane it is told in. By how much it looks larger is said.
 - A drift that the still card shows and that stays under 0.2 mm is in the figures. What the still card did is printed beside them.
+
+## What it is worth, at rest
+Measured on 2026-12-28, by the author, the power of the arm off, both cards at 3.1 pixels a millimetre, three measures of 60 s:
+
+| | Spread of one image | Means of one second, apart at most | The still card, from the first measure | The carried card, from the first |
+|---|---|---|---|---|
+| First | 0.014 mm | 0.046 mm | | |
+| 1.5 min later | 0.012 mm | 0.044 mm | 0.11 mm | 0.07 mm |
+| 5.5 min later | 0.007 mm | 0.026 mm | 0.31 mm | not said: the still card seemed to move |
+
+An image places a card to a hundredth of a millimetre, and **the whole drifts**: both cards seemed to go the same way, without a change of size. It is probably the camera or what holds it; that was not shown.
+A way is therefore measured just before and just after it, and the first measure is made again when minutes have gone by.
 
 ## Verification
 CARD-WAY-001 compares the ways that are found with those of cards placed in space, seen by a computed camera of one point: within 0.01 mm for ways of 2.8 and 4 mm, in front, turned, 15 degrees aside, in noise
