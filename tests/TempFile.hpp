@@ -13,7 +13,7 @@ class TempFile {
 public:
     explicit TempFile(std::string_view name)
         : path_{std::filesystem::temp_directory_path() /
-                std::format("worldbolt-{}-{}", std::chrono::steady_clock::now().time_since_epoch().count(), name)} {}
+                std::format("worldbolt-{}-{}-{}", std::chrono::steady_clock::now().time_since_epoch().count(), made_++, name)} {}
     TempFile(const TempFile&) = delete;
     TempFile& operator=(const TempFile&) = delete;
     ~TempFile() {
@@ -24,6 +24,8 @@ public:
     [[nodiscard]] const std::filesystem::path& path() const noexcept { return path_; }
 
 private:
+    /// Two threads can ask at the same nanosecond: with one name, the first to end would remove the file of the other.
+    static inline std::atomic<unsigned> made_{0};
     std::filesystem::path path_;
 };
 

@@ -152,8 +152,11 @@ const speclab::Register measuresEachMove{"A camera measures each move of a real 
                                              {"still moved in the second after it", [](CardsStand& stand) { stand.creeps = 0.5; }},
                                              {"s of the second: the card may have moved unseen", [](CardsStand& stand) { stand.period = 300; }},
                                              {"after it, no image came", [](CardsStand& stand) { stand.unplugged = true; }}}};
-            std::vector<std::future<std::string>> found; // side by side: each looks for some seconds
+            std::vector<std::future<std::string>> found; // three at once: each looks for some seconds, and paints what it sees
             for (const Case& one : cases) {
+                if (found.size() == 3) {
+                    std::ranges::for_each(found, &std::future<std::string>::wait);
+                }
                 found.push_back(std::async(std::launch::async, [&one]() -> std::string {
                     Watched bench{one.said.contains("unseen") ? CardWatch::longestGap : 1.0};
                     bench.moves(14.0, one.cards);
@@ -174,7 +177,7 @@ const speclab::Register measuresEachMove{"A camera measures each move of a real 
                             return "it is not opened again";
                         }
                     }
-                    return bench.kept().contains("the camera does not measure the move 1: ") ? shown.moves[0].amiss : "not in the record";
+                    return bench.kept().contains("the camera does not measure the move 1: ") ? shown.moves[0].amiss : "not in the record: " + bench.kept();
                 }));
             }
             for (std::size_t i = 0; i < cases.size(); ++i) {
