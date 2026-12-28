@@ -81,6 +81,9 @@ public:
         if (shown().reading) {
             return fail(ErrorCode::InvalidArgument, "the real arm is being read: it is armed after that");
         }
+        if (const auto now = shown(); now.camera && now.camera->measuring) {
+            return fail(ErrorCode::InvalidArgument, "the camera still measures the last move: a run that begins would leave it without a measure");
+        }
         auto armed = armed_->arm();
         if (armed) {
             const std::lock_guard lock{mutex_};
@@ -378,7 +381,7 @@ inline constexpr std::array<ArmWayNamed, 6> armWaysNamed{{{"up", "Up", 'Z'}, {"d
             bench.axes = {{"Asked", wanted}, {"Arm", far}, {"Camera", saw}};
             bench.place = measuring ? std::format("{}: the camera measures.", way)
                           : seen == nullptr ? std::format("{}: the camera said nothing of it.", way)
-                          : seen->way ? std::format("{}: the arm and the camera are {} mm apart.", way, between)
+                          : seen->way ? std::format("{}: the lengths differ by {} mm; directions are not compared.", way, between)
                                       : std::format("{}: not measured {}.", way, seen->amiss);
         }
         const double seconds = armWayMillimetres / (ArmLimits::feed / 60.0);

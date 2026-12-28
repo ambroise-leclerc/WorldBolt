@@ -35,8 +35,8 @@ move of 4 mm is some 21 pixels: the middle of a printed disc has to be placed to
    before and after each move impractical. The camera looks all the time: the way of the card is that from the second before the move was asked to a second taken 0.2 s after its program
    said that it was over. The move waits for nothing; the next one is not taken before this one is measured, for 3 s at most. The window shows the newest image, with the marks it found.
    What was asked, what the sensors say and what the camera saw are side by side, and in the record of the run. **It commands nothing**: it reads what the arm did, and no move depends on what it sees.
-9. Nothing is said of a way when the still card seems to have gone by more than 0.2 mm between the two seconds, when either has fewer than five images or shows both cards in fewer than four of five, or when the carried card
-   looks more than 0.5 % larger or smaller after the move: it then came nearer to the camera or went further, which this view does not measure. The 0.5 % and the 0.2 s are choices.
+9. Nothing is said of a way when the still card seems to have gone by more than 0.2 mm between the two seconds, when the card still moves in either (more than 0.05 mm of spread, where 0.014 mm was the most at rest), when either goes 0.25 s without an image, when either has fewer than five images or shows both cards in fewer than four of five, or when the carried card
+   looks more than 0.5 % larger or smaller after the move: it then came nearer to the camera or went further, which this view does not measure. The 0.5 %, the 0.05 mm, the 0.25 s and the 0.2 s are choices. What is compared on the screen is the length of the way, and it says so: the camera is not told how the axes of the arm lie in its image, so an arm that went as far another way would show no difference. The record says which way the card went in the image. No run begins while a move is measured.
 
 ## Alternatives Considered
 - **A ruler, by eye.** Tried: the author could tell nothing.
@@ -74,7 +74,7 @@ An image places a card to a hundredth of a millimetre, and **the whole drifts**:
 A way is therefore measured just before and just after it, and the first measure is made again when minutes have gone by.
 
 ## Verification
-APP-CARD-002 has a move measured without being asked, and the four ways of not measuring it, on an imitated camera and a program that moves nothing; APP-WINDOW-027 the image, where it is drawn, and the three figures. The window was looked at with both imitated (`tests/app/ImitatedBenchMain.cpp`). **It has watched no real arm yet.**
+APP-CARD-002 has a move measured without being asked, and six ways of not measuring it, on an imitated camera and a program that moves nothing; APP-WINDOW-027 the image, where it is drawn, and the three figures. The window was looked at with both imitated (`tests/app/ImitatedBenchMain.cpp`). **It has watched no real arm yet.**
 
 CARD-WAY-001 compares the ways that are found with those of cards placed in space, seen by a computed camera of one point: within 0.01 mm for ways of 2.8 and 4 mm, in front, turned, 15 degrees aside, in noise
 and in an uneven light. **That is not what a real camera and real paper give**: no blur, no bend of a lens and no compression by the camera is in these images. CARD-FIND-001 has what is no card refused,

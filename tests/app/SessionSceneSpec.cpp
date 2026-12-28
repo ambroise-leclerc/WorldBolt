@@ -1210,7 +1210,7 @@ const speclab::Register showsWhatTheCameraSees{"The screen of a real arm shows w
             Assertions::require(waits([&] { return !watch.shown().measuring; }) && offered() > 0, "then one is");
             const auto bench = scene.bench();
             Assertions::require(bench->figures.size() == 3 && bench->figures[0] == std::pair{std::string{"Asked"}, std::string{"4.00"}} && bench->figures[1] == std::pair{std::string{"Arm"}, std::string{"3.90"}} && bench->figures[2].first == "Camera" &&
-                                    std::abs(std::stod(bench->figures[2].second) - 4.0) < 0.03 && bench->place.contains("mm apart"),
+                                    std::abs(std::stod(bench->figures[2].second) - 4.0) < 0.03 && bench->place.contains("the lengths differ by") && bench->place.contains("directions are not compared"),
                                 "the three are side by side: {} / {}", bench->figures[2].second, bench->place);
             Assertions::assertTrue(bench->table.size() == 1 && bench->table[0].size() == bench->heads.size() && bench->table[0][0] == "Up" && bench->table[0][2] == "3.90", "and it is a line of the table");
             Assertions::require(scene.act("realarm:stop", "").has_value() && waits([&] { return !armed.shown().live(); }) && scene.bench()->table.size() == 1, "which stays after the run");

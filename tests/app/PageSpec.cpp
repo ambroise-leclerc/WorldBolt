@@ -263,7 +263,8 @@ const speclab::Register hidesTheRest{"A screen of its own hides the rest of the 
             const auto first = page.find("await call(\"window.bench\", which)");
             Assertions::assertTrue(first != std::string::npos && first < page.find("await call(\"window.figures\", which)"), "it is asked first: the session is not seen before it");
             Assertions::assertTrue(page.contains(".benched .panel, .benched .caption { ${over ? \"visibility: hidden;\""), "a panel that is not laid out would be kept with no size");
-            Assertions::assertTrue(page.contains(".bench > * { background: var(--deep);") && page.contains("--deep: #0e1116;") && ShownSession::ground == 0xFF0E1116U && page.contains(".bench .does { background: rgb(var(--panel));"), "its grounds are whole");
+            Assertions::assertTrue(page.contains(".bench > * { background: var(--deep);") && page.contains("--deep: #0e1116;") && ShownSession::ground == 0xFF0E1116U && page.contains(".bench .does { overflow-wrap: anywhere; background: rgb(var(--panel));"), "its grounds are whole");
+            Assertions::assertTrue(page.contains(".bench .does > .where { margin-top: -12px; min-height: 40px; line-height: 20px;"), "what is said of a place has two lines, used or not: a box to tick does not go away from under the pointer when the words get longer");
             Assertions::assertTrue(page.contains("inset: 0; z-index: 2147483646;") && page.contains(".guard { position: fixed; z-index: 2147483647;"), "the band is above it");
             const auto from = page.find("const showBench = ");
             const std::string shows = page.substr(from, page.find("// ----- Charts", from) - from);

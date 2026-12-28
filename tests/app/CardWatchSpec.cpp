@@ -13,6 +13,7 @@ import worldbolt.arm;
 import worldbolt.app.armed;
 import worldbolt.app.card;
 import worldbolt.app.cardwatch;
+import worldbolt.app.realarm;
 
 #include "../TempFile.hpp"
 #include "../card/PaintedCards.hpp"
@@ -125,22 +126,30 @@ const speclab::Register measuresEachMove{"A camera measures each move of a real 
             const CardWatchShown shown = bench.watch.shown();
             Assertions::require(shown.moves.size() == 1 && shown.moves[0].way && std::abs(shown.moves[0].way->up - 3.8) < 0.03 && std::abs(shown.moves[0].way->right) < 0.03, "3.80 mm up: {}",
                                 shown.moves.empty() ? "nothing" : shown.moves[0].way ? wayInWords(*shown.moves[0].way) : shown.moves[0].amiss);
+            RealArm window{"/dev/imitated", std::nullopt, []() -> Result<ArmReader> { return fail(ErrorCode::Io, "it is not read here"); }, &bench.arm};
+            window.watchedBy(bench.watch);
             const ArmMade made = bench.arm.made().front();
             Assertions::assertTrue(made.way == "up" && std::abs(made.wanted() - 4.0) < 1e-9 && std::abs(made.far() - 3.9) < 1e-9, "the arm says 3.90 of 4");
             Assertions::assertTrue(bench.kept().contains("window: the camera saw the card go ") && bench.kept().contains("the sensors of the arm give 3.90 mm"), bench.kept());
+            bench.moves(10.0, [](CardsStand& stand) { stand.up = 0.0; });
             bench.arm.stop("a test");
             Assertions::require(comes([&] { return !bench.arm.shown().live(); }), "it is stopped");
-            Assertions::assertTrue(bench.watch.shown().moves.size() == 1, "what was seen stays after the run");
+            Assertions::require(bench.arm.declare({.pen = true, .clear = true, .power = true}).has_value(), "it is declared again");
+            const auto early = window.arm();
+            Assertions::assertTrue(!early && early.error().message.contains("still measures"), "a run does not begin over a move that is not measured yet");
+            Assertions::require(comes([&] { return !bench.watch.shown().measuring; }) && bench.watch.shown().moves.size() == 2 && bench.watch.shown().moves[1].way, "that move is measured, and what was seen stays after the run");
             Assertions::require(bench.arm.declare({.pen = true, .clear = true, .power = true}).has_value() && bench.arm.arm().has_value() && bench.watch.shown().moves.empty(), "until another is begun");
         })
-        .Then("nothing is said of a way when the still card moved, when the card came nearer, when it was hidden, or when the camera was lost, which holds up nobody for more than three seconds", [] {
+        .Then("nothing is said of a way when the still card moved, when the card came nearer, still moved or was hidden, when images were too far apart, or when the camera was lost, which holds up nobody for more than three seconds", [] {
             struct Case {
                 std::string_view said;
                 std::function<void(CardsStand&)> cards;
             };
-            const std::array<Case, 4> cases{{{"the still card seems to have gone", [](CardsStand& stand) { stand.up = 4.0; stand.stillUp = 0.5; }},
+            const std::array<Case, 6> cases{{{"the still card seems to have gone", [](CardsStand& stand) { stand.up = 4.0; stand.stillUp = 0.5; }},
                                              {"larger: it went towards the camera", [](CardsStand& stand) { stand.nearer = 4.0; }},
                                              {"after it, both cards were seen in 0 of", [](CardsStand& stand) { stand.hidden = true; }},
+                                             {"still moved in the second after it", [](CardsStand& stand) { stand.creeps = 0.5; }},
+                                             {"s of the second: the card may have moved unseen", [](CardsStand& stand) { stand.period = 300; }},
                                              {"after it, no image came", [](CardsStand& stand) { stand.unplugged = true; }}}};
             std::vector<std::future<std::string>> found; // side by side: each looks for some seconds
             for (const Case& one : cases) {
@@ -155,7 +164,7 @@ const speclab::Register measuresEachMove{"A camera measures each move of a real 
                     if (std::chrono::steady_clock::now() - since > 4s || shown.moves[0].way) {
                         return "too late, or a way";
                     }
-                    if (one.said.contains("no image")) { // it is opened again when it is back
+                    if (one.said.contains("no image came")) { // it is opened again when it is back
                         if (shown.image || !shown.amiss.contains("gone")) {
                             return "its last image stays, or why there is none is not said";
                         }
@@ -171,6 +180,40 @@ const speclab::Register measuresEachMove{"A camera measures each move of a real 
                 const std::string said = found[i].get();
                 Assertions::require(said.contains(cases[i].said), "'{}' in '{}'", cases[i].said, said);
             }
+        })
+        .Then("a camera that hangs holds up nobody after three seconds, and the record still says that the move was not measured", [] {
+            Watched bench;
+            RealArm window{"/dev/imitated", std::nullopt, []() -> Result<ArmReader> { return fail(ErrorCode::Io, "it is not read here"); }, &bench.arm};
+            window.watchedBy(bench.watch);
+            bench.moves(14.0, [](CardsStand& stand) { stand.hangs = true; });
+            bench.arm.stop("a test");
+            Assertions::require(comes([&] { return !bench.arm.shown().live() && !bench.watch.shown().measuring; }), "it is no longer waited for");
+            const std::string kept = bench.kept(); // before another run begins
+            const bool again = bench.arm.declare({.pen = true, .clear = true, .power = true}).has_value() && window.arm().has_value();
+            bench.stand->hangs = false; // or its thread would never end
+            Assertions::require(again && kept.contains("the camera does not measure the move 1: the camera did not answer in 3 s"), "another run can begin, and the move was not forgotten: {}", kept);
+        })
+        .Then("a window that is closed just after a move says in the record that it was not measured", [] {
+            const TempFile record{"card-closed"};
+            const auto lines = std::make_shared<Saying::Lines>();
+            const auto stand = std::make_shared<CardsStand>();
+            ArmedArm arm{record.path(), [lines]() -> Result<std::unique_ptr<ArmProgram>> { return std::make_unique<Saying>(lines); }};
+            {
+                const CardWatch watch{"/dev/imitated", 20.0, [stand]() -> Result<std::shared_ptr<CameraDevice>> { return std::make_shared<LiveCamera>(stand); }, arm};
+                Assertions::require(arm.declare({.pen = true, .clear = true, .power = true}).has_value() && arm.arm().has_value(), "it is asked to arm");
+                for (const std::string line : {"sending M895", "received X:0.00 Y:300.00 Z:10.00", "armed X0.00 Y300.00 Z10.00"}) {
+                    lines->say(line);
+                }
+                Assertions::require(comes([&] { return arm.shown().is == ArmedIs::Armed && !arm.shown().fresh; }) && arm.go("up").has_value(), "a move is asked");
+                for (const std::string line : {"sending M895", "received X:0.00 Y:300.00 Z:14.00", "arrived X0.00 Y300.00 Z14.00, near its end after 800 ms"}) {
+                    lines->say(line);
+                }
+                Assertions::require(comes([&] { return arm.made().size() == 1; }), "it arrives");
+                arm.end("the window was closed");
+            }
+            std::ifstream in{record.path()};
+            const std::string kept{std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
+            Assertions::require(kept.contains("the camera does not measure the move 1: the camera was let go of before"), "{}", kept);
         })
         .Execute();
 }};

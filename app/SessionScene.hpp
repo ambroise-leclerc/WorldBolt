@@ -524,7 +524,7 @@ public:
                             .more = "Everything it said, and what was sent to it",
                             .drawn = "bench"};
         if (shown.camera || !now.moves.empty()) { // with a camera its place is kept from the start: the image does not shrink at the first move
-            bench.heads = {"Last moves, in mm", "Asked", "Arm", "Camera", "Apart"};
+            bench.heads = {"Length of the last moves, in mm", "Asked", "Arm", "Camera", "Difference"};
             for (const auto& line : now.moves) {
                 bench.table.emplace_back(line.begin(), line.end());
             }
@@ -1194,7 +1194,7 @@ public:
         const auto over = shapesOver(view, width, height, arm);
         Watched watched;
         watchedImage(view, width, height, arm, watched);
-        const View drawn = watched.tiles.empty() ? viewOf(view, view.empty() && isTakenOut("source")) : View::Nothing;
+        const View drawn = arm ? View::Nothing : viewOf(view, view.empty() && isTakenOut("source")); // nothing of the session under the screen of an arm, whether its camera can be shown or not
         return out(view, conductor_.handOver(drawn, width, height, {.fourcc = format.fourcc, .modifier = format.modifier}, over, watched.tiles));
     }
 
@@ -1218,7 +1218,7 @@ public:
         const auto over = shapesOver(view, width, height, arm);
         Watched watched;
         watchedImage(view, width, height, arm, watched);
-        const View drawn = watched.tiles.empty() ? viewOf(view, view.empty() && isTakenOut("source")) : View::Nothing;
+        const View drawn = arm ? View::Nothing : viewOf(view, view.empty() && isTakenOut("source")); // nothing of the session under the screen of an arm, whether its camera can be shown or not
         auto pixels = conductor_.pixels(drawn, width, height, over, watched.tiles);
         if (!pixels) {
             return std::unexpected(pixels.error().message);

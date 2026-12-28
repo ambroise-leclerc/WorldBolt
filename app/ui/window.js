@@ -176,11 +176,11 @@
         .bench .stage > .told { display: block; min-height: 0; font-size: 13.5px; }
         .bench .work > .rows { background: var(--deep); padding: 8px 24px; font-size: 13px; flex: none; }
         /* The ground around the card is that of the scene, which is the same. */
-        .bench .does { background: rgb(var(--panel)); box-sizing: border-box; border-radius: 16px; ${over ? "width: 436px; margin: 0 24px 8px 0;" : "margin: 0 12px 8px;"} padding: 16px 18px; display: flex; flex-direction: column; gap: 14px; overflow-y: auto; }
+        .bench .does { overflow-wrap: anywhere; background: rgb(var(--panel)); box-sizing: border-box; border-radius: 16px; ${over ? "width: 436px; margin: 0 24px 8px 0;" : "margin: 0 12px 8px;"} padding: 16px 18px; display: flex; flex-direction: column; gap: 14px; overflow-y: auto; }
         .bench .figures { display: flex; align-items: baseline; justify-content: space-between; margin: 0; color: var(--muted); font-size: 15px; }
         .bench .figures b { margin-left: ${over ? 8 : 4}px; font-size: ${over ? 29 : 20}px; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
         .bench .figures:empty, .bench .where:empty, .bench .way[hidden] { display: none; }
-        .bench .does > .where { margin-top: -12px; font-size: 14px; color: var(--muted); }
+        .bench .does > .where { margin-top: -12px; min-height: 40px; line-height: 20px; font-size: 14px; color: var(--muted); }
         .bench .way { display: grid; grid-template-columns: 1fr auto; gap: 8px; font-size: 15px; font-variant-numeric: tabular-nums; }
         .bench .way > :first-child { color: var(--warn); font-weight: 600; }
         .bench .way > .bar { grid-column: 1 / -1; height: 8px; border-radius: 4px; background: var(--trough); overflow: hidden; }

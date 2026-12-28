@@ -54,8 +54,16 @@ public:
     static constexpr std::chrono::milliseconds settling{200};
     /// The longest a move that is over is waited for: a camera that gives nothing holds up nobody.
     static constexpr std::chrono::milliseconds longest{3000};
+    /// How much of it is left to the thread of the camera, which knows better why nothing came, before another says that it did not answer.
+    static constexpr std::chrono::milliseconds answering{500};
     /// How much larger or smaller the card may look after a move: beyond, it came nearer or went further, and its way is not across the image. A choice.
     static constexpr double sameSize = 0.005;
+
+    /// The most the card may spread, in millimetres, in a second it should be at rest in. A choice: 0.014 was measured at rest (ADR-027).
+    static constexpr double atRest = 0.05;
+
+    /// The longest without an image, in seconds, in either second, from its beginning to its end: what a card did meanwhile was not seen. A choice.
+    static constexpr double longestGap = 0.25;
 
     /// The fewest images before a move, and after it. A choice: at 30 images a second, a sixth of them.
     static constexpr std::size_t fewest = 5;
@@ -67,16 +75,29 @@ public:
     }
     CardWatch(const CardWatch&) = delete;
     CardWatch& operator=(const CardWatch&) = delete;
-    /// An image that is waited for comes first: that wait is bounded by the camera.
-    ~CardWatch() = default;
+    /// An image that is waited for comes first: that wait is bounded by the camera. A move that was not measured by then is said to be so.
+    ~CardWatch() {
+        thread_.request_stop();
+        thread_.join();
+        for (const ArmMade& move : arm_.made()) {
+            tell(move, {.number = move.number, .way = {}, .amiss = "the camera was let go of before"});
+        }
+    }
 
+    /// What is known now. A camera that hangs holds its thread, which then cannot say so: whoever asks after the longest wait has it said in the record.
     [[nodiscard]] CardWatchShown shown() const {
         const std::vector<ArmMade> made = arm_.made();
+        const Clock::time_point asked = Clock::now();
+        for (const ArmMade& move : made) {
+            if (asked - move.over >= longest) {
+                tell(move, {.number = move.number, .way = {}, .amiss = std::format("the camera did not answer in {} s", std::chrono::duration_cast<std::chrono::seconds>(longest).count())});
+            }
+        }
         const std::lock_guard lock{mutex_};
         CardWatchShown now = shown_;
         std::erase_if(now.moves, [&](const CardMove& move) { return std::ranges::none_of(made, [&](const ArmMade& of) { return of.number == move.number; }); });
         now.measuring = std::ranges::any_of(made, [&](const ArmMade& move) {
-            return Clock::now() - move.over < longest && std::ranges::none_of(now.moves, [&](const CardMove& of) { return of.number == move.number; });
+            return asked - move.over < longest && std::ranges::none_of(now.moves, [&](const CardMove& of) { return of.number == move.number; });
         });
         return now;
     }
@@ -150,33 +171,54 @@ private:
 
     /// Tells what was seen of each move that is over, once the time after it was looked at, or none came of it.
     void measure() {
-        for (const ArmMade& move : arm_.made()) {
-            if (move.number <= told_) {
+        const std::vector<ArmMade> made = arm_.made();
+        {
+            // What was seen of a run goes when another is begun.
+            const std::lock_guard lock{mutex_};
+            std::erase_if(shown_.moves, [&](const CardMove& move) { return std::ranges::none_of(made, [&](const ArmMade& of) { return of.number == move.number; }); });
+        }
+        for (const ArmMade& move : made) {
+            if (const std::lock_guard lock{mutex_}; move.number <= told_) {
                 continue;
             }
             const Clock::time_point end = move.over + settling + looking;
-            if ((seen_.empty() || seen_.back().at < end) && Clock::now() - move.over < longest) {
+            if ((seen_.empty() || seen_.back().at < end) && Clock::now() - move.over < longest - answering) {
                 return;
             }
-            told_ = move.number;
-            CardMove found = wayOfMove(move);
-            arm_.note(move.run, found.way ? std::format("the camera saw the card go {} during the move {}, which the sensors of the arm give {:.2f} mm", wayInWords(*found.way), move.number, move.far())
-                                          : std::format("the camera does not measure the move {}: {}", move.number, found.amiss));
-            const std::lock_guard lock{mutex_};
-            shown_.moves.push_back(std::move(found));
+            tell(move, wayOfMove(move));
         }
+    }
+
+    /// Keeps what was seen of a move, once.
+    void tell(const ArmMade& move, CardMove found) const {
+        const std::lock_guard lock{mutex_};
+        if (move.number <= told_) {
+            return;
+        }
+        told_ = move.number;
+        arm_.note(move.run, found.way ? std::format("the camera saw the card go {} during the move {}, which the sensors of the arm give {:.2f} mm", wayInWords(*found.way), move.number, move.far())
+                                      : std::format("the camera does not measure the move {}: {}", move.number, found.amiss));
+        shown_.moves.push_back(std::move(found));
     }
 
     [[nodiscard]] CardMove wayOfMove(const ArmMade& move) const {
         CardMove found{.number = move.number};
         const auto during = [&](Clock::time_point from, Clock::time_point to) {
             std::vector<CardsAt> cards;
+            Clock::time_point last = from;
+            Clock::duration gap{0};
             for (const Seen& seen : seen_) {
                 if (seen.at >= from && seen.at <= to) {
                     cards.push_back({std::chrono::duration<double>(seen.at - from).count(), seen.cards});
+                    gap = std::max(gap, seen.at - last);
+                    last = seen.at;
                 }
             }
-            return measureOf(cards, side_, std::chrono::duration<double>(to - from).count());
+            auto measure = measureOf(cards, side_, std::chrono::duration<double>(to - from).count());
+            if (const double unseen = std::chrono::duration<double>(std::max(gap, to - last)).count(); measure && unseen > longestGap) {
+                measure = fail(ErrorCode::InvalidArgument, std::format("no image came for {:.2f} s of the second: the card may have moved unseen", unseen));
+            }
+            return measure;
         };
         const auto before = during(move.asked - looking, move.asked);
         const auto after = during(move.over + settling, move.over + settling + looking);
@@ -187,6 +229,12 @@ private:
         if (const std::size_t used = std::min(before->used, after->used); used < fewest) {
             found.amiss = std::format("only {} images were taken {} it", used, before->used < after->used ? "before" : "after");
             return found;
+        }
+        for (const auto& [when, one] : {std::pair{"before", &*before}, std::pair{"after", &*after}}) {
+            if (one->spread > atRest) {
+                found.amiss = std::format("the card still moved in the second {} it: {:.2f} mm of spread", when, one->spread);
+                return found;
+            }
         }
         const auto carried = CardPlane::of(before->carried, side_);
         const auto still = CardPlane::of(before->still, side_);
@@ -214,11 +262,11 @@ private:
     double side_;
     Opens opens_;
     ArmedArm& arm_;
-    std::deque<Seen> seen_;   ///< Of the thread alone, as the two that follow.
+    std::deque<Seen> seen_;   ///< Of the thread alone, as the one that follows.
     std::uint64_t images_{0};
-    std::uint64_t told_{0};   ///< The last move that something was said of.
     mutable std::mutex mutex_;
-    CardWatchShown shown_;
+    mutable std::uint64_t told_{0};   ///< The last move that something was said of. Under the mutex.
+    mutable CardWatchShown shown_;    ///< Under the mutex.
     std::jthread thread_;     ///< Last: it is joined before what it uses goes.
 };
 
