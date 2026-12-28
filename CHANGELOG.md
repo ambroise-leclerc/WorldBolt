@@ -64,6 +64,7 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
 - With `--arm-program`, the window opens on a screen for the real arm alone, one step at a time: read, check, arm, move. It takes the place of the controls that were among those of the session.
 - The screen of the real arm is dressed: its steps ticked, its place in large figures, its moves as a cross, how much of a move was made, and a drawing with a scale and the arm whole, as a sketch.
 - The real arm made its first move, 4 mm up, asked by the author beside it: `F10` is 10 mm a minute, as the source of its firmware says and against its manual (ADR-026).
+- The real arm was stopped while it moved, by the author beside it: `M410` was answered in a second, and a reading asked afterwards gave the height of the last one before the stop (ADR-026).
 - A training on recordings in which the cavity leaves the plane of the image, beside a control: tried, no better as a guide there, and no version was made of it (ADR-007).
 - A camera joined to the machine as a source, on Linux: `--source camera --input /dev/video0` (ADR-024). Grey frames of the middle of its images, always the
   newest, with its own numbers and times; no library is added.

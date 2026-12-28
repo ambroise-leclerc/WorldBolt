@@ -1,7 +1,7 @@
 # ADR-026: What moves the arm is a program of its own, in a higher safety class, and never sends it to its origin
 
 ## Status
-Accepted (2026-12-27), as it was proposed the same day. It changes points 6, 12 and 17 of ADR-025; the rest of that record holds. Its acceptance is no agreement to move the arm: that is given by the author, beside it. The program is built, and the window arms it. The author armed the real arm and had it make one move of 4 mm, on 2026-12-27; that it stops while it moves has not been tried.
+Accepted (2026-12-27), as it was proposed the same day. It changes points 6, 12 and 17 of ADR-025; the rest of that record holds. Its acceptance is no agreement to move the arm: that is given by the author, beside it. The program is built, and the window arms it. The author armed the real arm and had it make one move of 4 mm, then stopped it on its way in a second one, on 2026-12-27. Nothing outside the arm has measured a move.
 
 ## Context
 ADR-025 was written from the maker's manual. Two things were left to do before the first moves (P5): to classify again the part that moves something beside a
@@ -116,4 +116,16 @@ The third place is well within the box. The author said that the base is fixed a
 
 It was then stopped, at rest, and answered in 1.00 s. The author heard no noise, and **could not say whether it had moved**: 0.17 mm/s is too slow to be seen. The window now says how long a move takes, that its place is what shows it, and what the sensors say was made of the 4 mm that were asked. The two are not of one measure: the first move filled 0.94 of the bar.
 
-**What this does not show.** Every figure is of the arm's own sensors: nothing outside the arm measured the move. It is one move, up, in one place. That the arm stops while it moves, which is what the stop is for, was not tried.
+**Stopped while it moved, on 2026-12-27**, by the author beside the arm, on the same screen, since dressed. The arm said Z20.71 and its sensors Z20.26 to Z20.38, one reading to the next. It was sent down, `G1 X8.27 Y299.48 Z16.38 F10`, and the author pressed the stop of the window on its way:
+
+| Since the move was sent | | Its height, by its sensors |
+|---|---|---|
+| 13.9 s | the last reading before the stop | Z18.23 |
+| 14.0 s | the stop is asked; at 10 mm a minute from Z20.71 it would be at Z18.37 | |
+| 15.0 s | `M410` is answered, 1.00 s after; the program closes the port | not read |
+| some 26 s | it would have come to its end, had it gone on | Z16.38, where it was sent |
+| later, at a time that was not noted | the author reads the arm again, and gives what the window shows | Z18.23 |
+
+It stopped on its way, 1.85 mm above its end, and the reading after gives the height of the last one before the stop. In this move its sensors told its height by steps of 0.12 to 0.29 mm: a way shorter than that, made after the stop, would not show. The author thought that it had stopped, and could hardly see it, with a ruler beside it, at that speed.
+
+**What this does not show.** Every figure is of the arm's own sensors: nothing outside the arm measured a move. It is two moves, one up and one down, in one place, and one stop on the way, at the slowest speed: how far an arm that goes faster runs on is not known. The program reads nothing after a stop, so that where the arm stopped is known only when a person asks it again.
