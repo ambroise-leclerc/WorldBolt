@@ -46,6 +46,7 @@
 | `worldbolt.sources.metaimage` | `src/sources/MetaImage.cppm` | `sources_spec` (SRC-MHA-001 to SRC-MHA-007) |
 | `worldbolt.sources.png` | `src/sources/Png.cppm` | `sources_spec` (SRC-PNG-001 to SRC-PNG-003) |
 | `worldbolt.sources.camera` | `src/sources/Camera.cppm`, `src/sources/CameraLinux.cpp`, `src/sources/CameraAbsent.cpp` | `sources_spec` (SRC-CAM-001 to SRC-CAM-004); the reading of a real camera by hand (ADR-024) |
+| `worldbolt.card` | `src/card/Card.cppm`; the sheet to print, `docs/bench/measuring-cards.svg` | `card_spec`, on computed images (`tests/card/PaintedCards.hpp`) |
 | `worldbolt.sources.inflate` | `src/sources/Inflate.cppm` | `sources_spec` (SRC-INFLATE-001, SRC-INFLATE-002) |
 | `worldbolt.training` | `src/training/Training.cppm` | `training_spec` |
 | `worldbolt.app.train`, `worldbolt-train` | `app/Train.cppm`, `app/TrainMain.cpp` | `app_spec` (APP-TRAIN-001, APP-TRAIN-002, APP-TRAIN-003, APP-TRAIN-004, APP-LOOP-001, APP-LOOP-002) |
@@ -82,6 +83,7 @@
 | `worldbolt.app.engine` | `app/Engine.cppm` | `app_spec`, `cli.learned`, `cli.learned_reference`, `cli.learned_vulkan` |
 | `worldbolt.app.probe` | `app/Probe.cppm` | `app_spec`, `cli.probe`, `cli.probe_read` |
 | `worldbolt.app.arm` | `app/Arm.cppm` | `app_spec` (APP-ARM-001) |
+| `worldbolt.app.card` | `app/Card.cppm` | `app_spec` (APP-CARD-001), on a camera that gives computed images; the real camera by hand, with no card (ADR-027) |
 | `worldbolt.app.armed` | `app/Armed.cppm`, `app/ArmedLinux.cpp` or `ArmedAbsent.cpp` | `app_spec` (APP-ARM-004, APP-ARM-005, APP-ARM-007): on a program that is imitated, then on the real gate with an imitated arm, in a process of its own (`tests/mover/ImitatedArmMain.cpp`). It was used on the real arm, by the author (ADR-026) |
 | `worldbolt.app.realarm` | `app/RealArm.cppm` | `app_spec` (APP-ARM-002, APP-ARM-003, APP-ARM-006, APP-WINDOW-025, APP-WINDOW-026) |
 | `worldbolt.app.workbench` | `app/Workbench.cppm` | `app_spec` |

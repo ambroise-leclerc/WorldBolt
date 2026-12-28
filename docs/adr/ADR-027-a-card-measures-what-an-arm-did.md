@@ -1,0 +1,60 @@
+# ADR-027: Two printed cards and a camera measure what a real arm did
+
+## Status
+Proposed (2026-12-28). The author agreed to the method and asked for it to be prepared. The command is written and was tried on
+computed images; no card has been printed, and nothing of an arm has been measured with it.
+
+## Context
+P5 of the roadmap ends when where the arm says it is agrees with what a camera sees, within a distance that is measured. So far every
+figure of a move comes from the arm's own sensors ([ADR-026](ADR-026-the-part-that-moves-an-arm.md)), and the author, beside it, could
+not see a move of 4 mm at 10 mm a minute, even with a ruler.
+
+The camera of [ADR-024](ADR-024-a-camera-as-a-source.md) gives 640 x 480 pixels. When it sees 120 mm across, a pixel is 0.19 mm and a
+move of 4 mm is some 21 pixels: the middle of a printed disc has to be placed to a part of a pixel.
+
+## Medical Device Considerations
+- **IEC 62304.** No library is added: discs are found and measured by `worldbolt.card`, in Class A. It commands nothing.
+- **ISO 14971.** A figure in millimetres is believed. What makes it wrong without a sign is H-96.
+- **Data protection.** The camera sees the bench and who is there. No image is kept, shown or written.
+
+## Decision
+1. **Two printed cards** (`docs/bench/measuring-cards.svg`): four discs of 6 mm at the corners of a square of 20 mm, and a mark between them that
+   says which card it is. The **carried** card, a disc, is on the pen holder; the **still** card, a ring, stands beside it on what does not move.
+2. **The scale is that of the card itself.** A person measures its side on the paper and gives it; none is supposed. The camera is not calibrated, and
+   nothing is asked of its lens.
+3. **What is measured is a way between two moments of rest**, each the mean of some seconds of images, in the plane the carried card had at the first. How slow
+   the arm goes changes nothing to it. A person says when.
+4. **The still card is the witness.** When one of its marks seems to have moved by more than 0.2 mm since the first measure, the camera, its focus or the table changed, and
+   no way is said. That figure is a choice, to be looked at again on what the bench gives.
+5. **What the method is worth is measured first**, with everything at rest: how far an image is from the mean, and how far apart the means of one second are.
+6. **The command says no figure of an arm and reaches none.** It prints the time of each measure, UTC, which the record of a run of the arm also has: the two are compared by a person.
+7. **The still card stands at 60 mm at least from the carried one**, to the side, out of the box of the first moves, on a light support. It is the one thing that may then be
+   within reach of the arm, and the person beside it knows it.
+
+## Alternatives Considered
+- **A ruler, by eye.** Tried: the author could tell nothing.
+- **A dial gauge.** Better than any camera for one axis, and nobody has one here. It would also touch the arm.
+- **A library of markers (ArUco, AprilTag).** They bring a large item, or its code, to analyse; two cards that are told apart by one mark need none.
+- **Calibrating the camera.** It would give the axis towards the camera too, with a lens to model. Moving the camera to the side does it for one axis at a time.
+- **One card only.** A camera that is pushed would then look like an arm that moved.
+
+## Consequences
+### Positive
+- The first figure of a move that does not come from the arm.
+- The same cards are a printed target for P6.
+
+### Negative
+- One view measures two axes. The third asks for the camera to be moved.
+- The author has to print, measure, cut and fix two cards, upright and facing the camera.
+- The carried card is on the holder, and not at the tip of the pen: when the holder turns, the two do not go by the same way. How much the card turned in its plane is said.
+
+### Risks
+- A side that is measured wrong makes every way wrong in the same proportion: 0.2 mm on 20 is 1 %, 0.04 mm on 4.
+- The lens bends straight lines, and by how much is not known. A way of 4 mm is measured near the card that gives its scale, which leaves little of it; that was reasoned, not measured.
+- A card that comes nearer to the camera while it moves looks larger, and its way is then not in the plane it is told in. By how much it looks larger is said.
+- A drift that the still card shows and that stays under 0.2 mm is in the figures. What the still card did is printed beside them.
+
+## Verification
+CARD-WAY-001 compares the ways that are found with those of cards placed in space, seen by a computed camera of one point: within 0.01 mm for ways of 2.8 and 4 mm, in front, turned, 15 degrees aside, in noise
+and in an uneven light. **That is not what a real camera and real paper give**: no blur, no bend of a lens and no compression by the camera is in these images. CARD-FIND-001 has what is no card refused,
+CARD-SHEET-001 the sheet, and APP-CARD-001 the command. The command was run on the camera of ADR-024 on 2026-12-28, with no card before it: 151 images in 5 s, and no card seen in any.

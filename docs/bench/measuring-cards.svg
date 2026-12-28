@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: EUPL-1.2 - Author: Ambroise Leclerc -->
+<svg xmlns="http://www.w3.org/2000/svg" width="210mm" height="297mm" viewBox="0 0 210 297">
+  <title>Cards to measure a way with a camera (ADR-027)</title>
+  <rect width="210" height="297" fill="#ffffff"/>
+  <text x="20" y="20" font-family="sans-serif" font-size="5">WorldBolt: cards to measure a way with a camera (ADR-027)</text>
+  <text x="20" y="30" font-family="sans-serif" font-size="4">Print at actual size (100 %), on matt paper. Cut along the dashes.</text>
+  <text x="20" y="36" font-family="sans-serif" font-size="4">Measure the side of each card on the paper: between the middles of two neighbouring discs,</text>
+  <text x="20" y="42" font-family="sans-serif" font-size="4">which is also from the left edge of one to the left edge of the next. It is 20 mm if the printer</text>
+  <text x="20" y="48" font-family="sans-serif" font-size="4">changed nothing. Give what you measured to --card-side.</text>
+  <text x="20" y="66" font-family="sans-serif" font-size="4">1. The carried card (a disc in the middle): on the pen holder, upright, facing the camera.</text>
+  <g id="carried1" transform="translate(40 88)">
+    <rect x="-16" y="-16" width="32" height="32" fill="none" stroke="#999999" stroke-width="0.1" stroke-dasharray="1 1"/>
+    <circle cx="-10" cy="-10" r="3" fill="#000000"/>
+    <circle cx="10" cy="-10" r="3" fill="#000000"/>
+    <circle cx="10" cy="10" r="3" fill="#000000"/>
+    <circle cx="-10" cy="10" r="3" fill="#000000"/>
+    <circle cx="0" cy="0" r="3" fill="#000000"/>
+  </g>
+  <g id="carried2" transform="translate(85 88)">
+    <rect x="-16" y="-16" width="32" height="32" fill="none" stroke="#999999" stroke-width="0.1" stroke-dasharray="1 1"/>
+    <circle cx="-10" cy="-10" r="3" fill="#000000"/>
+    <circle cx="10" cy="-10" r="3" fill="#000000"/>
+    <circle cx="10" cy="10" r="3" fill="#000000"/>
+    <circle cx="-10" cy="10" r="3" fill="#000000"/>
+    <circle cx="0" cy="0" r="3" fill="#000000"/>
+  </g>
+  <text x="20" y="120" font-family="sans-serif" font-size="4">2. The still card (a ring in the middle): beside it, on what does not move, as far from the camera.</text>
+  <g id="still1" transform="translate(40 142)">
+    <rect x="-16" y="-16" width="32" height="32" fill="none" stroke="#999999" stroke-width="0.1" stroke-dasharray="1 1"/>
+    <circle cx="-10" cy="-10" r="3" fill="#000000"/>
+    <circle cx="10" cy="-10" r="3" fill="#000000"/>
+    <circle cx="10" cy="10" r="3" fill="#000000"/>
+    <circle cx="-10" cy="10" r="3" fill="#000000"/>
+    <circle cx="0" cy="0" r="2.25" fill="none" stroke="#000000" stroke-width="1.5"/>
+  </g>
+  <g id="still2" transform="translate(85 142)">
+    <rect x="-16" y="-16" width="32" height="32" fill="none" stroke="#999999" stroke-width="0.1" stroke-dasharray="1 1"/>
+    <circle cx="-10" cy="-10" r="3" fill="#000000"/>
+    <circle cx="10" cy="-10" r="3" fill="#000000"/>
+    <circle cx="10" cy="10" r="3" fill="#000000"/>
+    <circle cx="-10" cy="10" r="3" fill="#000000"/>
+    <circle cx="0" cy="0" r="2.25" fill="none" stroke="#000000" stroke-width="1.5"/>
+  </g>
+  <text x="20" y="174" font-family="sans-serif" font-size="4">Each is there twice, one of them spare. One of each at a time before the camera.</text>
+  <text x="20" y="190" font-family="sans-serif" font-size="4">This line is 100 mm long when nothing was changed:</text>
+  <path d="M20 198 H120 M20 195 V201 M120 195 V201" fill="none" stroke="#000000" stroke-width="0.2"/>
+</svg>

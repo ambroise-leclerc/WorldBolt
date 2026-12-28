@@ -44,6 +44,7 @@ target_sources(worldbolt
             sources/Png.cppm
             sources/Simulated.cppm
             sources/Camera.cppm
+            card/Card.cppm
             models/Models.cppm
             models/Filter.cppm
             models/Learned.cppm

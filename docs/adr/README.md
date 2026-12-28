@@ -37,6 +37,7 @@ cites them.
 | [ADR-024](ADR-024-a-camera-as-a-source.md) | A camera joined to the machine is a source, read through the interface of the kernel | Accepted |
 | [ADR-025](ADR-025-a-real-arm.md) | A real arm moves only when the person beside it asks, within limits the workshop holds | Accepted |
 | [ADR-026](ADR-026-the-part-that-moves-an-arm.md) | What moves the arm is a program of its own, in a higher safety class, and never sends it to its origin | Accepted; the program and the window that arms it are built, and the real arm made one move of 4 mm |
+| [ADR-027](ADR-027-a-card-measures-what-an-arm-did.md) | Two printed cards and a camera measure what a real arm did | Proposed; the command is built and has measured no arm |
 
 To add a record: copy [`template.md`](template.md), take the next number, add a line to this table,
 and update the documents of the regulatory file that the decision changes in the same commit.

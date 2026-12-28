@@ -314,6 +314,10 @@ build-gcc/app/worldbolt --view --read-arm /dev/ttyACM0 --arm-would-go 0,310,0
 build-gcc/app/worldbolt --view --frames 0 --read-arm /dev/ttyACM0 \
     --arm-program build-gcc/mover/worldbolt-arm --arm-record arm-run.txt
 
+# How far a printed card went, seen by a camera, beside a card that stays: print docs/bench/measuring-cards.svg, and
+# give what you measured on the paper between two neighbouring discs. It has measured no real arm yet (ADR-027)
+build-gcc/app/worldbolt --measure-card /dev/video0 --card-side 20
+
 # The page, in your browser (press Enter in the terminal to stop); with weights, it offers the
 # learned predictor too
 build-gcc/app/worldbolt --ui --weights models/patch-predictor-v1.safetensors
@@ -350,7 +354,7 @@ and has no authentication: any program running on the machine can connect to it 
 ## How it is organised
 
 ```
-src/        the library: C++23 modules (core, recording, sources, models, sinks, session)
+src/        the library: C++23 modules (core, recording, sources, card, models, sinks, session)
             and the first parts of the compute engine (inventory, links, host, tensor)
 app/        the application: command line, workbench, and the page served with WebFront
 models/     the weights of learned models, with their provenance

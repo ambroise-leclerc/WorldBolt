@@ -66,6 +66,7 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
 - The real arm made its first move, 4 mm up, asked by the author beside it: `F10` is 10 mm a minute, as the source of its firmware says and against its manual (ADR-026).
 - The real arm was stopped while it moved, by the author beside it: `M410` was answered in a second, and a reading asked afterwards gave the height of the last one before the stop (ADR-026).
 - Once 10 s after a run is over, the window asks a real arm where it is, by itself, and says how far it is from where it was just before the stop. One that went on has the window say to cut its power (ADR-026).
+- `--measure-card`: a camera measures how far a printed card went between two moments, beside a second card that must not move (ADR-027, proposed). No library is added and no image is kept. It was tried on computed images, and has measured no arm.
 - A training on recordings in which the cavity leaves the plane of the image, beside a control: tried, no better as a guide there, and no version was made of it (ADR-007).
 - A camera joined to the machine as a source, on Linux: `--source camera --input /dev/video0` (ADR-024). Grey frames of the middle of its images, always the
   newest, with its own numbers and times; no library is added.
