@@ -72,6 +72,16 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND (WORLDBOLT_ARM_MOVES OR WORLDBOLT_BUIL
     add_subdirectory(mover)
 endif()
 
+# The screen of the real arm among the applications of whoever asks for it, by building this target; nothing else installs it.
+# Here and not in app/: it names what app/ and mover/ make.
+if(TARGET worldbolt_native_window AND TARGET worldbolt_arm)
+    add_custom_target(worldbolt_menu
+        COMMAND ${CMAKE_COMMAND} -DPROGRAM=$<TARGET_FILE:worldbolt_app> -DMOVER=$<TARGET_FILE:worldbolt_arm> -DFROM=${PROJECT_SOURCE_DIR}/packaging -P ${PROJECT_SOURCE_DIR}/cmake/InstallMenu.cmake
+        DEPENDS worldbolt_app worldbolt_arm
+        COMMENT "Adding the screen of the real arm to your applications"
+        VERBATIM)
+endif()
+
 if(WORLDBOLT_BUILD_TESTS)
     enable_testing()
     add_subdirectory(tests)

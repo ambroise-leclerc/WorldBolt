@@ -155,12 +155,3 @@ if(WORLDBOLT_BUILD_UI)
         worldbolt_set_warnings(worldbolt_native_trial)
     endif()
 endif()
-
-# The screen of the real arm among the applications of whoever asks for it, by building this target; nothing else installs it.
-if(TARGET worldbolt_native_window AND TARGET worldbolt_arm)
-    add_custom_target(worldbolt_menu
-        COMMAND ${CMAKE_COMMAND} -DPROGRAM=$<TARGET_FILE:worldbolt_app> -DMOVER=$<TARGET_FILE:worldbolt_arm> -DFROM=${PROJECT_SOURCE_DIR}/packaging -P ${PROJECT_SOURCE_DIR}/cmake/InstallMenu.cmake
-        DEPENDS worldbolt_app worldbolt_arm
-        COMMENT "Adding the screen of the real arm to your applications"
-        VERBATIM)
-endif()
