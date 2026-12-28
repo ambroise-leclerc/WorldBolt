@@ -29,6 +29,10 @@ import worldbolt.app.devices;
 import worldbolt.arm;
 import worldbolt.app.arm;
 import worldbolt.app.armed;
+import worldbolt.app.cardwatch;
+import worldbolt.card;
+import worldbolt.sources.camera;
+import worldbolt.compute.tensor;
 import worldbolt.app.realarm;
 import worldbolt.app.latentview;
 import worldbolt.app.videoview;
@@ -54,6 +58,8 @@ import worldbolt.app.trainingwatch;
 #include "../../app/SessionScene.hpp"
 #include "../TempFile.hpp"
 #include "SceneAsked.hpp"
+#include "../card/PaintedCards.hpp"
+#include "../card/WatchedCards.hpp"
 #include "StatedWeights.hpp"
 #include "../sources/DicomBytes.hpp"
 
@@ -1136,6 +1142,78 @@ const speclab::Register armsARealArm{"In the scene a real arm is armed by a pers
             Assertions::require(waits([&] { return arm.shown().last && !arm.shown().reading; }) && *asked != 0, "the first one has it asked");
             const auto warned = scene.guarded(false); // the arm that is read is imitated 10 mm from the one that was moved
             Assertions::require(warned && warned->id == "realarm:cut" && warned->words.contains("WENT ON") && warned->words.contains("10.00 mm") && scene.bench()->tone == "alert", "found elsewhere, every window says to cut its power");
+        })
+        .Execute();
+}};
+
+const speclab::Register showsWhatTheCameraSees{"The screen of a real arm shows what its camera sees, and what it measured of each move", "app,integration", [] {
+    return speclab::Test("APP-WINDOW-027")
+        .Then("the image is drawn where its place is, whole and in its proportions, with the marks of the cards ringed; a move is measured without being asked, no other is taken meanwhile, and what was asked, what the arm says and what the camera saw are side by side", [] {
+            Options options;
+            options.source = SourceKind::Simulated;
+            options.geometry = {64, 64};
+            options.frames = 0;
+            const auto conductor = conducting(options);
+            if (!conductor) {
+                return;
+            }
+            Places places{{}};
+            const TempFile record{"arm-camera"};
+            const auto heard = std::make_shared<ImitatedProgram::Heard>();
+            ArmedArm armed{record.path(), [heard]() -> Result<std::unique_ptr<ArmProgram>> { return std::make_unique<ImitatedProgram>(heard); }};
+            const auto asked = std::make_shared<std::atomic<int>>(0);
+            RealArm arm{"/dev/imitated", std::nullopt, [asked]() -> Result<ArmReader> { return ArmReader{std::make_shared<ImitatedLink>(asked), std::chrono::milliseconds{0}}; }, &armed};
+            const auto stand = std::make_shared<CardsStand>();
+            const CardWatch watch{"/dev/imitated-camera", 20.0, [stand]() -> Result<std::shared_ptr<CameraDevice>> { return std::make_shared<LiveCamera>(stand); }, armed};
+            arm.watchedBy(watch);
+            const SessionScene scene{*conductor, places, nullptr, false, nullptr, {}, nullptr, 0, &arm};
+            const auto waits = [](const auto& until) {
+                for (int i = 0; i < 8000 && !until(); ++i) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds{1});
+                }
+                return until();
+            };
+            const auto says = [&](std::string_view words) { return std::ranges::any_of(scene.bench()->captions, [&](const window::Caption& caption) { return caption.text.contains(words); }); };
+            scene.placeInset("bench", true, 0.0, 0.25, 0.6, 0.6);
+            Assertions::require(waits([&] { return watch.shown().both() && arm.shown().last && !arm.shown().reading; }), "both cards are seen, and the arm is read");
+            constexpr std::uint32_t width = 1000;
+            constexpr std::uint32_t height = 800;
+            const auto pixels = scene.drawToHost("", width, height);
+            Assertions::require(pixels.has_value() && says("Both cards are seen"), "it is drawn, and says so");
+            // The stage is 600 by 480 at 0,200: the image, 480 by 320, is 552 wide in it from 24,200.
+            constexpr double scale = 552.0 / 480.0;
+            const auto grey = [&](double column, double row) {
+                const auto x = static_cast<std::size_t>(24.0 + scale * column);
+                const auto y = static_cast<std::size_t>(200.0 + scale * row);
+                return static_cast<int>((*pixels)[4 * (y * width + x)]);
+            };
+            // At 4 pixels a millimetre: the middle of the carried card is 22 mm left of that of the image, its paper 16 mm around, its corner discs 10 mm away.
+            Assertions::require(grey(151.5, 159.5) < 60 && grey(111.5, 119.5) < 60 && grey(131.5, 159.5) > 180 && grey(240.0, 20.0) > 95 && grey(240.0, 20.0) < 145, "ink, paper and what is behind are where the camera saw them: {} {} {} {}", grey(151.5, 159.5), grey(111.5, 119.5),
+                                grey(131.5, 159.5), grey(240.0, 20.0));
+            for (const std::string id : {"realarm:pen", "realarm:clear", "realarm:power", "realarm:arm"}) {
+                Assertions::require(scene.act(id, "yes").has_value(), "{}", id);
+            }
+            Assertions::require(waits([&] { return armed.shown().is == ArmedIs::Armed && !armed.shown().fresh; }), "it is armed");
+            Assertions::assertTrue(scene.bench()->table.empty() && scene.bench()->figures.front().first == "X", "no move was made: where it is, is shown");
+            std::this_thread::sleep_for(CardWatch::looking);
+            Assertions::require(scene.act("realarm:go:up", "").has_value(), "a move is asked");
+            stand->up = 4.0;
+            {
+                const std::lock_guard lock{heard->mutex};
+                const std::string when = "2026-12-28T10:00:00.123Z ";
+                heard->says.insert(heard->says.end(), {when + "sending M895", when + "received X:0.00 Y:300.00 Z:13.90", when + "arrived X0.00 Y300.00 Z13.90, near its end after 800 ms"});
+            }
+            Assertions::require(waits([&] { return armed.shown().is == ArmedIs::Armed; }), "it arrives");
+            const auto offered = [&] { return std::ranges::count_if(scene.bench()->controls, &window::BenchControl::enabled); };
+            const auto refused = scene.act("realarm:go:down", "");
+            Assertions::require(offered() == 0 && !refused && refused.error().contains("still measures") && scene.bench()->told.contains("The camera measures"), "no other is taken while it is measured");
+            Assertions::require(waits([&] { return !watch.shown().measuring; }) && offered() > 0, "then one is");
+            const auto bench = scene.bench();
+            Assertions::require(bench->figures.size() == 3 && bench->figures[0] == std::pair{std::string{"Asked"}, std::string{"4.00"}} && bench->figures[1] == std::pair{std::string{"Arm"}, std::string{"3.90"}} && bench->figures[2].first == "Camera" &&
+                                    std::abs(std::stod(bench->figures[2].second) - 4.0) < 0.03 && bench->place.contains("mm apart"),
+                                "the three are side by side: {} / {}", bench->figures[2].second, bench->place);
+            Assertions::assertTrue(bench->table.size() == 1 && bench->table[0].size() == bench->heads.size() && bench->table[0][0] == "Up" && bench->table[0][2] == "3.90", "and it is a line of the table");
+            Assertions::require(scene.act("realarm:stop", "").has_value() && waits([&] { return !armed.shown().live(); }) && scene.bench()->table.size() == 1, "which stays after the run");
         })
         .Execute();
 }};

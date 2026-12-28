@@ -69,6 +69,22 @@ struct ArmedShown {
     [[nodiscard]] bool live() const noexcept { return is != ArmedIs::Off; }
 };
 
+/// A move that was made: its program said that the arm arrived.
+struct ArmMade {
+    std::uint64_t number{0};  ///< The first is 1; they go on from one run to the next.
+    std::uint64_t run{0};
+    std::string way{};        ///< The word of `waysFrom` it was asked by.
+    ArmPlace from{};          ///< Where the sensors of the arm said it was when it was asked,
+    ArmPlace to{};            ///< where it was sent,
+    ArmPlace end{};           ///< and where they said it was when it was over.
+    std::chrono::steady_clock::time_point asked{};
+    std::chrono::steady_clock::time_point over{};
+
+    [[nodiscard]] static double between(const ArmPlace& a, const ArmPlace& b) noexcept { return std::hypot(b.x - a.x, b.y - a.y, b.z - a.z); }
+    [[nodiscard]] double wanted() const noexcept { return between(from, to); }
+    [[nodiscard]] double far() const noexcept { return between(from, end); }
+};
+
 /// One move that can be asked from where the arm is.
 struct ArmWay {
     std::string_view id;
@@ -168,6 +184,7 @@ public:
         }
         program_ = *std::move(program);
         ++shown_.runs;
+        made_.clear();
         shown_.is = ArmedIs::Arming;
         shown_.place.reset();
         shown_.toward.reset();
@@ -210,6 +227,26 @@ public:
         }
     }
 
+    /// The moves of the last run that were made, in their order.
+    [[nodiscard]] std::vector<ArmMade> made() const {
+        const std::lock_guard lock{mutex_};
+        return made_;
+    }
+
+    /// Adds to the record what something else than the arm says of the run `run`. Nothing when another was begun since.
+    void note(std::uint64_t run, std::string_view words) {
+        const std::lock_guard lock{mutex_};
+        if (shown_.runs != run) {
+            return;
+        }
+        const std::string line = std::format("window: {}", words);
+        if (shown_.live()) {
+            keep(line);
+        } else {
+            keepAfter(line);
+        }
+    }
+
     /// Asks for one move, one of those of `waysFrom` the place the arm is at.
     [[nodiscard]] Result<void> go(std::string_view way) {
         const std::lock_guard lock{mutex_};
@@ -224,6 +261,7 @@ public:
         if (chosen == ways.end() || !chosen->offered) {
             return fail(ErrorCode::InvalidArgument, "this move is not offered from where the arm is");
         }
+        going_ = {.run = shown_.runs, .way = std::string{chosen->id}, .from = *shown_.place, .to = chosen->to, .asked = Clock::now()};
         shown_.is = ArmedIs::Moving;
         shown_.toward = chosen->to;
         shown_.from = shown_.place;
@@ -334,6 +372,12 @@ private:
             }
         } else if (line.starts_with("arrived ") || line.starts_with("refused: ")) {
             shown_.last = line;
+            if (line.starts_with("arrived ") && shown_.toward && shown_.place) {
+                going_.number = ++numbered_;
+                going_.end = placeOf(line.substr(8)).value_or(*shown_.place);
+                going_.over = Clock::now();
+                made_.push_back(going_);
+            }
             shown_.toward.reset();
             shown_.from.reset();
             if (shown_.is == ArmedIs::Moving) {
@@ -404,6 +448,9 @@ private:
     std::mutex running_;       ///< Held to arm and to end: one at a time.
     mutable std::mutex mutex_; ///< Of all that follows. `program_` is only replaced when nothing listens.
     ArmedShown shown_;
+    std::vector<ArmMade> made_;    ///< Of the last run.
+    ArmMade going_;                ///< The move that was asked last.
+    std::uint64_t numbered_{0};
     std::ofstream file_;
     std::unique_ptr<ArmProgram> program_;
     Clock::time_point turned_{};

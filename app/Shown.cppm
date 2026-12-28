@@ -120,29 +120,33 @@ public:
     };
 
     /// The scene of `view`, of `width` x `height` pixels, drawn on the adapter and handed over.
-    /// `over` are shapes drawn over its images: what floats above the session.
+    /// `over` are shapes drawn over its images: what floats above the session; `beside` are images of something else, held by the same backend.
     [[nodiscard]] Result<Drawn> handOver(View view, std::uint32_t width, std::uint32_t height, compute::VulkanBackend::ImageFormat format,
-                                         std::span<const compute::VulkanBackend::Shape> over = {}) const {
+                                         std::span<const compute::VulkanBackend::Shape> over = {}, std::span<const compute::VulkanBackend::Tile> beside = {}) const {
         const std::optional<Shown> shown = current();
-        const auto images = tiles(view, width, height, shown);
+        auto images = tiles(view, width, height, shown);
+        const bool ofSession = !images.empty();
+        images.insert(images.end(), beside.begin(), beside.end());
         const auto image = backend_->exportDrawing({.tiles = images, .shapes = over, .background = ground}, width, height, format);
         if (!image) {
             return std::unexpected(image.error());
         }
-        given(view, !images.empty(), shown);
+        given(view, ofSession, shown);
         return Drawn{.image = *image, .sequence = shown ? std::optional{shown->sequence} : std::nullopt};
     }
 
     /// The same scene as pixels in host memory, for a window that cannot import an image. What it
     /// brings back from the adapter is counted.
     [[nodiscard]] Result<std::vector<std::uint8_t>> pixels(View view, std::uint32_t width, std::uint32_t height,
-                                                           std::span<const compute::VulkanBackend::Shape> over = {}) const {
+                                                           std::span<const compute::VulkanBackend::Shape> over = {}, std::span<const compute::VulkanBackend::Tile> beside = {}) const {
         const std::optional<Shown> shown = current();
-        const auto images = tiles(view, width, height, shown);
+        auto images = tiles(view, width, height, shown);
+        const bool ofSession = !images.empty();
+        images.insert(images.end(), beside.begin(), beside.end());
         auto drawn = backend_->drawDrawingToHost({.tiles = images, .shapes = over, .background = ground}, width, height);
         if (drawn) {
             broughtBack_ += drawn->size();
-            given(view, !images.empty(), shown);
+            given(view, ofSession, shown);
         }
         return drawn;
     }

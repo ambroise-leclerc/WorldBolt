@@ -29,40 +29,36 @@ struct CardMeasure {
 /// How far the still card may seem to go before what is measured of the other is worth nothing. A choice, not a measure (ADR-027).
 inline constexpr double cardStillMillimetres = 0.2;
 
-/// Looks at both cards for a time. Fails when fewer than four images in five show one of each, and says what was seen instead.
-[[nodiscard]] Result<CardMeasure> measureCards(CameraDevice& camera, double side, double seconds) {
-    const CameraFormat& format = camera.format();
+/// What one image showed, and when, in seconds.
+struct CardsAt {
+    double at{0.0};
+    CardsSeen cards;
+};
+
+/// What images of cards at rest tell, `seconds` being how long they were looked at. Fails when fewer than four images in five show one of each, and says what was seen instead.
+[[nodiscard]] Result<CardMeasure> measureOf(std::span<const CardsAt> images, double side, double seconds) {
     CardMeasure measure;
+    if (images.empty()) {
+        return fail(ErrorCode::Format, "no image came in that time");
+    }
     std::vector<std::pair<double, CardSeen>> carried;
     std::array<CardSeen, 2> means{};
-    std::optional<Timestamp> first;
     std::size_t noCarried = 0;
     std::size_t noStill = 0;
     std::size_t several = 0;
     std::size_t marks = 0;
-    while (measure.seconds < seconds) {
-        const auto image = camera.newest();
-        if (!image) {
-            return std::unexpected(image.error());
-        }
-        if (!first) {
-            first = image->time;
-        }
-        measure.seconds = std::chrono::duration<double>(image->time - *first).count();
+    for (const auto& [at, cards] : images) {
+        measure.seconds = at;
         ++measure.images;
-        const auto cards = findCards({.bytes = image->bytes, .geometry = format.geometry, .bytesPerRow = format.bytesPerRow, .step = 2});
-        if (!cards) {
-            return std::unexpected(cards.error());
-        }
-        marks += cards->marks;
-        several += cards->several ? 1U : 0U;
-        noCarried += cards->carried ? 0U : 1U;
-        noStill += cards->still ? 0U : 1U;
-        if (cards->carried && cards->still) {
+        marks += cards.marks;
+        several += cards.several ? 1U : 0U;
+        noCarried += cards.carried ? 0U : 1U;
+        noStill += cards.still ? 0U : 1U;
+        if (cards.carried && cards.still) {
             ++measure.used;
-            carried.emplace_back(measure.seconds, *cards->carried);
+            carried.emplace_back(at, *cards.carried);
             for (std::size_t i = 0; i < 5; ++i) {
-                for (const auto& [mean, card] : {std::pair{&means[0], &*cards->carried}, std::pair{&means[1], &*cards->still}}) {
+                for (const auto& [mean, card] : {std::pair{&means[0], &*cards.carried}, std::pair{&means[1], &*cards.still}}) {
                     mean->marks[i].x += card->marks[i].x;
                     mean->marks[i].y += card->marks[i].y;
                 }
@@ -110,6 +106,28 @@ inline constexpr double cardStillMillimetres = 0.2;
         }
     }
     return measure;
+}
+
+/// Looks at both cards for a time, and tells what `measureOf` does of it.
+[[nodiscard]] Result<CardMeasure> measureCards(CameraDevice& camera, double side, double seconds) {
+    const CameraFormat& format = camera.format();
+    std::vector<CardsAt> images;
+    std::optional<Timestamp> first;
+    while (images.empty() || images.back().at < seconds) {
+        const auto image = camera.newest();
+        if (!image) {
+            return std::unexpected(image.error());
+        }
+        if (!first) {
+            first = image->time;
+        }
+        auto cards = findCards({.bytes = image->bytes, .geometry = format.geometry, .bytesPerRow = format.bytesPerRow, .step = 2});
+        if (!cards) {
+            return std::unexpected(cards.error());
+        }
+        images.push_back({std::chrono::duration<double>(image->time - *first).count(), *std::move(cards)});
+    }
+    return measureOf(images, side, seconds);
 }
 
 /// "0.02 mm right, 3.96 mm up: 3.96 mm in all"

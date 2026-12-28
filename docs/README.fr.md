@@ -163,11 +163,12 @@ build-gcc/app/worldbolt --view --read-arm /dev/ttyACM0 --arm-would-go 0,310,0
 # s'ouvre sur un écran réservé au bras : lire, vérifier, armer pour une séance, puis un déplacement de 4 mm à
 # la fois. Le vrai bras a fait cinq de ces déplacements, trente fois plus lentement qu'aujourd'hui, et a été arrêté pendant deux autres (ADR-025, ADR-026)
 build-gcc/app/worldbolt --view --frames 0 --read-arm /dev/ttyACM0 \
-    --arm-program build-gcc/mover/worldbolt-arm --arm-record arm-run.txt
+    --arm-program build-gcc/mover/worldbolt-arm --arm-record arm-run.txt \
+    --arm-camera /dev/video0 --card-side 20 # une caméra qui mesure chaque déplacement, avec deux cartes imprimées (ADR-027) ; ou sans elle
 
 # De combien une carte imprimée s'est déplacée, vue par une caméra, à côté d'une carte immobile : imprimez
-# docs/bench/measuring-cards.svg, et donnez la distance mesurée sur le papier entre deux disques voisins.
-# Aucun vrai bras n'a encore été mesuré ainsi (ADR-027)
+# docs/bench/measuring-cards.svg, et donnez la distance mesurée sur le papier entre deux disques voisins
+# (ADR-027)
 build-gcc/app/worldbolt --measure-card /dev/video0 --card-side 20
 
 # La page, dans votre navigateur (Entrée dans le terminal pour arrêter) ; avec des poids, elle

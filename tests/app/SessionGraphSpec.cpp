@@ -10,6 +10,8 @@
 import std;
 import speclab;
 import worldbolt.core;
+import worldbolt.card;
+import worldbolt.compute.tensor;
 import worldbolt.events;
 import worldbolt.sinks;
 import worldbolt.recording;
@@ -27,6 +29,7 @@ import worldbolt.app.devices;
 import worldbolt.arm;
 import worldbolt.app.arm;
 import worldbolt.app.armed;
+import worldbolt.app.cardwatch;
 import worldbolt.app.realarm;
 import worldbolt.app.latentview;
 import worldbolt.app.videoview;

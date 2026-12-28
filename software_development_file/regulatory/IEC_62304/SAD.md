@@ -19,6 +19,7 @@ flowchart TB
         devices["worldbolt.app.devices"]
         realarm["worldbolt.app.realarm"]
         armed["worldbolt.app.armed"]
+        cardwatch["worldbolt.app.cardwatch"]
         machineview["worldbolt.app.machineview"]
         sessionscene["SessionScene.hpp"]
         sessionwindow["SessionWindow.cpp"]
@@ -49,6 +50,8 @@ flowchart TB
     realarm --> arm
     realarm --> armed
     armed --> arm
+    realarm --> cardwatch
+    cardwatch --> armed
     armed -. "starts, and asks by two files (Class B)" .-> mover["worldbolt-arm"]
     realarm --> devices
     probe --> compute
@@ -149,6 +152,7 @@ flowchart TB
 | `worldbolt.app.places` | Where the panels of a window were left, kept in a file of the user's configuration | core |
 | `worldbolt.app.devices` | The devices of an experiment as a window shows them: the view of the simulated arm, that of the recorder of a session, and what stands in the first window for a device that was taken out into a window of its own | core, robot, compute, shown |
 | `worldbolt.app.armed` | What the window does with the program that moves a real arm: starts it when a person arms the arm, asks it one move at a time, passes on that the window is alive, asks for the stop, keeps everything it says. It is in Class A and holds no limit: that program checks again what it is asked, and stops when it hears nothing | core, arm; `worldbolt-arm`, started as a process |
+| `worldbolt.app.cardwatch` | A camera that watches two cards beside a real arm, on a thread of its own: reads what moves were made and tells what it saw of each. It commands nothing | core, sources.camera, card, app.card, app.armed |
 | `worldbolt.app.realarm` | A real arm in the window: its readings, on a thread of their own, and its view, armed or not. It is no part of the session, which does not know it | core, arm, compute, app.arm, armed, shown, devices |
 | `worldbolt.app.experiment` | An experiment as data: what defines a session as options of the command line, its file, the digests of what it reads and what it measured; a session run again from it | core, sinks, compute (sha256, splitplan), options |
 | `worldbolt.app.videoahead` | Scores a video model in its latent space on clips of a source, beside predictors that learn nothing | core, sources, terms, models.video, compute, options, engine, encoder |

@@ -600,9 +600,9 @@ public:
     }
 
     [[nodiscard]] Result<Handed> handOver(View view, std::uint32_t width, std::uint32_t height, compute::VulkanBackend::ImageFormat format,
-                                          std::span<const compute::VulkanBackend::Shape> over = {}) const {
+                                          std::span<const compute::VulkanBackend::Shape> over = {}, std::span<const compute::VulkanBackend::Tile> beside = {}) const {
         const auto [shown, card] = showing();
-        auto image = shown->handOver(view, width, height, format, over);
+        auto image = shown->handOver(view, width, height, format, over, beside);
         if (!image) {
             return std::unexpected(image.error());
         }
@@ -610,8 +610,8 @@ public:
     }
 
     [[nodiscard]] Result<std::vector<std::uint8_t>> pixels(View view, std::uint32_t width, std::uint32_t height,
-                                                           std::span<const compute::VulkanBackend::Shape> over = {}) const {
-        auto drawn = showing().first->pixels(view, width, height, over);
+                                                           std::span<const compute::VulkanBackend::Shape> over = {}, std::span<const compute::VulkanBackend::Tile> beside = {}) const {
+        auto drawn = showing().first->pixels(view, width, height, over, beside);
         if (drawn) {
             broughtBack_ += drawn->size();
         }

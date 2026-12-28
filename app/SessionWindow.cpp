@@ -16,6 +16,9 @@ import worldbolt.events;
 import worldbolt.sinks;
 import worldbolt.compute.vulkan.backend;
 import worldbolt.compute.measures;
+import worldbolt.sources.camera;
+import worldbolt.compute.tensor;
+import worldbolt.card;
 import worldbolt.app.options;
 import worldbolt.app.engine;
 import worldbolt.app.compared;
@@ -24,6 +27,7 @@ import worldbolt.app.devices;
 import worldbolt.arm;
 import worldbolt.app.arm;
 import worldbolt.app.armed;
+import worldbolt.app.cardwatch;
 import worldbolt.app.realarm;
 import worldbolt.app.latentview;
 import worldbolt.app.videoview;
@@ -46,7 +50,7 @@ import worldbolt.app.trainingwatch;
 
 namespace worldbolt::app {
 
-int runWindow(const Options& options) {
+int runWindow(const Options& options, const std::function<Result<std::shared_ptr<CameraDevice>>(const std::filesystem::path&)>& opens) {
     // A run told again is read before anything is started: a file that is not one is said at once.
     std::optional<RunRead> run;
     if (!options.eventsRead.empty()) {
@@ -84,6 +88,12 @@ int runWindow(const Options& options) {
             }
             return ArmReader{std::move(*link)};
         }, armedArm ? &*armedArm : nullptr);
+    }
+    // It watches the arm and commands nothing (ADR-027).
+    std::optional<CardWatch> cardWatch;
+    if (!options.armCamera.empty()) {
+        cardWatch.emplace(options.armCamera.string(), options.cardSide, [&opens, device = options.armCamera] { return opens(device); }, *armedArm);
+        realArm->watchedBy(*cardWatch);
     }
     // The engine always tells what it does here: the window shows it.
     auto made = Conductor::create(options, std::make_shared<EventStream>());
