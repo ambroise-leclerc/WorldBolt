@@ -131,7 +131,7 @@ const speclab::Register measuresEachMove{"A camera measures each move of a real 
             window.watchedBy(bench.watch);
             const ArmMade made = bench.arm.made().front();
             Assertions::assertTrue(made.way == "up" && std::abs(made.wanted() - 4.0) < 1e-9 && std::abs(made.far() - 3.9) < 1e-9, "the arm says 3.90 of 4");
-            Assertions::assertTrue(bench.kept().contains("window: the camera saw the card go ") && bench.kept().contains("the sensors of the arm give 3.90 mm, 3.90 where the card is"), bench.kept());
+            Assertions::assertTrue(bench.kept().contains("window: the camera saw the card go ") && bench.kept().contains("the sensors of the arm give 3.90 mm, 3.90 where the card is supposed to be"), bench.kept());
             bench.moves(10.0, [](CardsStand& stand) { stand.up = 0.0; });
             bench.arm.stop("a test");
             Assertions::require(comes([&] { return !bench.arm.shown().live(); }), "it is stopped");

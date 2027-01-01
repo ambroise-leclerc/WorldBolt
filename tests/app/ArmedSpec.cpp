@@ -406,7 +406,7 @@ const speclab::Register lookedAtAfterAStop{"An arm that was stopped is asked whe
             Looked arm;
             arm.stopped();
             Assertions::require(arm.real.read() && comes([&] { return !arm.real.shown().reading; }) && arm.real.shown().after.empty() && arm.real.shown().looksIn, "it is read, and still will be");
-            Assertions::require(armBench(arm.real.shown(), false, false).told.contains("choose what is on it"), "what the person is to do now is not hidden by it");
+            Assertions::require(armBench(arm.real.shown(), false, false).told.contains("then arm it"), "what the person is to do now is not hidden by it");
             Assertions::assertTrue(arm.looks() && arm.standing.opened == 2, "it is asked again at its time");
         })
         .Execute();

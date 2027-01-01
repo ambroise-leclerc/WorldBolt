@@ -51,6 +51,7 @@ struct ArmDeclared {
     ArmTool tool{ArmTool::Unsaid};
     /// How much nearer to the axis of the base the card is than the point whose place the arm gives, in millimetres. Nothing: what was typed is no distance.
     std::optional<double> nearer{0.0};
+    bool supposed{true}; ///< A person did not say it: it comes with the tool, and was not measured there.
 
     [[nodiscard]] bool whole() const noexcept { return tool != ArmTool::Unsaid && nearer; }
     /// Before the person says otherwise. With nothing mounted, a card on the arm was 260 mm from the axis when the arm said 300 (ADR-026); on a pen holder it was not measured, and is supposed to be where the arm says.
@@ -92,7 +93,8 @@ struct ArmMade {
     ArmPlace end{};           ///< and where they said it was when it was over.
     std::chrono::steady_clock::time_point asked{};
     std::chrono::steady_clock::time_point over{};
-    double nearer{0.0};       ///< `ArmDeclared::nearer`.
+    double nearer{0.0};       ///< `ArmDeclared::nearer`,
+    bool supposed{true};      ///< and `ArmDeclared::supposed`.
 
     [[nodiscard]] static double between(const ArmPlace& a, const ArmPlace& b) noexcept { return std::hypot(b.x - a.x, b.y - a.y, b.z - a.z); }
     [[nodiscard]] double wanted() const noexcept { return between(from, to); }
@@ -206,7 +208,7 @@ public:
         }
         const std::lock_guard lock{mutex_};
         file_ = std::ofstream{record_, std::ios::app};
-        keep(std::format("window: armed by a person, who chose what is on the arm: {}. A card on it is taken to be {:.0f} mm nearer to the axis of its base than the point whose place it gives", toolInWords(shown_.declared.tool), *shown_.declared.nearer));
+        keep(std::format("window: armed by a person, who chose what is on the arm: {}. A card on it is {} to be {:.2f} mm nearer to the axis of its base than the point whose place it gives", toolInWords(shown_.declared.tool), shown_.declared.supposed ? "supposed" : "said", *shown_.declared.nearer));
         if (!file_) {
             return fail(ErrorCode::Io, std::format("nothing is armed without its record, and '{}' cannot be written to", record_.string()));
         }
@@ -295,7 +297,7 @@ public:
         if (chosen == ways.end() || !chosen->offered) {
             return fail(ErrorCode::InvalidArgument, "this move is not offered from where the arm is");
         }
-        going_ = {.run = shown_.runs, .way = std::string{chosen->id}, .from = *shown_.place, .to = chosen->to, .asked = Clock::now(), .nearer = shown_.declared.nearer.value_or(0.0)};
+        going_ = {.run = shown_.runs, .way = std::string{chosen->id}, .from = *shown_.place, .to = chosen->to, .asked = Clock::now(), .nearer = shown_.declared.nearer.value_or(0.0), .supposed = shown_.declared.supposed};
         shown_.is = ArmedIs::Moving;
         shown_.toward = chosen->to;
         shown_.from = shown_.place;

@@ -197,7 +197,7 @@ private:
             return;
         }
         told_ = move.number;
-        arm_.note(move.run, found.way ? std::format("the camera saw the card go {} during the move {}, which the sensors of the arm give {:.2f} mm, {:.2f} where the card is", wayInWords(*found.way), move.number, move.far(), move.cardFar())
+        arm_.note(move.run, found.way ? std::format("the camera saw the card go {} during the move {}, which the sensors of the arm give {:.2f} mm, {:.2f} where the card is {} to be", wayInWords(*found.way), move.number, move.far(), move.cardFar(), move.supposed ? "supposed" : "said")
                                       : std::format("the camera does not measure the move {}: {}", move.number, found.amiss));
         shown_.moves.push_back(std::move(found));
     }

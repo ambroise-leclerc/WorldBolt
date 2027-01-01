@@ -236,7 +236,7 @@ public:
         double far = 0.0;
         const auto [end, wrong] = std::from_chars(text.data(), text.data() + text.size(), far);
         const bool is = wrong == std::errc{} && end == text.data() + text.size() && far >= 50.0 && far <= 500.0;
-        return armed_->declare({.tool = now.armed->declared.tool, .nearer = is ? std::optional{reachOf(*now.last->sensed) - far} : std::nullopt});
+        return armed_->declare({.tool = now.armed->declared.tool, .nearer = is ? std::optional{reachOf(*now.last->sensed) - far} : std::nullopt, .supposed = false});
     }
 
     /// Arms it, by the program that moves it. Not while it is read: its port is for one alone.
@@ -559,7 +559,7 @@ inline constexpr std::array<ArmWayNamed, 6> armWaysNamed{{{"up", "Up", 'Z'}, {"d
             bench.axes = {{"Asked", wanted}, {"Arm", far}, {"Camera", saw}};
             bench.place = measuring ? std::format("{}: the camera measures.", way)
                           : seen == nullptr ? std::format("{}: the camera said nothing of it.", way)
-                          : seen->way ? std::format("{}: where the card is, the arm gives {} mm: {} apart from the camera. Directions are not compared.", way, card, between)
+                          : seen->way ? std::format("{}: where the card is {}, the arm gives {} mm: {} apart from the camera. Directions are not compared.", way, arm.made.back().supposed ? "supposed" : "said to be", card, between)
                                       : std::format("{}: not measured {}.", way, seen->amiss);
         }
         const double seconds = armWayMillimetres / (ArmLimits::feed / 60.0);
@@ -655,8 +655,8 @@ inline constexpr std::array<ArmWayNamed, 6> armWaysNamed{{{"up", "Up", 'Z'}, {"d
         bench.controls.push_back({.id = "realarm:tool", .place = "check", .label = "On the arm", .enabled = runs, .value = armed.declared.tool == ArmTool::PenHolder ? "holder" : armed.declared.tool == ArmTool::Nothing ? "nothing" : "",
                                   .choices = {{"", "Choose what is on it"}, {"holder", "A pen holder, with a pen or empty"}, {"nothing", "Nothing"}}});
         if (arm.camera && armed.declared.tool != ArmTool::Unsaid && arm.last && arm.last->sensed) {
-            bench.controls.push_back({.id = "realarm:card", .place = "check", .label = "From the axis of its base to the card, in mm", .enabled = runs,
-                                      .value = armed.declared.nearer ? std::format("{:.0f}", reachOf(*arm.last->sensed) - *armed.declared.nearer) : "", .number = true});
+            bench.controls.push_back({.id = "realarm:card", .place = "check", .label = armed.declared.supposed ? "Axis of its base to the card, in mm: supposed" : "Axis of its base to the card, in mm: as you said", .enabled = runs,
+                                      .value = armed.declared.nearer ? std::format("{:.1f}", reachOf(*arm.last->sensed) - *armed.declared.nearer) : "", .number = true});
         }
         bench.controls.push_back({.id = "realarm:arm", .place = "main", .label = "Arm the real arm\nArming does not move it.", .enabled = bench.step == 2});
         bench.controls.push_back({.id = "realarm:read", .place = "again", .label = "Read it again", .enabled = true});

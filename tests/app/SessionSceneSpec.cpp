@@ -1008,7 +1008,7 @@ private:
 
 const speclab::Register armsARealArm{"In the scene a real arm is armed by a person alone, watched while it is, and stopped before anything else", "app,integration", [] {
     return speclab::Test("APP-WINDOW-026")
-        .Then("it is armed once three things were said, offers one move at a time and nothing else of the session meanwhile, is said in every window with its stop, and stops when it is asked or when the session is paused", [] {
+        .Then("it is armed once what is on it was chosen, offers one move at a time and nothing else of the session meanwhile, is said in every window with its stop, and stops when it is asked or when the session is paused", [] {
             Options options;
             options.source = SourceKind::Simulated;
             options.geometry = {64, 64};
@@ -1190,9 +1190,9 @@ const speclab::Register showsWhatTheCameraSees{"The screen of a real arm shows w
             Assertions::require(on("realarm:card").id.empty() && !scene.act("realarm:card", "260").has_value(), "where the card is is asked once what is on the arm is chosen");
             Assertions::require(scene.act("realarm:tool", "holder").has_value() && on("realarm:card").number, "on a holder it is supposed to be where the arm says");
             const double reach = std::stod(on("realarm:card").value);
-            Assertions::require(scene.act("realarm:tool", "nothing").has_value() && std::stod(on("realarm:card").value) == reach - 40.0, "with nothing mounted, 40 mm nearer");
+            Assertions::require(scene.act("realarm:tool", "nothing").has_value() && std::abs(std::stod(on("realarm:card").value) - (reach - 40.0)) < 0.01 && on("realarm:card").label.contains("supposed"), "with nothing mounted, 40 mm nearer, and it says that it is supposed");
             Assertions::require(scene.act("realarm:card", "26").has_value() && !on("realarm:arm").enabled && scene.bench()->told.contains("between 50 and 500") && !scene.act("realarm:arm", "").has_value(), "what is no such distance does not let it be armed");
-            Assertions::require(scene.act("realarm:card", std::format("{}", reach - 60.0)).has_value() && std::stod(on("realarm:card").value) == reach - 60.0 && scene.act("realarm:arm", "").has_value(), "another is typed");
+            Assertions::require(scene.act("realarm:card", std::format("{:.1f}", reach - 60.5)).has_value() && std::abs(std::stod(on("realarm:card").value) - (reach - 60.5)) < 0.01 && on("realarm:card").label.contains("as you said") && scene.act("realarm:arm", "").has_value(), "another is typed, and kept to its tenth");
             Assertions::require(waits([&] { return armed.shown().is == ArmedIs::Armed && !armed.shown().fresh; }), "it is armed");
             Assertions::assertTrue(scene.bench()->table.empty() && scene.bench()->figures.front().first == "X", "no move was made: where it is, is shown");
             std::this_thread::sleep_for(CardWatch::looking);
@@ -1210,7 +1210,7 @@ const speclab::Register showsWhatTheCameraSees{"The screen of a real arm shows w
             Assertions::require(waits([&] { return !watch.shown().measuring; }) && offered() > 0, "then one is");
             const auto bench = scene.bench();
             Assertions::require(bench->figures.size() == 3 && bench->figures[0] == std::pair{std::string{"Asked"}, std::string{"4.00"}} && bench->figures[1] == std::pair{std::string{"Arm"}, std::string{"3.90"}} && bench->figures[2].first == "Camera" &&
-                                    std::abs(std::stod(bench->figures[2].second) - 4.0) < 0.03 && bench->place.contains("where the card is, the arm gives 3.90 mm") && bench->place.contains("Directions are not compared"),
+                                    std::abs(std::stod(bench->figures[2].second) - 4.0) < 0.03 && bench->place.contains("where the card is said to be, the arm gives 3.90 mm") && bench->place.contains("Directions are not compared"),
                                 "the three are side by side: {} / {}", bench->figures[2].second, bench->place);
             Assertions::assertTrue(bench->table.size() == 1 && bench->table[0].size() == bench->heads.size() && bench->table[0][0] == "Up" && bench->table[0][2] == "3.90", "and it is a line of the table");
             Assertions::require(scene.act("realarm:stop", "").has_value() && waits([&] { return !armed.shown().live(); }) && scene.bench()->table.size() == 1, "which stays after the run");
