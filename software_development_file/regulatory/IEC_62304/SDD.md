@@ -77,7 +77,7 @@
 | `worldbolt.sinks` | `src/sinks/Sinks.cppm` | `session_spec` |
 | `worldbolt.robot` | `src/robot/Robot.cppm`, `RobotMujoco.cpp` or `RobotAbsent.cpp` | `robot_spec`, `app_spec`, `cli.robot` |
 | `worldbolt.arm` | `src/arm/Arm.cppm`, `ArmLinux.cpp` or `ArmAbsent.cpp` | `arm_spec`, on an imitated arm at the other end of a pseudo-terminal; a real one by hand (ADR-025) |
-| `worldbolt.mover`, `worldbolt-arm` | `mover/Mover.cppm`, `mover/MoverLinux.cpp`, `mover/MoverMain.cpp` | `mover_spec`, on imitated arms, one of them at the other end of a pseudo-terminal. The real arm was armed with it, made 23 moves and was stopped during two others (ADR-026), which no scenario repeats. `MoverMain.cpp` is not built by the continuous integration |
+| `worldbolt.mover`, `worldbolt-arm` | `mover/Mover.cppm`, `mover/MoverLinux.cpp`, `mover/MoverMain.cpp` | `mover_spec`, on imitated arms, one of them at the other end of a pseudo-terminal. The real arm was armed with it, made 31 moves and was stopped during two others (ADR-026), which no scenario repeats. `MoverMain.cpp` is not built by the continuous integration |
 | `worldbolt.session` | `src/session/Session.cppm` | `session_spec` |
 | `worldbolt.app.options` | `app/Options.cppm` | `app_spec` |
 | `worldbolt.app.engine` | `app/Engine.cppm` | `app_spec`, `cli.learned`, `cli.learned_reference`, `cli.learned_vulkan` |

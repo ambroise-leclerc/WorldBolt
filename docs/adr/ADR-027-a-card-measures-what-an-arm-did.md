@@ -2,7 +2,7 @@
 
 ## Status
 Accepted (2026-12-28), as it was proposed the same day. Its acceptance is no agreement to move the arm. The command is written and was tried on
-computed images; two moves of the real arm were measured with it since, and fourteen by the window (ADR-026).
+computed images; two moves of the real arm were measured with it since, and twenty-two by the window (ADR-026).
 
 ## Context
 P5 of the roadmap ends when where the arm says it is agrees with what a camera sees, within a distance that is measured. So far every
@@ -53,7 +53,7 @@ move of 4 mm is some 21 pixels: the middle of a printed disc has to be placed to
 ### Negative
 - One view measures two axes. The third asks for the camera to be moved.
 - The author has to print, measure, cut and fix two cards, upright and facing the camera.
-- The carried card is on the holder, and not at the tip of the pen: when the holder turns, the two do not go by the same way. How much the card turned in its plane is said.
+- The carried card is on the holder, and not at the tip of the pen: when the holder turns, the two do not go by the same way. How much the card turned in its plane is said. *(added on 2027-01-01)* It was met on the bench: a card 260 mm from the axis of the base goes 87 % of the way that the arm gives for its point at 300 mm, to one side or the other (ADR-026). **The window is not told where the card is and does not count it.**
 
 ### Risks
 - A side that is measured wrong makes every way wrong in the same proportion: 0.2 mm on 20 is 1 %, 0.04 mm on 4.
@@ -74,7 +74,7 @@ An image places a card to a hundredth of a millimetre, and **the whole drifts**:
 A way is therefore measured just before and just after it, and the first measure is made again when minutes have gone by.
 
 ## Verification
-APP-CARD-002 has a move measured without being asked, and six ways of not measuring it, on an imitated camera and a program that moves nothing; APP-WINDOW-027 the image, where it is drawn, and the three figures. The window was looked at with both imitated (`tests/app/ImitatedBenchMain.cpp`). It has watched the real arm since, in eighteen moves: it measured fourteen, along its three axes, and said for the four others why it did not (ADR-026).
+APP-CARD-002 has a move measured without being asked, and six ways of not measuring it, on an imitated camera and a program that moves nothing; APP-WINDOW-027 the image, where it is drawn, and the three figures. The window was looked at with both imitated (`tests/app/ImitatedBenchMain.cpp`). It has watched the real arm since, in twenty-six moves: it measured twenty-two, along its three axes, and said for the four others why it did not (ADR-026).
 
 CARD-WAY-001 compares the ways that are found with those of cards placed in space, seen by a computed camera of one point: within 0.01 mm for ways of 2.8 and 4 mm, in front, turned, 15 degrees aside, in noise
 and in an uneven light. **That is not what a real camera and real paper give**: no blur, no bend of a lens and no compression by the camera is in these images. CARD-FIND-001 has what is no card refused,

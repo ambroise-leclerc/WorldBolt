@@ -310,7 +310,7 @@ build-gcc/app/worldbolt --view --read-arm /dev/ttyACM0 --arm-would-go 0,310,0
 
 # THIS CAN MOVE A REAL ARM. Only beside it, its power switch in reach: the switch is the emergency stop. The
 # program that moves it is built with -DWORLDBOLT_ARM_MOVES=ON. The window opens on a screen for the arm alone:
-# read, check, arm for one run, then one move of 4 mm at a time. One real arm made 23 such moves so far, and was stopped during two others, which were thirty times slower than now (ADR-025, ADR-026)
+# read, check, arm for one run, then one move of 4 mm at a time. One real arm made 31 such moves so far, and was stopped during two others, which were thirty times slower than now (ADR-025, ADR-026)
 build-gcc/app/worldbolt --view --frames 0 --read-arm /dev/ttyACM0 \
     --arm-program build-gcc/mover/worldbolt-arm --arm-record arm-run.txt \
     --arm-camera /dev/video0 --card-side 20 # a camera that measures each move, with two printed cards (ADR-027); or without it
