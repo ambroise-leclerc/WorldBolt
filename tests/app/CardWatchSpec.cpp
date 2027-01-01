@@ -94,7 +94,7 @@ struct Watched {
                     }, arm, gap};
 
     explicit Watched(double longest = 1.0) : gap{longest} {
-        Assertions::require(arm.declare({.pen = true, .clear = true, .power = true}).has_value() && arm.arm().has_value(), "it is asked to arm");
+        Assertions::require(arm.declare(ArmDeclared::with(ArmTool::PenHolder)).has_value() && arm.arm().has_value(), "it is asked to arm");
         lines->say("sending M895");
         lines->say("received X:0.00 Y:300.00 Z:10.00");
         lines->say("armed X0.00 Y300.00 Z10.00");
@@ -131,15 +131,15 @@ const speclab::Register measuresEachMove{"A camera measures each move of a real 
             window.watchedBy(bench.watch);
             const ArmMade made = bench.arm.made().front();
             Assertions::assertTrue(made.way == "up" && std::abs(made.wanted() - 4.0) < 1e-9 && std::abs(made.far() - 3.9) < 1e-9, "the arm says 3.90 of 4");
-            Assertions::assertTrue(bench.kept().contains("window: the camera saw the card go ") && bench.kept().contains("the sensors of the arm give 3.90 mm"), bench.kept());
+            Assertions::assertTrue(bench.kept().contains("window: the camera saw the card go ") && bench.kept().contains("the sensors of the arm give 3.90 mm, 3.90 where the card is supposed to be"), bench.kept());
             bench.moves(10.0, [](CardsStand& stand) { stand.up = 0.0; });
             bench.arm.stop("a test");
             Assertions::require(comes([&] { return !bench.arm.shown().live(); }), "it is stopped");
-            Assertions::require(bench.arm.declare({.pen = true, .clear = true, .power = true}).has_value(), "it is declared again");
+            Assertions::require(bench.arm.declare(ArmDeclared::with(ArmTool::PenHolder)).has_value(), "it is declared again");
             const auto early = window.arm();
             Assertions::assertTrue(!early && early.error().message.contains("still measures"), "a run does not begin over a move that is not measured yet");
             Assertions::require(comes([&] { return !bench.watch.shown().measuring; }) && bench.watch.shown().moves.size() == 2 && bench.watch.shown().moves[1].way, "that move is measured, and what was seen stays after the run");
-            Assertions::require(bench.arm.declare({.pen = true, .clear = true, .power = true}).has_value() && bench.arm.arm().has_value() && bench.watch.shown().moves.empty(), "until another is begun");
+            Assertions::require(bench.arm.declare(ArmDeclared::with(ArmTool::PenHolder)).has_value() && bench.arm.arm().has_value() && bench.watch.shown().moves.empty(), "until another is begun");
         })
         .Then("nothing is said of a way when the still card moved, when the card came nearer, still moved or was hidden, when images were too far apart, or when the camera was lost, which holds up nobody for more than three seconds", [] {
             struct Case {
@@ -193,7 +193,7 @@ const speclab::Register measuresEachMove{"A camera measures each move of a real 
             bench.arm.stop("a test");
             Assertions::require(comes([&] { return !bench.arm.shown().live() && !bench.watch.shown().measuring; }), "it is no longer waited for");
             const std::string kept = bench.kept(); // before another run begins
-            const bool again = bench.arm.declare({.pen = true, .clear = true, .power = true}).has_value() && window.arm().has_value();
+            const bool again = bench.arm.declare(ArmDeclared::with(ArmTool::PenHolder)).has_value() && window.arm().has_value();
             bench.stand->hangs = false; // or its thread would never end
             Assertions::require(again && kept.contains("the camera does not measure the move 1: the camera did not answer in 3 s"), "another run can begin, and the move was not forgotten: {}", kept);
         })
@@ -204,7 +204,7 @@ const speclab::Register measuresEachMove{"A camera measures each move of a real 
             ArmedArm arm{record.path(), [lines]() -> Result<std::unique_ptr<ArmProgram>> { return std::make_unique<Saying>(lines); }};
             {
                 const CardWatch watch{"/dev/imitated", 20.0, [stand]() -> Result<std::shared_ptr<CameraDevice>> { return std::make_shared<LiveCamera>(stand); }, arm};
-                Assertions::require(arm.declare({.pen = true, .clear = true, .power = true}).has_value() && arm.arm().has_value(), "it is asked to arm");
+                Assertions::require(arm.declare(ArmDeclared::with(ArmTool::PenHolder)).has_value() && arm.arm().has_value(), "it is asked to arm");
                 for (const std::string line : {"sending M895", "received X:0.00 Y:300.00 Z:10.00", "armed X0.00 Y300.00 Z10.00"}) {
                     lines->say(line);
                 }

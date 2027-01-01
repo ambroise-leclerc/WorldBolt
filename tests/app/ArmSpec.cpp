@@ -256,14 +256,14 @@ const speclab::Register oneStepAtATime{"The screen of a real arm says what to do
                                             Amiss{read({8.0, 300.0, 0.2}, {8.0, 300.0, -0.2}, pen), "out of the box"}, Amiss{read(good, {8.28, 301.02, 16.96}, pen), "1.20 mm from where it says"},
                                             Amiss{read(good, good, "The current module is LASER"), "another module"}}) {
                 app::RealArmShown said3 = arm;
-                said3.armed->declared = {.pen = true, .clear = true, .power = true};
+                said3.armed->declared = app::ArmDeclared::with(app::ArmTool::PenHolder);
                 const app::ArmBench bench = app::armBench(said3, false, false);
                 Assertions::require(bench.step == 0 && bench.told.contains(said) && offered(bench, "realarm:read") && !offered(bench, "realarm:arm") && !bench.live && bench.state == "Not armed", "'{}' in '{}'", said, bench.told);
             }
             app::RealArmShown arm = read(good, {8.28, 300.0, 17.12}, pen);
             app::ArmBench bench = app::armBench(arm, false, false);
-            Assertions::require(bench.step == 1 && !offered(bench, "realarm:arm") && std::ranges::count_if(bench.controls, &app::ArmBenchControl::check) == 3, "three things are ticked first");
-            arm.armed->declared = {.pen = true, .clear = true, .power = true};
+            Assertions::require(bench.step == 1 && !offered(bench, "realarm:arm") && std::ranges::count(bench.controls, "check", &app::ArmBenchControl::place) == 1, "what is on it is chosen first, and nothing else");
+            arm.armed->declared = app::ArmDeclared::with(app::ArmTool::PenHolder);
             Assertions::require(app::armBench(arm, false, false).step == 2 && offered(app::armBench(arm, false, false), "realarm:arm"), "then it is offered to arm it");
             Assertions::assertTrue(!offered(app::armBench(arm, true, false), "realarm:arm") && app::armBench(arm, false, true).told.contains("--frames 0"), "not while the session is paused or over");
             arm.reading = true;

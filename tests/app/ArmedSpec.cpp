@@ -80,7 +80,7 @@ private:
     std::shared_ptr<Script> script_;
 };
 
-constexpr ArmDeclared everything{.pen = true, .clear = true, .power = true};
+constexpr ArmDeclared everything = ArmDeclared::with(ArmTool::PenHolder);
 
 template <typename Until>
 bool comes(Until until, std::chrono::milliseconds within = 5000ms) {
@@ -123,27 +123,37 @@ struct Bench {
 
 const speclab::Register armedByAPerson{"An arm is armed in the window by what a person says, for one run, and everything is kept", "app,unit", [] {
     return speclab::Test("APP-ARM-004")
-        .Then("it is armed only when a pen, a clear space and a power switch in reach were all said; that is used up each time; nothing starts without a record", [] {
+        .Then("it is armed only when what is on it was chosen, and where the card is; that holds for the next run, until its power was cut; nothing starts without a record", [] {
             Bench bench;
-            for (const ArmDeclared& part : {ArmDeclared{}, ArmDeclared{.clear = true, .power = true}, ArmDeclared{.pen = true, .power = true}, ArmDeclared{.pen = true, .clear = true}}) {
+            for (const ArmDeclared& part : {ArmDeclared{}, ArmDeclared{.tool = ArmTool::Nothing, .nearer = std::nullopt}}) {
                 Assertions::require(bench.arm.declare(part).has_value() && !bench.arm.arm(), "a part of it is not enough");
             }
             Assertions::require(bench.started == 0 && bench.arm.shown().runs == 0, "and starts nothing");
             bench.armed();
-            Assertions::assertTrue(!bench.arm.shown().declared.whole() && !bench.arm.declare(everything) && !bench.arm.arm() && bench.started == 1, "once armed, it is neither armed again nor told otherwise");
+            Assertions::assertTrue(!bench.arm.declare(everything) && !bench.arm.arm() && bench.started == 1, "once armed, it is neither armed again nor told otherwise");
             bench.arm.stop("a test");
             bench.script->say("stopped: it was asked to; M410 was sent and answered");
             bench.script->end();
             bench.over();
-            Assertions::assertTrue(!bench.arm.arm() && bench.started == 1, "after a stop, what was said before does not arm it again");
+            Assertions::assertTrue(bench.arm.shown().declared.tool == ArmTool::PenHolder && bench.started == 1, "after a stop, what is on it is still known, and nothing starts by itself");
             const std::string kept = textOf(bench.record.path());
-            for (const std::string_view part : {"armed by a person, who said", "window: asks 'arm pen'", "2026-12-27T10:00:00.123Z sending M895", "2026-12-27T10:00:00.123Z received X:0.00", "window: stops it: a test", "stopped: it was asked to; M410", "window: the run is over"}) {
+            for (const std::string_view part : {"armed by a person, who chose what is on the arm: a pen holder", "window: asks 'arm pen'", "2026-12-27T10:00:00.123Z sending M895", "2026-12-27T10:00:00.123Z received X:0.00", "window: stops it: a test", "stopped: it was asked to; M410", "window: the run is over"}) {
                 Assertions::require(kept.contains(part), "its record holds '{}': {}", part, kept);
             }
 
             int started = 0;
             ArmedArm without{"/nowhere/at/all.txt", [&]() -> Result<std::unique_ptr<ArmProgram>> { ++started; return fail(ErrorCode::Io, "not reached"); }};
             Assertions::assertTrue(without.declare(everything).has_value() && !without.arm() && started == 0 && !without.shown().live(), "without a record nothing is started");
+        })
+        .Then("a card that is nearer to the axis than the point the arm speaks of goes less far when the base turns, and as far along the arm and up", [] {
+            const ArmMade aside{.from = {0.0, 300.0, 10.0}, .end = {4.0, 300.0, 10.0}, .nearer = 40.0};
+            Assertions::assertTrue(std::abs(aside.far() - 4.0) < 1e-9 && std::abs(aside.cardFar() - 4.0 * 260.0 / 300.0) < 0.01, std::format("aside: {:.3f} mm", aside.cardFar()));
+            for (const ArmPlace& end : {ArmPlace{0.0, 304.0, 10.0}, ArmPlace{0.0, 300.0, 14.0}}) {
+                const ArmMade along{.from = {0.0, 300.0, 10.0}, .end = end, .nearer = 40.0};
+                Assertions::assertTrue(std::abs(along.cardFar() - 4.0) < 1e-9, "away or up");
+            }
+            const ArmMade same{.from = {3.0, 300.0, 10.0}, .end = {-1.0, 298.0, 12.0}};
+            Assertions::assertTrue(std::abs(same.cardFar() - same.far()) < 1e-9, "a card at that point goes as it does");
         })
         .Then("one move at a time is asked, of those offered from where the arm is, and none before it is armed or after the stop", [] {
             Bench bench;
@@ -219,6 +229,7 @@ const speclab::Register armedByAPerson{"An arm is armed in the window by what a 
                     Assertions::require(!bench.arm.arm() && bench.started == 1, "{}: it is not armed again before its power is cut", what);
                     bench.arm.powerCut();
                     Assertions::require(!bench.arm.shown().cutPower && textOf(bench.record.path()).ends_with("window: a person said that they cut its power\n"), "{}: which a person says, and is kept", what);
+                    Assertions::require(!bench.arm.arm() && bench.arm.declare(everything).has_value(), "{}: and what is on it is chosen again", what);
                 }
                 Assertions::require(bench.arm.arm().has_value() && bench.started == 2, "{}: then it can be", what);
                 bench.script->end();
@@ -344,7 +355,7 @@ const speclab::Register lookedAtAfterAStop{"An arm that was stopped is asked whe
             Assertions::require(arm.looks() && arm.real.shown().armed->cutPower && arm.real.shown().armed->stopped.contains("WENT ON"), "it is said: {}", arm.real.shown().armed->stopped);
             Assertions::require(arm.bench.arm.declare(everything).has_value() && !arm.real.arm() && textOf(arm.bench.record.path()).contains("THE ARM WENT ON AFTER THE STOP"), "it is not armed, and that is kept");
             arm.bench.arm.powerCut();
-            Assertions::assertTrue(arm.real.arm().has_value() && arm.real.shown().after.empty(), "until a person cut it; a new run says nothing of the one before");
+            Assertions::assertTrue(arm.bench.arm.declare(everything).has_value() && arm.real.arm().has_value() && arm.real.shown().after.empty(), "until a person cut it; a new run says nothing of the one before");
             arm.bench.script->end();
         })
         .Then("one that was stopped while it moved went on a little between its last reading and the stop: 1.5 mm more are allowed it, and no more", [] {
@@ -395,7 +406,7 @@ const speclab::Register lookedAtAfterAStop{"An arm that was stopped is asked whe
             Looked arm;
             arm.stopped();
             Assertions::require(arm.real.read() && comes([&] { return !arm.real.shown().reading; }) && arm.real.shown().after.empty() && arm.real.shown().looksIn, "it is read, and still will be");
-            Assertions::require(armBench(arm.real.shown(), false, false).told.contains("tick what you see"), "what the person is to do now is not hidden by it");
+            Assertions::require(armBench(arm.real.shown(), false, false).told.contains("then arm it"), "what the person is to do now is not hidden by it");
             Assertions::assertTrue(arm.looks() && arm.standing.opened == 2, "it is asked again at its time");
         })
         .Execute();

@@ -72,6 +72,7 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
 - `--arm-camera`: the screen of the real arm shows what a camera sees of two printed cards and measures each move by itself, beside what was asked and what the arm says (ADR-027). No second terminal, and no key to press.
 - `--choose-arm`: the real arm and its camera are chosen in the window, by their names, and nothing is opened before Connect (ADR-025). `cmake --build --preset gcc --target worldbolt_menu` adds that screen to your applications: no terminal is needed any more.
 - The real arm made 26 moves at 5 mm/s, asked by the author beside it, and a camera measured 22 of them along its three axes: the lengths agree within 0.20 mm on two axes, and within 0.37 mm on the third once the place of the card on the arm is counted (ADR-026). P5 of the roadmap is done, on one arm.
+- The screen of the real arm asks for one thing before it is armed, what is on the arm: a pen holder or nothing. That gives the distance from the axis of its base to the card, which can be changed, and what the arm says is compared with the camera where the card is (ADR-025, ADR-027).
 - A training on recordings in which the cavity leaves the plane of the image, beside a control: tried, no better as a guide there, and no version was made of it (ADR-007).
 - A camera joined to the machine as a source, on Linux: `--source camera --input /dev/video0` (ADR-024). Grey frames of the middle of its images, always the
   newest, with its own numbers and times; no library is added.

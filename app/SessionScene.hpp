@@ -528,7 +528,7 @@ public:
                             .more = "Everything it said, and what was sent to it",
                             .drawn = "bench"};
         if (shown.camera || !now.moves.empty()) { // with a camera its place is kept from the start: the image does not shrink at the first move
-            bench.heads = {"Length of the last moves, in mm", "Asked", "Arm", "Camera", "Difference"};
+            bench.heads = {"Length of the last moves, in mm", "Asked", "Arm", "At the card", "Camera", "Difference"};
             for (const auto& line : now.moves) {
                 bench.table.emplace_back(line.begin(), line.end());
             }
@@ -1326,13 +1326,11 @@ private:
         if (constexpr std::string_view choose = "realarm:choose:"; id.starts_with(choose)) {
             return realArm_->choose(std::string_view{id}.substr(choose.size()), value);
         }
-        if (id == "realarm:pen" || id == "realarm:clear" || id == "realarm:power") {
-            if (realArm_->shown().choosing) {
-                return fail(ErrorCode::InvalidArgument, "what is seen of an arm is said once it is connected");
-            }
-            ArmDeclared declared = armed->shown().declared;
-            (id == "realarm:pen" ? declared.pen : id == "realarm:clear" ? declared.clear : declared.power) = value == "yes";
-            return armed->declare(declared);
+        if (id == "realarm:tool") {
+            return realArm_->mount(value);
+        }
+        if (id == "realarm:card") {
+            return realArm_->cardAt(value);
         }
         if (id == "realarm:arm") {
             if (const Conducted state = conductor_.state(); state.over || state.paused) {
