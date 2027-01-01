@@ -149,7 +149,7 @@ const speclab::Register measuresEachMove{"A camera measures each move of a real 
             const std::array<Case, 6> cases{{{"the still card seems to have gone", [](CardsStand& stand) { stand.up = 4.0; stand.stillUp = 0.5; }},
                                              {"larger: it went towards the camera", [](CardsStand& stand) { stand.nearer = 4.0; }},
                                              {"after it, both cards were seen in 0 of", [](CardsStand& stand) { stand.hidden = true; }},
-                                             {"still moved in the second after it", [](CardsStand& stand) { stand.creeps = 0.5; }},
+                                             {"still moved in the second after it", [](CardsStand& stand) { stand.swings = 0.5; }},
                                              {"s of the second: the card may have moved unseen", [](CardsStand& stand) { stand.period = 300; }},
                                              {"after it, no image came", [](CardsStand& stand) { stand.unplugged = true; }}}};
             std::vector<std::future<std::string>> found; // three at once: each looks for some seconds, and paints what it sees
