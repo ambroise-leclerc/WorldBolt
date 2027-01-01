@@ -41,14 +41,24 @@ public:
 
 enum class ArmedIs : std::uint8_t { Off, Arming, Armed, Moving, Stopping };
 
-/// What the person says before the arm is armed (ADR-025, points 1, 7 and 13). It holds for one run.
-struct ArmDeclared {
-    bool pen{false};    ///< A pen, or nothing that can do harm, is mounted.
-    bool clear{false};  ///< Nobody and nothing is within reach of the arm.
-    bool power{false};  ///< The power switch is within reach.
+/// What can be on the arm. Anything else is not to be armed (ADR-025, point 7).
+enum class ArmTool : std::uint8_t { Unsaid, PenHolder, Nothing };
 
-    [[nodiscard]] bool whole() const noexcept { return pen && clear && power; }
+[[nodiscard]] constexpr std::string_view toolInWords(ArmTool tool) noexcept { return tool == ArmTool::PenHolder ? "a pen holder" : tool == ArmTool::Nothing ? "nothing" : "not said"; }
+
+/// What the person says before the arm is armed (ADR-025, point 7): what is on it, and where the card that a camera watches is. It holds until another arm is chosen.
+struct ArmDeclared {
+    ArmTool tool{ArmTool::Unsaid};
+    /// How much nearer to the axis of the base the card is than the point whose place the arm gives, in millimetres. Nothing: what was typed is no distance.
+    std::optional<double> nearer{0.0};
+
+    [[nodiscard]] bool whole() const noexcept { return tool != ArmTool::Unsaid && nearer; }
+    /// Before the person says otherwise. With nothing mounted, a card on the arm was 260 mm from the axis when the arm said 300 (ADR-026); on a pen holder it was not measured, and is supposed to be where the arm says.
+    [[nodiscard]] static constexpr ArmDeclared with(ArmTool tool) noexcept { return {.tool = tool, .nearer = tool == ArmTool::Nothing ? 40.0 : 0.0}; }
 };
+
+/// How far a place is from the axis its base turns about, in millimetres.
+[[nodiscard]] double reachOf(const ArmPlace& place) noexcept { return std::hypot(place.x, place.y); }
 
 struct ArmedShown {
     ArmedIs is{ArmedIs::Off};
@@ -82,10 +92,20 @@ struct ArmMade {
     ArmPlace end{};           ///< and where they said it was when it was over.
     std::chrono::steady_clock::time_point asked{};
     std::chrono::steady_clock::time_point over{};
+    double nearer{0.0};       ///< `ArmDeclared::nearer`.
 
     [[nodiscard]] static double between(const ArmPlace& a, const ArmPlace& b) noexcept { return std::hypot(b.x - a.x, b.y - a.y, b.z - a.z); }
     [[nodiscard]] double wanted() const noexcept { return between(from, to); }
     [[nodiscard]] double far() const noexcept { return between(from, end); }
+    /// How far the card went, if the sensors are right: it is on the same line from the axis as the point they speak of, nearer to it or further.
+    [[nodiscard]] double cardFar() const noexcept {
+        const auto card = [this](const ArmPlace& place) {
+            const double reach = reachOf(place);
+            const double part = reach > 0.0 ? (reach - nearer) / reach : 1.0;
+            return ArmPlace{part * place.x, part * place.y, place.z};
+        };
+        return between(card(from), card(end));
+    }
 };
 
 /// One move that can be asked from where the arm is.
@@ -166,7 +186,7 @@ public:
         made_.clear();
     }
 
-    /// Arms it, for one run. What was said of the arm is used up, whatever comes of it.
+    /// Arms it, for one run.
     [[nodiscard]] Result<void> arm() {
         const std::lock_guard running{running_};
         {
@@ -178,16 +198,15 @@ public:
                 return fail(ErrorCode::InvalidArgument, "that the arm stopped is not known: its power is cut first");
             }
             if (!shown_.declared.whole()) {
-                return fail(ErrorCode::InvalidArgument, "say first what is mounted on the arm, that nobody and nothing is within its reach, and that its power switch is within yours");
+                return fail(ErrorCode::InvalidArgument, "choose first what is on the arm, and where the card is");
             }
         }
         if (listening_.joinable()) {
             listening_.join(); // of the run before, which is over
         }
         const std::lock_guard lock{mutex_};
-        shown_.declared = {};
         file_ = std::ofstream{record_, std::ios::app};
-        keep("window: armed by a person, who said: a pen is mounted, nobody and nothing is within reach of the arm, its power switch is within reach");
+        keep(std::format("window: armed by a person, who chose what is on the arm: {}. A card on it is taken to be {:.0f} mm nearer to the axis of its base than the point whose place it gives", toolInWords(shown_.declared.tool), *shown_.declared.nearer));
         if (!file_) {
             return fail(ErrorCode::Io, std::format("nothing is armed without its record, and '{}' cannot be written to", record_.string()));
         }
@@ -223,7 +242,8 @@ public:
         const std::lock_guard lock{mutex_};
         if (!shown_.live() && std::exchange(shown_.cutPower, false)) {
             shown_.stopped += "; a person said that they cut its power";
-            shown_.left.reset(); // it may be put elsewhere by hand from now on
+            shown_.left.reset(); // it may be put elsewhere by hand from now on,
+            shown_.declared = {}; // and what is on it changed
             keepAfter("window: a person said that they cut its power");
         }
     }
@@ -275,7 +295,7 @@ public:
         if (chosen == ways.end() || !chosen->offered) {
             return fail(ErrorCode::InvalidArgument, "this move is not offered from where the arm is");
         }
-        going_ = {.run = shown_.runs, .way = std::string{chosen->id}, .from = *shown_.place, .to = chosen->to, .asked = Clock::now()};
+        going_ = {.run = shown_.runs, .way = std::string{chosen->id}, .from = *shown_.place, .to = chosen->to, .asked = Clock::now(), .nearer = shown_.declared.nearer.value_or(0.0)};
         shown_.is = ArmedIs::Moving;
         shown_.toward = chosen->to;
         shown_.from = shown_.place;

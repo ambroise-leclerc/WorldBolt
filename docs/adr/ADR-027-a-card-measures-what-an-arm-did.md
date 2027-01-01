@@ -38,6 +38,9 @@ move of 4 mm is some 21 pixels: the middle of a printed disc has to be placed to
 9. Nothing is said of a way when the still card seems to have gone by more than 0.2 mm between the two seconds, when the card still moves in either (more than 0.05 mm of spread, where 0.014 mm was the most at rest), when either goes 0.25 s without an image, when either has fewer than five images or shows both cards in fewer than four of five, or when the carried card
    looks more than 0.5 % larger or smaller after the move: it then came nearer to the camera or went further, which this view does not measure. The 0.5 %, the 0.05 mm, the 0.25 s and the 0.2 s are choices. What is compared on the screen is the length of the way, and it says so: the camera is not told how the axes of the arm lie in its image, so an arm that went as far another way would show no difference. The record says which way the card went in the image. No run begins while a move is measured.
 
+10. *(added on 2027-01-01)* **The window counts where the card is on the arm.** What a person chooses to be on the arm gives a distance from the axis of the base to the card, which they can change: with nothing mounted, 40 mm less than the place the arm says, since a card fixed there was measured at about 260 mm when the arm said 300 (ADR-026); with a pen holder, the place the arm says, **which was not measured**. The distance is that of the place where the arm was last read, and follows the arm as it goes away or comes back.
+   The card is taken to be on the line from the axis to the point the arm speaks of. The way the sensors give is then also given for the card, and that is what the camera is compared with; what the arm says of itself stays beside it, on the screen and in the record. A card beside that line, or that the arm tilts, is not counted.
+
 ## Alternatives Considered
 - **A ruler, by eye.** Tried: the author could tell nothing.
 - **A dial gauge.** Better than any camera for one axis, and nobody has one here. It would also touch the arm.
@@ -53,7 +56,7 @@ move of 4 mm is some 21 pixels: the middle of a printed disc has to be placed to
 ### Negative
 - One view measures two axes. The third asks for the camera to be moved.
 - The author has to print, measure, cut and fix two cards, upright and facing the camera.
-- The carried card is on the holder, and not at the tip of the pen: when the holder turns, the two do not go by the same way. How much the card turned in its plane is said. *(added on 2027-01-01)* It was met on the bench: a card 260 mm from the axis of the base goes 87 % of the way that the arm gives for its point at 300 mm, to one side or the other (ADR-026). **The window is not told where the card is and does not count it.**
+- The carried card is on the holder, and not at the tip of the pen: when the holder turns, the two do not go by the same way. How much the card turned in its plane is said. *(added on 2027-01-01)* It was met on the bench: a card 260 mm from the axis of the base goes 87 % of the way that the arm gives for its point at 300 mm, to one side or the other (ADR-026). The window counts it since (point 10).
 
 ### Risks
 - A side that is measured wrong makes every way wrong in the same proportion: 0.2 mm on 20 is 1 %, 0.04 mm on 4.

@@ -1052,7 +1052,7 @@ const speclab::Register armsARealArm{"In the scene a real arm is armed by a pers
             Assertions::assertTrue(!scene.act("realarm:arm", "").has_value(), "it is not armed before it is read");
             scene.placeInset("bench", true, 0.0, 0.3, 0.6, 0.6);
             Assertions::require(waits([&] { return arm.shown().last && !arm.shown().reading; }), "it is read");
-            Assertions::require(scene.act("realarm:session", "").has_value() && !scene.bench() && described(scene, "realarm:bench") && !described(scene, "realarm:arm") && !scene.act("realarm:pen", "yes").has_value() && !scene.act("realarm:arm", "").has_value(), "from the session it cannot be armed");
+            Assertions::require(scene.act("realarm:session", "").has_value() && !scene.bench() && described(scene, "realarm:bench") && !described(scene, "realarm:arm") && !scene.act("realarm:tool", "holder").has_value() && !scene.act("realarm:arm", "").has_value(), "from the session it cannot be armed");
             Assertions::require(scene.act("realarm:bench", "").has_value() && scene.bench(), "its screen is shown again");
             const auto starts = conductor->state().starts;
             Assertions::require(!scene.act("run", "").has_value() && !scene.act("restart", "").has_value() && !scene.act("takeout:source", "").has_value() && !conductor->state().paused && conductor->state().starts == starts && scene.detached().empty(), "what was asked of the session just before is not done there");
@@ -1061,10 +1061,10 @@ const speclab::Register armsARealArm{"In the scene a real arm is armed by a pers
                     Assertions::require(scene.bench()->step == 0 && !on("realarm:arm").enabled && !scene.act("realarm:arm", "").has_value(), "each run starts from a reading");
                     Assertions::require(scene.act("realarm:read", "").has_value() && waits([&] { return arm.shown().last && !arm.shown().reading; }), "it is read");
                 }
-                for (const std::string id : {"realarm:pen", "realarm:clear", "realarm:power"}) {
-                    Assertions::require(on(id).check && !on(id).ticked && !on("realarm:arm").enabled && !scene.act("realarm:arm", "").has_value(), "before {} is said, it is not armed", id);
-                    Assertions::require(scene.bench()->step == 1 && scene.bench()->told.contains("tick what you see"), "and what to do is said");
-                    Assertions::require(scene.act(id, "yes").has_value() && on(id).ticked, "{} is said", id);
+                if (armed.shown().declared.tool == ArmTool::Unsaid) {
+                    Assertions::require(on("realarm:tool").value.empty() && on("realarm:tool").choices.size() == 3 && !on("realarm:arm").enabled && !scene.act("realarm:arm", "").has_value(), "before what is on it is chosen, it is not armed");
+                    Assertions::require(scene.bench()->step == 1 && scene.bench()->told.contains("choose what is on it") && !scene.act("realarm:tool", "laser").has_value(), "and what to do is said");
+                    Assertions::require(scene.act("realarm:tool", "holder").has_value() && on("realarm:tool").value == "holder" && on("realarm:card").id.empty(), "it is chosen; no camera looks at a card");
                 }
                 Assertions::require(scene.bench()->step == 2 && on("realarm:arm").enabled && scene.act("realarm:arm", "").has_value() && waits([&] { return armed.shown().is == ArmedIs::Armed; }), "then it is armed");
                 Assertions::require(moves() == 0 && waits([&] { return !armed.shown().fresh; }), "and offers no move at once, where a pointer may press twice");
@@ -1084,23 +1084,14 @@ const speclab::Register armsARealArm{"In the scene a real arm is armed by a pers
             scene.placeInset("bench", false, 0.0, 0.0, 0.0, 0.0);
             Assertions::require(scene.act("realarm:stop", "").has_value() && waits([&] { return !armed.shown().live(); }) && heard->count("stop") == 1, "it is stopped, wherever its drawing is");
             Assertions::assertTrue(!scene.guarded(true) && scene.bench()->tone == "quiet" && scene.bench()->place.empty() && scene.bench()->figures.empty() && scene.bench()->step == 0, "where it was before it was armed is no longer shown");
-            for (const std::string said : {"yes", ""}) {
-                for (const std::string id : {"realarm:pen", "realarm:clear", "realarm:power"}) {
-                    Assertions::require(scene.act(id, said).has_value(), "{} is said, or taken back", id);
-                }
-                if (const auto refused = scene.act("realarm:arm", ""); !said.empty()) {
-                    Assertions::require(!refused.has_value() && refused.error().contains("read first") && !armed.shown().live(), "all three said, it is not armed again without a reading");
-                }
-            }
+            const auto refused = scene.act("realarm:arm", "");
+            Assertions::require(!refused.has_value() && refused.error().contains("read first") && !armed.shown().live() && armed.shown().declared.whole(), "what is on it is still known, and it is not armed again without a reading");
 
             arms();
             conductor->pause(true);
             static_cast<void>(scene.guarded(true));
             Assertions::require(waits([&] { return !armed.shown().live(); }) && heard->count("stop") == 2, "a session that is paused stops it");
             Assertions::require(scene.act("realarm:read", "").has_value() && waits([&] { return arm.shown().last && !arm.shown().reading; }), "it is read");
-            for (const std::string id : {"realarm:pen", "realarm:clear", "realarm:power"}) {
-                Assertions::require(scene.act(id, "yes").has_value(), "{} is said", id);
-            }
             Assertions::assertTrue(!on("realarm:arm").enabled && scene.bench()->told.contains("paused") && !scene.act("realarm:arm", "").has_value(), "and it is not armed while it is paused");
 
             conductor->pause(false);
@@ -1133,7 +1124,7 @@ const speclab::Register armsARealArm{"In the scene a real arm is armed by a pers
                 }
                 return until();
             };
-            Assertions::require(armed.declare({.pen = true, .clear = true, .power = true}).has_value() && arm.arm().has_value() && waits([&] { return armed.shown().is == ArmedIs::Armed; }), "it is armed");
+            Assertions::require(armed.declare(ArmDeclared::with(ArmTool::PenHolder)).has_value() && arm.arm().has_value() && waits([&] { return armed.shown().is == ArmedIs::Armed; }), "it is armed");
             Assertions::require(scene.act("realarm:stop", "").has_value() && waits([&] { return !armed.shown().live(); }), "then stopped");
             std::this_thread::sleep_for(std::chrono::milliseconds{100});
             static_cast<void>(scene.guarded(false));
@@ -1191,9 +1182,17 @@ const speclab::Register showsWhatTheCameraSees{"The screen of a real arm shows w
             // At 4 pixels a millimetre: the middle of the carried card is 22 mm left of that of the image, its paper 16 mm around, its corner discs 10 mm away.
             Assertions::require(grey(151.5, 159.5) < 60 && grey(111.5, 119.5) < 60 && grey(131.5, 159.5) > 180 && grey(240.0, 20.0) > 95 && grey(240.0, 20.0) < 145, "ink, paper and what is behind are where the camera saw them: {} {} {} {}", grey(151.5, 159.5), grey(111.5, 119.5),
                                 grey(131.5, 159.5), grey(240.0, 20.0));
-            for (const std::string id : {"realarm:pen", "realarm:clear", "realarm:power", "realarm:arm"}) {
-                Assertions::require(scene.act(id, "yes").has_value(), "{}", id);
-            }
+            const auto on = [&](std::string_view id) {
+                const auto now = scene.bench();
+                const auto found = std::ranges::find(now->controls, id, &window::BenchControl::id);
+                return found == now->controls.end() ? window::BenchControl{} : *found;
+            };
+            Assertions::require(on("realarm:card").id.empty() && !scene.act("realarm:card", "260").has_value(), "where the card is is asked once what is on the arm is chosen");
+            Assertions::require(scene.act("realarm:tool", "holder").has_value() && on("realarm:card").number, "on a holder it is supposed to be where the arm says");
+            const double reach = std::stod(on("realarm:card").value);
+            Assertions::require(scene.act("realarm:tool", "nothing").has_value() && std::stod(on("realarm:card").value) == reach - 40.0, "with nothing mounted, 40 mm nearer");
+            Assertions::require(scene.act("realarm:card", "26").has_value() && !on("realarm:arm").enabled && scene.bench()->told.contains("between 50 and 500") && !scene.act("realarm:arm", "").has_value(), "what is no such distance does not let it be armed");
+            Assertions::require(scene.act("realarm:card", std::format("{}", reach - 60.0)).has_value() && std::stod(on("realarm:card").value) == reach - 60.0 && scene.act("realarm:arm", "").has_value(), "another is typed");
             Assertions::require(waits([&] { return armed.shown().is == ArmedIs::Armed && !armed.shown().fresh; }), "it is armed");
             Assertions::assertTrue(scene.bench()->table.empty() && scene.bench()->figures.front().first == "X", "no move was made: where it is, is shown");
             std::this_thread::sleep_for(CardWatch::looking);
@@ -1211,7 +1210,7 @@ const speclab::Register showsWhatTheCameraSees{"The screen of a real arm shows w
             Assertions::require(waits([&] { return !watch.shown().measuring; }) && offered() > 0, "then one is");
             const auto bench = scene.bench();
             Assertions::require(bench->figures.size() == 3 && bench->figures[0] == std::pair{std::string{"Asked"}, std::string{"4.00"}} && bench->figures[1] == std::pair{std::string{"Arm"}, std::string{"3.90"}} && bench->figures[2].first == "Camera" &&
-                                    std::abs(std::stod(bench->figures[2].second) - 4.0) < 0.03 && bench->place.contains("the lengths differ by") && bench->place.contains("directions are not compared"),
+                                    std::abs(std::stod(bench->figures[2].second) - 4.0) < 0.03 && bench->place.contains("where the card is, the arm gives 3.90 mm") && bench->place.contains("Directions are not compared"),
                                 "the three are side by side: {} / {}", bench->figures[2].second, bench->place);
             Assertions::assertTrue(bench->table.size() == 1 && bench->table[0].size() == bench->heads.size() && bench->table[0][0] == "Up" && bench->table[0][2] == "3.90", "and it is a line of the table");
             Assertions::require(scene.act("realarm:stop", "").has_value() && waits([&] { return !armed.shown().live(); }) && scene.bench()->table.size() == 1, "which stays after the run");
@@ -1268,9 +1267,7 @@ const speclab::Register choosesTheArm{"A real arm and its camera are chosen in t
             Assertions::assertTrue(!scene.act("realarm:choose:arm", "/dev/sda").has_value() && !scene.act("realarm:choose:arm", "").has_value() && !scene.act("realarm:choose:other", "x").has_value(), "nor one that is not listed");
             Assertions::require(scene.act("realarm:choose:arm", first.path).has_value() && on("realarm:choose:camera").value == camera.path && on("realarm:choose:side").number && !on("realarm:connect").enabled && scene.bench()->told.contains("measured on the paper"), "the only camera is shown as chosen, and the side of the cards is never supposed");
             Assertions::require(scene.act("realarm:choose:side", "2").has_value() && !on("realarm:connect").enabled && scene.act("realarm:choose:side", "20").has_value() && on("realarm:connect").enabled, "it is typed");
-            for (const std::string id : {"realarm:pen", "realarm:clear", "realarm:power"}) {
-                Assertions::require(!scene.act(id, "yes").has_value(), "{} is said of an arm that is connected", id);
-            }
+            Assertions::require(!scene.act("realarm:tool", "holder").has_value() && !scene.act("realarm:card", "260").has_value(), "what is on an arm is said of one that is connected");
             Assertions::assertTrue(!scene.act("realarm:arm", "").has_value() && !scene.act("realarm:read", "").has_value() && connected.empty() && *asked == 0 && heard->lines.empty() && places.of(SessionScene::chosenDevices).empty(), "until Connect nothing is opened, read, armed or kept");
             plugged.arms = {second};
             Assertions::assertTrue(!scene.act("realarm:connect", "").has_value() && connected.empty(), "what was unplugged since is not opened");
@@ -1287,9 +1284,7 @@ const speclab::Register choosesTheArm{"A real arm and its camera are chosen in t
             Assertions::assertTrue(!scene.act("realarm:connect", "").has_value() && !scene.act("realarm:choose:arm", second.path).has_value() && on("realarm:choose:arm").id.empty(), "nothing is chosen under a connected arm");
             const auto last = choiceOf(Places{kept.path()}.of(SessionScene::chosenDevices));
             Assertions::require(last && last->arm == first && last->camera == camera && last->side == "20", "the choice is kept");
-            for (const std::string id : {"realarm:pen", "realarm:clear", "realarm:power", "realarm:arm"}) {
-                Assertions::require(scene.act(id, "yes").has_value(), "{}", id);
-            }
+            Assertions::require(scene.act("realarm:tool", "holder").has_value() && scene.act("realarm:arm", "").has_value(), "it is armed");
             Assertions::require(waits([&] { return armed.shown().is == ArmedIs::Armed; }) && !scene.act("realarm:choose:again", "").has_value() && on("realarm:choose:again").id.empty(), "an armed arm is not let go of");
             Assertions::require(scene.act("realarm:stop", "").has_value() && waits([&] { static_cast<void>(scene.guarded(true)); return !armed.shown().live() && !arm.shown().looksIn && !arm.shown().reading; }), "it is stopped, and looked at");
             // The two that are imitated do not say the same place: the arm was found elsewhere than it was stopped.

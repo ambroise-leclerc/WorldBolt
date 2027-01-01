@@ -630,7 +630,7 @@
                     box.addEventListener("change", () => act(id, box.checked ? "yes" : ""));
                     node = element("label", {}, box, element("span"));
                 } else if (chosen) {
-                    const field = number === "1" ? element("input", { type: "number", min: "5", max: "200", step: "0.1" }) : element("select");
+                    const field = number === "1" ? element("input", { type: "number", min: "0", step: "any" }) : element("select");
                     field.addEventListener("input", () => act(id, field.value));
                     node = element("label", { className: "choose" }, element("span"), field);
                 } else {

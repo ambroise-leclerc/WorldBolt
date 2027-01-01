@@ -166,9 +166,9 @@ The record of that run has no end. A window whose terminal was closed left such 
 
 **Once the place of the card is counted, what the arm says and what the camera sees agree within 0.20 mm on two axes and 0.37 mm on the third.** What that is worth:
 
-- The correction was made by hand, afterwards. **The window does not make it**: along X it shows the two lengths as they are, some 13 % apart when the card is there.
+- The correction was made by hand, afterwards. The window did not make it then, and does since (ADR-027, point 10). No move was watched with it yet.
 - That the point the arm speaks of is 300 mm from the axis is what the arm says. It was not measured.
-- On 2027-01-01 the pen holder was taken off for the card to face the camera, and the card was on the arm itself. The record of these runs says that a pen was mounted, which is what the window writes when the author ticks "a pen, or an empty holder": neither was there.
+- On 2027-01-01 the pen holder was taken off for the card to face the camera, and the card was on the arm itself. The record of these runs says that a pen was mounted, which is what the window wrote when "a pen, or an empty holder" was ticked: neither was there. What is on the arm is chosen since, and nothing is one of the choices.
 - The card and the glass of the camera were not quite parallel, by the author's eye, 250 mm apart. The distance is not used: the scale is that of the card. A card or a camera that is aslant does make a way wrong, by how much was not measured.
 - What is left along X is under one step of the sensors, which are some 0.45 mm apart there. That it is the cause was not shown.
 - These are lengths. In which direction the arm went is not compared (ADR-027, point 9), nor is the place where it ended.
