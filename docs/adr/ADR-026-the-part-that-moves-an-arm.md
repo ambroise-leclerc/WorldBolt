@@ -153,7 +153,25 @@ The still card moved by 0.05 mm at most meanwhile. **For these two moves, what t
 
 The record of that run has no end. A window whose terminal was closed left such a record, on an imitated arm: the program that moves the arm stops it by itself then, but nobody writes that it did. How the author ended this one is not known. The window now takes such an end for its closing, and the record says so.
 
-**What 5 mm a second changes** *(2026-12-28)*. It has moved no real arm yet.
+**Its three axes at 5 mm/s, seen by a camera, on 2026-12-28 and 2027-01-01**, by the author beside the arm, in four runs at `F300` from the screen of the window. Eighteen moves were asked, each of some 4 mm, and all were made. Lengths of the way, in millimetres, in the order of the moves:
+
+| Axis | By its sensors | By the camera | Apart, at most |
+|---|---|---|---|
+| Up and down (Z), nine moves | 3.87, 3.87, 3.81, 3.94, 4.09, 3.68, 4.24, 4.01, 3.98 | 3.84, 3.95, 3.82, 3.85, 3.93, 3.66, 4.22, 3.97, 3.96 | 0.16 |
+| Away and towards (Y), three moves | 3.84, 3.98, 4.16 | 3.93, 3.78, 3.99 | 0.20 |
+| To one side and back (X), two moves | 4.13, 3.69 | 3.89, 3.25 | 0.44 |
+
+**What the arm says and what the camera sees agree within 0.20 mm on two axes and 0.44 mm on the third.** What that is worth:
+
+- The camera saw less than the sensors say in both moves along X. There, in these runs, the places its sensors give are some 0.45 mm apart, and both differences are under one such step. That it is the cause was not shown, and two moves are few.
+- These are lengths. In which direction the arm went is not compared (ADR-027, point 9), nor is the place where it ended.
+- It is one arm, with a pen holder, in a small part of its box: X from -2.74 to 2.75, Y from 294.07 to 301.72, Z from 1.06 to 8.25 by its sensors, when it was at rest or nearly.
+- Four moves along X gave no figure of the camera, and the window said why: in two the card went towards the camera or from it, seen from the side, and in two others the carried card was not recognised at one end, the camera then facing the arm. Why it was not is not known.
+- The author asked two moves more than they meant to, by mistake, in one run. Each was checked as any other, and the arm stayed in its box.
+
+Each run was ended by the stop of the window with the arm at rest: `M410` was answered in 1.0 s, and 4 s later its sensors were 0.00 mm from where they were. **No move at 5 mm/s was stopped on its way.** The author heard nothing unusual in the second run, the only one they were asked about.
+
+**What 5 mm a second changes** *(2026-12-28)*. It was written before the runs above.
 
 - A move of 4 mm takes some 0.8 s, and what the arm needs to gather its speed. **Hardly anybody stops one on its way**: what holds is that a move is of 5 mm at most, that none waits behind it, and the power switch.
 - A window that hangs is found out after a second: the move is over by then.
