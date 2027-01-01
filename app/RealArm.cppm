@@ -380,8 +380,11 @@ private:
         rows.emplace_back("Arm", std::format("at {}: a real one, {}. What moves it is another program, which holds the limits; this one asks it", arm.port, armedInWords(armed.is)));
         if (armed.live()) {
             rows.emplace_back("Place", armed.place ? std::format("X{:.2f} Y{:.2f} Z{:.2f} mm, as its sensors last said", armed.place->x, armed.place->y, armed.place->z) : std::string{"not said yet"});
-            if (armed.toward) {
-                rows.emplace_back("Going to", std::format("X{:.2f} Y{:.2f} Z{:.2f}, sent with F{:.0f}: {:.0f} mm/s (ADR-026)", armed.toward->x, armed.toward->y, armed.toward->z, ArmLimits::feed, ArmLimits::feed / 60.0));
+            if (armed.plans) {
+                rows.emplace_back("Plans from", std::format("X{:.2f} Y{:.2f} Z{:.2f}: the place it was sent to last, in its own measure", armed.plans->x, armed.plans->y, armed.plans->z));
+            }
+            if (armed.sent) {
+                rows.emplace_back("Going to", std::format("X{:.2f} Y{:.2f} Z{:.2f} in its own measure, sent with F{:.0f}: {:.0f} mm/s (ADR-026)", armed.sent->x, armed.sent->y, armed.sent->z, ArmLimits::feed, ArmLimits::feed / 60.0));
             }
         }
         if (!armed.last.empty()) {

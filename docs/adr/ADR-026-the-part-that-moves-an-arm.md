@@ -166,7 +166,7 @@ The record of that run has no end. A window whose terminal was closed left such 
 
 **Once the place of the card is counted, what the arm says and what the camera sees agree within 0.20 mm on two axes and 0.37 mm on the third.** What that is worth:
 
-- The correction was made by hand, afterwards. The window did not make it then, and does since (ADR-027, point 10). No move was watched with it yet.
+- The correction was made by hand, afterwards. The window did not make it then, and does since (ADR-027, point 10).
 - That the point the arm speaks of is 300 mm from the axis is what the arm says. It was not measured.
 - On 2027-01-01 the pen holder was taken off for the card to face the camera, and the card was on the arm itself. The record of these runs says that a pen was mounted, which is what the window wrote when "a pen, or an empty holder" was ticked: neither was there. What is on the arm is chosen since, and nothing is one of the choices.
 - The card and the glass of the camera were not quite parallel, by the author's eye, 250 mm apart. The distance is not used: the scale is that of the card. A card or a camera that is aslant does make a way wrong, by how much was not measured.
@@ -177,6 +177,20 @@ The record of that run has no end. A window whose terminal was closed left such 
 - The author asked two moves more than they meant to, by mistake, in one run. Each was checked as any other, and the arm stayed in its box.
 
 Each run was ended by the stop of the window with the arm at rest: `M410` was answered in 1.0 s. 4 s after four of them its sensors were 0.00 mm from where they were; the window was closed before that in the fifth. **No move at 5 mm/s was stopped on its way.** The author heard nothing unusual in the second run, the only one they were asked about.
+
+**An arm that went aside by 0.9 mm at each move, on 2027-01-01**, by the author beside the arm, in a sixth run at `F300`, nothing mounted, the card supposed 40 mm nearer to the axis than the point the arm speaks of. Seven moves were asked and made, and the camera measured the seven:
+
+| | By its sensors | The same, where the card is | By the camera | Apart, at most |
+|---|---|---|---|---|
+| Up three times, down once | 4.10, 4.23, 4.25, 3.96 | 4.07, 4.21, 4.23, 3.93 | 4.01, 4.06, 4.13, 4.01 | 0.15 |
+| To +X, three times | 3.23, 3.21, 2.76 | 2.80, 2.78, 2.39 | 2.62, 2.70, 2.67 | 0.28 |
+
+The lengths agree. **The arm did not go where the window meant it to**: each of the four moves up and down also took it 0.92 mm towards -X by its sensors, and each move towards +X ended 0.78 to 1.24 mm short.
+
+- *Why.* When it was armed the arm planned from X0.92 and its sensors gave X0.00: 0.92 mm, under the 1 mm beyond which it is not armed. The window took the place of the sensors, added 4 mm along one axis, and sent the arm there. An arm takes a place in its own measure: it was sent 0.92 mm aside each time, and again at the next. In the five runs before, the two were at most 0.58 mm apart at the arming, and it was not seen.
+- *Was it the camera, aslant?* The author asked. It is turned by some 5 degrees in the plane of its image, from the directions in which the cards went in the last three runs. That makes a move up seem to go to one side and a move down to the other; here the card went to the same side both times. With the 5 degrees taken out, the camera gives 0.77, 0.83, 0.77 and 0.98 mm aside where the sensors give 0.80 for the card. **The arm did go aside.**
+- *What was changed.* The window adds the 4 mm to the place the arm says that it plans from, which its program reads before each move, and asks nothing of an arm that did not say it. The sensors still judge each move, as before (points 5 and 6). `worldbolt-arm` and its limits are as they were. **No real arm was moved with it yet.**
+- Why the two were 0.92 mm apart that day is not known.
 
 **What 5 mm a second changes** *(2026-12-28)*. It was written before the runs above.
 

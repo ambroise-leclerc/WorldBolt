@@ -65,7 +65,10 @@ struct ArmedShown {
     ArmedIs is{ArmedIs::Off};
     ArmDeclared declared{};
     std::optional<ArmPlace> place{};  ///< Where the program last said the arm was, in this run.
-    std::optional<ArmPlace> toward{}; ///< Where the move that is not over leads.
+    /// The place the arm plans its next move from: the last one it was sent to. Its sensors may be up to 1 mm from it, and it takes a place in this measure.
+    std::optional<ArmPlace> plans{};
+    std::optional<ArmPlace> toward{}; ///< Where the move that is not over leads, by its sensors,
+    std::optional<ArmPlace> sent{};   ///< and the place it was sent to for that.
     std::optional<ArmPlace> from{};   ///< Where the arm was when it was asked.
     std::string last{};               ///< What the last move came to, or why it was refused.
     std::string stopped{};            ///< Why the last run ended, in the words of the program.
@@ -222,6 +225,9 @@ public:
         made_.clear();
         shown_.is = ArmedIs::Arming;
         shown_.place.reset();
+        shown_.plans.reset();
+        shown_.sent.reset();
+        awaitsPlans_ = false;
         shown_.toward.reset();
         shown_.from.reset();
         shown_.left.reset();
@@ -289,6 +295,9 @@ public:
         if (shown_.is != ArmedIs::Armed || !shown_.place) {
             return fail(ErrorCode::InvalidArgument, shown_.is == ArmedIs::Moving ? "the last move is not over" : "the arm is not armed");
         }
+        if (!shown_.plans) {
+            return fail(ErrorCode::InvalidArgument, "the arm did not say which place it plans from");
+        }
         if (fresh()) {
             return fail(ErrorCode::InvalidArgument, "it was only just armed: ask again");
         }
@@ -301,8 +310,13 @@ public:
         shown_.is = ArmedIs::Moving;
         shown_.toward = chosen->to;
         shown_.from = shown_.place;
+        // From the place it plans from, and not from its sensors: sent to what these say, it would go aside by what they are apart, at each move again.
+        const ArmPlace& plans = *shown_.plans;
+        const ArmPlace& at = *shown_.place;
+        const ArmPlace sent{plans.x + (chosen->to.x - at.x), plans.y + (chosen->to.y - at.y), plans.z + (chosen->to.z - at.z)};
+        shown_.sent = sent;
         shown_.last.clear();
-        give(std::format("go {:.2f} {:.2f} {:.2f}", chosen->to.x, chosen->to.y, chosen->to.z));
+        give(std::format("go {:.2f} {:.2f} {:.2f}", sent.x, sent.y, sent.z));
         return {};
     }
 
@@ -397,6 +411,13 @@ private:
         const std::string_view line = std::string_view{whole}.substr(25);
         if (line.starts_with("sending ")) {
             asked_ = line.substr(8);
+            awaitsPlans_ = asked_ == "M114";
+        } else if (line.starts_with("received ") && awaitsPlans_) {
+            // The first place of that answer is the one it plans from; the second repeats it, or comes from the sensors while it moves (ADR-026).
+            if (const auto place = placeOf(line.substr(9))) {
+                shown_.plans = place;
+                awaitsPlans_ = false;
+            }
         } else if (line.starts_with("received ") && asked_ == "M895") {
             if (const auto place = placeOf(line.substr(9))) {
                 shown_.place = place;
@@ -415,6 +436,7 @@ private:
                 made_.push_back(going_);
             }
             shown_.toward.reset();
+            shown_.sent.reset();
             shown_.from.reset();
             if (shown_.is == ArmedIs::Moving) {
                 shown_.is = ArmedIs::Armed;
@@ -485,6 +507,7 @@ private:
     mutable std::mutex mutex_; ///< Of all that follows. `program_` is only replaced when nothing listens.
     ArmedShown shown_;
     std::vector<ArmMade> made_;    ///< Of the last run.
+    bool awaitsPlans_{false};      ///< The arm was asked which place it plans from, and did not say yet.
     ArmMade going_;                ///< The move that was asked last.
     std::uint64_t numbered_{0};
     std::ofstream file_;

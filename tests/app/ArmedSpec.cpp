@@ -111,6 +111,8 @@ struct Bench {
 
     void armed(bool settled = true) {
         Assertions::require(arm.declare(everything).has_value() && arm.arm().has_value(), "it is asked to arm");
+        script->say("sending M114");
+        script->say("received X:0.00 Y:300.00 Z:10.00 E:0.00 Count A:0 B:0 C:0");
         script->say("sending M895");
         script->say("received X:0.00 Y:300.00 Z:10.00");
         script->say("armed X0.00 Y300.00 Z10.00");
@@ -182,6 +184,38 @@ const speclab::Register armedByAPerson{"An arm is armed in the window by what a 
             bench.arm.turned();
             bench.arm.seen();
             Assertions::assertTrue(last.back() == "stop" && !bench.arm.go("up") && bench.script->heard() == last, "nothing is said to it after the stop");
+            bench.script->end();
+        })
+        .Then("each move leaves from the place the arm plans from, so that what its sensors are from it does not add up from one move to the next", [] {
+            Bench bench;
+            Assertions::require(bench.arm.declare(everything).has_value() && bench.arm.arm().has_value(), "it is asked to arm");
+            bench.script->say("sending M895"); // before it says what it plans from
+            bench.script->say("received X:0.00 Y:299.79 Z:2.23");
+            bench.script->say("armed X0.00 Y299.79 Z2.23, 0.92 mm from the place it plans from");
+            Assertions::require(comes([&] { return bench.arm.shown().is == ArmedIs::Armed && !bench.arm.shown().fresh; }) && !bench.arm.go("up"), "nothing is asked of an arm that did not say what it plans from");
+            const auto says = [&](double x, double y, double z) { // as on the bench on 2027-01-01: its sensors stay 0.92 mm aside
+                bench.script->say("sending M114");
+                bench.script->say("received wait");
+                bench.script->say(std::format("received X:{:.2f} Y:{:.2f} Z:{:.2f} E:0.00 Count A:85 B:25489 C:-29264", x, y, z));
+                bench.script->say("received  Count A:85 B:25489 C:-29264");
+                bench.script->say("received Real position X:9.00 Y:309.00 Z:9.00 E:0.00"); // not the place it plans from
+                bench.script->say("sending M895");
+                bench.script->say(std::format("received X:{:.2f} Y:{:.2f} Z:{:.2f}", x - 0.92, y, z));
+            };
+            says(0.92, 299.79, 2.23);
+            Assertions::require(comes([&] { return bench.arm.shown().plans && bench.arm.shown().place && bench.arm.shown().place->x == 0.0; }), "it says it");
+            double x = 0.92;
+            double z = 2.23;
+            for (const std::string way : {"up", "up", "up", "plus", "plus", "minus", "down"}) {
+                x += way == "plus" ? 4.0 : way == "minus" ? -4.0 : 0.0;
+                z += way == "up" ? 4.0 : way == "down" ? -4.0 : 0.0;
+                Assertions::require(bench.arm.go(way).has_value() && bench.script->heard().back() == std::format("go {:.2f} 299.79 {:.2f}", x, z), "{}: {}", way, bench.script->heard().back());
+                Assertions::require(std::abs(bench.arm.shown().toward->x - (x - 0.92)) < 1e-6, "what is shown is where its sensors will be");
+                says(x, 299.79, z);
+                bench.script->say(std::format("arrived X{:.2f} Y299.79 Z{:.2f}, near its end after 800 ms", x - 0.92, z));
+                Assertions::require(comes([&] { return bench.arm.shown().is == ArmedIs::Armed && std::abs(bench.arm.shown().plans->z - z) < 1e-6; }), "it arrives");
+                Assertions::require(std::abs(bench.arm.made().back().far() - 4.0) < 1e-6 && std::abs(bench.arm.made().back().wanted() - 4.0) < 1e-6, "and made what was asked, and nothing aside");
+            }
             bench.script->end();
         })
         .Then("the moves offered are of 4 mm along one axis, and end 1 mm within the box at least", [] {

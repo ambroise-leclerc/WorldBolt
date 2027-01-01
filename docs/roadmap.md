@@ -188,7 +188,7 @@ What the application draws, the engine must first know and say.
   learn yet, with what would reopen the question (ADR-021).
 - **A way in for published sets** (D1), decided: the workshop fetches nothing, and a set is imported
   from files already fetched, against a manifest (ADR-020).
-- **Real effectors** (P3), decided: a real arm moves only when the person beside it asks, within limits the workshop holds (ADR-025). What moves one is a program apart, not built by default, which made 31 moves of one real arm and stopped it during two others (ADR-026).
+- **Real effectors** (P3), decided: a real arm moves only when the person beside it asks, within limits the workshop holds (ADR-025). What moves one is a program apart, not built by default, which made 38 moves of one real arm and stopped it during two others (ADR-026).
 - **Other systems.** The application is Linux first. macOS and Windows need their own records
   (ADR-002).
 

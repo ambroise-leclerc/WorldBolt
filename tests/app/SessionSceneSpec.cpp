@@ -977,7 +977,7 @@ public:
         heard_->lines.emplace_back(line);
         const std::string when = "2026-12-27T10:00:00.123Z ";
         if (line == "arm pen") {
-            heard_->says.insert(heard_->says.end(), {when + "sending M895", when + "received X:0.00 Y:300.00 Z:10.00", when + "armed X0.00 Y300.00 Z10.00"});
+            heard_->says.insert(heard_->says.end(), {when + "sending M114", when + "received X:0.00 Y:300.00 Z:10.00 E:0.00", when + "sending M895", when + "received X:0.00 Y:300.00 Z:10.00", when + "armed X0.00 Y300.00 Z10.00"});
         } else if (line == "stop") {
             heard_->says.push_back(when + "stopped: it was asked to; M410 was sent and answered");
             ended_ = true;

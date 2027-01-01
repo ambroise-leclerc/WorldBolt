@@ -95,6 +95,8 @@ struct Watched {
 
     explicit Watched(double longest = 1.0) : gap{longest} {
         Assertions::require(arm.declare(ArmDeclared::with(ArmTool::PenHolder)).has_value() && arm.arm().has_value(), "it is asked to arm");
+        lines->say("sending M114");
+        lines->say("received X:0.00 Y:300.00 Z:10.00 E:0.00");
         lines->say("sending M895");
         lines->say("received X:0.00 Y:300.00 Z:10.00");
         lines->say("armed X0.00 Y300.00 Z10.00");
@@ -205,7 +207,7 @@ const speclab::Register measuresEachMove{"A camera measures each move of a real 
             {
                 const CardWatch watch{"/dev/imitated", 20.0, [stand]() -> Result<std::shared_ptr<CameraDevice>> { return std::make_shared<LiveCamera>(stand); }, arm};
                 Assertions::require(arm.declare(ArmDeclared::with(ArmTool::PenHolder)).has_value() && arm.arm().has_value(), "it is asked to arm");
-                for (const std::string line : {"sending M895", "received X:0.00 Y:300.00 Z:10.00", "armed X0.00 Y300.00 Z10.00"}) {
+                for (const std::string line : {"sending M114", "received X:0.00 Y:300.00 Z:10.00 E:0.00", "sending M895", "received X:0.00 Y:300.00 Z:10.00", "armed X0.00 Y300.00 Z10.00"}) {
                     lines->say(line);
                 }
                 Assertions::require(comes([&] { return arm.shown().is == ArmedIs::Armed && !arm.shown().fresh; }) && arm.go("up").has_value(), "a move is asked");
