@@ -304,12 +304,7 @@ public:
         if (Clock::now() - turned_ > turning) {
             return fail(ErrorCode::InvalidArgument, "the window does not take its keys");
         }
-        if (auto asked = goes(way); !asked) {
-            return asked;
-        }
-        shown_.guided = true;
-        give("held", true);
-        return {};
+        return goes(way, true); // said to be held first: let go while the move is prepared, nothing is sent
     }
 
     /// The page says that a person holds down the control of the guide. Passed on as a sign of life is: when the loop turns too, and by nothing else.
@@ -390,7 +385,7 @@ private:
     // What follows is called under the mutex.
 
     /// Asks for one of the moves of the window. Under the mutex.
-    [[nodiscard]] Result<void> goes(std::string_view way) {
+    [[nodiscard]] Result<void> goes(std::string_view way, bool held = false) {
         if (shown_.is != ArmedIs::Armed || !shown_.place) {
             return fail(ErrorCode::InvalidArgument, shown_.is == ArmedIs::Moving ? "the last move is not over" : "the arm is not armed");
         }
@@ -409,7 +404,11 @@ private:
             return fail(ErrorCode::InvalidArgument, "this move is not offered from where the arm is");
         }
         const ArmPlace sent = sends(chosen->id, chosen->to);
-        give(std::format("go {:.2f} {:.2f} {:.2f}", sent.x, sent.y, sent.z));
+        if (held) {
+            shown_.guided = true;
+            give("held", true);
+        }
+        give(std::format("go {:.2f} {:.2f} {:.2f}{}", sent.x, sent.y, sent.z, held ? " by hand" : ""));
         return {};
     }
 

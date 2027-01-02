@@ -307,7 +307,15 @@ const speclab::Register fromTheScreen{"One control of the screen, held down, tea
             Assertions::require(comes([&] { return control().enabled && control().label.contains("guide to the target"); }), "then it guides: {}", control().label);
             press = which;
             Assertions::require(comes([&] { return guide.shown().done; }) && guide.shown().left && *guide.shown().left < 2.1, "{} {}", guide.shown().said, arm.shown().stopped);
+            const std::uint64_t late = which++;
+            press = which; // pressed again, before it is heard that it was let go
+            Assertions::require(comes([&] { return guide.shown().held; }), "it is held again");
+            std::this_thread::sleep_for(100ms);
+            real.letGoOfGuide(late);
+            Assertions::require(guide.shown().held, "a late word of the time before does not let go of this one");
+            Assertions::require(comes([&] { return guide.shown().done; }), "{}", guide.shown().said);
             letsGo(which);
+            Assertions::require(!guide.shown().held, "its own does");
             const ArmBench bench = armBench(real.shown(), false, false);
             Assertions::require(arm.shown().is == ArmedIs::Armed && !refused && bench.axes.size() == 1 && bench.axes[0].first == "Left to go" && bench.axes[0].second != "-" && bench.moves.front()[0] == "Guided", "what is left stays said once it is let go: {}", bench.place);
             arm.stop("a test");

@@ -81,6 +81,11 @@ int runWindow(const Options& options, const WindowDevices& devices) {
     if (!options.armProgram.empty()) {
         armedArm.emplace(options.armRecord, [program = options.armProgram, &port] { return startArmProgram(program, port.now()); });
     }
+    // Told of each image, it asks for a move while a person holds the control down (ADR-028). It outlives the cameras that tell it, that of `realArm` too.
+    std::optional<ArmGuide> guide;
+    if (armedArm) {
+        guide.emplace(*armedArm);
+    }
     std::optional<RealArm> realArm;
     if (!options.readArm.empty() || options.chooseArm) {
         std::optional<ArmPlace> toward;
@@ -101,9 +106,7 @@ int runWindow(const Options& options, const WindowDevices& devices) {
         }, armedArm ? &*armedArm : nullptr);
     }
     // It watches the arm and commands nothing (ADR-027).
-    std::optional<ArmGuide> guide; // told of each image, it asks for a move while a person holds the control down (ADR-028)
-    if (armedArm && realArm) {
-        guide.emplace(*armedArm);
+    if (guide && realArm) {
         realArm->guidedBy(*guide);
     }
     const CardWatch::Sees sees = [&guide](const CardsSeen& cards, CardWatch::Clock::time_point at, double side) {

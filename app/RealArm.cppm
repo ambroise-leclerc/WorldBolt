@@ -106,7 +106,12 @@ public:
         if (guide_ == nullptr || press <= let_) {
             return fail(ErrorCode::InvalidArgument, guide_ == nullptr ? "nothing guides this arm" : "the control was let go");
         }
+        if (held_ != 0 && press != held_) { // that the one before was let go is still on its way
+            let_ = held_;
+            guide_->lets();
+        }
         auto held = holdsOrTeaches();
+        held_ = held ? press : 0;
         if (!held) {
             let_ = press; // it is pressed again to begin again
         }
@@ -115,7 +120,8 @@ public:
     void letGoOfGuide(std::uint64_t press) {
         const std::lock_guard holding{holding_};
         let_ = std::max(let_, press);
-        if (guide_ != nullptr) {
+        if (guide_ != nullptr && press >= held_) { // not that of a time before, which comes late
+            held_ = 0;
             guide_->lets();
         }
     }
@@ -413,7 +419,8 @@ private:
     ArmedArm* armed_;
     ArmGuide* guide_{nullptr};
     std::mutex holding_;
-    std::uint64_t let_{0};           ///< The last time the control was pressed that is over. Under `holding_`.
+    std::uint64_t let_{0};           ///< The last time the control was pressed that is over, and
+    std::uint64_t held_{0};          ///< the one that is not, or none. Under `holding_`.
     std::shared_ptr<const CardWatch> camera_; ///< Under the mutex.
     Lists lists_;                    ///< Under `asking_`, as the three that follow.
     Connects connects_;

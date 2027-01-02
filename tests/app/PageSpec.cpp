@@ -223,7 +223,11 @@ const speclab::Register findsItsLinkAgain{"The page of the window makes its link
             for (auto at = page.find("\"window.act\""); at != std::string::npos; at = page.find("\"window.act\"", at + 1)) {
                 ++sent;
             }
-            Assertions::assertEqual(1U, sent);
+            Assertions::assertEqual(2U, sent); // the other is that of a control that is held, which is said again and again, and no more once a call failed
+            const auto said = page.find("await call(\"window.act\", id, `hold ${press}`)");
+            Assertions::require(said != std::string::npos, "it is the one that is held");
+            const std::string failed = page.substr(page.find("} catch {", said), 120);
+            Assertions::assertTrue(failed.contains("lets();") && failed.contains("return;"), "the link lost, it is let go");
             Assertions::assertTrue(!page.contains("answered(\"window.act\"") && page.contains("Whether this was done is not known"), "a control is sent once, and what is not known is said");
 
             // The page of the browser asks for its link in the same way, and waits instead of going on by itself.
