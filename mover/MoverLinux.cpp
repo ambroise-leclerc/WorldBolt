@@ -214,6 +214,8 @@ void serve(std::unique_ptr<Port> port, int in, int out) {
     // have come, so that a wait for the arm never makes the program that asks look alive for longer than it was.
     auto empty = Mover::Clock::now();
     auto last = empty;
+    auto held = empty; // the same of the last line that says that the control is held
+    const auto waits = [&](std::string_view line) { return pending.starts_with(std::format("{}\n", line)) || pending.contains(std::format("\n{}\n", line)); };
     // Takes what is there, without waiting for more than `patience`.
     const auto take = [&](int patience) {
         while (!gone && pending.size() <= longestLine) {
@@ -231,7 +233,13 @@ void serve(std::unique_ptr<Port> port, int in, int out) {
             if (std::ranges::contains(bytes.begin(), bytes.begin() + std::max<ssize_t>(count, 0), '\n')) {
                 last = empty; // a line that has no end says nothing
             }
+            // The lines that are whole since this read, the first of which may have begun before it.
+            const std::size_t whole = pending.rfind('\n') + 1; // 0 when there is none
             pending.append(bytes.data(), static_cast<std::size_t>(std::max<ssize_t>(count, 0)));
+            const std::string_view news = std::string_view{pending}.substr(whole);
+            if (news.starts_with("held\n") || news.contains("\nheld\n")) {
+                held = empty;
+            }
         }
     };
     Mover mover{std::move(port),
@@ -245,16 +253,16 @@ void serve(std::unique_ptr<Port> port, int in, int out) {
                 [&]() -> Mover::Asker {
                     take(0);
                     if (ended != 0) {
-                        return {"the program was told to end", last};
+                        return {.amiss = "the program was told to end", .last = last};
                     }
                     if (gone) {
-                        return {"the program that asks is gone", last};
+                        return {.amiss = "the program that asks is gone", .last = last};
                     }
                     // A stop does not wait for the lines that were written before it.
-                    if (pending.starts_with("stop\n") || pending.contains("\nstop\n")) {
-                        return {"it was asked to", last};
+                    if (waits("stop")) {
+                        return {.amiss = "it was asked to", .last = last};
                     }
-                    return {pending.size() > longestLine ? "the program that asks sent too much at once" : "", last};
+                    return {.amiss = pending.size() > longestLine ? "the program that asks sent too much at once" : "", .last = last, .held = held, .released = waits("released")};
                 }};
     // A failure of this program stops the arm too, as far as it still can. No scenario makes one.
     try {

@@ -39,6 +39,9 @@ struct Limits {
     static constexpr double speed = feed / 60.0; ///< In mm/s.
     static_assert(speed <= 10.0, "ADR-025, point 10");
     static constexpr std::chrono::milliseconds silence{1000};  ///< The longest the program that asks may say nothing.
+    static constexpr std::chrono::milliseconds holding{300};   ///< The longest it may not say that the control is held, while a camera guides the arm (ADR-028).
+    static constexpr std::chrono::milliseconds seen{250};      ///< The oldest the image of a guided move may be.
+    static constexpr std::chrono::milliseconds guided{60000}; ///< The longest the arm is guided in a run, all the times the control was held together.
     static constexpr std::chrono::milliseconds answer{500};    ///< The longest for the whole of an answer of the arm.
     static constexpr std::chrono::milliseconds stopped{2000};  ///< The longest for its answer to the stop, which its firmware keeps for about a second (ADR-026).
     static constexpr std::chrono::milliseconds watching{200};  ///< Between two looks at an arm that moves.
@@ -180,6 +183,9 @@ public:
 ///     arm pen       arms, once in its life, when the arm says it is set to a pen and is in the box
 ///     go X Y Z      one move, refused when it is out of the limits or when another is not over
 ///     alive         nothing, but that the program that asks is there
+///     held          a person holds down the control of the guide: the arm is guided from the first on, and has to be told again and again
+///     released      they let it go: an arm that moves is stopped, one at rest stays armed and is no longer guided
+///     go X Y Z seen T   one move while the arm is guided, and no other then: T is when its image was taken, in milliseconds of the steady clock
 ///     stop          stops
 ///
 /// Any other line stops too. After a stop nothing is ever sent again: another gate has to be made, and armed by the person.
@@ -192,6 +198,8 @@ public:
     struct Asker {
         std::string amiss;       ///< Why the arm must not be sent anything more, or nothing.
         Clock::time_point last;  ///< When a line last came from it, which is not when it was looked at.
+        Clock::time_point held{}; ///< The same of the last that says that the control is held.
+        bool released{false};    ///< It said that the control was let go, in a line that was not taken yet.
     };
     /// It is looked at before each line that is sent, the move above all: what happens while the arm answers a question is seen before the next.
     using Look = std::function<Asker()>;
@@ -212,8 +220,14 @@ public:
             stop("it was asked to");
         } else if (line == "arm pen") {
             arm();
-        } else if (const auto to = placeAsked(line)) {
-            go(*to);
+        } else if (line == "held") {
+            hold();
+        } else if (line == "released") {
+            release();
+        } else if (const auto asked = moveAsked(line)) {
+            preparing_ = true;
+            go(asked->first, asked->second);
+            preparing_ = false;
         } else {
             stop("what it was told is not understood");
         }
@@ -286,6 +300,7 @@ public:
     [[nodiscard]] bool over() const noexcept { return over_; }
     [[nodiscard]] bool armed() const noexcept { return armed_; }
     [[nodiscard]] bool moving() const noexcept { return step_.has_value(); }
+    [[nodiscard]] bool guided() const noexcept { return since_.has_value(); }
 
 private:
     void tell(const std::string& line) { listened_ = say_(line) && listened_; }
@@ -310,8 +325,63 @@ private:
             stop(asker.amiss);
         } else if (silent) {
             stop("the program that asks was silent for too long");
+        } else if (since_) {
+            watchHold(asker);
         }
         return over_;
+    }
+
+    /// While the arm is guided: that the control is held, and not for too long.
+    void watchHold(const Asker& asker) {
+        if (asker.released) {
+            if (step_ || preparing_) {
+                stop("the control was released while the arm was sent somewhere");
+            }
+            return; // at rest, that line ends the guide when it is taken
+        }
+        const bool lost = asker.held - held_ > Limits::holding || now_() - std::max(held_, asker.held) > Limits::holding;
+        held_ = std::max(held_, asker.held);
+        if (lost) {
+            stop("it was not said that the control is still held");
+        } else if (guidedFor_ + (now_() - *since_) > Limits::guided) {
+            stop(std::format("the arm was guided for {} s, the longest in a run", std::chrono::duration_cast<std::chrono::seconds>(Limits::guided).count()));
+        }
+    }
+
+    void hold() {
+        if (!armed_) {
+            stop("the control is held, and the arm is not armed");
+        } else if (!since_) {
+            since_ = now_();
+            held_ = asker_().held;
+            tell("guided: the control is held");
+        }
+    }
+
+    void release() {
+        if (!since_) {
+            return;
+        }
+        if (step_) {
+            stop("the control was released while the arm was sent somewhere");
+            return;
+        }
+        guidedFor_ += now_() - *since_;
+        since_.reset();
+        tell(std::format("no longer guided: the control was released, after {} ms in all", std::chrono::duration_cast<std::chrono::milliseconds>(guidedFor_).count()));
+    }
+
+    /// Whether an image taken then may still send the arm somewhere. One that is not taken yet may not.
+    [[nodiscard]] bool fresh(const std::optional<Clock::time_point>& seen) {
+        if (!seen) {
+            return true;
+        }
+        const auto old = std::chrono::duration_cast<std::chrono::milliseconds>(now_() - *seen);
+        if (*seen <= now_() && old <= Limits::seen) {
+            return true;
+        }
+        tell(std::format("refused: the image of this move is {} ms old, and at most {} are allowed", old.count(), Limits::seen.count()));
+        return false;
     }
 
     /// The first place of an answer to `Question::Place`: the one that was asked for last, from which the firmware plans the next move.
@@ -335,6 +405,24 @@ private:
             stop("the arm does not say which steps its motors made");
         }
         return made;
+    }
+
+    /// A move that is asked, and when its image was taken if it says so.
+    [[nodiscard]] static std::optional<std::pair<Place, std::optional<Clock::time_point>>> moveAsked(std::string_view line) {
+        std::optional<Clock::time_point> seen;
+        if (const std::size_t at = line.find(" seen "); at != std::string_view::npos) {
+            const std::string_view when = line.substr(at + 6);
+            std::int64_t count = 0;
+            const auto [end, wrong] = std::from_chars(when.data(), when.data() + when.size(), count);
+            // Not so far that the clock could not count it.
+            if (wrong != std::errc{} || end != when.data() + when.size() || count < 0 || count > std::chrono::duration_cast<std::chrono::milliseconds>(Clock::duration::max()).count()) {
+                return std::nullopt;
+            }
+            seen = Clock::time_point{std::chrono::milliseconds{count}};
+            line = line.substr(0, at);
+        }
+        const auto to = placeAsked(line);
+        return to ? std::optional{std::pair{*to, seen}} : std::nullopt;
     }
 
     [[nodiscard]] static std::optional<Place> placeAsked(std::string_view line) {
@@ -432,9 +520,16 @@ private:
         tell(std::format("armed X{:.2f} Y{:.2f} Z{:.2f}, {:.2f} mm from the place it plans from", at_.x, at_.y, at_.z, apart(*told, at_)));
     }
 
-    void go(const Place& to) {
+    void go(const Place& to, const std::optional<Clock::time_point>& image) {
         if (!armed_ || step_) {
             tell(step_ ? "refused: the last move is not over" : "refused: the arm is not armed");
+            return;
+        }
+        if (since_.has_value() != image.has_value()) {
+            tell(since_ ? "refused: the arm is guided, and this move does not say when its image was taken" : "refused: this move has an image, and the control is not held");
+            return;
+        }
+        if (!fresh(image)) {
             return;
         }
         const auto from = sensed(); // where it is now, not where it was
@@ -470,7 +565,7 @@ private:
             tell("refused: the arm would end out of the box, by what its sensors are from the place it plans from");
             return;
         }
-        if (!quiet()) {
+        if (!quiet() || !fresh(image)) { // the image aged while the arm answered
             return;
         }
         tell("sending " + step->words());
@@ -597,6 +692,10 @@ private:
     std::optional<Step> step_; ///< The move that is not over.
     Place at_;                 ///< Where the arm was last left, by its sensors.
     Place off_;                ///< From the place it plans from to that of its sensors, when it was armed. It does not change after that.
+    std::optional<Clock::time_point> since_; ///< When the control began to be held, while the arm is guided.
+    Clock::time_point held_;   ///< When it was last said to be.
+    Clock::duration guidedFor_{0}; ///< The times before this one.
+    bool preparing_{false};    ///< A move was asked, and was not sent yet.
     bool armed_{false};
     bool owed_{false};         ///< The arm did not end its answer to the last line it was sent.
     bool listened_{true};      ///< Every line it said was taken.
