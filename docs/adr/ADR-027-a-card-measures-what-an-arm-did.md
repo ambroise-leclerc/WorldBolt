@@ -2,7 +2,7 @@
 
 ## Status
 Accepted (2026-12-28), as it was proposed the same day. Its acceptance is no agreement to move the arm. The command is written and was tried on
-computed images; two moves of the real arm were measured with it since, and twenty-nine by the window (ADR-026).
+computed images; two moves of the real arm were measured with it since, and thirty-five by the window (ADR-026).
 
 ## Context
 P5 of the roadmap ends when where the arm says it is agrees with what a camera sees, within a distance that is measured. So far every
@@ -77,7 +77,7 @@ An image places a card to a hundredth of a millimetre, and **the whole drifts**:
 A way is therefore measured just before and just after it, and the first measure is made again when minutes have gone by.
 
 ## Verification
-APP-CARD-002 has a move measured without being asked, and six ways of not measuring it, on an imitated camera and a program that moves nothing; APP-WINDOW-027 the image, where it is drawn, and the three figures. The window was looked at with both imitated (`tests/app/ImitatedBenchMain.cpp`). It has watched the real arm since, in thirty-three moves: it measured twenty-nine, along its three axes, and said for the four others why it did not (ADR-026).
+APP-CARD-002 has a move measured without being asked, and six ways of not measuring it, on an imitated camera and a program that moves nothing; APP-WINDOW-027 the image, where it is drawn, and the three figures. The window was looked at with both imitated (`tests/app/ImitatedBenchMain.cpp`). It has watched the real arm since, in thirty-nine moves: it measured thirty-five, along its three axes, and said for the four others why it did not (ADR-026).
 
 CARD-WAY-001 compares the ways that are found with those of cards placed in space, seen by a computed camera of one point: within 0.01 mm for ways of 2.8 and 4 mm, in front, turned, 15 degrees aside, in noise
 and in an uneven light. **That is not what a real camera and real paper give**: no blur, no bend of a lens and no compression by the camera is in these images. CARD-FIND-001 has what is no card refused,

@@ -48,6 +48,7 @@ The sensors have 4096 steps a turn in the usual variant of that source: 0.09 deg
 7. **The unit of `F` is measured before it is believed.** The first moves are sent with `F10`: 5 mm in about 30 s if the source is right, in about half a second if the manual is. No other value is sent until that is written here. *(added on 2026-12-27)* **It was measured: `F10` is 10 mm a minute**, as the source says. No other value is sent for all that: that is another decision. *(added on 2026-12-28)* **That decision is taken: a move is sent with `F300`, which is 5 mm a second**, and nothing else is. The author took it: a move of 4 mm took 24 s, could not be seen, and a camera that measures it
    may drift meanwhile. It is half of what point 10 of ADR-025 allows. It rests on the unit that was measured, on this arm; the arm is armed only when it gives the firmware and the hardware that were on it.
 8. The other limits of ADR-025 do not change: its box, 5 mm, 10 mm/s, one move at a time, a person beside the arm who arms it for one run.
+9. *(added on 2027-01-02)* While a camera guides the arm, this program also holds that a control is held down, how old the image of each move is, and for how long it is guided ([ADR-028](ADR-028-a-camera-guides-a-real-arm.md), points 8, 9 and 12). It raises no limit. It is not built yet.
 
 ## Alternatives Considered
 - **The whole workshop in Class B.** Simple to state. Every view, every backend and the libraries under them would have to be verified as if an injury could come from them, which would not be done.
@@ -189,8 +190,12 @@ The lengths agree. **The arm did not go where the window meant it to**: each of 
 
 - *Why.* When it was armed the arm planned from X0.92 and its sensors gave X0.00: 0.92 mm, under the 1 mm beyond which it is not armed. The window took the place of the sensors, added 4 mm along one axis, and sent the arm there. An arm takes a place in its own measure: it was sent 0.92 mm aside each time, and again at the next. In the five runs before, the two were at most 0.58 mm apart at the arming, and it was not seen.
 - *Was it the camera, aslant?* The author asked. It is turned by some 5 degrees in the plane of its image, from the directions in which the cards went in the last three runs. That makes a move up seem to go to one side and a move down to the other; here the card went to the same side both times. With the 5 degrees taken out, the camera gives 0.77, 0.83, 0.77 and 0.98 mm aside where the sensors give 0.80 for the card. **The arm did go aside.**
-- *What was changed.* The window adds the 4 mm to the place the arm says that it plans from, which its program reads before each move, and asks nothing of an arm that did not say it. The sensors still judge each move, as before (points 5 and 6). `worldbolt-arm` and its limits are as they were. **No real arm was moved with it yet.**
+- *What was changed.* The window adds the 4 mm to the place the arm says that it plans from, which its program reads before each move, and asks nothing of an arm that did not say it. The sensors still judge each move, as before (points 5 and 6). `worldbolt-arm` and its limits are as they were.
 - Why the two were 0.92 mm apart that day is not known.
+
+**The same with what was changed, on 2027-01-02**, by the author beside the arm, nothing mounted, at `F300`: up three times, then down three times. When it was armed the arm planned from X2.28 Y296.68 and its sensors gave X2.74 Y297.21, 0.72 mm apart in all, so that the
+fault would have shown again. **It did not**: its sensors gave X2.74 after each of the six moves, and after the last the very place they gave at the arming. The camera measured the six, 3.84 to 3.97 mm, at most 0.14 mm from the sensors. It saw the card go 0.50 mm
+to the right in all on the way up and 0.50 mm to the left on the way down: that is what a camera turned by some 2.5 degrees sees, and no longer an arm that goes aside. Why it was 5 degrees in the runs before is not known: nobody noted whether the camera had been touched. The stop, at rest, was answered in 1.0 s, and 4 s later the sensors were 0.00 mm from where they were.
 
 **What 5 mm a second changes** *(2026-12-28)*. It was written before the runs above.
 
