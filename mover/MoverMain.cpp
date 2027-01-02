@@ -12,7 +12,8 @@ import worldbolt.mover;
 
 int main(int count, char** values) {
     if (count != 2 || std::string_view{values[1]}.starts_with("-")) {
-        std::println(stderr, "usage: worldbolt-arm PORT\n\nMOVES A REAL ARM, asked by lines on its input: arm pen, go X Y Z, alive, stop.\n"
+        std::println(stderr, "usage: worldbolt-arm PORT\n\nMOVES A REAL ARM, asked by lines on its input: arm pen, go X Y Z, alive, stop,\n"
+                             "and while a camera guides it: held, released, go X Y Z seen T (ADR-028).\n"
                              "Only for the person beside the arm, who sees it and has its power switch in reach (ADR-025).\n"
                              "The switch is the emergency stop. This is a research tool, not a medical device.");
         return 2;

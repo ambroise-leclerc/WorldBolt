@@ -48,7 +48,7 @@ The sensors have 4096 steps a turn in the usual variant of that source: 0.09 deg
 7. **The unit of `F` is measured before it is believed.** The first moves are sent with `F10`: 5 mm in about 30 s if the source is right, in about half a second if the manual is. No other value is sent until that is written here. *(added on 2026-12-27)* **It was measured: `F10` is 10 mm a minute**, as the source says. No other value is sent for all that: that is another decision. *(added on 2026-12-28)* **That decision is taken: a move is sent with `F300`, which is 5 mm a second**, and nothing else is. The author took it: a move of 4 mm took 24 s, could not be seen, and a camera that measures it
    may drift meanwhile. It is half of what point 10 of ADR-025 allows. It rests on the unit that was measured, on this arm; the arm is armed only when it gives the firmware and the hardware that were on it.
 8. The other limits of ADR-025 do not change: its box, 5 mm, 10 mm/s, one move at a time, a person beside the arm who arms it for one run.
-9. *(added on 2027-01-02)* While a camera guides the arm, this program also holds that a control is held down, how old the image of each move is, and for how long it is guided ([ADR-028](ADR-028-a-camera-guides-a-real-arm.md), points 8, 9 and 12). It raises no limit. It is not built yet.
+9. *(added on 2027-01-02)* While a camera guides the arm, this program also holds that a control is held down, how old the image of each move is, and for how long it is guided ([ADR-028](ADR-028-a-camera-guides-a-real-arm.md), points 8, 9 and 12). It raises no limit. It is built; nothing asks for it yet.
 
 ## Alternatives Considered
 - **The whole workshop in Class B.** Simple to state. Every view, every backend and the libraries under them would have to be verified as if an injury could come from them, which would not be done.
@@ -77,7 +77,7 @@ On imitated arms that behave as the table says, one of them at the other end of 
 completed, and each is now seen. **No scenario shows that a real arm stops.** What was chosen while it was written:
 - a move is 2 mm at least, twice the 1 mm allowed around its end: a shorter one could not be told from no move;
 - a move is over when the arm is near its end **and** its motors made every step: `M114` counts the steps planned, then the steps made. Near its end and late, an arm may still move, which a review found;
-- a stop is sent one second after the last word of the window, and at most half a second later when an answer of the arm is waited for just then;
+- a stop is sent one second after the last word of the window, and at most half a second later when an answer of the arm is waited for just then. *(changed on 2027-01-02)* It no longer waits for that answer: who asks is looked at every 20 ms meanwhile;
 - it is armed only for the firmware V2.4.4 and the hardware V3.2, whose source was read, and only for a pen;
 - the program is built with `WORLDBOLT_ARM_MOVES`, off by default. Its code is always built into its scenarios.
 

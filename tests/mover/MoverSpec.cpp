@@ -31,21 +31,39 @@ struct Bench {
     std::shared_ptr<Imitated> arm = std::make_shared<Imitated>();
     std::vector<std::string> said;
     std::optional<std::string> deafTo; ///< Lines that begin so are not taken: who asks is gone.
+    Mover::Clock::time_point held{};  ///< When it last said that the control is held.
+    bool released{false};             ///< It said that it is not any more, in a line that was not taken yet.
     Mover::Clock::time_point spoke{}; ///< When the program that asks last said something.
     std::string halt; ///< Why nothing more may be sent.
     std::optional<std::pair<std::string, std::function<void()>>> during; ///< What happens when a line that begins so is said.
     std::unique_ptr<Mover> gate;
 
     explicit Bench(const std::function<void(Imitated&)>& amiss = {}) {
+        spoke = held = arm->now += 100s; // an image can then be older than the gate
         if (amiss) {
             amiss(*arm);
         }
-        gate = std::make_unique<Mover>(std::make_unique<ImitatedPort>(arm), [this](const std::string& line) { said.push_back(line); if (during && line.starts_with(during->first)) { during->second(); } return !(deafTo && line.starts_with(*deafTo)); }, [this] { return Mover::Asker{halt, spoke}; }, [this] { return arm->now; });
+        gate = std::make_unique<Mover>(std::make_unique<ImitatedPort>(arm), [this](const std::string& line) { said.push_back(line); if (during && line.starts_with(during->first)) { during->second(); } return !(deafTo && line.starts_with(*deafTo)); }, [this] { return Mover::Asker{.amiss = halt, .last = spoke, .held = held, .released = released}; }, [this] { return arm->now; });
     }
     /// The program that asks says a line.
     void ask(std::string_view line) {
         spoke = arm->now;
+        if (line == "held") {
+            held = arm->now;
+        }
         gate->heard(line);
+    }
+    /// A move whose image was taken that long ago.
+    void guide(std::string_view to, std::chrono::milliseconds ago) {
+        ask(std::format("go {} seen {}", to, std::chrono::duration_cast<std::chrono::milliseconds>((arm->now - ago).time_since_epoch()).count()));
+    }
+    /// Time goes by with the control held.
+    void hold(std::chrono::milliseconds time) {
+        for (auto gone = 0ms; gone < time && !gate->over(); gone += 50ms) {
+            arm->now += 50ms;
+            ask("held");
+            gate->tick();
+        }
     }
     /// Time goes by, the program that asks being there or not.
     void wait(std::chrono::milliseconds time, bool alive = true) {
@@ -271,6 +289,156 @@ const speclab::Register overWhenSensed{"A move is over when the sensors of the a
         .Execute();
 }};
 
+const speclab::Register whileItIsGuided{"While a camera guides the arm, what moves it holds that a person holds the control down, how old each image is, and for how long", "mover,unit", [] {
+    return speclab::Test("ARM-MOVE-005")
+        .Then("held, it takes moves that say when their image was taken, one at a time and within the same limits; released at rest, it stays armed and takes the others again", [] {
+            Bench bench;
+            bench.ask("arm pen");
+            bench.ask("held");
+            Assertions::require(bench.gate->guided() && bench.last().starts_with("guided"), "{}", bench.last());
+            bench.ask("go -8.11 315 12.05");
+            Assertions::require(bench.last().starts_with("refused") && bench.last().contains("does not say when"), "{}", bench.last());
+            bench.guide("-8.11 315 12.05", 200ms);
+            Assertions::require(bench.gate->moving() && bench.arm->moves() == 1, "an image of 200 ms: {}", bench.last());
+            bench.guide("-8.11 311 12.05", 0ms);
+            Assertions::require(bench.last().contains("not over") && bench.arm->moves() == 1, "one at a time");
+            bench.hold(2s);
+            Assertions::require(!bench.gate->moving() && !bench.gate->over(), "it arrived: {}", bench.last());
+            for (const std::string_view to : {"-8.11 321 12.05", "-8.11 316 12.05", "-8.11 331 12.05"}) {
+                bench.guide(to, 0ms);
+                Assertions::require(bench.last().starts_with("refused") && bench.arm->moves() == 1, "{}: no limit is raised: {}", to, bench.last());
+            }
+            bench.ask("released");
+            Assertions::require(!bench.gate->guided() && bench.gate->armed() && bench.last().starts_with("no longer guided"), "{}", bench.last());
+            bench.wait(2s);
+            bench.guide("-8.11 311 12.05", 0ms);
+            Assertions::require(bench.last().starts_with("refused") && bench.last().contains("not held"), "{}", bench.last());
+            bench.ask("go -8.11 311 12.05");
+            Assertions::require(bench.gate->moving(), "a move a person asks");
+            bench.wait(2s);
+            bench.ask("held");
+            bench.guide("-8.11 315 12.05", 250ms);
+            Assertions::require(bench.gate->moving() && bench.arm->moves() == 3, "held again, an image just young enough: {}", bench.last());
+        })
+        .Then("an image that is too old, or not taken yet, moves nothing, and neither does one that gets too old while the arm answers", [] {
+            for (const std::chrono::milliseconds ago : {251ms, 10000ms, -50ms}) {
+                Bench bench;
+                bench.ask("arm pen");
+                bench.ask("held");
+                bench.guide("-8.11 315 12.05", ago);
+                Assertions::require(bench.last().starts_with("refused: the image") && bench.arm->moves() == 0 && !bench.gate->over(), "{}: {}", ago, bench.last());
+            }
+            Bench slow;
+            slow.ask("arm pen");
+            slow.ask("held");
+            slow.during.emplace("sending M895", [&slow] { slow.arm->now += 100ms; });
+            slow.guide("-8.11 315 12.05", 200ms);
+            Assertions::require(slow.last().starts_with("refused: the image") && slow.arm->moves() == 0, "{}", slow.last());
+            Bench nearly; // by less than what is written of it
+            nearly.ask("arm pen");
+            nearly.ask("held");
+            nearly.arm->now += 900us;
+            nearly.ask(std::format("go -8.11 315 12.05 seen {}", std::chrono::floor<std::chrono::milliseconds>(nearly.arm->now.time_since_epoch()).count() - 250));
+            Assertions::require(nearly.last().starts_with("refused: the image") && nearly.arm->moves() == 0, "250.9 ms: {}", nearly.last());
+            Bench late; // while it says what it is about to send
+            late.ask("arm pen");
+            late.ask("held");
+            late.during.emplace("sending G1", [&late] { late.arm->now += 100ms; });
+            late.guide("-8.11 315 12.05", 200ms);
+            Assertions::require(late.last().starts_with("refused: the image") && late.arm->moves() == 0, "{}", late.last());
+            for (const std::string_view line : {"go -8.11 315 12.05 seen", "go -8.11 315 12.05 seen ", "go -8.11 315 12.05 seen now", "go -8.11 315 12.05 seen 12.5", "go -8.11 315 12.05 seen -1", "go -8.11 315 12.05 seen 99999999999999999", "go -8.11 315 12.05 seen 1 seen 1"}) {
+                Bench bench;
+                bench.ask("arm pen");
+                bench.ask("held");
+                bench.ask(line);
+                bench.stopped("not understood", line);
+            }
+        })
+        .Then("the arm is stopped when the control is let go while it moves or is about to, and when it is not said to be held for 300 ms, moving or not", [] {
+            const auto guided = [](Bench& bench) {
+                bench.ask("arm pen");
+                bench.ask("held");
+            };
+            Bench moving;
+            guided(moving);
+            moving.guide("-8.11 315 12.05", 0ms);
+            moving.hold(300ms);
+            Assertions::require(moving.gate->moving(), "it moves");
+            moving.ask("released");
+            moving.stopped("released", "let go on its way");
+
+            Bench waits; // the line is there and was not taken: it is seen all the same
+            guided(waits);
+            waits.during.emplace("sending M895", [&waits] { waits.released = true; });
+            waits.guide("-8.11 315 12.05", 0ms);
+            waits.stopped("released", "let go just before the move");
+            Assertions::assertEqual(std::size_t{0}, waits.arm->moves());
+
+            Bench slow; // the arm does not answer: what is let go meanwhile does not wait for it
+            guided(slow);
+            slow.guide("-8.11 315 12.05", 0ms);
+            slow.arm->mute = "M895";
+            slow.during.emplace("sending M895", [&slow] { slow.released = true; });
+            slow.hold(300ms);
+            slow.stopped("released", "let go while the arm is waited for");
+
+            Bench talks; // more lines than an answer may have, one behind the other
+            guided(talks);
+            talks.guide("-8.11 315 12.05", 0ms);
+            talks.arm->mute = "M895";
+            talks.during.emplace("sending M895", [&talks] {
+                talks.released = true;
+                for (int i = 0; i < 100; ++i) {
+                    talks.arm->tell("wait");
+                }
+            });
+            talks.hold(300ms);
+            talks.stopped("released", "let go while the arm talks");
+
+            Bench rest;
+            guided(rest);
+            rest.released = true;
+            rest.wait(1s);
+            Assertions::require(!rest.gate->over(), "let go at rest, in a line that is not taken yet, it is not stopped: {}", rest.last());
+
+            for (const bool moves : {false, true}) {
+                Bench bench;
+                guided(bench);
+                if (moves) {
+                    bench.guide("-8.11 315 12.05", 0ms);
+                }
+                bench.wait(300ms);
+                Assertions::require(!bench.gate->over(), "300 ms are not too long");
+                bench.wait(50ms);
+                bench.stopped("still held", moves ? "not said while it moves" : "not said at rest, though who asks is alive");
+            }
+            Bench again; // said again after too long: the gap was one all the same
+            guided(again);
+            again.arm->now += 400ms;
+            again.ask("held");
+            again.stopped("still held", "a gap that ended");
+
+            Bench early;
+            early.ask("held");
+            Assertions::require(early.gate->over() && early.arm->sent.empty(), "held before it is armed, nothing was sent: {}", early.last());
+        })
+        .Then("it is guided for a minute in a run, all the times together", [] {
+            Bench bench;
+            bench.ask("arm pen");
+            bench.ask("held");
+            bench.hold(40s);
+            bench.ask("released");
+            bench.wait(30s);
+            Assertions::require(!bench.gate->over(), "the time it is not held is not counted: {}", bench.last());
+            bench.ask("held");
+            bench.hold(20s);
+            Assertions::require(!bench.gate->over(), "a minute: {}", bench.last());
+            bench.hold(100ms);
+            bench.stopped("60 s", "more than a minute");
+        })
+        .Execute();
+}};
+
 const speclab::Register stopsUnasked{"What moves an arm stops it when it is asked to, and unasked when anything is amiss", "mover,unit", [] {
     return speclab::Test("ARM-MOVE-003")
         .Then("asked to stop, told what it does not know, asked to arm twice, or no longer told anything for a second, it sends the stop and nothing after it", [] {
@@ -299,6 +467,17 @@ const speclab::Register stopsUnasked{"What moves an arm stops it when it is aske
             late.ask("go -8.11 315 12.05");
             late.stopped("silent for too long", "a move asked before a silence, and read after it");
             Assertions::assertEqual(std::size_t{0}, late.arm->moves());
+        })
+        .Then("asked to stop while the arm is slow to answer, it does not wait for that answer", [] {
+            Bench bench;
+            bench.ask("arm pen");
+            bench.ask("go -8.11 315 12.05");
+            bench.arm->mute = "M895";
+            bench.during.emplace("sending M895", [&bench] { bench.halt = "it was asked to"; });
+            const auto start = Mover::Clock::now();
+            bench.wait(300ms);
+            bench.stopped("asked to", "asked while the arm is waited for");
+            Assertions::require(Mover::Clock::now() - start < 300ms, "and not half a second later");
         })
         .Then("so it does when an answer is missing, or when the arm says something unasked", [] {
             Bench mute;
@@ -645,6 +824,96 @@ const speclab::Register throughAPort{"Through a serial port, the program that mo
             }
             Assertions::assertTrue(!arm.received().contains("G1"), "and never went");
             for (const int file : {asks[0], asks[1], says[0], says[1]}) {
+                ::close(file);
+            }
+        })
+        .Then("a control that is no longer said to be held stops it 300 ms after that came, though who asks is alive; one that is let go right behind a move keeps that move from being sent", [] {
+            for (const bool released : {false, true}) {
+                const Terminal arm;
+                std::array<int, 2> asks{};
+                std::array<int, 2> says{};
+                Assertions::require(::pipe2(asks.data(), O_CLOEXEC) == 0 && ::pipe2(says.data(), O_CLOEXEC) == 0, "pipes must open");
+                auto port = openPort(arm.port());
+                Assertions::require(port.has_value(), "the port must open");
+                {
+                    std::jthread program{[&] { serve(std::move(*port), asks[0], says[1]); }};
+                    const auto ask = [&](std::string_view lines) { static_cast<void>(::write(asks[1], lines.data(), lines.size())); };
+                    ask("arm pen\n");
+                    Assertions::require(arm.receives("M895\n"), "it is armed");
+                    for (int i = 0; i < 6; ++i) { // for longer than 300 ms, each line in two parts
+                        std::this_thread::sleep_for(50ms);
+                        ask("alive\nhe");
+                        std::this_thread::sleep_for(50ms);
+                        ask("ld\n");
+                    }
+                    Assertions::require(!arm.received().contains("M410"), "held, it is not stopped");
+                    const auto last = Mover::Clock::now();
+                    if (released) {
+                        ask(std::format("go 0 304 10 seen {}\nreleased\n", std::chrono::duration_cast<std::chrono::milliseconds>(last.time_since_epoch()).count()));
+                    }
+                    while (!arm.received().contains("M410\n") && Mover::Clock::now() - last < 3s) {
+                        ask("alive\n");
+                        std::this_thread::sleep_for(10ms);
+                    }
+                    const auto after = std::chrono::duration_cast<std::chrono::milliseconds>(Mover::Clock::now() - last);
+                    Assertions::require(arm.received().contains("M410\n") && after < 1s && (released || after > 200ms), "{}: it stops after {}", released ? "let go" : "no longer said", after);
+                }
+                Assertions::assertTrue(!arm.received().contains("G1"), "and never went");
+                for (const int file : {asks[0], asks[1], says[0], says[1]}) {
+                    ::close(file);
+                }
+            }
+        })
+        .Then("what is said of the control while the arm is slow to answer counts from the last look before it, and not from when it was read", [] {
+            /// A quarter of a second late the second time its sensors are asked, which is at rest, once it is armed.
+            class Slow final : public Port {
+            public:
+                Slow(std::shared_ptr<Imitated> arm, std::atomic<Mover::Clock::time_point>& slow, std::atomic<Mover::Clock::time_point>& stopped) : port_{std::move(arm)}, slow_{slow}, stopped_{stopped} {}
+                [[nodiscard]] std::expected<void, std::string> ask(Question question) override {
+                    if (question == Question::Sensors && ++asked_ == 2) {
+                        slow_ = Mover::Clock::now();
+                        std::this_thread::sleep_for(250ms);
+                    }
+                    return port_.ask(question);
+                }
+                [[nodiscard]] std::expected<void, std::string> move(const Step& step) override { return port_.move(step); }
+                [[nodiscard]] std::expected<void, std::string> stop() override {
+                    stopped_ = Mover::Clock::now();
+                    return port_.stop();
+                }
+                [[nodiscard]] std::expected<std::optional<std::string>, std::string> line(std::chrono::milliseconds patience) override { return port_.line(patience); }
+
+            private:
+                ImitatedPort port_;
+                std::atomic<Mover::Clock::time_point>& slow_;
+                std::atomic<Mover::Clock::time_point>& stopped_;
+                int asked_{0};
+            };
+            std::array<int, 2> asks{};
+            std::array<int, 2> says{};
+            Assertions::require(::pipe2(asks.data(), O_CLOEXEC) == 0 && ::pipe2(says.data(), O_CLOEXEC) == 0, "pipes must open");
+            std::atomic<Mover::Clock::time_point> slow{};
+            std::atomic<Mover::Clock::time_point> stopped{};
+            {
+                const std::jthread program{[&] { serve(std::make_unique<Slow>(std::make_shared<Imitated>(), slow, stopped), asks[0], says[1]); }};
+                const auto never = Mover::Clock::time_point{};
+                static_cast<void>(::write(asks[1], "arm pen\n", 8));
+                const auto start = Mover::Clock::now();
+                for (; slow.load() == never && Mover::Clock::now() - start < 3s; std::this_thread::sleep_for(20ms)) {
+                    static_cast<void>(::write(asks[1], "held\n", 5));
+                }
+                static_cast<void>(::write(asks[1], "held\n", 5)); // the last, while it answers
+                for (; stopped.load() == never && Mover::Clock::now() - start < 4s; std::this_thread::sleep_for(20ms)) {
+                    static_cast<void>(::write(asks[1], "alive\n", 6));
+                }
+                const auto after = std::chrono::duration_cast<std::chrono::milliseconds>(stopped.load() - slow.load());
+                Assertions::require(stopped.load() != never && after < 450ms, "it stops 300 ms after that look, and not 300 ms after the answer: {}", after);
+                ::close(asks[1]);
+            }
+            std::array<char, 16384> bytes{};
+            const auto count = ::read(says[0], bytes.data(), bytes.size());
+            Assertions::require(count > 0 && std::string_view{bytes.data(), static_cast<std::size_t>(count)}.contains("still held"), "and says why");
+            for (const int file : {asks[0], says[0], says[1]}) {
                 ::close(file);
             }
         })

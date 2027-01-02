@@ -1,7 +1,7 @@
 # ADR-028: A camera guides a real arm only while a person holds a control down, and no image means no move
 
 ## Status
-Accepted (2027-01-02), as it was proposed the same day. Nothing of it is built yet. Its acceptance lets it be built and tried on imitated devices; it is no agreement to move the arm, which the author gives beside it. It adds to points 15 and 16 of
+Accepted (2027-01-02), as it was proposed the same day. What `worldbolt-arm` holds (points 8, 9 and 12) is built; nothing asks for it yet. Its acceptance lets it be built and tried on imitated devices; it is no agreement to move the arm, which the author gives beside it. It adds to points 15 and 16 of
 [ADR-025](ADR-025-a-real-arm.md) and to what `worldbolt-arm` takes ([ADR-026](ADR-026-the-part-that-moves-an-arm.md)). It raises no limit of either.
 
 ## Context
@@ -97,5 +97,7 @@ The figures of points 2, 6, 8, 12 and 13 are choices made before any trial, and 
 - One person is the author, the operator and the reviewer.
 
 ## Verification
-Nothing yet. With the code: each line of points 6 to 14 has a scenario, on an imitated arm and a computed camera, and the lines that reach the port are compared. Faults are put in the gate on purpose, as for ADR-026. No scenario shows that a real arm stops; the
+`worldbolt-arm`: ARM-MOVE-005, on an imitated arm with its time, and ARM-MOVE-004 through a port. Its lines are `held`, said again and again, `released`, and `go X Y Z seen T`. Seven faults were put in it on purpose. One was not seen at first, a control said to be held counted from when that was read and not from when it came; the first scenario added for it did not see it either, the second does, and each is now seen.
+
+For what is not built: each line of points 6 to 14 has a scenario, on an imitated arm and a computed camera, and the lines that reach the port are compared. Faults are put in the gate on purpose, as for ADR-026. No scenario shows that a real arm stops; the
 first guided move is made by the author beside it, after a stop by release was tried on a move that a person asked.
