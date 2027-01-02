@@ -189,8 +189,12 @@ The lengths agree. **The arm did not go where the window meant it to**: each of 
 
 - *Why.* When it was armed the arm planned from X0.92 and its sensors gave X0.00: 0.92 mm, under the 1 mm beyond which it is not armed. The window took the place of the sensors, added 4 mm along one axis, and sent the arm there. An arm takes a place in its own measure: it was sent 0.92 mm aside each time, and again at the next. In the five runs before, the two were at most 0.58 mm apart at the arming, and it was not seen.
 - *Was it the camera, aslant?* The author asked. It is turned by some 5 degrees in the plane of its image, from the directions in which the cards went in the last three runs. That makes a move up seem to go to one side and a move down to the other; here the card went to the same side both times. With the 5 degrees taken out, the camera gives 0.77, 0.83, 0.77 and 0.98 mm aside where the sensors give 0.80 for the card. **The arm did go aside.**
-- *What was changed.* The window adds the 4 mm to the place the arm says that it plans from, which its program reads before each move, and asks nothing of an arm that did not say it. The sensors still judge each move, as before (points 5 and 6). `worldbolt-arm` and its limits are as they were. **No real arm was moved with it yet.**
+- *What was changed.* The window adds the 4 mm to the place the arm says that it plans from, which its program reads before each move, and asks nothing of an arm that did not say it. The sensors still judge each move, as before (points 5 and 6). `worldbolt-arm` and its limits are as they were.
 - Why the two were 0.92 mm apart that day is not known.
+
+**The same with what was changed, on 2027-01-02**, by the author beside the arm, nothing mounted, at `F300`: up three times, then down three times. When it was armed the arm planned from X2.28 Y296.68 and its sensors gave X2.74 Y297.21, 0.72 mm apart in all, so that the
+fault would have shown again. **It did not**: its sensors gave X2.74 after each of the six moves, and after the last the very place they gave at the arming. The camera measured the six, 3.84 to 3.97 mm, at most 0.14 mm from the sensors. It saw the card go 0.50 mm
+to the right in all on the way up and 0.50 mm to the left on the way down: that is what a camera turned by some 2.5 degrees sees, and no longer an arm that goes aside. Why it was 5 degrees in the runs before is not known: nobody noted whether the camera had been touched. The stop, at rest, was answered in 1.0 s, and 4 s later the sensors were 0.00 mm from where they were.
 
 **What 5 mm a second changes** *(2026-12-28)*. It was written before the runs above.
 

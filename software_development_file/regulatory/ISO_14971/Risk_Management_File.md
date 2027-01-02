@@ -136,7 +136,7 @@ Hazards that planned items will add, to be analysed when they arrive: figures co
 different precisions, a low precision that degrades a model unnoticed (ADR-006), a plan across
 several executors whose transfers cost more than they save, and a prediction that arrives late in an action loop (ADR-012);
 weights trained on acquired images that keep traces of them, and a licence of a data set carried over to weights (roadmap, tracks D and T);
-a real arm on a bench beside a person, whose hazards are listed in ADR-025: those of reading it are H-85 to H-90, those of the program that moves it H-91 to H-95. The real arm was moved by it 40 times, seven of them at 0.17 mm/s, two of them until it was stopped on its way (ADR-026).
+a real arm on a bench beside a person, whose hazards are listed in ADR-025: those of reading it are H-85 to H-90, those of the program that moves it H-91 to H-95. The real arm was moved by it 46 times, seven of them at 0.17 mm/s, two of them until it was stopped on its way (ADR-026).
 
 ### 3.1 A display that is taken for a measure
 
