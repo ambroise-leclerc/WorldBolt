@@ -1,7 +1,7 @@
 # ADR-028: A camera guides a real arm only while a person holds a control down, and no image means no move
 
 ## Status
-Proposed (2027-01-02). Nothing of it is built. Its acceptance lets it be built and tried on imitated devices; it is no agreement to move the arm, which the author gives beside it. It adds to points 15 and 16 of
+Accepted (2027-01-02), as it was proposed the same day. Nothing of it is built yet. Its acceptance lets it be built and tried on imitated devices; it is no agreement to move the arm, which the author gives beside it. It adds to points 15 and 16 of
 [ADR-025](ADR-025-a-real-arm.md) and to what `worldbolt-arm` takes ([ADR-026](ADR-026-the-part-that-moves-an-arm.md)). It raises no limit of either.
 
 ## Context

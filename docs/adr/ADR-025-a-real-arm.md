@@ -69,7 +69,7 @@ since none is known to be held by the arm.
     - the port gives an error or disappears;
     - while images guide it: no new image came within a time that is stated, the image is too old, or the target is not found in it;
     - the window is closed, the session is paused, ends or fails.
-16. **While images guide it (P6), a person holds a control down.** Released, the arm stops. A run lasts one minute at most at first.
+16. **While images guide it (P6), a person holds a control down.** Released, the arm stops. A run lasts one minute at most at first. *(added on 2027-01-02)* How, and what stops it besides, is in [ADR-028](ADR-028-a-camera-guides-a-real-arm.md): released at rest, it is sent nothing more and stays armed.
 17. **After a stop nothing starts again by itself.** Where the arm says it is may be wrong after `M410`: it is armed again only by the person, who looked at it, and it goes to the origin before anything else.
 18. **A real arm never goes on without seeing.** `--go-on-unseen` (ADR-007) is refused with it.
 
