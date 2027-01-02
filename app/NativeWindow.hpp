@@ -152,6 +152,7 @@ struct BenchControl {
     std::string value{};           ///< Of what is chosen or typed: `Scene::act` is told the new one.
     std::vector<Choice> choices{}; ///< It is chosen among these.
     bool number{false};            ///< It is typed.
+    bool held{false};              ///< It acts while it is held down: `Scene::act` is told "hold N" again and again, then "release N", N growing each time it is pressed.
 };
 
 /// A screen that takes the first window whole, for what is dangerous to mix with anything else: where one is in its steps, what to do

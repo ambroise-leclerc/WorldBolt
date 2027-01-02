@@ -314,6 +314,8 @@ build-gcc/app/worldbolt --view --read-arm /dev/ttyACM0 --arm-would-go 0,310,0
 build-gcc/app/worldbolt --view --frames 0 --read-arm /dev/ttyACM0 \
     --arm-program build-gcc/mover/worldbolt-arm --arm-record arm-run.txt \
     --arm-camera /dev/video0 --card-side 20 # a camera that measures each move, with two printed cards (ADR-027); or without it
+# With the camera, a control that you HOLD DOWN guides the arm to 50 mm above the card with a ring, and letting go stops it. No
+# real arm was guided yet (ADR-028)
 
 # The same without a terminal: adds "WorldBolt, real arm" to your applications, where you choose the arm and the camera
 # by their names; nothing is opened before you press Connect (--choose-arm, ADR-025)

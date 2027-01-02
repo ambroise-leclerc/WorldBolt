@@ -29,9 +29,21 @@ int main(int count, char** values) {
         return 2;
     }
     const auto stand = std::make_shared<test::CardsStand>();
-    // Away from the base is towards the right of the image, as a camera beside the arm sees it.
-    const std::jthread follows{[stand, record = options->armRecord](const std::stop_token& stop) {
-        std::optional<std::array<double, 2>> first;
+    // With WORLDBOLT_IMITATED_TARGET the camera is in front of the arm and the still card is a target under the one it carries, as far to
+    // +X of the place it is led to as that says, in millimetres (ADR-028). Otherwise away from the base is towards the right of the
+    // image, as a camera beside the arm sees it.
+    const char* const target = std::getenv("WORLDBOLT_IMITATED_TARGET");
+    test::Painting by{.width = 480, .height = 320, .focal = 1200.0, .noise = 2.0};
+    if (target != nullptr) {
+        by.height = 480;
+        by.focal = 1000.0;
+        stand->first = 20.0;
+        stand->firstRight = 0.0;
+        stand->stillUp = -30.0;
+        stand->stillRight = -std::atof(target); // from in front, +X is to the left
+    }
+    const std::jthread follows{[stand, front = target != nullptr, record = options->armRecord](const std::stop_token& stop) {
+        std::optional<std::array<double, 3>> first;
         std::streamoff read = 0;
         while (!stop.stop_requested()) {
             std::this_thread::sleep_for(std::chrono::milliseconds{20});
@@ -44,10 +56,10 @@ int main(int count, char** values) {
                     continue;
                 }
                 if (!first) {
-                    first = {at[1], at[2]};
+                    first = at;
                 }
-                stand->right = at[1] - (*first)[0];
-                stand->up = at[2] - (*first)[1];
+                stand->right = front ? (*first)[0] - at[0] : at[1] - (*first)[1];
+                stand->up = at[2] - (*first)[2];
             }
         }
     }};
@@ -57,6 +69,6 @@ int main(int count, char** values) {
     if (imitated != nullptr) {
         plugged.arms.push_back({imitated, "Imitated arm"});
     }
-    return app::runWindow(*options, {.opensCamera = [stand](const std::filesystem::path&) -> Result<std::shared_ptr<CameraDevice>> { return std::make_shared<test::LiveCamera>(stand); },
+    return app::runWindow(*options, {.opensCamera = [stand, by](const std::filesystem::path&) -> Result<std::shared_ptr<CameraDevice>> { return std::make_shared<test::LiveCamera>(stand, by); },
                                      .plugged = [plugged] { return plugged; }});
 }

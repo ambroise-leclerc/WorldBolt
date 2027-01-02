@@ -28,6 +28,8 @@ import worldbolt.arm;
 import worldbolt.app.arm;
 import worldbolt.app.armed;
 import worldbolt.app.cardwatch;
+import worldbolt.app.cardguide;
+import worldbolt.app.armguide;
 import worldbolt.app.armdevices;
 import worldbolt.app.realarm;
 import worldbolt.app.latentview;
@@ -79,6 +81,11 @@ int runWindow(const Options& options, const WindowDevices& devices) {
     if (!options.armProgram.empty()) {
         armedArm.emplace(options.armRecord, [program = options.armProgram, &port] { return startArmProgram(program, port.now()); });
     }
+    // Told of each image, it asks for a move while a person holds the control down (ADR-028). It outlives the cameras that tell it, that of `realArm` too.
+    std::optional<ArmGuide> guide;
+    if (armedArm) {
+        guide.emplace(*armedArm);
+    }
     std::optional<RealArm> realArm;
     if (!options.readArm.empty() || options.chooseArm) {
         std::optional<ArmPlace> toward;
@@ -99,9 +106,17 @@ int runWindow(const Options& options, const WindowDevices& devices) {
         }, armedArm ? &*armedArm : nullptr);
     }
     // It watches the arm and commands nothing (ADR-027).
+    if (guide && realArm) {
+        realArm->guidedBy(*guide);
+    }
+    const CardWatch::Sees sees = [&guide](const CardsSeen& cards, CardWatch::Clock::time_point at, double side) {
+        if (guide) {
+            guide->sees(cards, at, side);
+        }
+    };
     std::optional<CardWatch> cardWatch;
     if (!options.armCamera.empty()) {
-        cardWatch.emplace(options.armCamera.string(), options.cardSide, [&devices, device = options.armCamera] { return devices.opensCamera(device); }, *armedArm);
+        cardWatch.emplace(options.armCamera.string(), options.cardSide, [&devices, device = options.armCamera] { return devices.opensCamera(device); }, *armedArm, CardWatch::longestGap, sees);
         realArm->watchedBy(*cardWatch);
     }
     // The engine always tells what it does here: the window shows it.
@@ -124,7 +139,7 @@ int runWindow(const Options& options, const WindowDevices& devices) {
                                  port.path = chosen.arm.path;
                              }
                              return chosen.camera.path.empty() ? nullptr
-                                                               : std::make_shared<const CardWatch>(chosen.camera.path, *cardSideOf(chosen.side), [&devices, device = chosen.camera.path] { return devices.opensCamera(device); }, *armedArm);
+                                                               : std::make_shared<const CardWatch>(chosen.camera.path, *cardSideOf(chosen.side), [&devices, device = chosen.camera.path] { return devices.opensCamera(device); }, *armedArm, CardWatch::longestGap, sees);
                          },
                          choiceOf(places.of(SessionScene::chosenDevices)));
     }

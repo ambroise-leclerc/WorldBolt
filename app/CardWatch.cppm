@@ -5,7 +5,7 @@
 // Role: a camera that watches two printed cards beside a real arm, and tells of each move how far it saw the
 //       carried one go (ADR-027). It looks all the time, so that where the card was is known when a person asks
 //       for a move: nothing waits for it. It reads what the arm did and commands nothing; no image is kept but
-//       the newest, which the window shows.
+//       the newest, which the window shows. Who guides the arm (ADR-028) is told what each image showed.
 
 export module worldbolt.app.cardwatch;
 
@@ -47,6 +47,8 @@ class CardWatch {
 public:
     using Clock = std::chrono::steady_clock;
     using Opens = std::function<Result<std::shared_ptr<CameraDevice>>()>;
+    /// Told of each image, by the thread of the camera: what it shows, when it was taken, and the side of the cards.
+    using Sees = std::function<void(const CardsSeen&, Clock::time_point, double)>;
 
     /// How long the cards are looked at before a move, and after it.
     static constexpr std::chrono::milliseconds looking{1000};
@@ -70,7 +72,7 @@ public:
 
     /// `gap` is another `longestGap`, for a scenario: a machine that runs many others gives images late.
     /// `side` is that of the cards, as a person measured it on the paper. The camera is opened at once, and again when it is lost.
-    CardWatch(std::string device, double side, Opens opens, ArmedArm& arm, double gap = longestGap) : gap_{gap}, side_{side}, opens_{std::move(opens)}, arm_{arm} {
+    CardWatch(std::string device, double side, Opens opens, ArmedArm& arm, double gap = longestGap, Sees sees = {}) : gap_{gap}, side_{side}, opens_{std::move(opens)}, sees_{std::move(sees)}, arm_{arm} {
         shown_.camera = std::move(device);
         thread_ = std::jthread{[this](const std::stop_token& stop) { watch(stop); }};
     }
@@ -98,7 +100,7 @@ public:
         CardWatchShown now = shown_;
         std::erase_if(now.moves, [&](const CardMove& move) { return std::ranges::none_of(made, [&](const ArmMade& of) { return of.number == move.number; }); });
         now.measuring = std::ranges::any_of(made, [&](const ArmMade& move) {
-            return asked - move.over < longest && std::ranges::none_of(now.moves, [&](const CardMove& of) { return of.number == move.number; });
+            return !move.guided && asked - move.over < longest && std::ranges::none_of(now.moves, [&](const CardMove& of) { return of.number == move.number; });
         });
         return now;
     }
@@ -161,6 +163,9 @@ private:
             }
         }
         const Clock::time_point at{std::chrono::duration_cast<Clock::duration>(image->time)};
+        if (sees_) {
+            sees_(*cards, at, side_);
+        }
         seen_.push_back({at, *std::move(cards)});
         while (seen_.front().at < at - remembered) {
             seen_.pop_front();
@@ -182,6 +187,10 @@ private:
             if (const std::lock_guard lock{mutex_}; move.number <= told_) {
                 continue;
             }
+            if (move.guided) {
+                tell(move, {.number = move.number});
+                continue;
+            }
             const Clock::time_point end = move.over + settling + looking;
             if ((seen_.empty() || seen_.back().at < end) && Clock::now() - move.over < longest - answering) {
                 return;
@@ -197,6 +206,9 @@ private:
             return;
         }
         told_ = move.number;
+        if (move.guided) {
+            return; // the next follows too soon for a second of rest on both sides: what it came to is said by who guides
+        }
         arm_.note(move.run, found.way ? std::format("the camera saw the card go {} during the move {}, which the sensors of the arm give {:.2f} mm, {:.2f} where the card is {} to be", wayInWords(*found.way), move.number, move.far(), move.cardFar(), move.supposed ? "supposed" : "said")
                                       : std::format("the camera does not measure the move {}: {}", move.number, found.amiss));
         shown_.moves.push_back(std::move(found));
@@ -263,6 +275,7 @@ private:
     double gap_;
     double side_;
     Opens opens_;
+    Sees sees_;
     ArmedArm& arm_;
     std::deque<Seen> seen_;   ///< Of the thread alone, as the one that follows.
     std::uint64_t images_{0};

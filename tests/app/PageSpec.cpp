@@ -223,7 +223,11 @@ const speclab::Register findsItsLinkAgain{"The page of the window makes its link
             for (auto at = page.find("\"window.act\""); at != std::string::npos; at = page.find("\"window.act\"", at + 1)) {
                 ++sent;
             }
-            Assertions::assertEqual(1U, sent);
+            Assertions::assertEqual(2U, sent); // the other is that of a control that is held, which is said again and again, and no more once a call failed
+            const auto said = page.find("await call(\"window.act\", id, `hold ${press}`)");
+            Assertions::require(said != std::string::npos, "it is the one that is held");
+            const std::string failed = page.substr(page.find("} catch {", said), 120);
+            Assertions::assertTrue(failed.contains("lets();") && failed.contains("return;"), "the link lost, it is let go");
             Assertions::assertTrue(!page.contains("answered(\"window.act\"") && page.contains("Whether this was done is not known"), "a control is sent once, and what is not known is said");
 
             // The page of the browser asks for its link in the same way, and waits instead of going on by itself.
@@ -244,11 +248,20 @@ const speclab::Register watchesAnArmedArm{"The page of the window says that it i
             const std::string page{std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
             Assertions::assertTrue(page.contains("await Promise.race([call(\"window.guarded\", which)") && page.contains("setTimeout(watch, guarded ? 200 : 500);") && !page.contains("setInterval") && !page.contains("new Worker"),
                                    "it is asked by the page itself, once at a time");
-            const auto key = page.find("addEventListener(\"keydown\"");
-            Assertions::require(key != std::string::npos && page.find("addEventListener(\"keydown\"", key + 1) == std::string::npos, "the page takes one key, in one place");
+            const auto key = page.find("    addEventListener(\"keydown\"");
+            Assertions::require(key != std::string::npos && page.find("    addEventListener(\"keydown\"", key + 1) == std::string::npos, "the page takes one key, in one place");
             const std::string taken = page.substr(key, page.find("}, true);", key) + 9 - key);
             Assertions::require(taken.contains("guarded[4] !== \"1\" || event.key !== \"Escape\"") && taken.contains("event.stopImmediatePropagation();") && taken.contains("if (!event.repeat) release();"), "it is Escape, before all else: {}", taken);
             Assertions::assertTrue(page.contains("guardStop.addEventListener(\"click\", release);") && page.contains("guardWords.textContent = guarded[3];"), "the button does the same");
+            // The space bar is of one button, when it has the focus: it is held as the pointer holds it.
+            const auto hold = page.find("const holdable = (button, id) =>");
+            Assertions::require(hold != std::string::npos, "a control can be held");
+            const std::string held = page.substr(hold, page.find("const showBench", hold) - hold);
+            for (const std::string_view lets : {"\"pointerup\"", "\"pointercancel\"", "\"lostpointercapture\"", "\"blur\", \"contextmenu\"]) button", "addEventListener(\"blur\", lets)", "addEventListener(\"pagehide\", lets)", "if (document.hidden) lets();", "\"keyup\""}) {
+                Assertions::require(held.contains(lets), "{} lets it go", lets);
+            }
+            Assertions::assertTrue(held.contains("while (mine === press) {") && held.contains("await call(\"window.act\", id, `hold ${press}`)") && held.contains("pressed = Math.max(pressed + 1, Date.now());") && held.contains("if (!event.repeat) press();"),
+                                   "it is said again only once the last was answered, with a number that grows each time it is pressed");
             Assertions::assertTrue(page.contains("if (note.textContent !== small) note.textContent = small;"), "the heading of a view follows what the view is: it said that an arm that moved was not armed");
         })
         .Execute();

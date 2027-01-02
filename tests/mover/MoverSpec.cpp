@@ -320,6 +320,33 @@ const speclab::Register whileItIsGuided{"While a camera guides the arm, what mov
             bench.guide("-8.11 315 12.05", 250ms);
             Assertions::require(bench.gate->moving() && bench.arm->moves() == 3, "held again, an image just young enough: {}", bench.last());
         })
+        .Then("a move that a person asks by holding the control has no image, and is held as the others are", [] {
+            Bench bench;
+            bench.ask("arm pen");
+            bench.ask("go -8.11 315 12.05 by hand");
+            Assertions::require(bench.last().starts_with("refused") && bench.last().contains("not held") && bench.arm->moves() == 0, "not while it is not held: {}", bench.last());
+            bench.ask("held");
+            bench.ask("go -8.11 321 12.05 by hand");
+            Assertions::require(bench.last().starts_with("refused") && bench.arm->moves() == 0, "no limit is raised: {}", bench.last());
+            bench.ask("go -8.11 315 12.05 by hand");
+            Assertions::require(bench.gate->moving() && bench.arm->moves() == 1, "held, it goes: {}", bench.last());
+            bench.ask("released");
+            bench.stopped("released", "let go on its way");
+
+            Bench early;
+            early.ask("arm pen");
+            early.ask("held");
+            early.during.emplace("sending M895", [&early] { early.released = true; });
+            early.ask("go -8.11 315 12.05 by hand");
+            early.stopped("released", "let go while it is prepared");
+            Assertions::assertEqual(std::size_t{0}, early.arm->moves());
+
+            Bench both;
+            both.ask("arm pen");
+            both.ask("held");
+            both.ask("go -8.11 315 12.05 seen 1 by hand");
+            Assertions::require(both.gate->over() && both.arm->moves() == 0, "one or the other: {}", both.last());
+        })
         .Then("an image that is too old, or not taken yet, moves nothing, and neither does one that gets too old while the arm answers", [] {
             for (const std::chrono::milliseconds ago : {251ms, 10000ms, -50ms}) {
                 Bench bench;

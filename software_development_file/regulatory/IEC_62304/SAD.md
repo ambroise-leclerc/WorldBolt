@@ -21,6 +21,7 @@ flowchart TB
         armed["worldbolt.app.armed"]
         cardwatch["worldbolt.app.cardwatch"]
         cardguide["worldbolt.app.cardguide"]
+        armguide["worldbolt.app.armguide"]
         armdevices["worldbolt.app.armdevices"]
         machineview["worldbolt.app.machineview"]
         sessionscene["SessionScene.hpp"]
@@ -54,6 +55,10 @@ flowchart TB
     armed --> arm
     realarm --> cardwatch
     realarm --> armdevices
+    realarm --> armguide
+    armguide --> cardguide
+    armguide --> cardwatch
+    armguide --> armed
     cardwatch --> armed
     armed -. "starts, and asks by two files (Class B)" .-> mover["worldbolt-arm"]
     realarm --> devices
@@ -157,6 +162,7 @@ flowchart TB
 | `worldbolt.app.armed` | What the window does with the program that moves a real arm: starts it when a person arms the arm, asks it one move at a time, passes on that the window is alive, asks for the stop, keeps everything it says. It is in Class A and holds no limit: that program checks again what it is asked, and stops when it hears nothing | core, arm; `worldbolt-arm`, started as a process |
 | `worldbolt.app.cardwatch` | A camera that watches two cards beside a real arm, on a thread of its own: reads what moves were made and tells what it saw of each. It commands nothing | core, sources.camera, card, app.card, app.armed |
 | `worldbolt.app.cardguide` | How the directions of a real arm lie in the image of a camera, and which move brings its card above a printed target (ADR-028). It computes only, and reaches no arm and no camera | core, card |
+| `worldbolt.app.armguide` | Leads a real arm above a printed target while a person holds a control down (ADR-028): told of each image and that the control is held, it asks for one move at a time and stops the arm. It has no thread and no timer | core, card, arm, armed, cardwatch, cardguide |
 | `worldbolt.app.armdevices` | Which arms and cameras are plugged in, by the names that the system has read, and what a person chooses of these. It opens no device | core, sources.camera |
 | `worldbolt.app.realarm` | A real arm in the window: its readings, on a thread of their own, and its view, armed or not. It is no part of the session, which does not know it | core, arm, compute, app.arm, armed, shown, devices |
 | `worldbolt.app.experiment` | An experiment as data: what defines a session as options of the command line, its file, the digests of what it reads and what it measured; a session run again from it | core, sinks, compute (sha256, splitplan), options |

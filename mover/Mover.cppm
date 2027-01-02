@@ -185,7 +185,8 @@ public:
 ///     alive         nothing, but that the program that asks is there
 ///     held          a person holds down the control of the guide: the arm is guided from the first on, and has to be told again and again
 ///     released      they let it go: an arm that moves is stopped, one at rest stays armed and is no longer guided
-///     go X Y Z seen T   one move while the arm is guided, and no other then: T is when its image was taken, in milliseconds of the steady clock
+///     go X Y Z by hand  one move while the control is held, that the person who holds it asks: no image chose it
+///     go X Y Z seen T   one move while the arm is guided, and no other then but the one before: T is when its image was taken, in milliseconds of the steady clock
 ///     stop          stops
 ///
 /// Any other line stops too. After a stop nothing is ever sent again: another gate has to be made, and armed by the person.
@@ -226,7 +227,7 @@ public:
             release();
         } else if (const auto asked = moveAsked(line)) {
             preparing_ = true;
-            go(asked->first, asked->second);
+            go(*asked);
             preparing_ = false;
         } else {
             stop("what it was told is not understood");
@@ -407,9 +408,19 @@ private:
         return made;
     }
 
-    /// A move that is asked, and when its image was taken if it says so.
-    [[nodiscard]] static std::optional<std::pair<Place, std::optional<Clock::time_point>>> moveAsked(std::string_view line) {
+    /// A move that is asked, and when its image was taken or that a person asks it while they hold the control, if it says so.
+    struct Asked {
+        Place to;
         std::optional<Clock::time_point> seen;
+        bool byHand{false};
+    };
+    [[nodiscard]] static std::optional<Asked> moveAsked(std::string_view line) {
+        std::optional<Clock::time_point> seen;
+        constexpr std::string_view hand = " by hand";
+        const bool byHand = line.ends_with(hand);
+        if (byHand) {
+            line.remove_suffix(hand.size());
+        }
         if (const std::size_t at = line.find(" seen "); at != std::string_view::npos) {
             const std::string_view when = line.substr(at + 6);
             std::int64_t count = 0;
@@ -422,7 +433,7 @@ private:
             line = line.substr(0, at);
         }
         const auto to = placeAsked(line);
-        return to ? std::optional{std::pair{*to, seen}} : std::nullopt;
+        return to && !(byHand && seen) ? std::optional{Asked{.to = *to, .seen = seen, .byHand = byHand}} : std::nullopt;
     }
 
     [[nodiscard]] static std::optional<Place> placeAsked(std::string_view line) {
@@ -520,13 +531,14 @@ private:
         tell(std::format("armed X{:.2f} Y{:.2f} Z{:.2f}, {:.2f} mm from the place it plans from", at_.x, at_.y, at_.z, apart(*told, at_)));
     }
 
-    void go(const Place& to, const std::optional<Clock::time_point>& image) {
+    void go(const Asked& asked) {
+        const auto& [to, image, byHand] = asked;
         if (!armed_ || step_) {
             tell(step_ ? "refused: the last move is not over" : "refused: the arm is not armed");
             return;
         }
-        if (since_.has_value() != image.has_value()) {
-            tell(since_ ? "refused: the arm is guided, and this move does not say when its image was taken" : "refused: this move has an image, and the control is not held");
+        if (since_.has_value() != (image.has_value() || byHand)) {
+            tell(since_ ? "refused: the arm is guided, and this move does not say when its image was taken" : byHand ? "refused: this move is of a control that is held, and it is not held" : "refused: this move has an image, and the control is not held");
             return;
         }
         if (!fresh(image)) {
