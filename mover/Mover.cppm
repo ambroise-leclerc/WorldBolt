@@ -680,6 +680,9 @@ private:
             if (said != "wait") {
                 lines.push_back(said);
             }
+            if (halted()) { // lines that come one behind the other do not hide it either
+                return std::nullopt;
+            }
         }
         stop(std::format("the arm does not end its answer to {}", words));
         return std::nullopt;

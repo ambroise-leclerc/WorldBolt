@@ -382,6 +382,19 @@ const speclab::Register whileItIsGuided{"While a camera guides the arm, what mov
             slow.hold(300ms);
             slow.stopped("released", "let go while the arm is waited for");
 
+            Bench talks; // more lines than an answer may have, one behind the other
+            guided(talks);
+            talks.guide("-8.11 315 12.05", 0ms);
+            talks.arm->mute = "M895";
+            talks.during.emplace("sending M895", [&talks] {
+                talks.released = true;
+                for (int i = 0; i < 100; ++i) {
+                    talks.arm->tell("wait");
+                }
+            });
+            talks.hold(300ms);
+            talks.stopped("released", "let go while the arm talks");
+
             Bench rest;
             guided(rest);
             rest.released = true;
