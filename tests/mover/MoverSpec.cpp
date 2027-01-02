@@ -334,6 +334,18 @@ const speclab::Register whileItIsGuided{"While a camera guides the arm, what mov
             slow.during.emplace("sending M895", [&slow] { slow.arm->now += 100ms; });
             slow.guide("-8.11 315 12.05", 200ms);
             Assertions::require(slow.last().starts_with("refused: the image") && slow.arm->moves() == 0, "{}", slow.last());
+            Bench nearly; // by less than what is written of it
+            nearly.ask("arm pen");
+            nearly.ask("held");
+            nearly.arm->now += 900us;
+            nearly.ask(std::format("go -8.11 315 12.05 seen {}", std::chrono::floor<std::chrono::milliseconds>(nearly.arm->now.time_since_epoch()).count() - 250));
+            Assertions::require(nearly.last().starts_with("refused: the image") && nearly.arm->moves() == 0, "250.9 ms: {}", nearly.last());
+            Bench late; // while it says what it is about to send
+            late.ask("arm pen");
+            late.ask("held");
+            late.during.emplace("sending G1", [&late] { late.arm->now += 100ms; });
+            late.guide("-8.11 315 12.05", 200ms);
+            Assertions::require(late.last().starts_with("refused: the image") && late.arm->moves() == 0, "{}", late.last());
             for (const std::string_view line : {"go -8.11 315 12.05 seen", "go -8.11 315 12.05 seen ", "go -8.11 315 12.05 seen now", "go -8.11 315 12.05 seen 12.5", "go -8.11 315 12.05 seen -1", "go -8.11 315 12.05 seen 99999999999999999", "go -8.11 315 12.05 seen 1 seen 1"}) {
                 Bench bench;
                 bench.ask("arm pen");

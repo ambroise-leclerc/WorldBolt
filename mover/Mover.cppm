@@ -376,11 +376,11 @@ private:
         if (!seen) {
             return true;
         }
-        const auto old = std::chrono::duration_cast<std::chrono::milliseconds>(now_() - *seen);
-        if (*seen <= now_() && old <= Limits::seen) {
+        const auto old = now_() - *seen;
+        if (old >= Clock::duration::zero() && old <= Limits::seen) {
             return true;
         }
-        tell(std::format("refused: the image of this move is {} ms old, and at most {} are allowed", old.count(), Limits::seen.count()));
+        tell(std::format("refused: the image of this move is {:.1f} ms old, and at most {} are allowed", std::chrono::duration<double, std::milli>{old}.count(), Limits::seen.count()));
         return false;
     }
 
@@ -569,7 +569,7 @@ private:
             return;
         }
         tell("sending " + step->words());
-        if (halted()) { // the last thing that is looked at before a move
+        if (halted() || !fresh(image)) { // the last things that are looked at before a move; refused here, it was not sent
             return;
         }
         left_ = now_();
