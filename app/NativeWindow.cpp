@@ -175,7 +175,7 @@ std::string lines(const Bench& bench) {
         text += "S\t" + plain(step) + '\n';
     }
     for (const BenchControl& control : bench.controls) {
-        text += std::format("C\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n", plain(control.id), plain(control.place), folded(control.label), control.enabled ? 1 : 0, control.check ? 1 : 0, control.ticked ? 1 : 0, plain(control.value), control.number ? 1 : 0, lines(control.choices));
+        text += std::format("C\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n", plain(control.id), plain(control.place), folded(control.label), control.enabled ? 1 : 0, control.check ? 1 : 0, control.ticked ? 1 : 0, plain(control.value), control.number ? 1 : 0, lines(control.choices), control.held ? 1 : 0);
     }
     std::istringstream captions{lines(bench.captions)};
     for (std::string caption; std::getline(captions, caption);) {

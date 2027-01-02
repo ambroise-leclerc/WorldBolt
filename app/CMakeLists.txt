@@ -25,6 +25,7 @@ target_sources(worldbolt_app_support
             Armed.cppm
             CardWatch.cppm
             CardGuide.cppm
+            ArmGuide.cppm
             ArmDevices.cppm
             RealArm.cppm
             LatentView.cppm

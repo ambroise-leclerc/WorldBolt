@@ -21,6 +21,8 @@ import worldbolt.compute.vulkan.backend;
 import worldbolt.app.arm;
 import worldbolt.app.armed;
 import worldbolt.app.cardwatch;
+import worldbolt.app.cardguide;
+import worldbolt.app.armguide;
 import worldbolt.app.armdevices;
 import worldbolt.card;
 import worldbolt.app.shown;
@@ -56,6 +58,9 @@ struct RealArmShown {
     std::optional<double> looksIn{};   ///< It was stopped, and is asked where it is, by itself, in so many seconds.
     std::string after{};               ///< What that reading found, in words, or nothing.
     std::vector<ArmMade> made{};       ///< The moves of its last run.
+    std::optional<GuideShown> guide{};      ///< What leads it to a target, when a camera watches it (ADR-028),
+    std::string guideLacks{};               ///< what has to be before it can, or nothing,
+    std::string_view guideLearns{};         ///< and the move by which it learns, when that is what it lacks.
     std::optional<CardWatchShown> camera{}; ///< The camera that watches it, when one was named.
     std::optional<ArmChoosing> choosing{}; ///< It is still to be chosen: nothing is opened.
     bool fromList{false};                  ///< It is chosen in the window, and not on the command line.
@@ -90,6 +95,30 @@ public:
 
     /// A camera that watches it, told before anything is shown of it.
     void watchedBy(const CardWatch& camera) { camera_ = std::shared_ptr<const CardWatch>{std::shared_ptr<void>{}, &camera}; }
+
+    /// What may guide it, told before anything is shown of it. The camera tells it of each image.
+    void guidedBy(ArmGuide& guide) { guide_ = &guide; }
+
+    /// A person holds down the control of the guide: said several times a second by the page. Each time it is pressed has a number, larger than the one
+    /// before: what is said of one that was let go, and comes late, guides nothing.
+    [[nodiscard]] Result<void> hold(std::uint64_t press) {
+        const std::lock_guard holding{holding_};
+        if (guide_ == nullptr || press <= let_) {
+            return fail(ErrorCode::InvalidArgument, guide_ == nullptr ? "nothing guides this arm" : "the control was let go");
+        }
+        auto held = holdsOrTeaches();
+        if (!held) {
+            let_ = press; // it is pressed again to begin again
+        }
+        return held;
+    }
+    void letGoOfGuide(std::uint64_t press) {
+        const std::lock_guard holding{holding_};
+        let_ = std::max(let_, press);
+        if (guide_ != nullptr) {
+            guide_->lets();
+        }
+    }
 
     /// Gives what is plugged in.
     using Lists = std::function<PluggedDevices()>;
@@ -279,6 +308,29 @@ public:
     }
 
 private:
+    /// Guides, once the moves of the run taught the directions of the arm in the image. Until then, what is held is a move that teaches them.
+    [[nodiscard]] Result<void> holdsOrTeaches() {
+        if (guide_->shown().held) {
+            return guide_->holds(fail(ErrorCode::InvalidArgument, "it is held already"));
+        }
+        std::shared_ptr<const CardWatch> camera;
+        {
+            const std::lock_guard lock{mutex_};
+            camera = camera_;
+        }
+        if (camera == nullptr || armed_ == nullptr) {
+            return fail(ErrorCode::InvalidArgument, "no camera watches the arm");
+        }
+        const CardWatchShown seen = camera->shown();
+        if (seen.measuring) {
+            return fail(ErrorCode::InvalidArgument, "the camera still measures the last move");
+        }
+        const GuideTaught taught = taughtBy(armed_->made(), seen.moves);
+        const ArmedShown arm = armed_->shown();
+        const std::string_view way = arm.place ? toTeach(taught, *arm.place) : std::string_view{};
+        return way.empty() ? guide_->holds(directionsFrom(taught)) : guide_->teaches(way);
+    }
+
     [[nodiscard]] bool due(const ArmedShown& run) const { return !run.live() && !run.cutPower && run.left && run.runs != looked_; }
 
     /// `run` is the one after which the arm is looked at, or nothing when a person asks.
@@ -342,6 +394,13 @@ public:
         }
         if (camera_ != nullptr) {
             now.camera = camera_->shown();
+            if (guide_ != nullptr && now.armed) {
+                now.guide = guide_->shown();
+                const GuideTaught taught = taughtBy(now.made, now.camera->moves);
+                const auto directions = directionsFrom(taught);
+                now.guideLearns = now.armed->place ? toTeach(taught, *now.armed->place) : std::string_view{};
+                now.guideLacks = !directions ? directions.error().message : !now.camera->both() ? "both cards have to be seen" : "";
+            }
         }
         if (now.last) {
             now.secondsAgo = std::chrono::duration<double>(std::chrono::steady_clock::now() - since_).count();
@@ -352,6 +411,9 @@ public:
 private:
     Opens opens_;
     ArmedArm* armed_;
+    ArmGuide* guide_{nullptr};
+    std::mutex holding_;
+    std::uint64_t let_{0};           ///< The last time the control was pressed that is over. Under `holding_`.
     std::shared_ptr<const CardWatch> camera_; ///< Under the mutex.
     Lists lists_;                    ///< Under `asking_`, as the three that follow.
     Connects connects_;
@@ -469,6 +531,7 @@ struct ArmBenchControl {
     std::string value{}; ///< Of what is chosen among `choices`, or typed.
     std::vector<std::pair<std::string, std::string>> choices{}; ///< Each with the words that stand for it.
     bool number{false}; ///< It is typed, a number.
+    bool held{false};   ///< It acts for as long as it is held down.
 };
 
 /// The screen from which a real arm is armed and moved: one step at a time, and what to do now.
@@ -543,7 +606,8 @@ inline constexpr std::array<ArmWayNamed, 6> armWaysNamed{{{"up", "Up", 'Z'}, {"d
     for (const ArmMade& move : arm.made | std::views::reverse | std::views::take(3)) {
         const CardMove* const seen = seenOf(arm, move.number);
         const bool saw = seen != nullptr && seen->way;
-        bench.moves.push_back({std::string{std::ranges::find(armWaysNamed, move.way, &ArmWayNamed::id)->label}, told(move.wanted()), told(move.far()), told(move.cardFar()), saw ? told(seen->way->far()) : "-",
+        const auto named = std::ranges::find(armWaysNamed, move.way, &ArmWayNamed::id);
+        bench.moves.push_back({std::string{named == armWaysNamed.end() ? "Guided" : named->label}, told(move.wanted()), told(move.far()), told(move.cardFar()), saw ? told(seen->way->far()) : "-",
                                saw ? told(std::abs(seen->way->far() - move.cardFar())) : "-"});
     }
     bench.live = armed.live();
@@ -555,7 +619,12 @@ inline constexpr std::array<ArmWayNamed, 6> armWaysNamed{{{"up", "Up", 'Z'}, {"d
             shows(*armed.place);
             bench.place = armed.is == ArmedIs::Moving ? "By its sensors: up to 2 mm off its target at the end." : "By its sensors.";
         }
-        if (arm.camera && !arm.made.empty() && armed.is == ArmedIs::Armed) {
+        const bool guided = arm.guide && arm.guide->held;
+        const bool teaching = guided && arm.guide->teaching;
+        if (arm.guide && !teaching && (guided || (!arm.made.empty() && arm.made.back().guided))) {
+            bench.axes = {{"Left to go", arm.guide->left ? told(*arm.guide->left) : "-"}};
+            bench.place = guided && !arm.guide->done ? std::format("By the newest image. {} move{} so far.", arm.guide->moves, arm.guide->moves == 1 ? "" : "s") : arm.guide->said + ".";
+        } else if (arm.camera && !arm.made.empty() && armed.is == ArmedIs::Armed) {
             // What was asked, what the arm says and what the camera saw, side by side: the figures of its place are beside its moves.
             const auto& [way, wanted, far, card, saw, between] = bench.moves.front();
             const CardMove* const seen = seenOf(arm, arm.made.back().number);
@@ -575,15 +644,32 @@ inline constexpr std::array<ArmWayNamed, 6> armWaysNamed{{{"up", "Up", 'Z'}, {"d
         case ArmedIs::Stopping: bench.told = "It is being stopped. Wait: this screen will say whether the arm answered."; break;
         default: bench.told = measuring ? "The arm arrived. The camera measures how far it went." : arm.camera ? "A hand on the power switch: ask one move. The camera measures it by itself." : last + std::format("A hand on the power switch: ask one move, and wait until it is over, about {:.0f} s.", seconds);
         }
+        if (teaching) {
+            bench.told = armed.is == ArmedIs::Moving ? "Let go on the way to stop it: the arm is then no longer armed." : "The arm arrived. Let go.";
+        } else if (guided) {
+            bench.told = arm.guide->done ? "Let go. The target can then be moved, the control released." : "The camera guides the arm. Let go to stop it. Nobody near the target.";
+        }
         if (armed.place) {
             for (const ArmWay& way : waysFrom(armed.toward.value_or(*armed.place))) {
                 const ArmWayNamed& named = *std::ranges::find(armWaysNamed, way.id, &ArmWayNamed::id);
                 const double end = named.axis == 'X' ? way.to.x : named.axis == 'Y' ? way.to.y : way.to.z;
                 bench.controls.push_back({.id = std::format("realarm:go:{}", way.id), .place = std::string{way.id}, .label = std::format("{}\nto {}{:.2f}", named.label, named.axis, end),
-                                          .enabled = armed.is == ArmedIs::Armed && !armed.fresh && way.offered && !measuring});
+                                          .enabled = armed.is == ArmedIs::Armed && !armed.fresh && way.offered && !measuring && !guided});
+            }
+            if (arm.guide) {
+                // It stays as it is while it is held: a button that is put out lets go of the pointer.
+                const auto learns = std::ranges::find(armWaysNamed, arm.guideLearns, &ArmWayNamed::id);
+                const bool teaches = learns != armWaysNamed.end();
+                const auto ways = waysFrom(*armed.place);
+                const auto way = std::ranges::find(ways, arm.guideLearns, &ArmWay::id);
+                const bool ready = armed.is == ArmedIs::Armed && !armed.fresh && !measuring && (teaches ? way != ways.end() && way->offered : arm.guideLacks.empty());
+                const std::string what = teaches ? std::format("Hold to teach the guide: {}\n", learns->label) : std::string{"Hold to guide to the target\n"};
+                bench.controls.push_back({.id = "realarm:guide", .place = "hold", .label = guided ? std::string{teaching ? "Held: let go to stop\n" : "Guided: let go to stop\n"} + "Stops the arm if it moves."
+                                                                                                         : what + (measuring ? "The camera measures." : teaches ? "One move. Let go on the way: it stops." : arm.guideLacks.empty() ? "Hands away from the target." : "Not yet: " + arm.guideLacks + "."),
+                                          .enabled = ready || guided, .held = true});
             }
             bench.each = std::format("{:.0f} mm\neach", armWayMillimetres);
-            if (armed.toward && armed.from) {
+            if (armed.toward && armed.from && !guided) { // a control that is held stays where it is: no bar comes above it
                 // What its sensors say it made, along the way that was asked: an arm that goes aside, or back, has made none of it by that. The two are
                 // not of one measure: what it is sent to is of the place it plans from, and its sensors are up to 1 mm from that one, with 1 mm more at its end (ADR-026). A move
                 // that is over may therefore have filled less than the bar, or have filled it before: that it is over is said by its program.

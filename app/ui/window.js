@@ -187,6 +187,9 @@
         .bench .way > .bar > div { height: 100%; border-radius: 4px; background: var(--warn); }
         .bench .checks { display: flex; flex-direction: column; gap: 10px; }
         .bench .checks:not(:empty) { flex: 1; }
+        .bench .checks.brief { flex: none; }
+        .bench .does .checks.brief button.main { min-height: 72px; margin-top: 0; }
+        .bench .does button.held { background: var(--armed) !important; touch-action: none; }
         .bench button { font-size: 15px; min-height: 44px; border-radius: 12px; border: 1px solid var(--press-rim); background: var(--press); color: var(--text); white-space: pre-line; }
         .bench > footer button { padding: 0 20px; }
         .bench button:hover:not(:disabled) { background: var(--press-hover); }
@@ -576,6 +579,51 @@
     };
     new ResizeObserver(tellBench).observe(benchStage);
     addEventListener("resize", tellBench);
+    // What acts while it is held down, by the pointer or by the space bar: the program is told so every tenth of a second, and nothing else
+    // tells it. Whatever takes the pointer, the focus or the page away lets go. Each time it is pressed has a larger number: what comes late of
+    // one that was let go is known as such.
+    let pressed = 0;
+    const holdable = (button, id) => {
+        let mine = 0;
+        const lets = () => {
+            if (mine === 0) return;
+            const over = mine;
+            mine = 0;
+            button.classList.remove("held");
+            act(id, `release ${over}`);
+        };
+        const holds = async (press) => {
+            while (mine === press) {
+                try {
+                    const [done, why] = await call("window.act", id, `hold ${press}`);
+                    if (!done) {
+                        if (mine === press) lets();
+                        benchSaid.textContent = why;
+                        return;
+                    }
+                } catch {
+                    if (mine === press) lets();
+                    return;
+                }
+                await new Promise((next) => setTimeout(next, 100));
+            }
+        };
+        const press = () => {
+            if (mine !== 0 || button.disabled) return;
+            pressed = Math.max(pressed + 1, Date.now());
+            mine = pressed;
+            benchSaid.textContent = "";
+            button.classList.add("held");
+            holds(mine);
+        };
+        button.addEventListener("pointerdown", (event) => { if (event.button === 0) { button.setPointerCapture(event.pointerId); press(); } });
+        for (const end of ["pointerup", "pointercancel", "lostpointercapture", "blur", "contextmenu"]) button.addEventListener(end, lets);
+        button.addEventListener("keydown", (event) => { if (event.key === " ") { event.preventDefault(); if (!event.repeat) press(); } });
+        button.addEventListener("keyup", (event) => { if (event.key === " ") { event.preventDefault(); lets(); } });
+        addEventListener("blur", lets);
+        addEventListener("pagehide", lets);
+        document.addEventListener("visibilitychange", () => { if (document.hidden) lets(); });
+    };
     const showBench = (text) => {
         const given = fields(text);
         bench.hidden = given.length === 0;
@@ -621,7 +669,7 @@
         for (const [id, node] of benchControls) {
             if (!controls.some(([is]) => is === id)) { node.remove(); benchControls.delete(id); }
         }
-        for (const [id, place, label, enabled, check, ticked, value, number, choices] of controls) {
+        for (const [id, place, label, enabled, check, ticked, value, number, choices, held] of controls) {
             const chosen = number === "1" || choices !== "";
             let node = benchControls.get(id);
             if (!node) {
@@ -635,11 +683,11 @@
                     node = element("label", { className: "choose" }, element("span"), field);
                 } else {
                     node = element("button", { type: "button" });
-                    node.addEventListener("click", () => act(id, ""));
+                    if (held === "1") holdable(node, id); else node.addEventListener("click", () => act(id, ""));
                 }
                 benchControls.set(id, node);
             }
-            const holder = place === "leave" ? benchLeave : place === "main" || place === "again" || place === "check" || place === "choose" ? benchChecks : benchMoves;
+            const holder = place === "leave" ? benchLeave : place === "main" || place === "again" || place === "check" || place === "choose" || place === "hold" ? benchChecks : benchMoves;
             if (node.parentElement !== holder) holder.append(node);
             node.style.gridArea = holder === benchMoves ? place : "";
             if (holder === benchMoves) node.className = place;
@@ -663,7 +711,7 @@
                 field.disabled = enabled !== "1";
             } else {
                 write(node, words);
-                node.classList.toggle("main", place === "main");
+                node.classList.toggle("main", place === "main" || place === "hold");
                 node.disabled = enabled !== "1";
             }
         }
@@ -671,6 +719,7 @@
         const wanted = controls.map(([id]) => benchControls.get(id)).filter((node) => node.parentElement === benchChecks);
         if (wanted.some((node, index) => benchChecks.children[index] !== node)) benchChecks.append(...wanted);
         benchMoves.hidden = benchMoves.children.length < 2;
+        benchChecks.classList.toggle("brief", !benchMoves.hidden); // the moves keep the height their words need
         if (over) writeWords(benchStage, of("W"));
         // Beside the scene the words of the drawing cannot be on it: they are listed, in sight, before what is folded.
         const listed = over ? [] : of("W").map(([words]) => { const [first, ...rest] = words.split("\u001f"); return [first, rest.join("; ")]; });

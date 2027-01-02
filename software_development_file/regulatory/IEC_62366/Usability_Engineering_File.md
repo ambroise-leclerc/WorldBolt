@@ -206,6 +206,7 @@ Three ways, and no other:
 | The colours of the page: the contrast of its words | APP-PAGE-001, a computation on the colours of the style | Captures looked at | 2026-12-25 |
 | The statement of status, the origin of the data and the limits of the weights on every window | APP-WINDOW-001 for the origin the scene states, APP-WINDOW-009 for the limits | Looked at on captures | not recorded |
 | The page served to a browser | none | Opened in one browser (Firefox, headless) at one window size | not recorded |
+| The control that is held to guide the arm | APP-GUIDE-006, REQ-UI-51 | Captures at 1280 by 800, in a GNOME Shell without a screen, with **an imitated arm** and a painted camera: the two moves that teach it, the guide to a target 8 mm aside, and a press of about 90 ms, which stopped the arm. The control first moved down under the pointer when the bar of a move came above it, and the words of the moves were cut: no bar comes while it is held. What was left went away when it was let go: it stays. Not shown to the author yet, and not used beside the arm | 2027-01-02 |
 
 What the roadmap asks of the application, that someone who has never seen the workshop follows
 one experiment from disk to arm with no other help, was not tried.

@@ -538,7 +538,7 @@ public:
             bench.steps.front() = "Connect";
         }
         for (ArmBenchControl& control : now.controls) {
-            bench.controls.push_back({.id = std::move(control.id), .place = std::move(control.place), .label = std::move(control.label), .enabled = control.enabled, .check = control.check, .ticked = control.ticked, .value = std::move(control.value), .number = control.number});
+            bench.controls.push_back({.id = std::move(control.id), .place = std::move(control.place), .label = std::move(control.label), .enabled = control.enabled, .check = control.check, .ticked = control.ticked, .value = std::move(control.value), .number = control.number, .held = control.held});
             for (auto& [value, words] : control.choices) {
                 bench.controls.back().choices.push_back({.value = std::move(value), .label = std::move(words)});
             }
@@ -1343,6 +1343,19 @@ private:
                 }
             }
             return realArm_->arm();
+        }
+        if (id == "realarm:guide") {
+            const bool lets = value.starts_with("release ");
+            std::uint64_t press = 0;
+            const std::string_view number = std::string_view{value}.substr(std::min(value.size(), lets ? std::size_t{8} : std::size_t{5}));
+            if (const auto [end, wrong] = std::from_chars(number.data(), number.data() + number.size(), press); (!lets && !value.starts_with("hold ")) || wrong != std::errc{} || end != number.data() + number.size()) {
+                return fail(ErrorCode::InvalidArgument, "the control of the guide is held or let go");
+            }
+            if (lets) {
+                realArm_->letGoOfGuide(press);
+                return {};
+            }
+            return realArm_->hold(press);
         }
         constexpr std::string_view go = "realarm:go:";
         if (const RealArmShown shown = realArm_->shown(); id.starts_with(go) && shown.camera && shown.camera->measuring) {

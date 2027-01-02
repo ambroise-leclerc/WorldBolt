@@ -73,6 +73,7 @@ struct ArmedShown {
     std::string last{};               ///< What the last move came to, or why it was refused.
     std::string stopped{};            ///< Why the last run ended, in the words of the program.
     bool cutPower{false};             ///< That the arm stopped is not known: the person has to cut its power.
+    bool guided{false};               ///< A person holds the control of the guide down (ADR-028).
     bool fresh{false};                ///< It was armed less than `ArmedArm::settling` ago: no move is taken yet.
     std::uint64_t runs{0};
     std::uint64_t forgotten{0};       ///< Those of them that were of another arm.
@@ -98,6 +99,7 @@ struct ArmMade {
     std::chrono::steady_clock::time_point over{};
     double nearer{0.0};       ///< `ArmDeclared::nearer`,
     bool supposed{true};      ///< and `ArmDeclared::supposed`.
+    bool guided{false};       ///< A camera chose it, and no person.
 
     [[nodiscard]] static double between(const ArmPlace& a, const ArmPlace& b) noexcept { return std::hypot(b.x - a.x, b.y - a.y, b.z - a.z); }
     [[nodiscard]] double wanted() const noexcept { return between(from, to); }
@@ -224,6 +226,7 @@ public:
         ++shown_.runs;
         made_.clear();
         shown_.is = ArmedIs::Arming;
+        shown_.guided = false;
         shown_.place.reset();
         shown_.plans.reset();
         shown_.sent.reset();
@@ -292,31 +295,61 @@ public:
     /// Asks for one move, one of those of `waysFrom` the place the arm is at.
     [[nodiscard]] Result<void> go(std::string_view way) {
         const std::lock_guard lock{mutex_};
-        if (shown_.is != ArmedIs::Armed || !shown_.place) {
-            return fail(ErrorCode::InvalidArgument, shown_.is == ArmedIs::Moving ? "the last move is not over" : "the arm is not armed");
+        return goes(way);
+    }
+
+    /// The same, that a person asks by holding down the control of the guide: let go on the way, it stops the arm.
+    [[nodiscard]] Result<void> goHeld(std::string_view way) {
+        const std::lock_guard lock{mutex_};
+        if (Clock::now() - turned_ > turning) {
+            return fail(ErrorCode::InvalidArgument, "the window does not take its keys");
         }
-        if (!shown_.plans) {
-            return fail(ErrorCode::InvalidArgument, "the arm did not say which place it plans from");
+        if (auto asked = goes(way); !asked) {
+            return asked;
         }
-        if (fresh()) {
-            return fail(ErrorCode::InvalidArgument, "it was only just armed: ask again");
+        shown_.guided = true;
+        give("held", true);
+        return {};
+    }
+
+    /// The page says that a person holds down the control of the guide. Passed on as a sign of life is: when the loop turns too, and by nothing else.
+    [[nodiscard]] Result<void> hold() {
+        const std::lock_guard lock{mutex_};
+        if (!shown_.guided && (shown_.is != ArmedIs::Armed || fresh())) {
+            return fail(ErrorCode::InvalidArgument, shown_.is == ArmedIs::Armed ? "it was only just armed: ask again" : "the arm is guided once it is armed, and at rest");
         }
-        const auto ways = waysFrom(*shown_.place);
-        const auto chosen = std::ranges::find(ways, way, &ArmWay::id);
-        if (chosen == ways.end() || !chosen->offered) {
-            return fail(ErrorCode::InvalidArgument, "this move is not offered from where the arm is");
+        if (!shown_.live() || shown_.is == ArmedIs::Stopping) {
+            return fail(ErrorCode::InvalidArgument, "the arm is stopped");
         }
-        going_ = {.run = shown_.runs, .way = std::string{chosen->id}, .from = *shown_.place, .to = chosen->to, .asked = Clock::now(), .nearer = shown_.declared.nearer.value_or(0.0), .supposed = shown_.declared.supposed};
-        shown_.is = ArmedIs::Moving;
-        shown_.toward = chosen->to;
-        shown_.from = shown_.place;
-        // From the place it plans from, and not from its sensors: sent to what these say, it would go aside by what they are apart, at each move again.
-        const ArmPlace& plans = *shown_.plans;
-        const ArmPlace& at = *shown_.place;
-        const ArmPlace sent{plans.x + (chosen->to.x - at.x), plans.y + (chosen->to.y - at.y), plans.z + (chosen->to.z - at.z)};
-        shown_.sent = sent;
-        shown_.last.clear();
-        give(std::format("go {:.2f} {:.2f} {:.2f}", sent.x, sent.y, sent.z));
+        if (Clock::now() - turned_ <= turning) {
+            const bool first = !std::exchange(shown_.guided, true);
+            give("held", first);
+        }
+        return shown_.guided ? Result<void>{} : fail(ErrorCode::InvalidArgument, "the window does not take its keys");
+    }
+    /// They let it go. The program stops an arm that moves.
+    void release() {
+        const std::lock_guard lock{mutex_};
+        if (std::exchange(shown_.guided, false) && shown_.live() && shown_.is != ArmedIs::Stopping) {
+            give("released");
+        }
+    }
+    /// Asks for a move that a camera chose, as a way along X and Z from where the arm is, from an image that was taken then.
+    [[nodiscard]] Result<void> goGuided(double x, double z, Clock::time_point image) {
+        const std::lock_guard lock{mutex_};
+        if (!shown_.guided || shown_.is != ArmedIs::Armed || !shown_.place || !shown_.plans) {
+            return fail(ErrorCode::InvalidArgument, "the arm is not guided, or is not at rest");
+        }
+        const auto well = [&](const ArmPlace& from) {
+            constexpr double edge = armEdgeMillimetres;
+            return ArmLimits::holds({from.x + x - edge, from.y - edge, from.z + z - edge}) && ArmLimits::holds({from.x + x + edge, from.y + edge, from.z + z + edge});
+        };
+        if (!well(*shown_.place) || !well(*shown_.plans)) {
+            return fail(ErrorCode::InvalidArgument, "the target leads out of the box of the arm");
+        }
+        const ArmPlace sent = sends("guided", {shown_.place->x + x, shown_.place->y, shown_.place->z + z});
+        going_.guided = true;
+        give(std::format("go {:.2f} {:.2f} {:.2f} seen {}", sent.x, sent.y, sent.z, std::chrono::floor<std::chrono::milliseconds>(image.time_since_epoch()).count()));
         return {};
     }
 
@@ -355,6 +388,45 @@ public:
 
 private:
     // What follows is called under the mutex.
+
+    /// Asks for one of the moves of the window. Under the mutex.
+    [[nodiscard]] Result<void> goes(std::string_view way) {
+        if (shown_.is != ArmedIs::Armed || !shown_.place) {
+            return fail(ErrorCode::InvalidArgument, shown_.is == ArmedIs::Moving ? "the last move is not over" : "the arm is not armed");
+        }
+        if (!shown_.plans) {
+            return fail(ErrorCode::InvalidArgument, "the arm did not say which place it plans from");
+        }
+        if (fresh()) {
+            return fail(ErrorCode::InvalidArgument, "it was only just armed: ask again");
+        }
+        if (shown_.guided) {
+            return fail(ErrorCode::InvalidArgument, "the arm is guided: the control is let go first");
+        }
+        const auto ways = waysFrom(*shown_.place);
+        const auto chosen = std::ranges::find(ways, way, &ArmWay::id);
+        if (chosen == ways.end() || !chosen->offered) {
+            return fail(ErrorCode::InvalidArgument, "this move is not offered from where the arm is");
+        }
+        const ArmPlace sent = sends(chosen->id, chosen->to);
+        give(std::format("go {:.2f} {:.2f} {:.2f}", sent.x, sent.y, sent.z));
+        return {};
+    }
+
+    /// A move begins, to a place by its sensors. Gives the one it is sent to for that.
+    [[nodiscard]] ArmPlace sends(std::string_view way, const ArmPlace& to) {
+        going_ = {.run = shown_.runs, .way = std::string{way}, .from = *shown_.place, .to = to, .asked = Clock::now(), .nearer = shown_.declared.nearer.value_or(0.0), .supposed = shown_.declared.supposed};
+        shown_.is = ArmedIs::Moving;
+        shown_.toward = to;
+        shown_.from = shown_.place;
+        // From the place it plans from, and not from its sensors: sent to what these say, it would go aside by what they are apart, at each move again.
+        const ArmPlace& plans = *shown_.plans;
+        const ArmPlace& at = *shown_.place;
+        const ArmPlace sent{plans.x + (to.x - at.x), plans.y + (to.y - at.y), plans.z + (to.z - at.z)};
+        shown_.sent = sent;
+        shown_.last.clear();
+        return sent;
+    }
 
     [[nodiscard]] bool fresh() const { return shown_.live() && Clock::now() - armedAt_ < settling; }
 
@@ -489,6 +561,7 @@ private:
             }
             keep(std::format("window: the run is over: {}{}", shown_.stopped, shown_.cutPower ? ". THAT THE ARM STOPPED IS NOT KNOWN" : ""));
             shown_.is = ArmedIs::Off;
+            shown_.guided = false;
             shown_.left = shown_.place;
             shown_.leftMoving = shown_.toward.has_value();
             overAt_ = now;

@@ -74,7 +74,8 @@ Versions follow [semantic versioning](https://semver.org). No version has been r
 - The real arm made 26 moves at 5 mm/s, asked by the author beside it, and a camera measured 22 of them along its three axes: the lengths agree within 0.20 mm on two axes, and within 0.37 mm on the third once the place of the card on the arm is counted (ADR-026). P5 of the roadmap is done, on one arm.
 - The screen of the real arm asks for one thing before it is armed, what is on the arm: a pen holder or nothing. That gives the distance from the axis of its base to the card, which can be changed, and what the arm says is compared with the camera where the card is (ADR-025, ADR-027).
 - A move of the real arm is counted from the place the arm plans from, and no longer from its sensors: on the bench the two were 0.92 mm apart, and each move took the arm aside by as much (ADR-026).
-- `worldbolt-arm` can hold that a person keeps a control down while a camera guides the arm, for a minute at most, and how old the image of each move is (ADR-028). The window does not guide yet.
+- `worldbolt-arm` can hold that a person keeps a control down while a camera guides the arm, for a minute at most, and how old the image of each move is (ADR-028).
+- The screen of a real arm guides it above a printed target while its control is held down, from the image of the camera, and says what is left (ADR-028). The same control first teaches it, by one move up and one to a side. Tried on an imitated arm only.
 - A training on recordings in which the cavity leaves the plane of the image, beside a control: tried, no better as a guide there, and no version was made of it (ADR-007).
 - A camera joined to the machine as a source, on Linux: `--source camera --input /dev/video0` (ADR-024). Grey frames of the middle of its images, always the
   newest, with its own numbers and times; no library is added.
