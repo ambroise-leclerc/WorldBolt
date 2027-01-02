@@ -653,7 +653,14 @@ private:
         std::vector<std::string> lines;
         const auto until = Clock::now() + Limits::answer; // of the port, which waits by itself
         for (int count = 0; count <= mostLines; ++count) {
-            const auto line = lineBefore(until);
+            // Who asks is looked at while the arm is waited for: a stop, or a control that is let go, does not wait for its answer.
+            auto line = lineBefore(std::min(until, Clock::now() + glance));
+            while (line && !*line && Clock::now() < until) {
+                if (halted()) {
+                    return std::nullopt;
+                }
+                line = lineBefore(std::min(until, Clock::now() + glance));
+            }
             if (!line || !*line) {
                 stop(line ? std::format("the arm did not end its answer to {} within {} ms", words, Limits::answer.count()) : line.error());
                 return std::nullopt;
@@ -679,6 +686,7 @@ private:
     }
 
     static constexpr int mostLines = 64;
+    static constexpr std::chrono::milliseconds glance{20};    ///< Between two looks at who asks, while the arm answers.
     static constexpr std::chrono::milliseconds emptying{100}; ///< The longest to take what an arm said unasked.
 
     std::unique_ptr<Port> port_;

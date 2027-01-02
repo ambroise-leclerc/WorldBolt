@@ -77,7 +77,7 @@ On imitated arms that behave as the table says, one of them at the other end of 
 completed, and each is now seen. **No scenario shows that a real arm stops.** What was chosen while it was written:
 - a move is 2 mm at least, twice the 1 mm allowed around its end: a shorter one could not be told from no move;
 - a move is over when the arm is near its end **and** its motors made every step: `M114` counts the steps planned, then the steps made. Near its end and late, an arm may still move, which a review found;
-- a stop is sent one second after the last word of the window, and at most half a second later when an answer of the arm is waited for just then;
+- a stop is sent one second after the last word of the window, and at most half a second later when an answer of the arm is waited for just then. *(changed on 2027-01-02)* It no longer waits for that answer: who asks is looked at every 20 ms meanwhile;
 - it is armed only for the firmware V2.4.4 and the hardware V3.2, whose source was read, and only for a pen;
 - the program is built with `WORLDBOLT_ARM_MOVES`, off by default. Its code is always built into its scenarios.
 

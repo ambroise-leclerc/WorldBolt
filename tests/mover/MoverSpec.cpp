@@ -374,6 +374,14 @@ const speclab::Register whileItIsGuided{"While a camera guides the arm, what mov
             waits.stopped("released", "let go just before the move");
             Assertions::assertEqual(std::size_t{0}, waits.arm->moves());
 
+            Bench slow; // the arm does not answer: what is let go meanwhile does not wait for it
+            guided(slow);
+            slow.guide("-8.11 315 12.05", 0ms);
+            slow.arm->mute = "M895";
+            slow.during.emplace("sending M895", [&slow] { slow.released = true; });
+            slow.hold(300ms);
+            slow.stopped("released", "let go while the arm is waited for");
+
             Bench rest;
             guided(rest);
             rest.released = true;
@@ -446,6 +454,17 @@ const speclab::Register stopsUnasked{"What moves an arm stops it when it is aske
             late.ask("go -8.11 315 12.05");
             late.stopped("silent for too long", "a move asked before a silence, and read after it");
             Assertions::assertEqual(std::size_t{0}, late.arm->moves());
+        })
+        .Then("asked to stop while the arm is slow to answer, it does not wait for that answer", [] {
+            Bench bench;
+            bench.ask("arm pen");
+            bench.ask("go -8.11 315 12.05");
+            bench.arm->mute = "M895";
+            bench.during.emplace("sending M895", [&bench] { bench.halt = "it was asked to"; });
+            const auto start = Mover::Clock::now();
+            bench.wait(300ms);
+            bench.stopped("asked to", "asked while the arm is waited for");
+            Assertions::require(Mover::Clock::now() - start < 300ms, "and not half a second later");
         })
         .Then("so it does when an answer is missing, or when the arm says something unasked", [] {
             Bench mute;
