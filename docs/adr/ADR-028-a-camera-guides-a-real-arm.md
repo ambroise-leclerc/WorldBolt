@@ -1,7 +1,7 @@
 # ADR-028: A camera guides a real arm only while a person holds a control down, and no image means no move
 
 ## Status
-Accepted (2027-01-02), as it was proposed the same day. What `worldbolt-arm` holds (points 8, 9 and 12) is built; nothing asks for it yet. Its acceptance lets it be built and tried on imitated devices; it is no agreement to move the arm, which the author gives beside it. It adds to points 15 and 16 of
+Accepted (2027-01-02), as it was proposed the same day. What `worldbolt-arm` holds (points 8, 9 and 12) and what chooses a move are built; nothing joins them yet. Its acceptance lets it be built and tried on imitated devices; it is no agreement to move the arm, which the author gives beside it. It adds to points 15 and 16 of
 [ADR-025](ADR-025-a-real-arm.md) and to what `worldbolt-arm` takes ([ADR-026](ADR-026-the-part-that-moves-an-arm.md)). It raises no limit of either.
 
 ## Context
@@ -15,7 +15,7 @@ What the bench gave so far, and what it means for a loop:
 | A move is of 2 to 5 mm, at 5 mm/s, one at a time (ADR-026) | **What is left under 2 mm cannot be corrected.** A target further than 5 mm takes several moves |
 | A move of 4 mm is said to be over after 0.66 to 0.89 s, in the last run | The loop follows slowly: some 4 to 5 mm a second at best, less with the time to look |
 | The sensors and the place the arm plans from were up to 0.92 mm apart at the arming (ADR-026) | The arm cannot be sent to a place that the camera gives: only by a way, from where it is |
-| The camera is turned by 2.5 to 5 degrees, from one run to another, and the directions of the arm in its image were never told to the program (ADR-027) | They have to be learned before the first guided move, and again when the camera moves |
+| The card sits 2.5 to 5 degrees aslant on the arm, from one run to another, and the directions of the arm in the image were never told to the program (ADR-026) *(corrected on 2027-01-02: this was written of the camera)* | They have to be learned before the first guided move, and again when the card or the camera was touched |
 | Everything in the image drifts together, by 0.3 mm in some minutes (ADR-027) | What guides is where one card is **from the other, in the same image**, and not where either is in it |
 | A missing image stops nothing today | It has to, before anything is guided |
 
@@ -37,7 +37,7 @@ What the bench gave so far, and what it means for a loop:
 
 ### Learning the directions
 5. **Two moves asked by a person, as today, one up and one to the side**, give the directions of the arm in the image. They are made in each run, after it was armed, and kept for that run only.
-6. **They are refused** when the way seen is more than 15 % off in length, when the two directions are more than 10 degrees from a right angle, or when the camera is turned by more than 20 degrees: nothing is then guided, and the window says which.
+6. **They are refused** when the way seen is more than 15 % off in length, when the two directions are more than 10 degrees from a right angle, or when the camera is turned by more than 20 degrees: nothing is then guided, and the window says which. *(made clear on 2027-01-02, when it was written as code)* What turns is counted from the card the arm carries, since ways are: it is the card that may sit 20 degrees aslant, from upright or **from upside down**, since the camera of the bench sees the arm so. A camera that is turned changes nothing, as long as it finds the cards, which it does within some 30 degrees. The length is compared with the one that was asked.
 
 ### Holding
 7. **The arm is guided only while a person holds one control down**, a key or the button of the window. Released while it moves, it is stopped with `M410` and disarmed. Released while it is at rest, nothing more is sent and it stays armed: the target can then be moved.
@@ -46,7 +46,7 @@ What the bench gave so far, and what it means for a loop:
 9. **One minute of guiding at most in a run**, counted by `worldbolt-arm`.
 
 ### Choosing a move
-10. **One move at a time, from a new image.** It is taken after the last move is over and both cards are at rest. The way is that from the carried card to its place above the target, turned into the directions of the arm, cut to 5 mm. Under 2 mm nothing is asked, and the window says that it is there.
+10. **One move at a time, from a new image.** It is taken after the last move is over and both cards are at rest. The way is that from the carried card to its place above the target, turned into the directions of the arm, cut to 5 mm. Under 2 mm nothing is asked, and the window says that it is there. *(made clear on 2027-01-02)* It is cut to 4 mm, as the moves of today: `worldbolt-arm` counts the 5 mm from the sensors too, which may be 1 mm from the place the arm plans from. Between 4 and 6 mm it is made in two halves, since what one move would leave could not be corrected. When the sensors are such that the program would refuse a move as too short, nothing is asked either: a little more than 2 mm can then be left.
 11. **The arm goes up, down and to the sides only.** How near to the camera it is does not change, and the camera is not asked about it.
 12. **Each guided move says when its image was taken, and `worldbolt-arm` refuses one older than 250 ms**, by its own clock. Everything else it refuses today it still refuses: out of the box, too long, a move under way.
 
@@ -97,7 +97,7 @@ The figures of points 2, 6, 8, 12 and 13 are choices made before any trial, and 
 - One person is the author, the operator and the reviewer.
 
 ## Verification
-`worldbolt-arm`: ARM-MOVE-005, on an imitated arm with its time, and ARM-MOVE-004 through a port. Its lines are `held`, said again and again, `released`, and `go X Y Z seen T`. Seven faults were put in it on purpose. One was not seen at first, a control said to be held counted from when that was read and not from when it came; the first scenario added for it did not see it either, the second does, and each is now seen.
+`worldbolt-arm`: ARM-MOVE-005, on an imitated arm with its time, and ARM-MOVE-004 through a port. What chooses a move, and what it refuses to see (points 2, 5, 6, 10, 11 and the cards of point 13), is `worldbolt.app.cardguide`: APP-GUIDE-001 to 003, on computed images and an arm that is a few numbers, which misses its ends by up to 0.4 mm. It went from each tooth to another and ended less than 2.9 mm from its place above the target. **That is no measure of a real arm.** Nothing uses it yet. The lines of `worldbolt-arm` are `held`, said again and again, `released`, and `go X Y Z seen T`. Seven faults were put in it on purpose. One was not seen at first, a control said to be held counted from when that was read and not from when it came; the first scenario added for it did not see it either, the second does, and each is now seen.
 
 For what is not built: each line of points 6 to 14 has a scenario, on an imitated arm and a computed camera, and the lines that reach the port are compared. Faults are put in the gate on purpose, as for ADR-026. No scenario shows that a real arm stops; the
 first guided move is made by the author beside it, after a stop by release was tried on a move that a person asked.
