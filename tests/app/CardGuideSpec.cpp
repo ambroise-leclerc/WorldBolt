@@ -121,7 +121,7 @@ const speclab::Register leadsAboveTheTarget{"From each new image one short move 
                     Assertions::require(moves < 12, "tooth {}: it does not end, {:.2f} mm are left", tooth, stage.left());
                     const auto left = leftToGo(stage.look(), CardShape::side, *directions);
                     Assertions::require(left.has_value(), "tooth {}: {}", tooth, left ? "" : left.error().message);
-                    Assertions::require(std::abs(left->seen - stage.left()) < 0.25, "tooth {}: {:.2f} mm are seen to be left, and {:.2f} are", tooth, left->seen, stage.left());
+                    Assertions::require(std::abs(left->far() - stage.left()) < 0.25, "tooth {}: {:.2f} mm are seen to be left, and {:.2f} are", tooth, left->far(), stage.left());
                     const auto went = judge.looks(*left);
                     Assertions::require(went.has_value(), "tooth {}: {}", tooth, went ? "" : went.error().message);
                     const auto way = nextMove(left->arm, off);
@@ -131,7 +131,7 @@ const speclab::Register leadsAboveTheTarget{"From each new image one short move 
                     const double planned = std::hypot(way->x, way->y);
                     const double sensed = std::hypot(way->x - off.x, way->y - off.y);
                     Assertions::require(planned >= 2.0 && planned <= 5.0 && sensed >= 2.0 && sensed <= 5.0, "a move of {:.2f} mm, {:.2f} by the sensors", planned, sensed);
-                    judge.moves(*way);
+                    judge.moves(*way, *directions);
                     stage.arm = {stage.arm.x + way->x + misses(stage.random), stage.arm.y + way->y + misses(stage.random)};
                 }
                 Assertions::require(stage.left() < 2.9, "tooth {}: {:.2f} mm are left after {} moves", tooth, stage.left(), moves);
@@ -188,20 +188,23 @@ const speclab::Register saysWhenToStop{"An image that does not show both cards a
             refused(stage.look(), "nearer than 42");
         })
         .Then("a move that ends more than 1.5 mm from where the image said, a target that is moved meanwhile, or what is left that grows twice", [] {
-            const auto at = [](double x, double z) { return GuideLeft{.arm = {x, z}}; };
+            const auto at = [](double right, double up) { return GuideLeft{.arm = {99.0, 99.0}, .seen = {right, up}}; }; // the millimetres of the arm are not looked at
+            // An arm whose card goes 0.86 of its way to the side, as on the bench, and up as it is asked.
+            const auto directions = GuideDirections::learnt({0.0, 4.0}, {0.0, 4.0}, {4.0, 0.0}, {3.44, 0.0});
+            Assertions::require(directions.has_value(), "the directions are learned");
             GuideJudge judge;
             Assertions::require(judge.looks(at(8.0, 0.0)).has_value(), "the first image");
-            judge.moves({4.0, 0.0});
+            judge.moves({4.0 / 0.86, 0.0}, *directions);
             Assertions::require(judge.looks(at(4.9, 1.1)).has_value(), "1.4 mm aside");
-            judge.moves({4.0, 0.0});
+            judge.moves({4.0 / 0.86, 0.0}, *directions);
             Assertions::require(!judge.looks(at(2.5, 1.1)).has_value(), "1.6 mm short");
             judge.begins();
             Assertions::require(judge.looks(at(8.0, 0.0)).has_value() && !judge.looks(at(4.0, 0.0)).has_value(), "the target went by a tooth, and no move was asked");
             judge.begins();
             Assertions::require(judge.looks(at(4.0, 0.0)).has_value(), "the control was let go: it begins again");
-            judge.moves({-0.5, 0.0});
+            judge.moves({-0.5 / 0.86, 0.0}, *directions);
             Assertions::require(judge.looks(at(4.5, 0.0)).has_value(), "it grew once");
-            judge.moves({-0.5, 0.0});
+            judge.moves({-0.5 / 0.86, 0.0}, *directions);
             const auto twice = judge.looks(at(5.0, 0.0));
             Assertions::require(!twice && twice.error().message.contains("twice"), "and twice");
         })

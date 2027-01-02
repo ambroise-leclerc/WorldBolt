@@ -81,10 +81,11 @@ private:
 /// What is left to go, as one image shows it.
 struct GuideLeft {
     CardPoint arm{};    ///< (X, Z) of the arm, in millimetres.
-    double seen{0.0};   ///< How far the card is from its place above the target, in millimetres on the paper.
+    CardPoint seen{};   ///< The same way as it is seen, (right, up) in millimetres of the paper.
     double apart{0.0};  ///< From the middle of one card to that of the other.
 
-    [[nodiscard]] double far() const noexcept { return std::hypot(arm.x, arm.y); }
+    /// How far the card is from its place above the target, in millimetres of the paper: what is judged, since the arm may count others.
+    [[nodiscard]] double far() const noexcept { return std::hypot(seen.x, seen.y); }
 };
 
 /// Where the carried card has to go to be above the target, which is the card with a ring. Fails, and the arm is to be stopped, when one is not seen or
@@ -110,9 +111,8 @@ struct GuideLeft {
     }
     const CardPoint up = directions.seenOf({0.0, 1.0});
     const double one = std::hypot(up.x, up.y);
-    const CardPoint seen{between.right + GuideLimits::above * up.x / one, between.up + GuideLimits::above * up.y / one};
-    left.seen = std::hypot(seen.x, seen.y);
-    left.arm = directions.armOf(seen);
+    left.seen = {between.right + GuideLimits::above * up.x / one, between.up + GuideLimits::above * up.y / one};
+    left.arm = directions.armOf(left.seen);
     return left;
 }
 
@@ -142,7 +142,7 @@ public:
     /// A new image, with the arm at rest. Fails, and the arm is to be stopped, when it is not where the last one said.
     [[nodiscard]] Result<void> looks(const GuideLeft& left) {
         if (said_) {
-            if (const double aside = std::hypot(left.arm.x - said_->x, left.arm.y - said_->y); !(aside <= GuideLimits::aside)) {
+            if (const double aside = std::hypot(left.seen.x - said_->x, left.seen.y - said_->y); !(aside <= GuideLimits::aside)) {
                 return fail(ErrorCode::InvalidArgument, std::format("the arm is {:.2f} mm from where the last image said that it would be", aside));
             }
             grew_ = moved_ && left.far() > last_ ? grew_ + 1 : moved_ ? 0 : grew_;
@@ -150,15 +150,16 @@ public:
                 return fail(ErrorCode::InvalidArgument, "what is left grew twice in a row");
             }
         }
-        said_ = left.arm;
+        said_ = left.seen;
         last_ = left.far();
         moved_ = false;
         return {};
     }
-    /// A move that is asked from the last image.
-    void moves(const CardPoint& way) noexcept {
+    /// A move of the arm that is asked from the last image.
+    void moves(const CardPoint& way, const GuideDirections& directions) noexcept {
         if (said_) {
-            said_ = CardPoint{said_->x - way.x, said_->y - way.y};
+            const CardPoint seen = directions.seenOf(way);
+            said_ = CardPoint{said_->x - seen.x, said_->y - seen.y};
             moved_ = true;
         }
     }
